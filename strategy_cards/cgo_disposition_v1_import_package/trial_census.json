@@ -1,0 +1,26 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "cgo_disposition_v1",
+  "source": "jk2bt-main TC_CGO family, digested in analysis_v2/docs/jk2bt_factors_design.md",
+  "generated_at": "2026-07-20T00:00:00+08:00",
+  "total_versions_explored": 7,
+  "experiment_family": "jk2bt_tier_s_microstructure",
+  "final_experiment_id": "cgo_disposition_v1",
+  "census_completeness": "partial",
+  "census_completeness_note": "This census documents the 7-factor jk2bt Tier-S/A comparison performed upstream in analysis_v2's IC study (2025-04-01 to 2026-06-30). It is NOT a trial history for parameter search performed inside this project -- this project applied the frozen formula and sign correction as-is. DSR/PBO/FDR must not be computed against this census as if it were an in-project search history.",
+  "versions": [
+    {"version_id": "team_coin_cond_mom", "name": "球队硬币条件动量", "ic_ir_5d": 1.343, "grade": "A", "status": "not_selected_for_this_strategy_see_pv_short_cycle_v1"},
+    {"version_id": "alpha191_015", "name": "Alpha191 #015", "ic_ir_5d": -0.413, "grade": "C", "status": "rejected_not_significant"},
+    {"version_id": "cpv_pv_corr", "name": "价量相关性(日线)", "ic_ir_5d": -1.069, "grade": "B-", "status": "rejected_needs_minute_bars"},
+    {"version_id": "alpha191_006", "name": "Alpha191 #006", "ic_ir_5d": -1.570, "grade": "C", "status": "rejected_not_significant"},
+    {"version_id": "cgo_capital_gain_overhang_raw", "name": "CGO(原始符号,weight=+1)", "ic_ir_5d": -1.530, "grade": "B+_after_sign_correction", "status": "rejected_naive_momentum_reading"},
+    {"version_id": "cgo_capital_gain_overhang_corrected", "name": "CGO(修正符号,weight=-1)", "ic_effective": 0.0128, "grade": "B+", "is_final": true, "status": "import_as_cgo_disposition_v1"},
+    {"version_id": "alpha191_026", "name": "Alpha191 #026", "ic_ir_5d": -2.631, "grade": "D", "status": "rejected_negative_significant"}
+  ],
+  "key_insights": [
+    "CGO is the only jk2bt Tier-S/A factor with an economically motivated sign correction (disposition-effect theory implies weight=-1, not the raw factor's naive +1 momentum reading).",
+    "CPV and TeamCoin are near-zero correlated with CGO (rho < 0.01) per the upstream orthogonality matrix -- CGO is not redundant with pv_short_cycle_v1's TeamCoin component.",
+    "The upstream backtest used Top-30/20-day-rebalance/0.8bp cost, materially lighter than this project's T+1 VWAP + 15bp -- the D5 and D10 admission run in this project is the first test under realistic execution costs.",
+    "No additional lookback-window or top-N search was performed inside this project; N_LOOKBACK=100 and top_n=30 are frozen from the digest."
+  ]
+}

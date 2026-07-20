@@ -44,6 +44,9 @@ from .strategies import (
    build_rolling_ic_fusion,
    build_small_cap_fusion,
    build_small_cap_quality_flow_fusion,
+   build_cgo_disposition,
+   build_pv_short_cycle,
+   build_micro_cap_core,
 
 )
 from .strategies.moneyflow import (
@@ -83,6 +86,22 @@ def _build_gdhs_quality_fusion(root: Path, start: str, end: str | None, *, data_
 
 def _build_rolling_ic_fusion(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     return build_rolling_ic_fusion(root, start, end, data_provider=data_provider)
+
+
+def _build_cgo_disposition_v1(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_cgo_disposition(root, start, end, hold_days=5, data_provider=data_provider)
+
+
+def _build_cgo_disposition_v1_d10(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_cgo_disposition(root, start, end, hold_days=10, data_provider=data_provider)
+
+
+def _build_pv_short_cycle(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_pv_short_cycle(root, start, end, data_provider=data_provider)
+
+
+def _build_micro_cap_core(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_micro_cap_core(root, start, end, data_provider=data_provider)
 
 
 
@@ -599,6 +618,50 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         entry_model="next_vwap", hold_days=5,
         metadata={"source_quality": "local_contract_v1", "family": "small_cap_quality_flow_value",
                   "known_at_policy": "T_after_close"},
+        uses_market_data_provider=True,
+    ),
+    "cgo_disposition_v1": StrategySpec(
+        strategy_id="cgo_disposition_v1", version="v1", builder=_build_cgo_disposition_v1,
+        card_path=cards / "cgo_disposition_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "cgo_disposition",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "analysis_v2 jk2bt TC_CGO digest (Top-30/20d/0.8bp): 2025 +19.3%, 2026H1 +39.7%, mean +29.5%, Sharpe 1.85. Not yet recomputed on this project's unified execution/cost model.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "cgo_disposition_v1_d10": StrategySpec(
+        strategy_id="cgo_disposition_v1_d10", version="v1", builder=_build_cgo_disposition_v1_d10,
+        card_path=cards / "cgo_disposition_v1_d10.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "cgo_disposition",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "D10 hold-period comparison variant of cgo_disposition_v1, same builder and factor.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "pv_short_cycle_v1": StrategySpec(
+        strategy_id="pv_short_cycle_v1", version="v1", builder=_build_pv_short_cycle,
+        card_path=cards / "pv_short_cycle_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "pv_short_cycle",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "QuantGPT OOS walk-forward (7 windows, direction_consistency=1.0): corr_close_vol OOS Sharpe 2.45, short_term_rev 1.32, vol_rel_mean 1.70; plus jk2bt team_coin_cond_mom (IC_IR +1.34 @5d). Factor-level evidence, not yet a strategy-level backtest on this project's data.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "micro_cap_core_v1": StrategySpec(
+        strategy_id="micro_cap_core_v1", version="v1", builder=_build_micro_cap_core,
+        card_path=cards / "micro_cap_core_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "micro_cap_core",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Large-capacity representative of ~60 JQ-community micro-cap variants (size factor only; fundamental screens pending). No independent backtest yet -- runs on CSI1000 domain, not the all-A universe most JQ originals used.",
+        },
         uses_market_data_provider=True,
     ),
     }

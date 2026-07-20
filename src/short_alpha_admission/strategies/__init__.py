@@ -48,6 +48,9 @@ from .gdhs_quality_fusion import build_gdhs_quality_fusion
 from .rolling_ic_fusion import build_rolling_ic_fusion
 from .small_cap_fusion import build_small_cap_fusion
 from .small_cap_quality_flow_fusion import build_small_cap_quality_flow_fusion
+from .cgo_disposition import build_cgo_disposition
+from .pv_short_cycle import build_pv_short_cycle
+from .micro_cap_core import build_micro_cap_core
 
 __all__ = [
     "build_e5c", "build_industry_heat", "build_industry_heat_regime",
@@ -79,5 +82,6 @@ __all__ = [
     "build_f7_f15_resonance", "build_f7_f15_resonance_v8",
     "build_rolling_ic_fusion",
     "build_small_cap_fusion", "build_small_cap_quality_flow_fusion",
+    "build_cgo_disposition", "build_pv_short_cycle", "build_micro_cap_core",
     "VARIANTS",
 ]

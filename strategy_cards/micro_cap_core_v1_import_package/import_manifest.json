@@ -1,0 +1,38 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "micro_cap_core_v1",
+  "version": "v1",
+  "import_date": "2026-07-20",
+  "source_repo": "mycomgroup/stock-website-crawler (jk2bt-main/strategies/, ~60 micro-cap variants, digested not individually migrated)",
+  "source_path": "jk2bt-main/strategies/*小市值*.txt, *微盘*.txt, *小盘*.txt (see AMMUNITION_SOURCING_PLAN_20260720.md family table)",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/micro_cap_core.py::build_micro_cap_core",
+    "strategy_card": "strategy_cards/micro_cap_core_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (micro_cap_core_v1)",
+    "overlay_research_candidates": "config/regime/micro_cap_overlay_candidates.yaml",
+    "evidence_summary": "strategy_cards/micro_cap_core_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/micro_cap_core_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/micro_cap_core_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for micro_cap_core_v1 under forward_paper_batch2_v1.yaml",
+    "Produce a per-year and per-regime health table that explicitly surfaces the 2017 and 2024-01 micro-cap drawdown episodes",
+    "Evaluate the micro_cap_overlay_candidates.yaml entries through the research_counterfactual gate pathway (review_gate.py) -- independently of this strategy's own admission run",
+    "Scope a financial-data pipeline (national-nine-articles-style screen) for a v2 card once available"
+  ],
+  "known_issues": [
+    "This is NOT a migration of any single JQ strategy file. ~60 community variants were reviewed and found to share one underlying size factor with differing risk-control overlays; only the size factor is imported here (see AMMUNITION_SOURCING_PLAN_20260720.md and STRATEGY_ONBOARDING_PLAN_20260720.md Phase 3).",
+    "LocalTushareProvider.universe() only implements 'csi1000' -- this strategy runs on CSI1000, not the all-A universe most JQ originals assumed. This is a data-engineering gap, not a design choice.",
+    "The 'listing < 365 days' filter is approximated from observed history within the read window, not a true list_date field (unavailable in the current data contract).",
+    "No fundamental/audit screen is implemented (v1 explicitly excludes it, pending a financial data pipeline).",
+    "JQ-original risk-control overlays (cash months, joint stop-loss) are NOT included in the strategy body; they are registered as research-only candidates for the activation gate, not applied here."
+  ],
+  "notes": "Representative of AMMUNITION_SOURCING_PLAN_20260720.md source #1 (market-cap/size). Selected as a large-capacity variant (Top 75, weekly rebalance) rather than the 4-10 name concentration common in JQ originals, to respect the paper book's CNY 10,000,000 capital base."
+}

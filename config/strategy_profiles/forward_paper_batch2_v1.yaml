@@ -1,0 +1,59 @@
+schema_version: admission_config/1.1
+mode: paper_daily
+
+# Batch2 onboarding evidence book (STRATEGY_ONBOARDING_PLAN_20260720.md /
+# DEVELOPMENT_PLAN_BATCH2_20260720.md). Deliberately separate from
+# forward_paper_daily_v6 (formal roster) and forward_paper_candidates_v1
+# (existing extended candidates) -- this book only holds the five
+# batch2 representatives so their evidence never mixes with either
+# existing ledger.
+data:
+  provider: local_tushare
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
+  strict: true
+
+run: {run_id: forward_paper_batch2_v1, start: 2021-01-01, end: null}
+
+strategies:
+  # Wave 1 -- low-friction, daily-data-only candidates (P0 in the plan).
+  - {strategy_id: cgo_disposition_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: cgo_disposition}
+  - {strategy_id: cgo_disposition_v1_d10, version: v1, allocation: 0.0, run_state: SHADOW, family_id: cgo_disposition}
+  - {strategy_id: pv_short_cycle_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: pv_short_cycle}
+  - {strategy_id: micro_cap_core_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: micro_cap_core}
+  # Existing sleeve carried as a same-book comparison baseline. Its
+  # ACTIVE weight in forward_paper_candidates_v1 is unaffected by this
+  # book -- this row only produces a directly comparable admission run.
+  - {strategy_id: moneyflow_repair, version: v2_local_tushare, allocation: 0.0, run_state: SHADOW, family_id: moneyflow_legacy}
+  # Already-registered comparison points, carried SHADOW for correlation
+  # checks against pv_short_cycle_v1 (same alpha-source family concern,
+  # see DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2).
+  - {strategy_id: rolling_ic_fusion_v5_clean, version: v5_clean_v1, allocation: 0.0, run_state: SHADOW, family_id: rolling_ic}
+  - {strategy_id: pure_small_mv, version: v1, allocation: 0.0, run_state: SHADOW, family_id: pure_small_cap}
+
+periods:
+  research: [2021-01-01, 2022-12-31]
+  validation: [2023-01-01, 2024-06-30]
+  lockbox: [2024-07-01, 2026-07-10]
+
+evaluation: {sleeve_mode: portfolio, benchmark: csi1000, enable_cross_strategy_coordination: false}
+
+execution:
+  default_entry: next_vwap
+  scenarios: [next_vwap]
+  one_way_costs: [0.0015]
+  primary_scenario: next_vwap_15bp_2pct
+  participation_rate: 0.02
+  min_amount_cny: 20000000
+  max_open_gap: 0.07
+  stop_loss_pct: 0.05
+  trailing_stop_pct: 0.05
+  block_st: true
+  block_suspended: true
+  block_limit_locked: true
+  block_b_share: true
+  block_star_board: true
+  renormalize_after_reject: false
+
+portfolio: {capital_base_cny: 10000000}
+outputs: {root: var/short_alpha_review/paper, fingerprint_inputs: true}

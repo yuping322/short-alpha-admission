@@ -143,3 +143,48 @@ holdout 后，才允许另行开启 policy PnL 对照。
 在 trial census 的长字符串逐行物化阶段耗时过长，现已改为列式构建，后续
 敏感性发布可再用完整 post-processing 验证。该性能问题不影响固定 15bp
 基线的结果和 manifest。
+
+## Batch2 弹药迁入进展（`2026-07-20`）
+
+范围文档：`STRATEGY_ONBOARDING_PLAN_20260720.md`（迁什么）与
+`DEVELOPMENT_PLAN_BATCH2_20260720.md`（怎么做）。当前完成度是**代码和测试
+就绪，未跑真实数据**——本沙盒环境没有真实本地 Tushare 数据快照，所有断言
+均来自合成 fixture 单测，不代表已有统一口径回测结果。
+
+已完成：
+
+- `cgo_disposition_v1` / `cgo_disposition_v1_d10`：CGO 处置效应反转策略，
+  换手加权 100 日参考价，方向已按 jk2bt 摘要修正为 `weight=-1`。D5/D10
+  双卡并列注册，供后续持有期敏感性比较。
+- `pv_short_cycle_v1`：QuantGPT 三个 OOS 验证因子 + jk2bt TeamCoin 条件动量
+  等权融合，复用 `rolling_ic_fusion.py` 的行业中性化实现。
+- `micro_cap_core_v1`：约 60 个 JQ 社区微盘变体收敛后的市值因子代表，
+  Top 75、周频、CSI1000 域（因当前 `LocalTushareProvider.universe()` 只
+  实现 csi1000，暂不能跑全 A 域，已在卡内和迁入包中记录为已知缺口）。
+  风控壳（空仓月、联合止损）未写入策略本体，单独登记在
+  `config/regime/micro_cap_overlay_candidates.yaml` 走 gate 研究通道。
+- `config/strategy_profiles/forward_paper_batch2_v1.yaml`：独立账本，
+  五个 sleeve 全部 `SHADOW`（含现有 `rolling_ic_fusion_v5_clean`、
+  `pure_small_mv`、`moneyflow_repair` 作对照），未与 v6 正式账本或既有
+  candidates 账本混合。
+- `tools/import_data_release.py`：从外部本地 Tushare 快照按已知子目录
+  选择性导入 `data/`，生成 `dependency/data_import_manifest.json`
+  （文件数、字节数、sha256），支持 `--dry-run` 和幂等重跑；已用合成目录
+  验证导入/去重逻辑，未对接真实数据源。
+- Cascade Phase A（`src/short_alpha_admission/cascade_features.py` +
+  `cascade_model.py`）：12 特征管道已实现（相对 analysis_v2 原版有两处
+  必要替换——用 CSI1000 代替 CSI300，`atr_ratio` 因 benchmark 无
+  OHLC 而用短/长波动率比值代理，均在模块文档中注明）；模型加载器
+  fail-closed，要求 `feature_order` 与系数哈希双重校验。**没有真实训练
+  系数**：`config/regime/cascade_lr_v1.json` 是显式 `PLACEHOLDER`
+  （全零系数，恒定输出 0.5），`ops/regime_check.py --cascade-config`
+  在 `require_frozen=True` 下会拒绝它——这是设计行为，不是 bug。
+  真实系数需由能访问 analysis_v2 训练产物的人补齐后替换为
+  `status: FROZEN`。
+
+全部新增代码与既有 542 项测试（含本批新增约 60 项）一起通过；未做的是
+真实数据的 admission run——这需要在有本地 Tushare 数据的环境里先跑
+`tools/import_data_release.py`，再走 `ops/daily_refresh.py verify`。
+
+尚未开始：Cascade Phase B（独立 sleeve 化）、微盘国九条财务筛选 v2、
+LR 真实系数接入。

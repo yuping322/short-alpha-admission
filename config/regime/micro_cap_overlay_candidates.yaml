@@ -1,0 +1,56 @@
+schema_version: overlay_research_candidates/1.0
+strategy_id: micro_cap_core_v1
+status: research_only
+note: >
+  Risk-control overlays observed across the ~60 digested JQ micro-cap
+  variants. These are NOT applied inside micro_cap_core.py -- the
+  strategy body stays a clean, attributable size-factor exposure so its
+  PnL can be cleanly compared before/after any gate. These entries are
+  research candidates for the activation/regime gate
+  (research_counterfactual pathway per NEXT_STAGE_BLUEPRINT.md and
+  review_gate.py) to evaluate independently, on the same discipline as
+  activation_policy.forward_holdout_v1.yaml: no rule change may be
+  derived from, or backtested against, this strategy's own admission
+  run without an independent holdout.
+
+candidates:
+  - candidate_id: quarter_end_cash_months
+    description: >
+      Several JQ originals go to cash (or a money-market ETF) in
+      January and April, avoiding known seasonal micro-cap weakness
+      around quarterly fund rebalancing and annual-report season.
+    mechanism: calendar_gate
+    parameters:
+      cash_months: [1, 4]
+    evidence_source: jq_community_digest (informal, no independent backtest in this repo)
+
+  - candidate_id: joint_stop_loss
+    description: >
+      Combined per-name stop-loss and market-trend stop-loss
+      (e.g. exit all positions if CSI1000/benchmark 5-day return
+      breaches a negative threshold), used by several JQ originals to
+      cap single-name and systemic drawdown separately.
+    mechanism: risk_control_gate
+    parameters:
+      per_name_stop_loss_pct: 0.09
+      market_trend_stop_loss_pct: 0.05
+    evidence_source: jq_community_digest (informal, no independent backtest in this repo)
+
+  - candidate_id: limit_up_hold_review
+    description: >
+      JQ originals commonly re-check yesterday's limit-up holdings at a
+      fixed intraday time and force-sell if the position no longer
+      qualifies, to avoid holding through a broken-board reversal.
+    mechanism: intraday_position_review
+    parameters:
+      review_time: "14:00"
+    evidence_source: jq_community_digest (informal, no independent backtest in this repo)
+
+governance:
+  promotion_rule: >
+    A candidate may only be promoted into an approved activation policy
+    after (a) an independent holdout backtest not authored against this
+    strategy's own admission run, and (b) a rolling paper observation
+    period, per the same rule already governing
+    activation_policy.forward_holdout_v1.yaml. No candidate here is
+    wired into any runtime path.
