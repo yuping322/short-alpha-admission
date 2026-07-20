@@ -159,7 +159,7 @@ analysis_v2/analysis_v2/evaluation/
 | 上线衰减监控 | `monitoring.py` |
 | point-in-time | `pit.py` |
 
-DSR/PBO/FDR 的算法可以复用，但输入范围由本项目的 [schema/trial_census.schema.md](schema/trial_census.schema.md) 约束。trial census 或逐试验指标不完整时，bridge 必须降级证据状态，不能只把最终候选传给算法后输出精确校正值。
+DSR/PBO/FDR 的算法可以复用，但输入范围由本项目的 [schema/trial_census.schema.md](../../schema/trial_census.schema.md) 约束。trial census 或逐试验指标不完整时，bridge 必须降级证据状态，不能只把最终候选传给算法后输出精确校正值。
 
 ## 4. Timing Engine
 

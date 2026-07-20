@@ -18,7 +18,7 @@
 - 候选参数，不再在本项目内搜索；
 - 一份最小 trial census，说明同一假设下试过多少变体、搜索过什么以及最终候选怎样选出。
 
-外部项目不需要交付失败代码、notebook 或完整研发目录，但必须按 [schema/trial_census.schema.md](schema/trial_census.schema.md) 提供搜索历史普查。若无法完整提供，必须声明遗漏，系统将过拟合证据降级，不能假装 DSR/PBO/FDR 已被精确校正。
+外部项目不需要交付失败代码、notebook 或完整研发目录，但必须按 [schema/trial_census.schema.md](../../schema/trial_census.schema.md) 提供搜索历史普查。若无法完整提供，必须声明遗漏，系统将过拟合证据降级，不能假装 DSR/PBO/FDR 已被精确校正。
 
 ## 3. 正式迁入包
 

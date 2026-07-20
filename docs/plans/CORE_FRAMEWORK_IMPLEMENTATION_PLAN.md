@@ -1,5 +1,7 @@
 # 通用框架实施技术方案
 
+> 文档状态：阶段实施计划。完成度以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准，未实现的目录或接口不得视为现状。
+
 盘点日期：`2026-07-13`。
 
 ## 1. 本阶段范围
@@ -541,7 +543,7 @@ activation/...
 - 复用现有 `data.py/execution.py/accounting.py/runner.py`，不另造第二套回测引擎；
 - analysis_v2 只通过固定 wheel bridge 调用 metrics/overfitting API；factor cache 作为带指纹的数据源，不当成 Python 依赖；
 - 不读取可变 `latest` 作为正式输入；不覆盖 immutable run；
-- 每批同时更新 `CURRENT_STATE.md`，只在验收通过后把能力标成已完成。
+- 每批同时更新 [CURRENT_STATE.md](../operations/CURRENT_STATE.md)，只在验收通过后把能力标成已完成。
 
 ## 13. 最终 Definition of Done
 

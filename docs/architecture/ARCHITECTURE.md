@@ -1,5 +1,7 @@
 # 系统架构图
 
+> 文档状态：目标架构。它定义模块边界和数据流；当前已实现范围以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准。
+
 ## 1. 总体架构
 
 ```mermaid

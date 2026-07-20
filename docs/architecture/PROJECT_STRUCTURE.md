@@ -1,5 +1,7 @@
 # 项目文件与产物结构
 
+> 文档状态：目标目录设计。当前目录可能仍处于分阶段迁移中；本索引和 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 优先。
+
 ## 1. 目录目标
 
 `` 是一个独立方案包，用来沉淀短周期进攻策略准入系统。
@@ -38,15 +40,15 @@ src/short_alpha_admission/
 ```text
 
   README.md
-  PLAIN_LANGUAGE_OVERVIEW.md
-  CURRENT_STATE.md
-  MIGRATION_PLAN.md
-  PROJECT_STRUCTURE.md
-  ARCHITECTURE.md
-  TECHNICAL_DESIGN.md
-  STRATEGY_IMPORT_GUIDE.md
-  MARKET_REGIME_AND_ACTIVATION.md
-  ANALYSIS_V2_REUSE_MAP.md
+  docs/
+    index.md
+    architecture/
+    guides/
+    operations/
+    decisions/
+    research/
+    plans/
+    archive/
 
   schema/
     strategy_card.schema.md

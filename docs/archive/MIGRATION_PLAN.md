@@ -1,6 +1,8 @@
 # 现有工作迁移计划
 
-状态说明（`2026-07-13`）：Batch 0-3 已完成第一版；Batch 4 只完成 analysis_v2 metrics bridge 和部分 Industry Heat 专项终审，通用 lockbox/gate/style/overfitting 尚未完成；Batch 5 已有新通用入口，但旧入口仍保留为 reference。本文保留迁移历史，当前下一步以 `CURRENT_STATE.md` 和 `NEXT_STAGE_BLUEPRINT.md` 为准。
+> 文档状态：历史迁移记录。当前实现和下一步顺序以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 与 [NEXT_STAGE_BLUEPRINT.md](../plans/NEXT_STAGE_BLUEPRINT.md) 为准。
+
+状态说明（`2026-07-13`）：Batch 0-3 已完成第一版；Batch 4 只完成 analysis_v2 metrics bridge 和部分 Industry Heat 专项终审，通用 lockbox/gate/style/overfitting 尚未完成；Batch 5 已有新通用入口，但旧入口仍保留为 reference。本文保留迁移历史。
 
 ## 1. 迁移目标
 

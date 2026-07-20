@@ -1,5 +1,7 @@
 # v6 Freeze Check
 
+> Document status: archived verification record. Use it as historical evidence only; it is not a current readiness decision.
+
 Date: 2026-07-19
 
 The formal v6 profile was replayed through the generic execution runner for

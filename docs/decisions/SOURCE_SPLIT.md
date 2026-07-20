@@ -1,5 +1,7 @@
 # Source split record
 
+> Document status: historical extraction record. It records repository provenance and is not a runtime dependency declaration.
+
 This repository was extracted from `yuping322/qsearch`.
 
 - Source path: `short_alpha_admission_system/`

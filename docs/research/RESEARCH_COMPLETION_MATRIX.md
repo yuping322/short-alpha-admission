@@ -1,5 +1,7 @@
 # Research Completion Matrix
 
+> Document status: dated research evidence. It is not a substitute for the current runtime status or an approval decision.
+
 This matrix is the human-readable boundary for the current four-strategy
 research package. It deliberately separates engineering completion from
 research evidence completion.

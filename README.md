@@ -29,22 +29,23 @@ export SAA_STATE_ROOT="$PWD/var"
 
 | 文件 | 作用 |
 |---|---|
-| [PLAIN_LANGUAGE_OVERVIEW.md](PLAIN_LANGUAGE_OVERVIEW.md) | 先用大白话理解完整制度、当前边界和关键术语 |
-| [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | 项目文件结构、阶段产物、目录职责 |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 系统架构图、数据流、模块边界 |
-| [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md) | 详细技术设计，后续开发按这份落地 |
-| [STRATEGY_IMPORT_GUIDE.md](STRATEGY_IMPORT_GUIDE.md) | 外部候选最后一步迁入当前工程的规范 |
-| [MARKET_REGIME_AND_ACTIVATION.md](MARKET_REGIME_AND_ACTIVATION.md) | 当前市场环境、策略启停和参数档案设计 |
-| [ANALYSIS_V2_REUSE_MAP.md](ANALYSIS_V2_REUSE_MAP.md) | 锁定 `analysis_v2` wheel 的可复用组件映射 |
-| [LOCAL_TUSHARE_PROVIDER.md](LOCAL_TUSHARE_PROVIDER.md) | 本地 Tushare 数据契约、PIT/单位规则和迁移边界 |
-| [FORWARD_PAPER_TRADING.md](FORWARD_PAPER_TRADING.md) | 固定四策略的日级 Forward Shadow Paper 操作、数据门槛与账本约定 |
-| [CURRENT_STATE.md](CURRENT_STATE.md) | 当前程序真实完成度、结果可信边界和已知技术债 |
-| [MIGRATION_PLAN.md](MIGRATION_PLAN.md) | 把现有单脚本和研究成果迁入正式包的逐函数计划 |
-| [LEGACY_BASELINE.md](LEGACY_BASELINE.md) | 已冻结旧程序基线、hash 和验证命令 |
-| [NEXT_STAGE_BLUEPRINT.md](NEXT_STAGE_BLUEPRINT.md) | 外部策略研究、当前项目职责、展示方案和框架缺口 |
+| [文档索引](docs/index.md) | 全部文档的分类、权威顺序和状态 |
+| [PLAIN_LANGUAGE_OVERVIEW.md](docs/guides/PLAIN_LANGUAGE_OVERVIEW.md) | 先用大白话理解完整制度、当前边界和关键术语 |
+| [PROJECT_STRUCTURE.md](docs/architecture/PROJECT_STRUCTURE.md) | 项目文件结构、阶段产物、目录职责 |
+| [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) | 系统架构图、数据流、模块边界 |
+| [TECHNICAL_DESIGN.md](docs/architecture/TECHNICAL_DESIGN.md) | 详细技术设计，后续开发按这份落地 |
+| [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) | 外部候选最后一步迁入当前工程的规范 |
+| [MARKET_REGIME_AND_ACTIVATION.md](docs/architecture/MARKET_REGIME_AND_ACTIVATION.md) | 当前市场环境、策略启停和参数档案设计 |
+| [ANALYSIS_V2_REUSE_MAP.md](docs/decisions/ANALYSIS_V2_REUSE_MAP.md) | 锁定 `analysis_v2` wheel 的可复用组件映射 |
+| [LOCAL_TUSHARE_PROVIDER.md](docs/guides/LOCAL_TUSHARE_PROVIDER.md) | 本地 Tushare 数据契约、PIT/单位规则和迁移边界 |
+| [FORWARD_PAPER_TRADING.md](docs/operations/FORWARD_PAPER_TRADING.md) | 固定四策略的日级 Forward Shadow Paper 操作、数据门槛与账本约定 |
+| [CURRENT_STATE.md](docs/operations/CURRENT_STATE.md) | 当前程序真实完成度、结果可信边界和已知技术债 |
+| [MIGRATION_PLAN.md](docs/archive/MIGRATION_PLAN.md) | 把现有单脚本和研究成果迁入正式包的逐函数计划（历史） |
+| [LEGACY_BASELINE.md](docs/archive/LEGACY_BASELINE.md) | 已冻结旧程序基线、hash 和验证命令（历史） |
+| [NEXT_STAGE_BLUEPRINT.md](docs/plans/NEXT_STAGE_BLUEPRINT.md) | 外部策略研究、当前项目职责、展示方案和框架缺口 |
 | [schema/review_packet.schema.md](schema/review_packet.schema.md) | 人类可读 review packet 契约 |
 | [schema/review_note.schema.md](schema/review_note.schema.md) | 追加式人工批注契约 |
-| [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) | 当前阶段冻结范围与通用框架逐批开发方案 |
+| [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](docs/plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) | 当前阶段冻结范围与通用框架逐批开发方案 |
 | [schema/](schema/) | strategy、signal、daily PnL、终审和最终迁入契约 |
 | [strategy_cards/](strategy_cards/) | 四个现有策略的正式登记卡，不是示例配置 |
 | [config/admission.example.yaml](config/admission.example.yaml) | Admission 模式配置示例 |
@@ -99,9 +100,9 @@ run_paper.py
 | `structure_repair/v2_local_tushare` | 已迁移 | 本地数据契约、单位、PIT policy、T+1 VWAP、滚动 D5 已接通 | 历史 ST、CSI1000 快照与资金流覆盖仍是 WARN；不代表已获准入 |
 | `lhb_overlay/vendor_event_v1` | 已迁移 | T+1 VWAP、滚动 D3，供应商未来收益不入账 | 实际公告发布时间未知，仍只能 Watch |
 
-详细证据和字段差距见 [CURRENT_STATE.md](CURRENT_STATE.md)。
+详细证据和字段差距见 [CURRENT_STATE.md](docs/operations/CURRENT_STATE.md)。
 
-文档权威顺序：实际完成度以 `CURRENT_STATE.md` 为准；字段语义以 `schema/` 为准；`TECHNICAL_DESIGN.md` 和 `ARCHITECTURE.md` 描述目标状态；`MIGRATION_PLAN.md` 与 `LEGACY_BASELINE.md` 保留历史迁移依据。
+文档权威顺序：实际完成度以 [CURRENT_STATE.md](docs/operations/CURRENT_STATE.md) 为准；字段语义以 `schema/` 为准；[TECHNICAL_DESIGN.md](docs/architecture/TECHNICAL_DESIGN.md) 和 [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) 描述目标状态；[MIGRATION_PLAN.md](docs/archive/MIGRATION_PLAN.md) 与 [LEGACY_BASELINE.md](docs/archive/LEGACY_BASELINE.md) 保留历史迁移依据。
 
 ## 0.3 人类 Review Packet
 
@@ -137,7 +138,7 @@ src/short_alpha_admission/strategies/
 
 探索代码不放在本项目。四个现有策略要迁入正式代码目录，因为它们是第一批基线，即使 `structure_repair` 当前是 Reject，也需要保留当前终审结论的可复现实现。迁移的是最终信号构造和必要 adapter，不是历史脚本、参数扫描和研究过程。
 
-后续新策略在任意外部项目开发。准备统一终审时，按 [STRATEGY_IMPORT_GUIDE.md](STRATEGY_IMPORT_GUIDE.md) 整理最终迁入包；本项目只约束迁入后的代码。
+后续新策略在任意外部项目开发。准备统一终审时，按 [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) 整理最终迁入包；本项目只约束迁入后的代码。
 
 ## 1. 目标定位
 
@@ -805,7 +806,7 @@ live/strategy_lifecycle.md
 
 四条线的工程迁移已经完成第一版。当前范围冻结为通用框架：配置与契约、PIT 数据健康、统一执行会计、终审表、组合重叠/边际贡献、市场状态接入和增量 paper。
 
-新增策略和结果展示暂缓。逐批开发和验收标准见 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)。
+新增策略和结果展示暂缓。逐批开发和验收标准见 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](docs/plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)。
 
 ## 19. 一句话结论
 

@@ -1,8 +1,10 @@
 # 下一阶段职责、研究清单与工程路线
 
+> 文档状态：计划与备忘。当前执行顺序以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 和本阶段实施计划为准。
+
 盘点日期：`2026-07-13`。
 
-范围更新：当前阶段暂停新增策略研究和结果展示开发，只实施 `CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md` 中的通用框架。本文第 2.2 节和第 4 节保留为未来备忘，不进入当前里程碑。
+范围更新：当前阶段暂停新增策略研究和结果展示开发，只实施 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) 中的通用框架。本文第 2.2 节和第 4 节保留为未来备忘，不进入当前里程碑。
 
 本文回答五个问题：哪些策略在外部独立研究、哪些能力必须留在当前项目、怎样让人看懂真实运行、通用框架还缺什么，以及当前文档怎样保持与代码一致。
 

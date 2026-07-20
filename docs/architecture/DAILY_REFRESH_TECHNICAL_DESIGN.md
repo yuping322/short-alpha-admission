@@ -1,5 +1,7 @@
 # Daily Refresh And Forward Paper Design
 
+> Document status: target operational design. Confirm current commands and readiness gates in [CURRENT_STATE.md](../operations/CURRENT_STATE.md).
+
 ## Purpose
 
 The paper book may create a signal for `T` only after a point-in-time-safe

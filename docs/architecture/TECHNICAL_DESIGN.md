@@ -1,6 +1,6 @@
 # 详细技术设计
 
-文档性质：目标设计。当前真实完成度只以 `CURRENT_STATE.md` 为准；当前阶段的逐批实施、接口和验收只以 `CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md` 为准。本文中的 class、目录和 CLI 若尚未出现在代码中，表示待实现接口，不表示已有能力。
+文档性质：目标设计。当前真实完成度只以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准；当前阶段的逐批实施、接口和验收只以 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](../plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) 为准。本文中的 class、目录和 CLI 若尚未出现在代码中，表示待实现接口，不表示已有能力。
 
 ## 1. 设计目标
 
@@ -75,7 +75,7 @@ runner.py
 
 先验登记，防止事后解释。
 
-稳定对象至少需要下列字段；完整定义只以 [schema/strategy_card.schema.md](schema/strategy_card.schema.md) 为准：
+稳定对象至少需要下列字段；完整定义只以 [schema/strategy_card.schema.md](../../schema/strategy_card.schema.md) 为准：
 
 ```python
 @dataclass(frozen=True)
@@ -103,7 +103,7 @@ strategy_cards/{strategy_id}.yaml
 
 所有策略统一信号表。
 
-字段、主键、时间规则和拒绝表只以 [schema/signal_board.schema.md](schema/signal_board.schema.md) 为准。核心语义是：一行表示某个 `strategy_id + strategy_version` 在 `signal_date` 对一只股票做出的目标仓位决策；它不是成交，也不包含未来收益。
+字段、主键、时间规则和拒绝表只以 [schema/signal_board.schema.md](../../schema/signal_board.schema.md) 为准。核心语义是：一行表示某个 `strategy_id + strategy_version` 在 `signal_date` 对一只股票做出的目标仓位决策；它不是成交，也不包含未来收益。
 
 SignalBoard 保存 `entry_model/known_at/decision_at` 等决策意图。`entry_price/open_gap/limit_state/can_enter/fill_ratio/fee/impact/reject_reason` 由 execution 层写入独立 ExecutionRecord。同一信号需要压测多种执行场景，执行结果不得回写覆盖原始信号。
 
@@ -915,7 +915,7 @@ python -m pytest tests/test_short_alpha_registry.py tests/test_short_alpha_admis
 
 ## 26. 最终技术选择
 
-本项目保持轻量，但关键边界要硬：策略研究可灵活，交付 schema、真实资金会计、lockbox、依赖版本和决策证据不可灵活。已有 `short_alpha_review.py` 先作为可运行基线，按 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) 逐函数迁入；`analysis_v2` 按固定 artifact 使用，具体见 [ANALYSIS_V2_REUSE_MAP.md](ANALYSIS_V2_REUSE_MAP.md)。
+本项目保持轻量，但关键边界要硬：策略研究可灵活，交付 schema、真实资金会计、lockbox、依赖版本和决策证据不可灵活。已有 `short_alpha_review.py` 先作为可运行基线，按 [MIGRATION_PLAN.md](../archive/MIGRATION_PLAN.md) 逐函数迁入；`analysis_v2` 按固定 artifact 使用，具体见 [ANALYSIS_V2_REUSE_MAP.md](../decisions/ANALYSIS_V2_REUSE_MAP.md)。
 
 ## 27. 市场状态与启停接口
 
