@@ -498,7 +498,7 @@ def rebuild(
 def _parse_args() -> argparse.Namespace:
     project = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", type=Path, default=project.parent / "data")
+    parser.add_argument("--data-root", type=Path, default=project / "data")
     parser.add_argument("--refresh", action="store_true", help="refresh every stock from Tushare")
     parser.add_argument("--skip-download", action="store_true", help="rebuild only from the raw PIT cache")
     parser.add_argument("--without-top10", action="store_true", help="do not download or attach top-10 holders")

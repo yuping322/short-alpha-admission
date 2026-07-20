@@ -13,7 +13,6 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 import warnings
 
 import numpy as np

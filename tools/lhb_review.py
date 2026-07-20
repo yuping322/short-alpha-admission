@@ -28,13 +28,10 @@ LHB 多品种过拟合审查 — DSR/PBO/FDR pipeline
 from __future__ import annotations
 
 import math
-import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
-from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -49,7 +46,6 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(SRC))
 
 from short_alpha_admission.market_data.local_tushare import LocalTushareProvider
-from short_alpha_admission.market_data.contracts import DataRequest
 from short_alpha_admission.strategies.lhb import build_lhb_overlay, build_lhb_enhancement
 
 # ── Config ─────────────────────────────────────────────────
@@ -433,14 +429,14 @@ def main():
     print(f"  -> {len(specs)} specs built")
 
     # Step 2: Create data provider
-    print(f"\n[2/5] Initializing data provider...")
+    print("\n[2/5] Initializing data provider...")
     provider = LocalTushareProvider(ROOT)
     lhb_dir = ROOT / "data" / "tushare" / "lhb_detail"
     parquet_files = sorted(lhb_dir.glob("*.parquet")) if lhb_dir.exists() else []
     print(f"  -> LHB parquet files: {len(parquet_files)}")
 
     # Step 3: Build signals
-    print(f"\n[3/5] Building signals for each variant...")
+    print("\n[3/5] Building signals for each variant...")
     print(f"  Data range: {START} -> {END or 'today'}")
     signal_frames = _build_variant_signals(specs, provider)
     print(f"  -> {len(signal_frames)}/{len(specs)} variants with non-empty signals")
@@ -450,7 +446,7 @@ def main():
         return 1
 
     # Step 4: Compute DSR/PBO/FDR
-    print(f"\n[4/5] Computing DSR/PBO/FDR...")
+    print("\n[4/5] Computing DSR/PBO/FDR...")
 
     return_series = _build_return_series(signal_frames)
     print(f"  -> {len(return_series)}/{len(signal_frames)} return series constructed")
@@ -538,7 +534,7 @@ def main():
             r.detail = "; ".join(issues)
 
     # Step 5: Generate output
-    print(f"\n[5/5] Generating output...")
+    print("\n[5/5] Generating output...")
 
     rows = []
     for r in reviews:
@@ -590,12 +586,12 @@ def main():
         f"  With data:       {n_overall - n_no_data}",
         f"  Status:          {n_pass} PASS / {n_warn} WARN / {n_no_data} NO_DATA",
         "",
-        f"  -- DSR (Deflated Sharpe) --",
+        "  -- DSR (Deflated Sharpe) --",
         f"  Best variant:    {best_variant.variant_name if best_variant else 'N/A'} "
         f"(Sharpe={best_variant.sharpe_annual:.3f}, DSR={best_variant.dsr:.3f})",
         f"  Avg DSR across variants: {avg_dsr:.3f}",
         "",
-        f"  -- PBO (Walk-forward overfitting) --",
+        "  -- PBO (Walk-forward overfitting) --",
         f"  Windows:         {pbo_result['n_windows']}",
         f"  Top-K:           {pbo_result['top_k']}",
         f"  PBO:             {pbo_result['pbo']:.2%}",
@@ -640,10 +636,10 @@ def main():
 
     summary_lines.extend([
         "",
-        f"  -- Next steps --",
-        f"  1. Check lhb_review.csv for each variant's dsr_status/pbo_status/fdr_status",
-        f"  2. Write results into trial_census_board.csv corresponding columns",
-        f"  3. Strategy card hard_block removal condition: PIT audit accumulates 20+ data points",
+        "  -- Next steps --",
+        "  1. Check lhb_review.csv for each variant's dsr_status/pbo_status/fdr_status",
+        "  2. Write results into trial_census_board.csv corresponding columns",
+        "  3. Strategy card hard_block removal condition: PIT audit accumulates 20+ data points",
         "",
     ])
 
@@ -656,7 +652,7 @@ def main():
     print(f"  Summary: {summary_path}")
 
     print(f"\n{'=' * 70}")
-    print(f"  Done.")
+    print("  Done.")
     print(f"{'=' * 70}")
     return 0
 

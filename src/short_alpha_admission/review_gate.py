@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
@@ -82,7 +81,7 @@ def gate_board(
             # FN: gate_on=0 but return > 0 (missed opportunity)
             fp = int((p_gate["gate_on"].astype(bool) & (p_ret <= 0)).sum()) if len(p_ret) > 0 else 0
             fn = int((~p_gate["gate_on"].astype(bool) & (p_ret > 0)).sum()) if len(p_ret) > 0 else 0
-            total_obs = len(p_gate)
+            len(p_gate)
             fpr = fp / on_days if on_days > 0 else np.nan
             fnr = fn / off_days if off_days > 0 else np.nan
 

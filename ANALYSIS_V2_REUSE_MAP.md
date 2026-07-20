@@ -3,7 +3,7 @@
 路径：
 
 ```text
-/Users/yuping/Downloads/git/analysis_v2
+外部 `analysis_v2` 发布仓库（本项目只消费 `vendor/analysis_v2/` 中锁定的 wheel）
 ```
 
 ## 0. 依赖决策

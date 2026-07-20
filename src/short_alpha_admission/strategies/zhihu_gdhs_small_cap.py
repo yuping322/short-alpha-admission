@@ -26,7 +26,6 @@ import pandas as pd
 from ..data import zscore
 from ..market_data import DataRequest
 from ..market_data.provider import MarketDataProvider
-from ..data import zscore
 from ..schema import normalise_signals
 from .gdhs_factors import gdhs_score
 from .small_cap_universe import apply_universe_history, load_universe

@@ -16,7 +16,6 @@ SRC = PROJECT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from short_alpha_admission.activation import load_activation_policy
 from short_alpha_admission.artifacts import source_tree_hash
 from short_alpha_admission.config import load_config
 from short_alpha_admission.market_data import local_provider_from_config

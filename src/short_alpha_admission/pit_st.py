@@ -179,7 +179,6 @@ def build_pit_st_flags(
     # ── Vectorised ST check via numpy broadcasting ──
     # For each stock, all_dates are checked against all ST intervals at once.
     # This avoids O(N*D) pure-Python iteration and pd.Timestamp creation.
-    import numpy as np
     dates_arr = np.array(all_dates, dtype="datetime64[D]")
     n_dates = len(dates_arr)
     st_active = st_periods[st_periods["is_st_pit"]].copy()

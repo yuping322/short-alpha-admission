@@ -14,9 +14,7 @@ Covers:
 
 from __future__ import annotations
 
-from datetime import timedelta
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -1078,7 +1076,6 @@ class TestCapacityAndIndustry:
         )
         assert not signals.empty
         assert "industry_l2" not in signals.columns or True  # industry may not persist
-        weight_sums = signals.groupby("signal_date")["target_weight"].sum()
         # When all selected industries exceed the cap the portfolio will be
         # under-invested — the constraint is the hard limit, not full allocation.
         industry_weights = signals.groupby(["signal_date", "industry_l2"])["target_weight"].sum()
@@ -1095,7 +1092,6 @@ class TestCapacityAndIndustry:
             enforce_industry=True,
         )
         assert not signals.empty
-        weight_sums = signals.groupby("signal_date")["target_weight"].sum()
         # When all selected industries exceed the cap the portfolio will be
         # under-invested — the constraint is the hard limit, not full allocation.
         industry_weights = signals.groupby(["signal_date", "industry_l2"])["target_weight"].sum()
@@ -1440,7 +1436,6 @@ class TestMergeStrategySignals:
 
     def test_overlap_warning_emitted(self, e5c_signals: pd.DataFrame) -> None:
         """Complete overlap should trigger UserWarning."""
-        import warnings
         with pytest.warns(UserWarning, match="Signal overlap ratio"):
             merge_strategy_signals(e5c_signals, e5c_signals)
 
@@ -1861,7 +1856,6 @@ class TestPITCompliance:
         result = _compute_embedded_factors(synthetic_panel)
         # Split into early and late periods
         cutoff = pd.Timestamp("2024-03-01")
-        early = result[result["trade_date"] < cutoff].copy()
         late = result[result["trade_date"] >= cutoff].copy()
         # Factors for late period computed alone (with warmup) should match
         # factors for late period when computed with full panel
@@ -2108,8 +2102,9 @@ class TestCrossStrategyWeights:
         result = compute_cross_strategy_weights(e5c_signals, moneyflow_signals)
         assert "moneyflow_overlap" in result.columns
         # Overlapping stocks (sc, sd, se) should have higher weight than non-overlapping
-        overlap = result[result["moneyflow_overlap"] == True]
-        non_overlap = result[result["moneyflow_overlap"] == False]
+        overlap_mask = result["moneyflow_overlap"].fillna(False).astype(bool)
+        overlap = result[overlap_mask]
+        non_overlap = result[~overlap_mask]
         if not overlap.empty and not non_overlap.empty:
             assert overlap["target_weight"].mean() > non_overlap["target_weight"].mean()
 
@@ -2117,8 +2112,9 @@ class TestCrossStrategyWeights:
         """Industry_heat-overlapping stocks get reduced weight."""
         result = compute_cross_strategy_weights(e5c_signals, industry_heat_signals=industry_heat_signals)
         assert "industry_heat_overlap" in result.columns
-        overlap = result[result["industry_heat_overlap"] == True]
-        non_overlap = result[result["industry_heat_overlap"] == False]
+        overlap_mask = result["industry_heat_overlap"].fillna(False).astype(bool)
+        overlap = result[overlap_mask]
+        non_overlap = result[~overlap_mask]
         if not overlap.empty and not non_overlap.empty:
             assert overlap["target_weight"].mean() < non_overlap["target_weight"].mean()
 

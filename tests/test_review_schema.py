@@ -26,7 +26,6 @@ from short_alpha_admission.review_periods import period_board, yearly_board
 from short_alpha_admission.review_overlap import (
     overlap_risk_board,
     pnl_overlap,
-    drawdown_overlap,
     holding_overlap,
 )
 from short_alpha_admission.review_combination import (
@@ -37,7 +36,7 @@ from short_alpha_admission.review_execution import (
     execution_board,
     capacity_board,
 )
-from short_alpha_admission.review_gate import gate_board, _skeleton_board
+from short_alpha_admission.review_gate import gate_board
 from short_alpha_admission.review_style import style_attribution
 from short_alpha_admission.decision import decision_table
 from short_alpha_admission.config import PeriodSpec

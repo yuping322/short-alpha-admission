@@ -127,7 +127,6 @@ def census_signal_outcomes(
     outcomes["hold_days"] = outcomes["hold_days"].astype(int)
 
     if signal_detail is not None and not signal_detail.empty:
-        merge_keys = {"strategy_id", "signal_date", "stock_code"}
         enrich_cols = [
             "alpha_tag", "beta_tag", "defect_tags",
             "target_weight", "boost_factor",

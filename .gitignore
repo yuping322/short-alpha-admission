@@ -13,6 +13,8 @@ htmlcov/
 var/
 output/
 data/
+# A local `data -> ../qsearch/data` symlink is an optional deployment mount.
+data
 **/.staging/
 
 # Local configuration and secrets

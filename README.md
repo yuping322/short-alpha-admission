@@ -2,6 +2,25 @@
 
 > 本仓库已从 `qsearch` 独立。qsearch 只负责因子搜索和候选发布；本项目负责策略准入、paper、审计和生命周期管理。运行状态默认写入 `var/`，生产环境应通过 `SAA_STATE_ROOT`、`SAA_DATA_ROOT` 和 `SAA_FACTOR_CACHE_ROOT` 指向独立存储。
 
+## 快速开始
+
+本项目的代码、环境和运行状态独立管理。数据可以放在独立数据盘；本机若要复用 qsearch 的只读市场数据，创建一次本地软链接即可（该链接被 Git 忽略，不是代码依赖）：
+
+```bash
+cd /path/to/short-alpha-admission
+ln -s ../qsearch/data data
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e '.[dev,ops]'
+export SAA_DATA_ROOT="$PWD/data"
+export SAA_FACTOR_CACHE_ROOT="$PWD/data/factor_cache/e5c_embedded_v2"
+export SAA_STATE_ROOT="$PWD/var"
+```
+
+每日数据刷新还需要在环境中设置 `TUSHARE_TOKEN`。`data/` 只是一条本机数据挂载点；迁移、CI 和发布包都不依赖 qsearch 的目录结构。
+
+锁定的 `analysis_v2` bridge 只在需要其指标契约时使用。日常代码完整性检查可运行 `python dependency/verify_analysis_v2.py --hash-only`；若要执行完整 bridge 契约校验，先将 `vendor/analysis_v2/` 的 wheel 安装到专门的验证环境中。
+
 ## 0. 项目文件索引
 
 这个目录是短周期进攻策略准入系统的独立方案包。
@@ -16,7 +35,7 @@
 | [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md) | 详细技术设计，后续开发按这份落地 |
 | [STRATEGY_IMPORT_GUIDE.md](STRATEGY_IMPORT_GUIDE.md) | 外部候选最后一步迁入当前工程的规范 |
 | [MARKET_REGIME_AND_ACTIVATION.md](MARKET_REGIME_AND_ACTIVATION.md) | 当前市场环境、策略启停和参数档案设计 |
-| [ANALYSIS_V2_REUSE_MAP.md](ANALYSIS_V2_REUSE_MAP.md) | `/Users/yuping/Downloads/git/analysis_v2` 可复用组件映射 |
+| [ANALYSIS_V2_REUSE_MAP.md](ANALYSIS_V2_REUSE_MAP.md) | 锁定 `analysis_v2` wheel 的可复用组件映射 |
 | [LOCAL_TUSHARE_PROVIDER.md](LOCAL_TUSHARE_PROVIDER.md) | 本地 Tushare 数据契约、PIT/单位规则和迁移边界 |
 | [FORWARD_PAPER_TRADING.md](FORWARD_PAPER_TRADING.md) | 固定四策略的日级 Forward Shadow Paper 操作、数据门槛与账本约定 |
 | [CURRENT_STATE.md](CURRENT_STATE.md) | 当前程序真实完成度、结果可信边界和已知技术债 |

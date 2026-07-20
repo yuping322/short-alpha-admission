@@ -9,7 +9,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -124,7 +123,6 @@ class TestBuildPitStFlags:
 
     def test_missing_namechange_fallback(self, tmp_path):
         """Code with no namechange data falls back to static snapshot."""
-        from pathlib import Path
         # Empty directory with no namechange data
         namechange_dir = tmp_path / "data" / "tushare" / "namechange"
         namechange_dir.mkdir(parents=True, exist_ok=True)

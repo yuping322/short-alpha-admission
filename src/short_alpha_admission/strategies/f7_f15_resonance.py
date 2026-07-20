@@ -249,7 +249,8 @@ def build_f7_f15_resonance_v8(
         how="left",
         validate="many_to_one",
     )
-    signals_filtered = signals[signals["ma200_ok"] == True].drop(
+    ma200_mask = signals["ma200_ok"].fillna(False).astype(bool)
+    signals_filtered = signals[ma200_mask].drop(
         columns=["trade_date", "ma200_ok"]
     ).copy()
 
@@ -356,7 +357,6 @@ def build_f7_f15_resonance_v8(
             ).drop(columns=["trade_date"])
 
             # 6g. Filter stocks: 0 <= beta_60d <= beta_max
-            n_before = len(signals_filtered)
             signals_filtered["beta_60d"] = signals_filtered["beta_60d"].fillna(0.0)
             signals_filtered["beta_max"] = signals_filtered["beta_max"].fillna(1.5)
             signals_filtered = signals_filtered[

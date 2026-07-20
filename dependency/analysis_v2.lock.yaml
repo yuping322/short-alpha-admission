@@ -2,7 +2,7 @@ dependency: analysis_v2
 decision: pinned_artifact_through_bridge
 
 reference_source:
-  repository: /Users/yuping/Downloads/git/analysis_v2
+  repository: external analysis_v2 release repository
   branch: codex/analysis-v2-short-alpha-v2.0.1
   tag: v2.0.1
   commit: befafac075435132fee4ff38640d0c25f77e0cfb

@@ -1217,7 +1217,6 @@ def regime_detect_fallback(panel: pd.DataFrame) -> str:
     if len(cs_vol) < 5:
         return "RISK_ON"
 
-    last_date = cs_vol.index[-1]
     last_cs_vol = cs_vol.iloc[-1]
     hist_median = cs_vol.median()
     hist_60pct = cs_vol.quantile(0.60)

@@ -56,7 +56,6 @@ def _momentum_20d(panel: pd.DataFrame) -> pd.Series:
     when used with T_after_close decision time.
     """
     g = panel.groupby("stock_code", group_keys=False)
-    close = pd.to_numeric(panel["close"], errors="coerce")
     return g["close"].transform(
         lambda s: s.shift(1) / s.shift(21).replace(0, np.nan) - 1.0
     )

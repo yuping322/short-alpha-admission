@@ -38,7 +38,7 @@ def _load_stock_basic(root: Path) -> pd.DataFrame:
 
 
 def main() -> int:
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parent
     output_dir = root / "data" / "tushare" / "namechange"
     output_dir.mkdir(parents=True, exist_ok=True)
 

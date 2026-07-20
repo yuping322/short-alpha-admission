@@ -5,7 +5,6 @@ import json
 from datetime import datetime
 from typing import Any, Literal, Mapping
 
-import pandas as pd
 
 
 class ParameterProfile:

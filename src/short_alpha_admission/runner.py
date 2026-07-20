@@ -22,16 +22,15 @@ from .market_data.provider import MarketDataProvider
 from .pit import validate_known_at
 from .paths import canonical_output_root, resolve_output_root
 from .registry import StrategySpec, resolve_registry
-from .review import add_evidence_status, strategy_board, strategy_board_extended
+from .review import add_evidence_status, strategy_board_extended
 from .review_combination import combination_board
 from .review_execution import capacity_board, execution_board
 from .review_overlap import overlap_risk_board
 from .review_periods import period_board, yearly_board
 from .review_style import style_attribution
-from .regime import regime_history
 from .review_gate import activation_gate_board
 from .schema import validate_signals
-from .trial_census import trial_census, produce_trial_census_report
+from .trial_census import produce_trial_census_report
 from .spec import build_runtime_spec, validate_runtime_spec
 from .risk import validate_risk_budget, write_risk_budget_violations
 
@@ -106,7 +105,7 @@ def _weights(specs: list[StrategySpec], text: str | None) -> dict[str, float]:
 
 
 def _legacy_diff(root: Path, strategy_dir: Path, signals: pd.DataFrame, strategy_id: str) -> None:
-    legacy_path = canonical_output_root(project_root) / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
+    legacy_path = canonical_output_root(root) / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
     if not legacy_path.exists():
         return
     legacy = pd.read_parquet(legacy_path, columns=["strategy_id", "trade_date", "stock_code"])
@@ -773,7 +772,10 @@ def run_registered(
                 continue
 
         if not standalone_daily_frames:
-            import sys as _sys; print("COLLECTED_ERRORS:", errors, file=_sys.stderr); raise RuntimeError("all selected strategies failed")
+            import sys as _sys
+
+            print("COLLECTED_ERRORS:", errors, file=_sys.stderr)
+            raise RuntimeError("all selected strategies failed")
 
         # ── Build engineering status rows ──
         for spec, card in zip(specs, cards):

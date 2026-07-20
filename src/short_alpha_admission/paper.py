@@ -6,6 +6,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from .accounting import daily_pnl
@@ -730,7 +731,7 @@ def reconcile_and_write(
     session: Path,
 ) -> None:
     """Run pending reconciliation and write state updates."""
-    from .paper_ext import reconcile_pending, upgrade_state_with_pending, clear_matched_pending
+    from .paper_ext import reconcile_pending, clear_matched_pending
     state = Path(state_path)
     state_dict = {}
     if state.exists():

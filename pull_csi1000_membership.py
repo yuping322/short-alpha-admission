@@ -59,7 +59,7 @@ def main() -> int:
     parser.add_argument(
         "--output",
         type=Path,
-        default=project.parent / "data" / "tushare" / "index_weight" / "csi1000_pit.parquet",
+        default=project / "data" / "tushare" / "index_weight" / "csi1000_pit.parquet",
     )
     args = parser.parse_args()
 

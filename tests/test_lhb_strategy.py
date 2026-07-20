@@ -6,11 +6,9 @@ board classification, limit-up detection, composite filters, and edge cases.
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from short_alpha_admission.strategies.lhb import (
     _board_type,
@@ -135,7 +133,7 @@ class TestFilterChain:
         events = make_events(n=10)
         result = _apply_filter_chain(events, [("inst_hint", "eq", True)])
         assert len(result) <= len(events)
-        assert (result["inst_hint"] == True).all()
+        assert (result["inst_hint"]).all()
 
     def test_isin_best(self):
         events = make_events(n=20)
@@ -194,7 +192,7 @@ class TestCompositeFilter:
         assert len(result) > 0
         for _, evt in result.iterrows():
             cond1 = pd.notna(evt["net_buy_cny"]) and evt["net_buy_cny"] > 0
-            cond2 = bool(evt["inst_hint"]) == True
+            cond2 = bool(evt["inst_hint"])
             assert cond1 or cond2
 
     def test_multi_vote_at_least_two(self):
@@ -211,7 +209,7 @@ class TestCompositeFilter:
             conds = [
                 pd.notna(evt["net_buy_cny"]) and evt["net_buy_cny"] > 0,
                 evt["reason_text"] in _BEST_REASONS,
-                bool(evt["inst_hint"]) == True,
+                bool(evt["inst_hint"]),
             ]
             assert sum(conds) >= 2
 
@@ -348,11 +346,11 @@ class TestSignalLimitUp:
         assert "signal_limit_up" in result.columns
         assert "tradeability" in result.columns
         # Main board (600000): limit at >=9.8 -> True
-        assert result.iloc[0]["signal_limit_up"] == True
+        assert result.iloc[0]["signal_limit_up"]
         # Chinet board (300750): limit at >=19.5 -> True
-        assert result.iloc[1]["signal_limit_up"] == True
+        assert result.iloc[1]["signal_limit_up"]
         # STAR board (688001): pct=19.0 < 19.5 -> False
-        assert result.iloc[2]["signal_limit_up"] == False
+        assert not result.iloc[2]["signal_limit_up"]
         # Tradeability
         assert result.iloc[0]["tradeability"] == "C"  # limit-up
         assert result.iloc[1]["tradeability"] == "C"  # limit-up
@@ -408,7 +406,7 @@ class TestHelpers:
         preset = _FILTER_PRESETS["inst_buy_pos_neglect_hi"]
         result = _apply_preset_to_events(events, preset)
         # Should have inst_buy=True, net_buy>0 and be in low-turnover band
-        assert (result["inst_hint"] == True).all()
+        assert (result["inst_hint"]).all()
         assert (result["net_buy_cny"] > 0).all()
 
 

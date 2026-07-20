@@ -34,13 +34,13 @@ analysis_v2_wheel_sha256: d259f6383448c75c8fcff63a125547b39f366a0617d125e8a66cf7
 完整验证，包括重新读取并哈希所有当前输入：
 
 ```bash
-./.venv/bin/python short_alpha_admission_system/tools/verify_legacy_baseline.py
+./.venv/bin/python tools/verify_legacy_baseline.py
 ```
 
 只验证冻结 artifact、配置、输出和 analysis_v2 wheel：
 
 ```bash
-./.venv/bin/python short_alpha_admission_system/tools/verify_legacy_baseline.py --skip-input-content
+./.venv/bin/python tools/verify_legacy_baseline.py --skip-input-content
 ```
 
 ## 与旧 latest 的差别
