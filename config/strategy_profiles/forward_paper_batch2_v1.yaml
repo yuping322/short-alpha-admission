@@ -38,6 +38,16 @@ strategies:
   - {strategy_id: limit_up_continuation_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
   - {strategy_id: lhb_cross_sectional_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: lhb_cross_sectional}
   - {strategy_id: c7_regime_adaptive_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: c7_regime_adaptive}
+  # Wave 3 -- corrections and remaining Tier 2/3 completions.
+  - {strategy_id: broken_board_reversal_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  - {strategy_id: micro_cap_core_v2, version: v2, allocation: 0.0, run_state: SHADOW, family_id: micro_cap_core}
+  # ARCHIVED, not SHADOW: cascade_regime_v1 fails closed on the shipped
+  # placeholder Cascade model artifact (see its strategy card and
+  # cascade_model.py) and cannot execute at all until a real
+  # status=FROZEN artifact replaces config/regime/cascade_lr_v1.json.
+  # Listing it ARCHIVED keeps it visible in this book's intent without
+  # letting a run of this profile abort on its guaranteed exception.
+  - {strategy_id: cascade_regime_v1, version: v1, allocation: 0.0, run_state: ARCHIVED, family_id: cascade_regime}
 
 periods:
   research: [2021-01-01, 2022-12-31]

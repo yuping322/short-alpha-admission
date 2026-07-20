@@ -1,0 +1,35 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "cascade_regime_v1",
+  "version": "v1",
+  "import_date": "2026-07-20",
+  "source_repo": "yuping322/analysis_v2",
+  "source_path": "analysis_v2 scripts/prc_predictive_cascade.py; docs/research/research_findings_consolidated.md",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented_but_fails_closed",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/cascade_sleeve.py::build_cascade_sleeve",
+    "research_channel_dependencies": "cascade_features.py; cascade_model.py; config/regime/cascade_lr_v1.json (PLACEHOLDER)",
+    "strategy_card": "strategy_cards/cascade_regime_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (cascade_regime_v1)",
+    "evidence_summary": "strategy_cards/cascade_regime_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/cascade_regime_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/cascade_regime_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Obtain a real, status=FROZEN Cascade coefficient artifact from someone with access to analysis_v2's actual trained model and replace config/regime/cascade_lr_v1.json",
+    "Only after that: change this strategy's run_state from ARCHIVED to SHADOW in any profile and attempt a real admission run",
+    "Revisit the simplified base-factor selection (20d momentum + 20d low-vol) independently of the override mechanism -- it was never meant to be evaluated as a strong standalone base"
+  ],
+  "known_issues": [
+    "THIS STRATEGY CANNOT RUN. build_cascade_sleeve() calls load_cascade_model(..., require_frozen=True), and the only shipped artifact is an explicit PLACEHOLDER_NOT_FOR_ADMISSION_USE with all-zero coefficients. Any admission attempt will raise CascadeModelError. This is intentional fail-closed behavior, not a defect to be silently worked around.",
+    "The base factor selection (momentum+lowvol) is a simplified stand-in for analysis_v2's actual Phase 3 10-day regime-conditioned factor engine, which was not available for direct migration.",
+    "CSI1000 is used in place of CSI300 (this project's data contract has no CSI300 benchmark dataset)."
+  ],
+  "notes": "Phase B of the Cascade research channel (Phase A: cascade_features.py + cascade_model.py wired into ops/regime_check.py as an OBSERVE_ONLY signal, batch2 wave-1). This is registered and tested so the code path exists, but per the user's explicit framing this is a NEW strategy (not an optimization) that requires real data/weights before it can be considered migrated in the full sense."
+}

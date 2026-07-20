@@ -50,11 +50,13 @@ from .small_cap_fusion import build_small_cap_fusion
 from .small_cap_quality_flow_fusion import build_small_cap_quality_flow_fusion
 from .cgo_disposition import build_cgo_disposition
 from .pv_short_cycle import build_pv_short_cycle
-from .micro_cap_core import build_micro_cap_core
+from .micro_cap_core import build_micro_cap_core, build_micro_cap_core_v2
 from .s5_top2pct import build_s5_top2pct
 from .limit_up_continuation import build_limit_up_continuation
+from .broken_board_reversal import build_broken_board_reversal
 from .lhb_cross_sectional import build_lhb_cross_sectional
 from .c7_regime_adaptive import build_c7_regime_adaptive
+from .cascade_sleeve import build_cascade_sleeve
 
 __all__ = [
     "build_e5c", "build_industry_heat", "build_industry_heat_regime",
@@ -87,7 +89,10 @@ __all__ = [
     "build_rolling_ic_fusion",
     "build_small_cap_fusion", "build_small_cap_quality_flow_fusion",
     "build_cgo_disposition", "build_pv_short_cycle", "build_micro_cap_core",
+    "build_micro_cap_core_v2",
     "build_s5_top2pct", "build_limit_up_continuation",
+    "build_broken_board_reversal",
     "build_lhb_cross_sectional", "build_c7_regime_adaptive",
+    "build_cascade_sleeve",
     "VARIANTS",
 ]

@@ -23,12 +23,12 @@
   "next_steps": [
     "Run admission for limit_up_continuation_v1 under forward_paper_batch2_v1.yaml",
     "Cross-check fill quality assumptions against this project's existing LHB tradeability findings (RESEARCH_EVIDENCE_MEMO_20260718.md)",
-    "If evidence is favorable, scope a companion 'broken-board reversal' strategy as a separate card (not implemented here)"
+    "Compare PnL against the companion broken_board_reversal_v1 -- the two are selection-disjoint by construction and should be evaluated as a pair"
   ],
   "known_issues": [
     "Zero prior backtest evidence anywhere -- this is a first implementation of a P0 research direction, not a migration of a validated result.",
     "No auction or minute-bar data is available to verify realistic fill quality for a stock closing at limit-up; T+1 VWAP is used as elsewhere in this project but its realism for this specific event type is unverified.",
-    "Only continuation (1-2 day board height) is implemented; broken-board reversal is out of scope for v1."
+    "Corrected during batch2 wave-3: the original v1 code selected names NOT locked at limit-up on the signal date, which is the broken-board-reversal mechanic, not continuation. This has been fixed -- continuation now requires the name to be locked at limit-up on the signal date itself. See broken_board_reversal_v1 for the (now correctly separated) reversal mechanic."
   ],
   "notes": "Representative of AMMUNITION_SOURCING_PLAN_20260720.md Tier 3 #1 and NEXT_STAGE_BLUEPRINT.md §2.2 P0. Unlike every other batch2 candidate, this strategy has no external source number to compare against -- the admission run's own result IS the first evidence, positive or negative."
 }

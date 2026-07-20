@@ -18,12 +18,24 @@ signals) but never assembled into a strategy anywhere. This module
 assembles the continuation half using only data this project already
 has (`stock_daily` + `stk_limit`) -- no new data pipeline required.
 
+## Correction made during batch2 wave-3
+
+The original v1 code required the selected name to be **not** locked
+at limit-up on the signal date -- which is actually the
+broken-board-reversal mechanic, not continuation (you cannot bet on a
+board "continuing" if it already broke). This has been fixed: the
+strategy now requires the name to be **locked at limit-up on the
+signal date itself** (board height including today in [1, 2]). The
+original (reversal) mechanic was moved to its own strategy,
+`broken_board_reversal_v1`, which is selection-disjoint from this one
+by construction on any given day.
+
 ## Deliberate scope limits
 
-- **Continuation only.** Broken-board reversal (buying after a board
-  breaks) is a distinct, harder-to-verify signal that would need a way
-  to distinguish "failed continuation" from "healthy profit-taking" --
-  out of scope for v1.
+- **Continuation only.** Broken-board reversal is now a separate,
+  independently-registered strategy (`broken_board_reversal_v1`), not
+  a parameter of this one -- the two mechanisms bet in opposite
+  directions and should be evaluated separately.
 - **Board height capped at 2.** This project's own LHB research
   (`RESEARCH_EVIDENCE_MEMO_20260718.md`) found tradeability degrades
   sharply at higher board heights (tradeability=C tier: ~41.6% average

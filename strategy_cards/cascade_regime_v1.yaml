@@ -1,0 +1,96 @@
+schema_version: strategy_card/1.1
+strategy_id: cascade_regime_v1
+version: v1
+display_name: Cascade区制转移门控（Phase B独立sleeve）
+status: research
+hypothesis:
+  economic_logic: 用Cascade回归模型预测P(TD)（转入下跌/趋势下行区制的概率），P(TD)>0.75时全仓转现金，否则运行一个简单的20日动量+20日低波动基础因子选股。基础因子刻意简化，不是analysis_v2真实Phase 3十日因子选股的复现（该实现未能取得以供迁移）。
+  economic_logic_caveat: 本策略在没有真实训练系数前无法运行——唯一附带的系数文件是显式占位符（全零系数，恒定输出0.5），build_cascade_sleeve内部调用load_cascade_model(require_frozen=True)会直接拒绝它并抛出异常。这不是bug，是设计：宁可拒绝运行，也不用占位符伪装成真实择时信号。
+  expected_edge: analysis_v2研究备忘报告Cascade OOS(2024-2026) Sharpe 2.66、年化34.5%、MDD仅-7.4%，区制转移预测AUC 0.82。该数字来自analysis_v2自有基础十日因子选股+真实训练系数，与本卡的简化基础因子和占位系数均不可比，只作为该方向被列入弹药清单的原始理由。
+  falsification: 真实系数接入后，统一口径下净收益不为正，或P(TD)预测AUC相对analysis_v2声称的0.82出现无法归因的巨大偏差。
+signal_definition:
+  beta: regime_transition_gated_momentum_lowvol
+  alpha: mean(rank(momentum_20d), rank(lowvol_20d)) gated by cascade_model.p_td<=0.75
+  selection: daily top 50 csi1000 (empty when P(TD)>0.75)
+  side: long
+  hold_days: 10
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 50
+  momentum_window: 20
+  vol_window: 20
+  override_threshold: 0.75
+  cascade_config: config/regime/cascade_lr_v1.json
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - risk_on_concentrated
+  forbidden:
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  point_in_time_risks:
+  - requires_a_real_frozen_cascade_model_artifact_not_yet_available
+  - csi1000_not_csi300_regime_domain_mismatch
+  - base_factor_selection_is_a_simplified_stand_in_not_analysis_v2_phase3
+evidence:
+  external_project: analysis_v2
+  external_evidence_id: cascade_predictive_regime_cascade
+  external_code_revision: analysis_v2@scripts/prc_predictive_cascade.py;docs/research/research_findings_consolidated.md
+  experiment_family: cascade_regime
+  final_experiment_id: cascade_regime_v1
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- requires_real_frozen_model_not_yet_available
+- base_selection_is_placeholder_not_analysis_v2_phase3
+- csi1000_not_csi300
+- no_trial_census
+- cannot_currently_run_fails_closed_by_design
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.03
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks:
+  - cascade_model_status_not_frozen
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/cascade_sleeve.py::build_cascade_sleeve
+  notes: 'Batch2 wave-3 candidate -- Phase B of the Cascade research
+    channel (Phase A: cascade_features.py + cascade_model.py, wired as
+    an OBSERVE_ONLY research signal into ops/regime_check.py, never
+    touching any strategy''s PnL). This is registered so the code path
+    exists and is tested, but it CANNOT be run in any admission attempt
+    until config/regime/cascade_lr_v1.json is replaced with a real
+    status=FROZEN artifact from someone with access to analysis_v2''s
+    actual trained model. Do not add this to any profile with
+    run_state other than ARCHIVED until that happens -- attempting to
+    run it will raise CascadeModelError and should not be treated as a
+    data pipeline bug.'

@@ -29,10 +29,24 @@ the 4-10 name concentration common in the JQ originals.
 - insufficient trading history in the read window (thin proxy for
   "listed < ~1 year"; see docstring on ``_has_min_history``)
 
-National-nine-articles-style fundamental/audit screens are explicitly
-**pending** -- they require a financial data pipeline this project does
-not yet automate (see STRATEGY_ONBOARDING_PLAN_20260720.md Phase 3). This
-v1 does not use any proxy data to fake that filter.
+=== v2: fundamental screen (``build_micro_cap_core_v2``) ===
+
+v1 explicitly left the national-nine-articles-style fundamental/audit
+screen pending. v2 adds one using this project's existing
+``fina_indicator`` contract (via ``quality_factors.merge_quality_into_panel``,
+the same PIT-safe quarterly-to-daily merge already used by
+``gdhs_quality_fusion.py`` and ``c7_regime_adaptive.py``):
+
+    require roe_waa > 0        (profitable, proxy for the national-nine-
+                                 articles profitability requirement)
+    require ocf_to_profit > 0  (cash-backed earnings, not accounting-only)
+
+A stock with missing fundamental data for the screen is **excluded**,
+not silently passed through -- v2 is fail-closed on data availability,
+matching this project's general convention (see ``block_st`` etc. in
+execution config) rather than treating "unknown" as "eligible". True
+audit-opinion and dividend-history checks are still not available from
+this project's data contract and remain out of scope even in v2.
 
 === Overlay separation ===
 
@@ -57,9 +71,11 @@ import pandas as pd
 from ..market_data import DataRequest
 from ..market_data.provider import MarketDataProvider
 from ..schema import normalise_signals
+from .quality_factors import merge_quality_into_panel
 
 
 STRATEGY_VERSION = "v1"
+STRATEGY_VERSION_V2 = "v2"
 
 DEFAULT_TOP_N = 75
 DEFAULT_HOLD_DAYS = 5
@@ -67,6 +83,8 @@ MAX_PRICE_CNY = 50.0
 MIN_AMOUNT_20D_CNY = 20_000_000.0
 AMOUNT_MA_WINDOW = 20
 MIN_HISTORY_TRADING_DAYS = 240
+MIN_ROE_WAA = 0.0
+MIN_OCF_TO_PROFIT = 0.0
 
 
 def _has_min_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DAYS) -> pd.Series:
@@ -98,9 +116,23 @@ def build_micro_cap_core(
     top_n: int = DEFAULT_TOP_N,
     *,
     data_provider: MarketDataProvider,
+    apply_fundamental_screen: bool = False,
+    strategy_id: str = "micro_cap_core_v1",
+    strategy_version: str = STRATEGY_VERSION,
     **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Build the micro-cap core (size-factor) signal."""
+    """Build the micro-cap core (size-factor) signal.
+
+    Parameters
+    ----------
+    apply_fundamental_screen : bool
+        If True, additionally requires roe_waa > 0 and ocf_to_profit > 0
+        (v2 behaviour, see module docstring). Missing fundamental data
+        excludes a stock rather than passing it through.
+    strategy_id, strategy_version : str
+        Overridden by ``build_micro_cap_core_v2`` so the two variants
+        register distinct signal identities from this one implementation.
+    """
     codes = data_provider.universe(pool, as_of=end or start)
     lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=int(MIN_HISTORY_TRADING_DAYS * 1.6))).strftime("%Y-%m-%d")
     request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
@@ -154,6 +186,15 @@ def build_micro_cap_core(
     )
     panel["has_min_history"] = _has_min_history(panel)
 
+    # merge_quality_into_panel rebuilds the frame via a per-stock groupby +
+    # concat(ignore_index=True), producing a fresh index. It must run
+    # BEFORE any eligibility mask is computed, so every mask below is
+    # derived from -- and stays aligned with -- the same panel/index that
+    # is ultimately filtered, rather than risking a silent index mismatch
+    # from combining pre- and post-merge boolean Series.
+    if apply_fundamental_screen:
+        panel = merge_quality_into_panel(panel, data_provider, request)
+
     suspended = panel["volume_shares"].fillna(0).le(0) | panel["amount_cny"].fillna(0).le(0)
     limit_locked = panel["close"].sub(panel["up_limit"]).abs().lt(1e-6)
     too_expensive = panel["close"] > MAX_PRICE_CNY
@@ -162,6 +203,15 @@ def build_micro_cap_core(
     thin_history = ~panel["has_min_history"].fillna(False)
 
     eligible = ~(suspended | limit_locked | too_expensive | illiquid | is_st | thin_history)
+
+    if apply_fundamental_screen:
+        roe_ok = pd.to_numeric(panel["roe_waa"], errors="coerce") > MIN_ROE_WAA
+        ocf_ok = pd.to_numeric(panel["ocf_to_profit"], errors="coerce") > MIN_OCF_TO_PROFIT
+        # Fail-closed: missing fundamental data excludes a stock rather
+        # than passing it through -- roe_ok/ocf_ok are False (not True)
+        # for NaN comparisons, so this falls out of the comparison itself.
+        eligible = eligible & roe_ok & ocf_ok
+
     panel = panel[eligible].copy()
 
     panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
@@ -192,17 +242,44 @@ def build_micro_cap_core(
     )
     signals = normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),
-        "micro_cap_core_v1", STRATEGY_VERSION, DEFAULT_HOLD_DAYS, "window",
+        strategy_id, strategy_version, DEFAULT_HOLD_DAYS, "window",
         "local_contract_v1", "local_tushare:micro_cap_core",
         entry_model="next_vwap",
     )
     signals["beta_tag"] = "micro_cap_size"
     signals["alpha_tag"] = "micro_cap_core"
     signals["capacity_tag"] = "large"
-    signals["defect_tags"] = "csi1000_domain_not_all_a;fundamental_screen_pending;listing_age_proxy_only;size_drawdown_regime_sensitive"
+    defect_tags = ["csi1000_domain_not_all_a", "listing_age_proxy_only", "size_drawdown_regime_sensitive"]
+    defect_tags.append("fundamental_screen_v2_roe_ocf_only" if apply_fundamental_screen else "fundamental_screen_pending")
+    signals["defect_tags"] = ";".join(defect_tags)
 
     daily = selected.groupby("trade_date").agg(n_names=("stock_code", "nunique")).reset_index()
-    daily["strategy_id"] = "micro_cap_core_v1"
-    daily["strategy_version"] = STRATEGY_VERSION
+    daily["strategy_id"] = strategy_id
+    daily["strategy_version"] = strategy_version
     daily["source_quality"] = "research_derived"
     return signals, daily
+
+
+def build_micro_cap_core_v2(
+    root: Path,
+    start: str,
+    end: str | None,
+    pool: str = "csi1000",
+    top_n: int = DEFAULT_TOP_N,
+    *,
+    data_provider: MarketDataProvider,
+    **kwargs,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Micro-cap core with the v2 fundamental screen (roe_waa>0, ocf_to_profit>0).
+
+    Thin wrapper around ``build_micro_cap_core`` -- see its docstring and
+    the module docstring's "v2: fundamental screen" section for the
+    screen definition and its fail-closed-on-missing-data behaviour.
+    """
+    return build_micro_cap_core(
+        root, start, end, pool, top_n,
+        data_provider=data_provider,
+        apply_fundamental_screen=True,
+        strategy_id="micro_cap_core_v2",
+        strategy_version=STRATEGY_VERSION_V2,
+    )

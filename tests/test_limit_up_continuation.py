@@ -1,4 +1,10 @@
-"""Tests for the limit-up-continuation strategy (limit_up_continuation.py)."""
+"""Tests for the limit-up-board continuation strategy (limit_up_continuation.py).
+
+Streak arithmetic itself is tested in test_limit_up_ecology.py; these
+tests focus on continuation-specific selection: eligible names must be
+LOCKED at limit-up on the signal date (a genuine "still on board" bet),
+unlike the sibling broken_board_reversal_v1 which requires the opposite.
+"""
 
 from __future__ import annotations
 
@@ -15,63 +21,13 @@ from short_alpha_admission.strategies.limit_up_continuation import (
     MIN_STREAK,
     MAX_STREAK,
     build_limit_up_continuation,
-    _consecutive_limit_up_as_of_yesterday,
 )
-
-
-class TestConsecutiveLimitUp:
-    def test_never_uses_todays_own_flag(self):
-        """A stock at limit-up on day 0 should show board_height=0 on day 0
-        itself (T-1-known), and board_height=1 on day 1 (yesterday's board)."""
-        panel = pd.DataFrame({
-            "stock_code": ["a", "a", "a"],
-            "trade_date": pd.bdate_range("2024-01-01", periods=3),
-            "close": [11.0, 12.1, 13.31],
-            "up_limit": [11.0, 12.1, 13.31],  # locked at limit every day
-        })
-        streak = _consecutive_limit_up_as_of_yesterday(panel)
-        assert streak.iloc[0] == 0
-        assert streak.iloc[1] == 1
-        assert streak.iloc[2] == 2
-
-    def test_streak_resets_after_non_limit_day(self):
-        panel = pd.DataFrame({
-            "stock_code": ["a"] * 4,
-            "trade_date": pd.bdate_range("2024-01-01", periods=4),
-            "close": [11.0, 12.1, 10.0, 10.0],
-            "up_limit": [11.0, 12.1, 12.1, 11.0],
-        })
-        streak = _consecutive_limit_up_as_of_yesterday(panel)
-        assert streak.tolist() == [0, 1, 2, 0]
-
-    def test_missing_up_limit_treated_as_not_locked(self):
-        panel = pd.DataFrame({
-            "stock_code": ["a", "a"],
-            "trade_date": pd.bdate_range("2024-01-01", periods=2),
-            "close": [11.0, 12.0],
-            "up_limit": [np.nan, np.nan],
-        })
-        streak = _consecutive_limit_up_as_of_yesterday(panel)
-        assert streak.tolist() == [0, 0]
-
-    def test_multi_stock_streaks_independent(self):
-        panel = pd.DataFrame({
-            "stock_code": ["a", "a", "b", "b"],
-            "trade_date": list(pd.bdate_range("2024-01-01", periods=2)) * 2,
-            "close": [11.0, 12.1, 20.0, 20.0],
-            "up_limit": [11.0, 12.1, 22.0, 22.0],
-        })
-        panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
-        streak = _consecutive_limit_up_as_of_yesterday(panel)
-        a_streak = streak[panel["stock_code"] == "a"].tolist()
-        b_streak = streak[panel["stock_code"] == "b"].tolist()
-        assert a_streak == [0, 1]
-        assert b_streak == [0, 0]
 
 
 @pytest.fixture
 def synthetic_panel() -> pd.DataFrame:
-    """~10% of stocks hit a 1-2 day limit-up streak; rest trade normally."""
+    """~10% of stocks hit a 1-2 day limit-up streak (locked on days 10-11);
+    rest trade normally."""
     np.random.seed(13)
     n_stocks = 40
     n_days = 60
@@ -107,12 +63,20 @@ def mock_provider(synthetic_panel: pd.DataFrame) -> MarketDataProvider:
             return list(self._panel["stock_code"].unique())
 
         def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
+            # Mirror LocalTushareProvider._date_filter's start/end bounds so
+            # this mock behaves like production rather than always
+            # returning the whole synthetic panel regardless of request.end.
+            frame = self._panel
+            if request.start:
+                frame = frame[frame["trade_date"] >= pd.Timestamp(request.start)]
+            if request.end:
+                frame = frame[frame["trade_date"] <= pd.Timestamp(request.end)]
             cols_daily = ["stock_code", "trade_date", "open", "high", "low", "close",
                           "volume_shares", "amount_cny", "vwap"]
             if dataset_id == "stock_daily":
-                return self._panel[cols_daily].copy()
+                return frame[cols_daily].copy()
             if dataset_id == "stk_limit":
-                return self._panel[["stock_code", "trade_date", "up_limit", "down_limit"]].copy()
+                return frame[["stock_code", "trade_date", "up_limit", "down_limit"]].copy()
             return pd.DataFrame()
 
         def known_at(self, dataset_ids, dates):
@@ -131,8 +95,10 @@ def project_root(tmp_path: Path) -> Path:
 
 class TestBuildLimitUpContinuation:
     def test_default_build(self, mock_provider, project_root):
+        # Window includes day-index 10-11 (2024-01-15, 2024-01-16), the
+        # engineered streak itself -- continuation must fire ON those days.
         signals, daily = build_limit_up_continuation(
-            project_root, "2024-01-15", "2024-03-01", data_provider=mock_provider,
+            project_root, "2024-01-15", "2024-01-17", data_provider=mock_provider,
         )
         assert not signals.empty
         assert daily["strategy_id"].iloc[0] == "limit_up_continuation_v1"
@@ -140,27 +106,40 @@ class TestBuildLimitUpContinuation:
 
     def test_selected_names_are_the_engineered_streak_stocks(self, mock_provider, project_root):
         signals, daily = build_limit_up_continuation(
-            project_root, "2024-01-15", "2024-03-01", data_provider=mock_provider,
+            project_root, "2024-01-15", "2024-01-17", data_provider=mock_provider,
         )
         assert not signals.empty
         selected_codes = set(signals["stock_code"].unique())
         assert selected_codes.issubset({"stock_0000", "stock_0001", "stock_0002", "stock_0003"})
 
-    def test_no_currently_locked_names_selected(self, mock_provider, project_root):
+    def test_all_selected_names_are_currently_locked(self, mock_provider, project_root):
         """``close`` and ``up_limit`` pass through normalise_signals as extra
         columns, so they can be checked directly without a re-merge (which
-        would collide with the panel's own columns and suffix into _x/_y)."""
+        would collide with the panel's own columns and suffix into _x/_y).
+        Continuation must select names LOCKED on the signal date -- the
+        opposite of what broken_board_reversal_v1 selects."""
         signals, daily = build_limit_up_continuation(
-            project_root, "2024-01-15", "2024-03-01", data_provider=mock_provider,
+            project_root, "2024-01-15", "2024-01-17", data_provider=mock_provider,
         )
+        assert not signals.empty
+        assert {"close", "up_limit"}.issubset(signals.columns)
+        locked = signals["close"].sub(signals["up_limit"]).abs().lt(1e-6)
+        assert locked.all()
+
+    def test_no_selection_after_board_breaks(self, mock_provider, project_root):
+        """Day index 12 (2024-01-17) is the day AFTER the engineered streak
+        ends -- these names must NOT appear on that signal date under
+        continuation semantics (they belong to broken_board_reversal_v1 instead)."""
+        signals, daily = build_limit_up_continuation(
+            project_root, "2024-01-17", "2024-01-17", data_provider=mock_provider,
+        )
+        streak_codes = {"stock_0000", "stock_0001", "stock_0002", "stock_0003"}
         if not signals.empty:
-            assert {"close", "up_limit"}.issubset(signals.columns)
-            locked = signals["close"].sub(signals["up_limit"]).abs().lt(1e-6)
-            assert not locked.any()
+            assert not streak_codes.intersection(set(signals["stock_code"].unique()))
 
     def test_score_equals_board_height(self, mock_provider, project_root):
         signals, daily = build_limit_up_continuation(
-            project_root, "2024-01-15", "2024-03-01", data_provider=mock_provider,
+            project_root, "2024-01-15", "2024-01-17", data_provider=mock_provider,
         )
         if not signals.empty:
             assert signals["score"].between(MIN_STREAK, MAX_STREAK).all()
@@ -181,7 +160,7 @@ class TestBuildLimitUpContinuation:
                 return pd.Series(dtype=str)
 
         signals, daily = build_limit_up_continuation(
-            project_root, "2024-01-15", "2024-03-01", data_provider=NoLimitProvider(synthetic_panel),
+            project_root, "2024-01-15", "2024-01-17", data_provider=NoLimitProvider(synthetic_panel),
         )
         assert signals.empty
         assert daily.empty
@@ -196,7 +175,7 @@ class TestBuildLimitUpContinuation:
                 return pd.Series(dtype=str)
 
         signals, daily = build_limit_up_continuation(
-            project_root, "2024-01-15", "2024-03-01", data_provider=EmptyProvider(),
+            project_root, "2024-01-15", "2024-01-17", data_provider=EmptyProvider(),
         )
         assert signals.empty
         assert daily.empty
@@ -207,7 +186,7 @@ class TestPITCompliance:
         from short_alpha_admission.pit import validate_known_at
 
         signals, _ = build_limit_up_continuation(
-            project_root, "2024-01-15", "2024-03-01", data_provider=mock_provider,
+            project_root, "2024-01-15", "2024-01-17", data_provider=mock_provider,
         )
         if not signals.empty:
             violations = validate_known_at(signals)

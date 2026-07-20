@@ -220,6 +220,47 @@ holdout 后，才允许另行开启 policy PnL 对照。
 `forward_paper_batch2_v1.yaml`，全部 `SHADOW`。589 项测试全绿
 （5 skipped），含本轮新增约 47 项。
 
-尚未开始：Cascade Phase B（独立 sleeve 化）、微盘国九条财务筛选 v2、
-LR 真实系数接入、broken-board reversal（限价反包）子策略、任何策略的
-真实数据 admission run。
+### Wave 3（同日追加）：优先级排序后的剩余项全部补齐
+
+用户明确要求"先完成所有的迁移"，并要求区分清楚"策略优化"和"新策略"。
+补齐后按这个区分归类：
+
+**发现并修正一个语义 bug**：`limit_up_continuation_v1` 原实现的选股条件
+其实是"昨天在板、今天已不在板"——这是炸板反转的机制，不是延续。已修正：
+- `limit_up_continuation_v1`：改为要求"当前仍锁死在涨停板上"（板龄含
+  当日在[1,2]），真正的延续语义。
+- 新增 `src/short_alpha_admission/strategies/limit_up_ecology.py`：把两个
+  策略共用的板龄计算逻辑抽出为共享模块，避免各自维护不一致的定义。
+- 新增 `broken_board_reversal_v1`：接手原来（语义错误标注下）已实现、
+  已测试的炸板反转逻辑，重新正确命名注册为独立策略。两者在
+  `test_limit_up_ecology.py` 里有专门测试证明同一天选股集合互斥。
+
+**新策略**（引入新的独立收益机制）：
+- `broken_board_reversal_v1`：如上。
+- `cascade_regime_v1`（Cascade Phase B）：把 Phase A 的研究信号升级为
+  真正可交易的独立 sleeve——用 P(TD) 门控一个简化的20日动量+20日低波动
+  基础因子选股。**该策略无法运行**：`build_cascade_sleeve` 内部调用
+  `load_cascade_model(require_frozen=True)`，而目前唯一的系数文件仍是
+  全零占位符，任何调用（包括 registry 实际接线路径，已有专门测试验证）
+  都会抛出 `CascadeModelError`。这是设计如此，不是遗漏。`forward_paper_batch2_v1.yaml`
+  里将其登记为 `run_state: ARCHIVED`（而非 SHADOW），确保其余13个策略的
+  admission run 不会被这个必然抛错的策略拖垮。
+
+**策略优化**（同一 alpha 源上的增强，非新机制）：
+- `micro_cap_core_v2`：在 v1 市值排序基础上叠加 `roe_waa>0` 且
+  `ocf_to_profit>0` 的国九条式筛选，缺失财务数据的股票直接剔除
+  （fail-closed，不用代理数据冒充通过）。v1 和 v2 都独立注册，需并排跑
+  才能衡量筛选是否真的有改善，不预设结论。
+
+开发中又发现一个真实 index 对齐风险并提前规避：`micro_cap_core_v2` 若
+在计算完 eligibility mask 之后才调用 `merge_quality_into_panel`（该函数
+内部用 `groupby+concat(ignore_index=True)` 重建索引），会有布尔 Series
+静默错位的风险；已改为先做该合并、再统一计算所有 mask，消除这个隐患。
+
+全部 11 个 batch2 策略（8 个 wave1/2 + 3 个 wave3）已加入
+`forward_paper_batch2_v1.yaml`：10 个 `SHADOW`（含 `broken_board_reversal_v1`、
+`micro_cap_core_v2`）+ 1 个 `ARCHIVED`（`cascade_regime_v1`）。622 项测试
+全绿（5 skipped）。
+
+尚未开始：Cascade 真实训练系数接入（唯一能让 `cascade_regime_v1` 真正
+跑起来的前提）、任何策略的真实数据 admission run。

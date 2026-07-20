@@ -47,10 +47,13 @@ from .strategies import (
    build_cgo_disposition,
    build_pv_short_cycle,
    build_micro_cap_core,
+   build_micro_cap_core_v2,
    build_s5_top2pct,
    build_limit_up_continuation,
+   build_broken_board_reversal,
    build_lhb_cross_sectional,
    build_c7_regime_adaptive,
+   build_cascade_sleeve,
 
 )
 from .strategies.moneyflow import (
@@ -122,6 +125,18 @@ def _build_lhb_cross_sectional(root: Path, start: str, end: str | None, *, data_
 
 def _build_c7_regime_adaptive(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     return build_c7_regime_adaptive(root, start, end, data_provider=data_provider)
+
+
+def _build_micro_cap_core_v2(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_micro_cap_core_v2(root, start, end, data_provider=data_provider)
+
+
+def _build_broken_board_reversal(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_broken_board_reversal(root, start, end, data_provider=data_provider)
+
+
+def _build_cascade_sleeve(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_cascade_sleeve(root, start, end, data_provider=data_provider)
 
 
 
@@ -725,6 +740,39 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "source_quality": "research_derived", "family": "c7_regime_adaptive",
             "known_at_policy": "T_after_close",
             "research_evidence": "Port of analysis_v2 C7/RAMA with four documented data-availability substitutions (CSI1000 not CSI800; momentum and reversal/sentiment factors replaced; low_vol_stability formula unverified). Source F2 fusion (P6+C7+P7, 2018-2025 full-A) reports annual +72.3%/Sharpe 1.856/MDD -63.5%; C7 standalone +78.4%/1.698/MDD -80.1% -- Tier-2 candidate specifically because of that drawdown, intended as a small-weight sleeve only.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "micro_cap_core_v2": StrategySpec(
+        strategy_id="micro_cap_core_v2", version="v2", builder=_build_micro_cap_core_v2,
+        card_path=cards / "micro_cap_core_v2.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "micro_cap_core",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "micro_cap_core_v1 plus a national-nine-articles-style fundamental screen (roe_waa>0, ocf_to_profit>0 via fina_indicator, fail-closed on missing data). Same CSI1000-domain caveat as v1; no independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "broken_board_reversal_v1": StrategySpec(
+        strategy_id="broken_board_reversal_v1", version="v1", builder=_build_broken_board_reversal,
+        card_path=cards / "broken_board_reversal_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Second representative of the limit-up-ecology family flagged as P0 in NEXT_STAGE_BLUEPRINT.md -- the broken-board-reversal half, selection-disjoint from limit_up_continuation_v1 by construction. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "cascade_regime_v1": StrategySpec(
+        strategy_id="cascade_regime_v1", version="v1", builder=_build_cascade_sleeve,
+        card_path=cards / "cascade_regime_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "cascade_regime",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Cascade Phase B: regime-transition-gated momentum/low-vol base. FAILS CLOSED -- requires load_cascade_model(require_frozen=True), and the only shipped artifact (config/regime/cascade_lr_v1.json) is an explicit PLACEHOLDER. This strategy cannot run in any admission attempt until a real status=FROZEN artifact from analysis_v2 replaces it.",
         },
         uses_market_data_provider=True,
     ),

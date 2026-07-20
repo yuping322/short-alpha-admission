@@ -1,53 +1,51 @@
-"""Limit-up ecology continuation strategy.
+"""Limit-up-board continuation strategy.
 
-Representative of the "涨停生态延续/炸板反转" candidate family flagged as
-P0 in `NEXT_STAGE_BLUEPRINT.md` §2.2 (limit-up-board continuation and
-broken-board reversal, driven by consecutive-board height and board
-tradability rather than a single-day event). This module implements
-only the continuation half; broken-board reversal is intentionally out
-of scope for v1 (see defect tags) because distinguishing a genuine
-broken-board reversal from a failed continuation needs intraday/auction
-data this project does not have.
+Representative of the "涨停生态延续" half of the P0 candidate family
+flagged in `NEXT_STAGE_BLUEPRINT.md` §2.2. The sibling strategy
+`broken_board_reversal.py` implements the opposite bet (post-break
+rebound); the two share `limit_up_ecology.py`'s streak arithmetic but
+select disjoint, economically opposite universes.
 
 === Formula (frozen) ===
 
-For each stock, using only ``stock_daily`` + ``stk_limit``:
+Using only ``stock_daily`` + ``stk_limit``:
 
-    limit_up_flag_t   = close_t == up_limit_t (within a small tolerance)
-    consecutive_t     = count of consecutive True limit_up_flag ending at t-1
-                        (i.e. the board height as of yesterday's close --
-                        never uses today's own flag, so this is a valid
-                        T-1-known selection input)
+    board_height_incl_today_t = 0                              if not locked at close on day t
+                                board_height_as_of_yesterday_t + 1  if locked at close on day t
 
-Eligible universe on day t: ``consecutive_t in {1, 2}`` -- the
-`RESEARCH_EVIDENCE_MEMO_20260718.md` LHB findings show tradability and
-fill quality degrade sharply at higher board heights (tradeability=C
-tier), so this project does not bet on extended streaks (>=3) without
-further evidence. Score is the board height itself (2 preferred over
-1, i.e. a name that has *proven* one day of follow-through is scored
-higher than a fresh single-day board), equal weight, hold 3 days.
+Eligible universe on day t: **currently locked** at limit-up
+(``board_height_incl_today_t >= 1``) AND ``board_height_incl_today_t
+<= 2``. This is a genuine continuation bet -- you can only "continue"
+a board you are actually still on. The `RESEARCH_EVIDENCE_MEMO_20260718.md`
+LHB findings show tradeability degrades sharply at higher board
+heights (tradeability=C tier), so this project does not bet on
+extended streaks (>=3) without further evidence.
+
+Score is the board height itself (2 preferred over 1 -- a name that
+has *proven* one day of follow-through is scored higher than a fresh
+single-day board), equal weight, hold 3 days.
 
 === What is NOT claimed ===
 
-- No auction, intraday, or minute-bar data is used, so whether a stock
-  can actually be entered at T+1 VWAP after a limit-up close is
-  unverified here -- this project's existing LHB fill-rate findings
-  (~89% average fill on can_enter=True names, but negative net PnL)
-  are the closest available evidence and this strategy inherits the
-  same caveat.
-- Broken-board reversal is not implemented; this is continuation only.
+- Entry is next-day T+1 VWAP into a name that closed locked at
+  limit-up. Whether that VWAP is realistically achievable (the stock
+  may gap up further, or open locked again with no fill at all) is
+  unverified without auction/intraday data -- this project's existing
+  LHB fill-rate findings (~89% average fill on can_enter=True names,
+  but negative net PnL) are the closest available evidence and this
+  strategy inherits the same caveat.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from ..market_data import DataRequest
 from ..market_data.provider import MarketDataProvider
 from ..schema import normalise_signals
+from .limit_up_ecology import consecutive_limit_up_including_today, is_limit_locked
 
 
 STRATEGY_VERSION = "v1"
@@ -55,24 +53,6 @@ STRATEGY_VERSION = "v1"
 DEFAULT_HOLD_DAYS = 3
 MIN_STREAK = 1
 MAX_STREAK = 2
-LIMIT_TOLERANCE = 1e-6
-
-
-def _consecutive_limit_up_as_of_yesterday(panel: pd.DataFrame) -> pd.Series:
-    """Board height using only limit_up_flag values through t-1 (T-1-known)."""
-    is_limit = panel["close"].sub(panel["up_limit"]).abs().lt(LIMIT_TOLERANCE)
-    is_limit = is_limit.where(panel["up_limit"].notna(), False)
-
-    def _streak_shifted(flags: pd.Series) -> pd.Series:
-        prior = flags.shift(1).fillna(False)
-        streak = np.zeros(len(prior), dtype=int)
-        run = 0
-        for i, was_limit in enumerate(prior.to_numpy()):
-            run = run + 1 if was_limit else 0
-            streak[i] = run
-        return pd.Series(streak, index=flags.index)
-
-    return is_limit.groupby(panel["stock_code"], group_keys=False).apply(_streak_shifted)
 
 
 def build_limit_up_continuation(
@@ -101,15 +81,13 @@ def build_limit_up_continuation(
         on=["stock_code", "trade_date"], how="left",
     )
 
-    panel["board_height"] = _consecutive_limit_up_as_of_yesterday(panel)
+    panel["board_height"] = consecutive_limit_up_including_today(panel)
     panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    # Exclude names currently locked at limit-up (unenterable today) and
-    # names outside the eligible streak band.
-    locked_today = panel["close"].sub(panel["up_limit"]).abs().lt(LIMIT_TOLERANCE)
-    eligible = panel["board_height"].between(MIN_STREAK, MAX_STREAK) & ~locked_today.fillna(False)
+    locked_today = is_limit_locked(panel)
+    eligible = locked_today & panel["board_height"].between(MIN_STREAK, MAX_STREAK)
     selected = panel[eligible].copy()
     if selected.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -130,7 +108,7 @@ def build_limit_up_continuation(
     signals["beta_tag"] = "limit_up_ecology"
     signals["alpha_tag"] = "limit_up_continuation"
     signals["capacity_tag"] = "small"
-    signals["defect_tags"] = "no_auction_or_minute_data;fill_quality_unverified;broken_board_reversal_not_implemented;no_trial_census"
+    signals["defect_tags"] = "no_auction_or_minute_data;fill_quality_unverified;entering_a_locked_limit_name;no_trial_census"
 
     daily = selected.groupby("trade_date").agg(n_names=("stock_code", "nunique")).reset_index()
     daily["strategy_id"] = "limit_up_continuation_v1"

@@ -1,0 +1,102 @@
+schema_version: strategy_card/1.1
+strategy_id: micro_cap_core_v2
+version: v2
+display_name: 微盘核心（国九条式财务筛选）
+status: research
+hypothesis:
+  economic_logic: 在micro_cap_core_v1的市值升序基础上，叠加国九条式基本面筛选（roe_waa>0 且 ocf_to_profit>0），剔除亏损或利润质量差（会计利润无现金流支撑）的微盘股，缺失财务数据的股票直接剔除（fail-closed），不用代理数据冒充筛选通过。
+  expected_edge: 尚无本项目独立回测证据。JQ社区原文的国九条筛选通常声称能提升收益/降低回撤，但均未在统一执行成本口径下验证；本卡不采信任何具体数字。
+  falsification: 统一口径下相对v1的净收益/回撤没有改善，或财务数据缺失导致可选股票池过度收窄至丧失容量意义。
+signal_definition:
+  beta: micro_cap_size
+  alpha: negate(circ_mv_cny) | roe_waa>0 AND ocf_to_profit>0
+  selection: weekly top 75 csi1000 (first trading day of ISO week)
+  side: long
+  hold_days: 5
+  rebalance: weekly
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 75
+  hold_days: 5
+  max_price_cny: 50
+  min_amount_20d_cny: 20000000
+  min_history_trading_days: 240
+  min_roe_waa: 0.0
+  min_ocf_to_profit: 0.0
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: stk_limit
+    known_at: T_close
+  - logical_name: st_flags_pit
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks:
+  - csi1000_domain_not_all_a_universe
+  - listing_age_is_a_data_window_proxy_not_true_list_date
+  - fundamental_screen_limited_to_roe_and_ocf_no_audit_opinion_or_dividend_history
+evidence:
+  external_project: jq_community_via_stock-website-crawler/jk2bt-main (concept only)
+  external_evidence_id: micro_cap_family_digest_20260720_v2
+  external_code_revision: none -- built on this project's own micro_cap_core.py
+  experiment_family: micro_cap_core
+  final_experiment_id: micro_cap_core_v2
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- csi1000_domain_not_all_a
+- listing_age_proxy_only
+- size_drawdown_regime_sensitive
+- no_trial_census
+- fundamental_screen_limited_to_roe_and_ocf_only
+- may_shrink_eligible_universe_below_top_n
+risk_budget:
+  max_portfolio_weight: 0.10
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/micro_cap_core.py::build_micro_cap_core_v2
+  notes: 'Batch2 wave-3 candidate -- an optimization/refinement of
+    micro_cap_core_v1 (same alpha source: market-cap size), not a new
+    independent alpha source. Shares build_micro_cap_core with v1 via
+    the apply_fundamental_screen parameter; both are separately
+    registered and should be run side by side to measure the screen''s
+    actual effect, not assumed to be an improvement. The screen only
+    covers roe_waa and ocf_to_profit -- true "national nine articles"
+    criteria (audit opinion, dividend history, more) are not available
+    from this project''s data contract and remain out of scope.'
