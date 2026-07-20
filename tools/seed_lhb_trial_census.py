@@ -9,6 +9,7 @@ This script:
 5. Updates strategy card YAML files: trial_census_status: missing → populated
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -40,7 +41,14 @@ LHB_IDS = [
 ]
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--write-cards",
+        action="store_true",
+        help="persist newly calculated trial-census status back to strategy cards",
+    )
+    args = parser.parse_args(argv)
     print("=" * 60)
     print("LHB Trial Census Seeder")
     print("=" * 60)
@@ -139,8 +147,17 @@ def main():
         raw = yaml.safe_load(card_path.read_text(encoding="utf-8"))
         if raw and "evidence" in raw:
             old_status = raw["evidence"].get("trial_census_status", "?")
+            if old_status == "populated":
+                print(f"  ✓ {sid:35s}  already populated")
+                continue
+            if not args.write_cards:
+                print(f"  · {sid:35s}  {old_status} → populated (dry run; pass --write-cards to persist)")
+                continue
             raw["evidence"]["trial_census_status"] = "populated"
-            card_path.write_text(yaml.dump(raw, default_flow_style=False, allow_unicode=True), encoding="utf-8")
+            card_path.write_text(
+                yaml.dump(raw, default_flow_style=False, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
             print(f"  📝 {sid:35s}  {old_status} → populated")
             updated_count += 1
 
@@ -153,4 +170,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

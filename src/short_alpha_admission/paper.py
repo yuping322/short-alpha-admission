@@ -513,6 +513,12 @@ def run_paper_daily(
             _write_rollup(root_out, run_id=run_id, strategies=[spec.strategy_id for spec in specs])
             return session
         raise FileExistsError(f"paper session already exists with another config: {session}")
+    if session.exists():
+        # A session becomes immutable only after its manifest is written.  A
+        # directory without one can only be a pre-commit interruption (for
+        # example, a crashed strategy builder) and must not prevent the
+        # documented same-day retry path.
+        shutil.rmtree(session)
     session.mkdir(parents=True, exist_ok=False)
     if regime_check_dir:
         # Keep the observation beside the session. Candidate multipliers are

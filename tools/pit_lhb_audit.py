@@ -22,6 +22,7 @@ PIT 发布时刻审计 — 龙虎榜数据可用性验证
 from __future__ import annotations
 
 import csv
+import argparse
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,7 +122,8 @@ def check_proof_sufficient(log_entries: list[dict]) -> dict[str, object]:
         }
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
+    argparse.ArgumentParser(description=__doc__).parse_args(argv)
     provider = LocalTushareProvider(ROOT)
 
     # Step 1: Read LHB data to trigger file mtime and fetched_at recording
