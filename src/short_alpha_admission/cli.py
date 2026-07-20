@@ -34,7 +34,7 @@ def main() -> int:
         epilog="Use --project-root for a cloned short-alpha-admission repository.",
     )
     parser.add_argument("--project-root", type=Path, default=_default_project_root())
-    parser.add_argument("--version", action="version", version="short-alpha-admission 0.1.0")
+    parser.add_argument("--version", action="version", version="short-alpha-admission 0.1.1")
     parser.add_argument("command", choices=sorted(COMMANDS), nargs="?")
     args, remainder = parser.parse_known_args()
     if args.command is None:

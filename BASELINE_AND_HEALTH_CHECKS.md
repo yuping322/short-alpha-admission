@@ -15,14 +15,14 @@
 Register and compare with:
 
 ```bash
-PYTHONPATH=short_alpha_admission_system/src python3 short_alpha_admission_system/run_review.py baseline register \
-  --run-dir short_alpha_admission_system/output/short_alpha_review/runs/<run_id> \
-  --registry short_alpha_admission_system/output/short_alpha_review/baseline_registry.json \
+PYTHONPATH=src python3 run_review.py baseline register \
+  --run-dir var/short_alpha_review/runs/<run_id> \
+  --registry var/short_alpha_review/baseline_registry.json \
   --name <baseline_name>
 
-PYTHONPATH=short_alpha_admission_system/src python3 short_alpha_admission_system/run_review.py baseline compare \
-  --run-dir short_alpha_admission_system/output/short_alpha_review/runs/<run_id> \
-  --registry short_alpha_admission_system/output/short_alpha_review/baseline_registry.json \
+PYTHONPATH=src python3 run_review.py baseline compare \
+  --run-dir var/short_alpha_review/runs/<run_id> \
+  --registry var/short_alpha_review/baseline_registry.json \
   --name <baseline_name>
 ```
 
@@ -153,11 +153,11 @@ the `gate_mode` and `counterfactual_status` fields must remain visible.
 When a completed run already exists, extend the evidence without regenerating signals:
 
 ```bash
-PYTHONPATH=short_alpha_admission_system/src python3 short_alpha_admission_system/run_review.py longitudinal \
-  --run-dir short_alpha_admission_system/output/short_alpha_review/runs/<run_id> \
-  --output-dir short_alpha_admission_system/output/short_alpha_review/longitudinal/<name> \
+PYTHONPATH=src python3 run_review.py longitudinal \
+  --run-dir var/short_alpha_review/runs/<run_id> \
+  --output-dir var/short_alpha_review/longitudinal/<name> \
   --paper-dir output/short_alpha_review/paper/<paper_book> \
-  --activation-policy short_alpha_admission_system/config/regime/activation_policy.research_four_strategy_v1.yaml
+  --activation-policy config/regime/activation_policy.research_four_strategy_v1.yaml
 ```
 
 The command checks overlapping daily and execution keys, writes a conflict board, produces health/OOS/regime/gate/LHB tables, and emits a read-only `longitudinal_report.html`. It never changes the source run.

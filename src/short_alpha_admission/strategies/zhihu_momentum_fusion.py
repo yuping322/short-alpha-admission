@@ -49,7 +49,6 @@ def _momentum_20d(panel: pd.DataFrame) -> pd.Series:
     """20-day PIT momentum: cumulative return from t-21 to t-1.
     Skips the most recent day (t) to avoid forward-looking bias.
     """
-    close = pd.to_numeric(panel["close"], errors="coerce")
     momentum = panel.groupby("stock_code", group_keys=False)["close"].transform(
         lambda s: s.shift(1) / s.shift(21).replace(0, np.nan) - 1.0
     )

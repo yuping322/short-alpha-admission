@@ -55,7 +55,7 @@
 
 ### Run the strategy standalone
 ```bash
-cd /Users/yuping/Downloads/git/qsearch/short_alpha_admission_system
+cd /path/to/short-alpha-admission
 PYTHONPATH=src python3 run_multi_admission.py \
   --strategies f7_f15_resonance,f7_f15_resonance_v8 \
   --start 2025-01-01 --end 2026-07-10 \

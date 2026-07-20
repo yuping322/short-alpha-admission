@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from .source import RunSource, json_safe, records
+from .source import RunSource, records
 from ..review_health import health_check_board
 
 

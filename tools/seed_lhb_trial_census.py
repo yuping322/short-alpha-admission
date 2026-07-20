@@ -102,7 +102,7 @@ def main():
     print(f"  → signal_detail: {len(signal_detail)} rows")
     print(f"  → outcomes: {len(outcomes)} rows")
     if not census.empty:
-        print(f"\n  Census summary:")
+        print("\n  Census summary:")
         print(f"  {'strategy_id':35s} {'status':12s} {'selection_count':s}")
         print(f"  {'─' * 60}")
         for _, row in census.iterrows():

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import hashlib
 import json
@@ -254,7 +254,7 @@ def _pit_timestamp_check(name: str, known_at: str | None, provider: object) -> t
         return ["pit_fetch_timestamp_unavailable"], None
     if ts is None:
         return ["pit_fetch_timestamp_unavailable"], None
-    from datetime import datetime, timezone
+    from datetime import timezone
     dt = datetime.fromtimestamp(ts, tz=timezone.utc)
     iso_ts = dt.isoformat(timespec="seconds")
     age_hours = (datetime.now(timezone.utc) - dt).total_seconds() / 3600
@@ -295,7 +295,6 @@ def verify_publish_time_assumption(
         status (str): one of "verified", "assumed_unverified", "no_fetch_data".
         detail (str): Human-readable explanation.
     """
-    from datetime import datetime, timedelta, timezone
     from zoneinfo import ZoneInfo
 
     result = {

@@ -14,7 +14,6 @@ import time
 import os
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -277,7 +276,7 @@ def main():
         print(f"{variant:<28} {row['avg_sharpe_rank']:>8.2f} {row['avg_sharpe']:>10.2f} {row['avg_ic']:>8.4f}")
 
     top3 = overall.head(3)
-    print(f"\nTop 3 recommended variants:")
+    print("\nTop 3 recommended variants:")
     for variant, row in top3.iterrows():
         print(f"  {variant:<28} avg_sharpe={row['avg_sharpe']:.2f} avg_ic={row['avg_ic']:.4f}")
 

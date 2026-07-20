@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -320,7 +319,6 @@ def daily_regime_weights(
     from .activation import load_activation_policy
     from .market_data.contracts import DataRequest
     from datetime import timedelta
-    from .rotation import combined_rotation_factors
 
     # Load activation policy
     policy = load_activation_policy(policy_path) if policy_path else {}

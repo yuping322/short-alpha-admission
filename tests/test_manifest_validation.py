@@ -2,8 +2,6 @@ from __future__ import annotations
 
 """Tests for manifest validation (Item 6d — Schema Contract Freeze)."""
 
-import json
-import pytest
 import sys
 from pathlib import Path
 

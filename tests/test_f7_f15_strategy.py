@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -134,7 +133,6 @@ def _make_moneyflow(panel: pd.DataFrame, *, seed: int = 99,
 
 def _make_benchmark(panel: pd.DataFrame, *, above_ma200: bool = True) -> pd.DataFrame:
     """Create synthetic CSI1000 benchmark with optional MA200 crossover."""
-    stocks = panel["stock_code"].unique()
     dates = sorted(panel["trade_date"].unique())
     n = len(dates)
     rng = np.random.default_rng(123)
@@ -394,7 +392,7 @@ class TestBuildF7F15Resonance:
         )
         assert not signals.empty
         weight_sums = signals.groupby("signal_date")["target_weight"].sum()
-        assert weight_sums.between(0.99, 1.01).all(),             f"Weights should sum to ~1 per day"
+        assert weight_sums.between(0.99, 1.01).all(),             "Weights should sum to ~1 per day"
 
     def test_single_stock_universe(self, mock_provider_factory, project_root):
         """Single stock should produce at most 1 signal per day."""

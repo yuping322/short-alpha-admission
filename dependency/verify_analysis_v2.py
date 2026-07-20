@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import argparse
 import sys
 import tempfile
 import zipfile
@@ -27,25 +28,41 @@ def sha256(path: Path) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--hash-only",
+        action="store_true",
+        help="verify the project-local locked wheel without importing its optional runtime dependencies",
+    )
+    args = parser.parse_args()
     lock = yaml.safe_load(LOCK_PATH.read_text())
     artifact = lock["artifact"]
-    wheel = PROJECT_DIR.parent / artifact["path"]
+    wheel = PROJECT_DIR / artifact["path"]
     actual_hash = sha256(wheel)
     if actual_hash != artifact["sha256"]:
         raise RuntimeError(
             f"analysis_v2 wheel hash mismatch: {actual_hash} != {artifact['sha256']}"
         )
+    if args.hash_only:
+        print(json.dumps({"status": "ok", "wheel": str(wheel), "sha256": actual_hash}, indent=2))
+        return 0
 
     with tempfile.TemporaryDirectory(prefix="analysis_v2_verify_") as temp_dir:
         with zipfile.ZipFile(wheel) as archive:
             archive.extractall(temp_dir)
         sys.path.insert(0, temp_dir)
 
-        import analysis_v2
-        from analysis_v2.integrations.short_alpha import (
-            calculate_metrics,
-            get_contract_info,
-        )
+        try:
+            import analysis_v2
+            from analysis_v2.integrations.short_alpha import (
+                calculate_metrics,
+                get_contract_info,
+            )
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                "analysis_v2 contract verification requires its locked runtime dependencies; "
+                f"install {wheel} into the active environment before running this command"
+            ) from exc
 
         info = get_contract_info()
         expected_package = lock["reference_source"]["declared_version"]

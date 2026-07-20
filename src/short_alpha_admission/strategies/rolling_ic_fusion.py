@@ -18,7 +18,6 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 
-from ..data import zscore
 from ..market_data import DataRequest
 from ..market_data.provider import MarketDataProvider
 from ..schema import normalise_signals

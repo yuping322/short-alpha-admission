@@ -441,7 +441,6 @@ class LocalTushareProvider:
         frame = pd.concat(frames, ignore_index=True)
         frame["trade_date"] = pd.to_datetime(frame.get("上榜日"), errors="coerce")
         frame["stock_code"] = frame.get("代码", pd.Series("", index=frame.index)).map(normalize_stock_code)
-        net_buy_raw = pd.to_numeric(frame.get("龙虎榜净买额"), errors="coerce")
         frame["net_buy_ratio"] = pd.to_numeric(frame.get("净买额占总成交比"), errors="coerce")
         frame["reason_text"] = frame.get("上榜原因", pd.Series(pd.NA, index=frame.index))
         frame["pct_change"] = pd.to_numeric(frame.get("涨跌幅"), errors="coerce")

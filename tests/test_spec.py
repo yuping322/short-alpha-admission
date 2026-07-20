@@ -5,8 +5,6 @@ Item 1a — Card/Registry Single Source of Truth.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import sys
 from pathlib import Path
 

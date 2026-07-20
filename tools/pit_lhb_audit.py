@@ -22,9 +22,7 @@ PIT 发布时刻审计 — 龙虎榜数据可用性验证
 from __future__ import annotations
 
 import csv
-import os
 import sys
-import time as time_module
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -96,8 +94,6 @@ def check_proof_sufficient(log_entries: list[dict]) -> dict[str, object]:
         }
 
     verified = [e for e in log_entries if e.get("verified") == "True"]
-    unverified = [e for e in log_entries if e.get("verified") == "False"]
-
     verified_ratio = len(verified) / len(log_entries)
 
     if verified_ratio >= 0.95:
@@ -181,7 +177,7 @@ def main():
 
     # Step 4: Run verification
     result = verify_publish_time_assumption(snapshot, market_close_hour=MARKET_CLOSE_HOUR)
-    print(f"\n  PIT Verification:", flush=True)
+    print("\n  PIT Verification:", flush=True)
     print(f"    status: {result['status']}", flush=True)
     print(f"    verified: {result['verified']}", flush=True)
     print(f"    hours_after_close: {result.get('hours_after_close', 'N/A')}", flush=True)
@@ -203,19 +199,19 @@ def main():
     # Step 6: Check accumulated proof
     existing = _load_existing_log()
     proof = check_proof_sufficient(existing)
-    print(f"\n  Accumulated proof:", flush=True)
+    print("\n  Accumulated proof:", flush=True)
     print(f"    entries: {proof['n_entries']}/{proof['required']}", flush=True)
     print(f"    status: {proof['status']}", flush=True)
 
     # If sufficient, print actionable message
     if proof.get("sufficient"):
         print(f"\n  {'='*60}", flush=True)
-        print(f"  ✅ PIT PROOF SUFFICIENT", flush=True)
+        print("  ✅ PIT PROOF SUFFICIENT", flush=True)
         print(f"  {'='*60}", flush=True)
-        print(f"  Action: Update strategy cards:", flush=True)
-        print(f"    1. Remove 'publish_time_uncertain' from hard_blocks", flush=True)
-        print(f"    2. Change known_at to 'T_close_verified'", flush=True)
-        print(f"    3. Impact: all LHB overlay variants become admissible", flush=True)
+        print("  Action: Update strategy cards:", flush=True)
+        print("    1. Remove 'publish_time_uncertain' from hard_blocks", flush=True)
+        print("    2. Change known_at to 'T_close_verified'", flush=True)
+        print("    3. Impact: all LHB overlay variants become admissible", flush=True)
 
     return 0
 

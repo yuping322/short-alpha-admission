@@ -9,7 +9,6 @@ import yaml
 
 from .strategies import (
     build_e5c,
-    VARIANTS as E5C_VARIANTS,
     build_industry_heat_regime,
     build_lhb_overlay_variants,
     build_lhb_enhancement_variants,
