@@ -47,6 +47,10 @@ from .strategies import (
    build_cgo_disposition,
    build_pv_short_cycle,
    build_micro_cap_core,
+   build_s5_top2pct,
+   build_limit_up_continuation,
+   build_lhb_cross_sectional,
+   build_c7_regime_adaptive,
 
 )
 from .strategies.moneyflow import (
@@ -102,6 +106,22 @@ def _build_pv_short_cycle(root: Path, start: str, end: str | None, *, data_provi
 
 def _build_micro_cap_core(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     return build_micro_cap_core(root, start, end, data_provider=data_provider)
+
+
+def _build_s5_top2pct(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_s5_top2pct(root, start, end, data_provider=data_provider)
+
+
+def _build_limit_up_continuation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_limit_up_continuation(root, start, end, data_provider=data_provider)
+
+
+def _build_lhb_cross_sectional(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_lhb_cross_sectional(root, start, end, data_provider=data_provider)
+
+
+def _build_c7_regime_adaptive(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_c7_regime_adaptive(root, start, end, data_provider=data_provider)
 
 
 
@@ -661,6 +681,50 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "source_quality": "research_derived", "family": "micro_cap_core",
             "known_at_policy": "T_after_close",
             "research_evidence": "Large-capacity representative of ~60 JQ-community micro-cap variants (size factor only; fundamental screens pending). No independent backtest yet -- runs on CSI1000 domain, not the all-A universe most JQ originals used.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "s5_top2pct_v1": StrategySpec(
+        strategy_id="s5_top2pct_v1", version="v1", builder=_build_s5_top2pct,
+        card_path=cards / "s5_top2pct_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "s5_moneyflow_momentum",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "qsearch S5 5-factor composite (moneyflow+52wk-high+10d/5d momentum+20d low-vol) at the Top-2%-linear-weighted config: source cross-branch iteration reports Sharpe 0.860, annual +17.9%, MDD -21.6%, but OOS-2026 Sharpe only 0.269 -- explicitly flagged weak by the source.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "limit_up_continuation_v1": StrategySpec(
+        strategy_id="limit_up_continuation_v1", version="v1", builder=_build_limit_up_continuation,
+        card_path=cards / "limit_up_continuation_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "First representative of the limit-up-ecology continuation/broken-board-reversal family flagged as P0 in NEXT_STAGE_BLUEPRINT.md. Continuation-only (1-2 day board height); no auction/minute data to verify fill quality. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "lhb_cross_sectional_v1": StrategySpec(
+        strategy_id="lhb_cross_sectional_v1", version="v1", builder=_build_lhb_cross_sectional,
+        card_path=cards / "lhb_cross_sectional_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "lhb_cross_sectional",
+            "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp",
+            "research_evidence": "Rolling cross-sectional LHB net-buy score, distinct from this registry's event-following lhb_* family (already PAUSE_CANDIDATE at -58.9% unified annual). Inspired by analysis_v2's noted P3 DT-Alpha cross-section (IC=0.13, IR=10.5), not a migration of that exact signal. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "c7_regime_adaptive_v1": StrategySpec(
+        strategy_id="c7_regime_adaptive_v1", version="v1", builder=_build_c7_regime_adaptive,
+        card_path=cards / "c7_regime_adaptive_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "c7_regime_adaptive",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Port of analysis_v2 C7/RAMA with four documented data-availability substitutions (CSI1000 not CSI800; momentum and reversal/sentiment factors replaced; low_vol_stability formula unverified). Source F2 fusion (P6+C7+P7, 2018-2025 full-A) reports annual +72.3%/Sharpe 1.856/MDD -63.5%; C7 standalone +78.4%/1.698/MDD -80.1% -- Tier-2 candidate specifically because of that drawdown, intended as a small-weight sleeve only.",
         },
         uses_market_data_provider=True,
     ),

@@ -186,5 +186,40 @@ holdout 后，才允许另行开启 policy PnL 对照。
 真实数据的 admission run——这需要在有本地 Tushare 数据的环境里先跑
 `tools/import_data_release.py`，再走 `ops/daily_refresh.py verify`。
 
+### Wave 2（同日追加）：Tier 2/3 剩余候选
+
+补齐弹药盘点里 Tier 2/3 尚未迁入的四个方向，同样只到"代码就绪、测试通过"，
+未跑真实数据：
+
+- `s5_top2pct_v1`：qsearch 自有 S5 五因子（资金流+52周新高+10日/5日动量+
+  20日低波动）composite 的"Top2%+线性加权"配置，来自 qsearch 自身
+  `跨分支最优组合_v7_最终推荐.json` 迭代结果。**发现一个未在此前记录的
+  域不一致**：来源用 CSI500 回测，本 builder 默认 CSI1000（与本项目其余
+  策略一致）——已在卡片和迁入包中补记为已知缺口，不是隐藏问题。
+- `limit_up_continuation_v1`：涨停生态延续（1-2板），`NEXT_STAGE_BLUEPRINT.md`
+  §2.2 P0 方向的第一次实现。**没有任何来源的先验回测证据**——这是本项目
+  内部新组装的信号，admission run 本身就是第一份证据，不是复现已有结论。
+  只做延续，不做炸板反转。
+- `lhb_cross_sectional_v1`：与既有事件跟随型 `lhb_*` 家族（已 PAUSE_CANDIDATE）
+  区分开的滚动截面聪明钱评分，方向参考 analysis_v2 提到的"P3 DT Alpha
+  截面"但非其复现。
+- `c7_regime_adaptive_v1`：analysis_v2 C7/RAMA 移植，四处必要数据替代
+  （CSI1000代替CSI800、20日动量代替跨资产动量、5日反转代替情绪因子、
+  close-amount相关性代替未验证的低波稳定公式）。因来源回撤达 -63.5%~-80.1%，
+  卡片将 `max_portfolio_weight` 设为 5%，明确定位为小权重 sleeve。
+
+开发过程中发现并修复了两个真实 bug（非本批新增代码本身之外）：
+`quality_factors.merge_quality_into_panel` 在 `fina_indicator.pub_date`
+与 `panel.trade_date` 的 datetime64 精度不一致时会报 merge 错误——已改为
+显式统一两侧精度，`gdhs_quality_fusion.py`（该函数的既有调用方）测试
+确认无回归。另有多处 `.groupby().apply()` 返回同形状子集时，当前 pandas
+版本会静默丢弃分组列——已在 `s5_top2pct.py` 改为向量化 rank 选择法，
+与项目其余代码一致写法。
+
+全部 8 个 batch2 策略（wave1 四个 + wave2 四个）已加入
+`forward_paper_batch2_v1.yaml`，全部 `SHADOW`。589 项测试全绿
+（5 skipped），含本轮新增约 47 项。
+
 尚未开始：Cascade Phase B（独立 sleeve 化）、微盘国九条财务筛选 v2、
-LR 真实系数接入。
+LR 真实系数接入、broken-board reversal（限价反包）子策略、任何策略的
+真实数据 admission run。

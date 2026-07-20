@@ -2,11 +2,11 @@ schema_version: admission_config/1.1
 mode: paper_daily
 
 # Batch2 onboarding evidence book (STRATEGY_ONBOARDING_PLAN_20260720.md /
-# DEVELOPMENT_PLAN_BATCH2_20260720.md). Deliberately separate from
-# forward_paper_daily_v6 (formal roster) and forward_paper_candidates_v1
-# (existing extended candidates) -- this book only holds the five
-# batch2 representatives so their evidence never mixes with either
-# existing ledger.
+# DEVELOPMENT_PLAN_BATCH2_20260720.md, waves 1 and 2). Deliberately
+# separate from forward_paper_daily_v6 (formal roster) and
+# forward_paper_candidates_v1 (existing extended candidates) -- this
+# book only holds the batch2 representatives so their evidence never
+# mixes with either existing ledger.
 data:
   provider: local_tushare
   root: data
@@ -30,6 +30,14 @@ strategies:
   # see DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2).
   - {strategy_id: rolling_ic_fusion_v5_clean, version: v5_clean_v1, allocation: 0.0, run_state: SHADOW, family_id: rolling_ic}
   - {strategy_id: pure_small_mv, version: v1, allocation: 0.0, run_state: SHADOW, family_id: pure_small_cap}
+  # Wave 2 -- higher-friction / higher-risk candidates (Tier 2/3 in the
+  # ammunition plan). All SHADOW pending admission-run evidence; c7 in
+  # particular carries a documented high-drawdown source and several
+  # data-availability substitutions (see its strategy card).
+  - {strategy_id: s5_top2pct_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: s5_moneyflow_momentum}
+  - {strategy_id: limit_up_continuation_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  - {strategy_id: lhb_cross_sectional_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: lhb_cross_sectional}
+  - {strategy_id: c7_regime_adaptive_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: c7_regime_adaptive}
 
 periods:
   research: [2021-01-01, 2022-12-31]

@@ -1,0 +1,34 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "lhb_cross_sectional_v1",
+  "version": "v1",
+  "import_date": "2026-07-20",
+  "source_repo": "none -- new assembly inside this project, inspired by analysis_v2 research findings",
+  "source_path": "analysis_v2 docs/research/research_findings_consolidated.md (P3: DT Alpha cross-section, concept reference only)",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/lhb_cross_sectional.py::build_lhb_cross_sectional",
+    "strategy_card": "strategy_cards/lhb_cross_sectional_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (lhb_cross_sectional_v1)",
+    "evidence_summary": "strategy_cards/lhb_cross_sectional_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/lhb_cross_sectional_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/lhb_cross_sectional_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for lhb_cross_sectional_v1 under forward_paper_batch2_v1.yaml",
+    "Compute PnL correlation against the existing event-following lhb_overlay family -- high correlation would mean this is the same negative alpha re-sliced, not new evidence",
+    "If evidence is favorable, revisit whether analysis_v2's actual P3 signal definition (not available for direct inspection) differs materially from this project's rolling-sum approximation"
+  ],
+  "known_issues": [
+    "analysis_v2's P3 'DT Alpha cross-section, IC=0.13, IR=10.5' number is a concept reference, not a reproduced signal -- this project's exact rolling-window construction was not verified against analysis_v2's own implementation (which was not available for direct inspection).",
+    "Shares the same lhb_detail_summary vendor data with pit_quality=WARN as every other LHB-derived strategy in this registry -- real publication timestamps are not confirmed.",
+    "Zero prior backtest of this exact rolling-cross-sectional construction."
+  ],
+  "notes": "Representative of AMMUNITION_SOURCING_PLAN_20260720.md Tier 3 #2. Must not be read as validating the existing event-following lhb_* family, which remains PAUSE_CANDIDATE independent of this card's outcome."
+}

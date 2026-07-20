@@ -1,0 +1,24 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "s5_top2pct_v1",
+  "source": "qsearch 跨分支最优组合_v7_最终推荐.json (own iterative cross-branch search, v5 -> v6 -> v7)",
+  "generated_at": "2026-07-20T00:00:00+08:00",
+  "total_versions_explored": 6,
+  "experiment_family": "s5_lowvol_momentum",
+  "final_experiment_id": "v7_t2_lin",
+  "census_completeness": "partial",
+  "census_completeness_note": "This documents qsearch's own recorded iteration history (v5 baseline through 6 named variants), not a search performed inside this project. DSR/PBO/FDR must not be computed as if this were an in-project trial history.",
+  "versions": [
+    {"version_id": "v5_S5_original", "config": "S5@Top10%+equal-weight, 5d", "sharpe": 0.617, "annual_return_pct": 12.36, "status": "explored_superseded"},
+    {"version_id": "v6_T3_lin", "config": "S5@Top3%+linear-weight, 5d", "sharpe": 0.781, "annual_return_pct": 16.03, "status": "explored_superseded"},
+    {"version_id": "v7_T2_lin", "config": "S5@Top2%+linear-weight, 5d", "sharpe": 0.86, "annual_return_pct": 17.88, "is_final": true, "status": "import_as_s5_top2pct_v1"},
+    {"version_id": "v7_T1_lin", "config": "S5@Top1%+linear-weight, 5d", "sharpe": 0.993, "annual_return_pct": 22.09, "status": "rejected_oos_2026_breakdown"},
+    {"version_id": "v7_T3_1.3x", "config": "S5@Top3%+linear+1.3x leverage, 5d", "sharpe": 0.761, "annual_return_pct": 20.32, "status": "explored_superseded"},
+    {"version_id": "v7_T2_MA_1.3x", "config": "S5@Top2%+linear+MA200+1.3x leverage, 5d", "sharpe": 0.845, "annual_return_pct": 19.84, "status": "explored_alternative_higher_return"}
+  ],
+  "key_insights": [
+    "The source itself flags a Top3%_lin+stop-loss(-7%) variant at 47% annual/Sharpe 2.5 as having a CONFIRMED look-ahead bias (skipping stop-loss stocks rather than recording the loss) -- that variant is explicitly excluded from this import.",
+    "Top-1% has the highest IS Sharpe (0.993) but a confirmed OOS-2026 breakdown (-21.5%); this import deliberately uses Top-2%, not Top-1%.",
+    "Segment breakdown for the imported v7_T2_lin config: IS(2020-2024) Sharpe 0.876/+18.5%, OOS-2025 Sharpe 1.011/+19.7%, OOS-2026 Sharpe 0.269/+5.6% -- the OOS-2026 weakness is real and disclosed, not hidden."
+  ]
+}

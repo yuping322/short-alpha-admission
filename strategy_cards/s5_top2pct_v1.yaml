@@ -1,0 +1,85 @@
+schema_version: strategy_card/1.1
+strategy_id: s5_top2pct_v1
+version: v1
+display_name: S5低波动率动量（Top2%线性加权）
+status: research
+hypothesis:
+  economic_logic: qsearch自有S5策略（资金流强度+52周新高+10日/5日动量+20日低波动 五因子等权rank融合）在"Top2%+线性加权"配置下的历史迭代表现最优。资金流Alpha驱动+低波动风控底座+动量趋势捕捉。
+  expected_edge: qsearch跨分支v7最终推荐：Sharpe 0.860，年化+17.88%，MDD -21.6%；IS(2020-2024) Sharpe 0.876；OOS-2025 Sharpe 1.011；OOS-2026 Sharpe仅0.269，来源本身已标注走弱。
+  falsification: 统一口径lockbox净收益不为正，或OOS-2026的走弱趋势在本系统数据上进一步恶化为负收益。
+signal_definition:
+  beta: moneyflow_momentum_lowvol
+  alpha: mean(rank(F15_moneyflow), rank(F7_high52w), rank(F2_mom10), rank(F1_mom5), rank(F3_lowvol20))
+  selection: daily top 2pct csi1000
+  side: long
+  hold_days: 5
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_pct: 0.02
+  weighting: linear
+regime:
+  expected:
+  - risk_on_diffusion
+  - risk_on_concentrated
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: moneyflow
+    known_at: T_after_close
+  point_in_time_risks:
+  - extreme_concentration_capacity_risk_at_top2pct
+  - source_reference_universe_is_csi500_this_builder_defaults_to_csi1000
+evidence:
+  external_project: qsearch
+  external_evidence_id: cross_branch_best_v7_s5_top2pct
+  external_code_revision: qsearch@跨分支最优组合_v7_最终推荐.json;best_for_live_trading/strategies/s5_lowvol_momentum.py
+  experiment_family: s5_lowvol_momentum
+  final_experiment_id: s5_top2pct_v1
+  trial_census_status: partial
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- csi500_not_csi1000_domain_mismatch
+- extreme_concentration_top2pct
+- oos_2026_weakness_reported_by_source
+- no_independent_trial_census
+risk_budget:
+  max_portfolio_weight: 0.06
+  max_single_name_weight: 0.08
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/s5_top2pct.py::build_s5_top2pct
+  notes: 'Batch2 wave-2 candidate (Tier 2 #4 in AMMUNITION_SOURCING_PLAN_20260720.md).
+    Top-2% concentration is extreme relative to this project''s CNY 10,000,000
+    paper capital base; capacity must be checked in the admission run before
+    any weight is considered. The source JSON explicitly warns against the
+    Top-1% variant (OOS-2026 -21.5%) -- this card deliberately uses Top-2%,
+    not Top-1%.'

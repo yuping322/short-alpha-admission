@@ -1,0 +1,35 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "s5_top2pct_v1",
+  "version": "v1",
+  "import_date": "2026-07-20",
+  "source_repo": "yuping322/qsearch",
+  "source_path": "best_for_live_trading/strategies/s5_lowvol_momentum.py; 跨分支最优组合_v7_最终推荐.json",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "partial",
+  "files": {
+    "strategy_builder": "strategies/s5_top2pct.py::build_s5_top2pct",
+    "strategy_card": "strategy_cards/s5_top2pct_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (s5_top2pct_v1)",
+    "evidence_summary": "strategy_cards/s5_top2pct_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/s5_top2pct_v1_import_package/trial_census.json",
+    "reference_metrics": "strategy_cards/s5_top2pct_v1_import_package/reference_metrics.json",
+    "import_manifest": "strategy_cards/s5_top2pct_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for s5_top2pct_v1 under forward_paper_batch2_v1.yaml",
+    "Check realistic capacity at Top-2% concentration against the CNY 10,000,000 paper capital base",
+    "Compare unified T+1 VWAP + 15bp recompute against the qsearch cross-branch v7 reference numbers, especially the OOS-2026 weakness the source already flags"
+  ],
+  "known_issues": [
+    "Reference numbers come from qsearch's own iterative cross-branch search (v5->v6->v7), which this project did not reproduce -- trial_census documents that search at the summary level only.",
+    "Top-2% concentration is far more extreme than this project's other Window strategies (typically Top 30-75); real fill/impact risk at this concentration is unverified.",
+    "moneyflow (buy_lg_vol/sell_lg_vol) data quality/coverage has not been separately audited for this strategy."
+  ],
+  "notes": "Representative of AMMUNITION_SOURCING_PLAN_20260720.md Tier 2 #4. This is qsearch's own internal iteration result, not an external migration -- the qsearch source JSON's own warning block (OOS-2026 weakness, Top-1% look-ahead-tainted variant) is carried forward verbatim into this card's defect tags rather than cherry-picking only the favorable Top-2% numbers."
+}

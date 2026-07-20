@@ -1,0 +1,89 @@
+schema_version: strategy_card/1.1
+strategy_id: limit_up_continuation_v1
+version: v1
+display_name: 涨停生态延续（1-2板）
+status: research
+hypothesis:
+  economic_logic: 涨停后1-2个交易日内延续概率高于随机，但根据本项目LHB研究（tradeability=C层平均封板高度更高、成交率更低），过高板位可成交性和收益均恶化，因此只做1-2板窗口，不做高位接力。
+  expected_edge: 尚无本系统或任何来源的独立回测证据；这是 NEXT_STAGE_BLUEPRINT.md §2.2 中列为P0的新方向的第一次实现，属于探索阶段。
+  falsification: 统一口径下净收益不为正，或D1-D3持有期贡献为负（复现LHB研究中"D1优于D3但D1仍为负"的模式）。
+signal_definition:
+  beta: limit_up_ecology
+  alpha: board_height_as_of_yesterday_close
+  selection: daily board_height in [1,2] csi1000
+  side: long
+  hold_days: 3
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  min_streak: 1
+  max_streak: 2
+regime:
+  expected:
+  - risk_on_diffusion
+  - risk_on_concentrated
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+  - repair_window
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_close
+  point_in_time_risks:
+  - no_auction_or_minute_data_fill_quality_unverified
+  - limit_price_rule_approximated_from_prev_close
+evidence:
+  external_project: qsearch/analysis_v2/jk2bt (concept only, no single migrated source)
+  external_evidence_id: limit_up_ecology_p0_first_implementation
+  external_code_revision: none -- new assembly inside this project
+  experiment_family: limit_up_ecology
+  final_experiment_id: limit_up_continuation_v1
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- no_auction_or_minute_data
+- fill_quality_unverified
+- broken_board_reversal_not_implemented
+- no_trial_census
+- untested_new_signal
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/limit_up_continuation.py::build_limit_up_continuation
+  notes: 'Batch2 wave-2 candidate (Tier 3 #1 in AMMUNITION_SOURCING_PLAN_20260720.md,
+    P0 in NEXT_STAGE_BLUEPRINT.md §2.2). This is a first implementation with
+    zero prior backtest evidence anywhere -- treat lockbox results here as the
+    only evidence that exists, not as confirmation of a pre-existing claim.
+    Fill-quality caveat inherited from this project''s existing LHB findings
+    (RESEARCH_EVIDENCE_MEMO_20260718.md): can_enter=True fills ~89% but net
+    sleeve contribution still negative in that unrelated study -- a reminder
+    that fillability alone does not imply alpha.'
