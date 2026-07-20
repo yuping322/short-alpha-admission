@@ -1,4 +1,0 @@
-  File "<string>", line 72
-                        Some
-                            ^
-SyntaxError: EOF while scanning triple-quoted string literal

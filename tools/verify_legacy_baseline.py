@@ -6,16 +6,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 
-ROOT = Path(__file__).resolve().parents[2]
-ANALYSIS_V2_ROOT = ROOT.parent / "analysis_v2"
+ROOT = Path(__file__).resolve().parents[1]
+ANALYSIS_V2_ROOT = Path(os.environ.get("SAA_ANALYSIS_V2_ROOT", ROOT / "vendor" / "analysis_v2"))
 DEFAULT_BASELINE = (
     ROOT
-    / "output"
+    / "var"
     / "short_alpha_review"
     / "runs"
     / "legacy_baseline_20260712"

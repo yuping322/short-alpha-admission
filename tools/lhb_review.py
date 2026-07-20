@@ -14,11 +14,11 @@ LHB 多品种过拟合审查 — DSR/PBO/FDR pipeline
      — Benjamini-Hochberg 过程控制，q=0.25。
 
 输出:
-  output/short_alpha_review/lhb_review.csv       — 各 variant 的 DSR/PBO/FDR 明细
-  output/short_alpha_review/lhb_review_summary.txt  — 汇总建议
+  var/short_alpha_review/lhb_review.csv       — 各 variant 的 DSR/PBO/FDR 明细
+  var/short_alpha_review/lhb_review_summary.txt  — 汇总建议
 
 调用方式 (production, 手动运行):
-  cd /Users/yuping/Downloads/git/qsearch/short_alpha_admission_system
+  cd /path/to/short-alpha-admission
   .venv/bin/python3 -u tools/lhb_review.py
 
 集成:
@@ -41,10 +41,10 @@ import pandas as pd
 from scipy.stats import norm
 
 # ── Path setup ──────────────────────────────────────────────
-ROOT = Path("/Users/yuping/Downloads/git/qsearch")
-PROJECT_ROOT = ROOT / "short_alpha_admission_system"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ROOT = PROJECT_ROOT
 SRC = PROJECT_ROOT / "src"
-OUTPUT_DIR = PROJECT_ROOT / "output" / "short_alpha_review"
+OUTPUT_DIR = PROJECT_ROOT / "var" / "short_alpha_review"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(SRC))
 

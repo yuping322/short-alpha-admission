@@ -1,16 +1,28 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from short_alpha_admission.market_data import LocalTushareProvider
 from short_alpha_admission.registry import resolve_registry
 from short_alpha_admission.strategies.moneyflow import build_moneyflow_repair
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _data_root() -> Path:
+    root = Path(os.environ.get("SAA_TEST_DATA_ROOT", PROJECT_ROOT / "data")).expanduser()
+    if not root.exists():
+        pytest.skip("requires a local market-data release; set SAA_TEST_DATA_ROOT")
+    return root
+
+
 def test_moneyflow_repair_uses_local_provider_end_to_end() -> None:
-    root = Path(__file__).resolve().parents[2]
+    root = _data_root()
     provider = LocalTushareProvider(root)
     signals, observations = build_moneyflow_repair(
         root, "2025-01-01", "2025-03-31", data_provider=provider,
@@ -25,9 +37,9 @@ def test_moneyflow_repair_uses_local_provider_end_to_end() -> None:
 
 
 def test_all_registered_strategies_build_from_project_provider() -> None:
-    root = Path(__file__).resolve().parents[2]
-    project = root / "short_alpha_admission_system"
-    provider = LocalTushareProvider(root, factor_cache_root=root.parent / "analysis_v2" / "data_cache" / "factors")
+    root = _data_root()
+    project = PROJECT_ROOT
+    provider = LocalTushareProvider(root, factor_cache_root=root / "data" / "factor_cache" / "e5c_embedded_v2")
     for spec in resolve_registry(project):
         assert spec.uses_market_data_provider
         signals, observations = spec.builder(root, "2025-01-01", "2025-03-31", data_provider=provider)

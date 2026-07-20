@@ -4,7 +4,7 @@
 
 ## 1. 迁移目标
 
-把 `scripts/short_alpha_review.py` 已完成的能力移入 `short_alpha_admission_system/src/short_alpha_admission/`，同时保留原始结果作为回归基线。迁移不是重写研究逻辑，也不在同一批提交里改变策略公式。
+把 `scripts/short_alpha_review.py` 已完成的能力移入 `src/short_alpha_admission/`，同时保留原始结果作为回归基线。迁移不是重写研究逻辑，也不在同一批提交里改变策略公式。
 
 ## 2. 当前函数到目标模块
 
@@ -38,7 +38,7 @@
 
 状态：已完成，基线为 `legacy_baseline_20260712`。
 
-1. 运行旧脚本一次并保存为 `output/short_alpha_review/runs/legacy_baseline_20260712/`。
+1. 运行旧脚本一次并保存为 `var/short_alpha_review/runs/legacy_baseline_20260712/`。
 2. 保存输入路径、文件大小、mtime、可计算时保存 sha256。
 3. 保存旧程序参数和 qsearch git 状态。
 4. 增加 golden comparison 工具，比较表结构、主键和数值容差。
@@ -91,7 +91,7 @@
 ## 5. 首批实际开发顺序
 
 ```text
-1. 建 short_alpha_admission_system/src/short_alpha_admission 包骨架
+1. 建 src/short_alpha_admission 包骨架
 2. 加 StrategyCard 与 SignalBoard validator
 3. 迁 industry_heat adapter
 4. 迁 legacy metrics/reporting

@@ -190,7 +190,6 @@ def _paths_for_source(root: Path, logical_name: str) -> list[Path]:
         "option_pcr": [data / "cross_asset" / "option_pcr.parquet", data / "option" / "option_pcr.parquet", data / "options" / "option_pcr.parquet"],
         "e5c_factor_cache": [
             data / "factor_cache" / "e5c_embedded_v2",
-            root.parent / "analysis_v2" / "data_cache" / "factors",
         ],
         "stock_basic": [data / "tushare" / "stock_basic"],
         "st_flags_pit": [data / "tushare" / "namechange"],

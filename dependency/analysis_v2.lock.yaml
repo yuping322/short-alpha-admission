@@ -14,7 +14,7 @@ reference_source:
 
 artifact:
   type: wheel
-  path: short_alpha_admission_system/vendor/analysis_v2/analysis_v2-2.0.1-py3-none-any.whl
+  path: vendor/analysis_v2/analysis_v2-2.0.1-py3-none-any.whl
   sha256: d259f6383448c75c8fcff63a125547b39f366a0617d125e8a66cf726d31ed6b7
   built_from_clean_commit: true
 

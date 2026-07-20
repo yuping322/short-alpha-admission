@@ -1,4 +1,6 @@
-# 短周期进攻策略准入系统方案
+# 短周期进攻策略准入系统
+
+> 本仓库已从 `qsearch` 独立。qsearch 只负责因子搜索和候选发布；本项目负责策略准入、paper、审计和生命周期管理。运行状态默认写入 `var/`，生产环境应通过 `SAA_STATE_ROOT`、`SAA_DATA_ROOT` 和 `SAA_FACTOR_CACHE_ROOT` 指向独立存储。
 
 ## 0. 项目文件索引
 
@@ -65,8 +67,8 @@ MIGRATION_PLAN = 下一步具体移动哪些代码、怎么保持结果不变
 当前正式通用入口是：
 
 ```text
-short_alpha_admission_system/run_multi_admission.py
-short_alpha_admission_system/run_paper.py
+run_multi_admission.py
+run_paper.py
 ```
 
 `scripts/short_alpha_review.py` 仅保留为冻结的 legacy 研究基线；`run_admission.py` 保留 Industry Heat 专项回归模式。四条策略线都已完成第一版工程迁移，但 generic runner 还没有补齐 schema 中声明的全部终审表和自动启停能力。
@@ -87,19 +89,19 @@ short_alpha_admission_system/run_paper.py
 从一个 immutable admission run 和可选 historical paper run 生成静态报告：
 
 ```bash
-PYTHONPATH=short_alpha_admission_system/src \
-  python short_alpha_admission_system/run_review.py build \
-  --run-dir output/short_alpha_review/runs/<run_id> \
-  --paper-dir output/short_alpha_review/paper/<paper_run_id> \
-  --output-dir output/short_alpha_review/reviews/<packet_id>
+PYTHONPATH=src \
+  python run_review.py build \
+  --run-dir var/short_alpha_review/runs/<run_id> \
+  --paper-dir var/short_alpha_review/paper/<paper_run_id> \
+  --output-dir var/short_alpha_review/reviews/<packet_id>
 ```
 
 本地打开静态文件即可阅读；需要追加人工批注时启动：
 
 ```bash
-PYTHONPATH=short_alpha_admission_system/src \
-  python short_alpha_admission_system/run_review.py serve \
-  --packet output/short_alpha_review/reviews/<packet_id>
+PYTHONPATH=src \
+  python run_review.py serve \
+  --packet var/short_alpha_review/reviews/<packet_id>
 ```
 
 报告不会改变源 run。缺少 regime、decision、overlap 或归因 artifact 时，页面显示明确的 `DataBlocked`。
@@ -156,7 +158,7 @@ src/short_alpha_admission/strategies/
 当前仓库已经有很多研究脚本和产物：
 
 - `scripts/short_alpha_review.py`
-- `output/short_alpha_review/latest/`
+- `var/short_alpha_review/latest/`
 - `scripts/d1d3_alpha_poc.py`
 - `scripts/industry_heat_research.py`
 - `scripts/moneyflow_*`

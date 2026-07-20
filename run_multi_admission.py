@@ -6,12 +6,13 @@ import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
-ROOT = PROJECT.parent
+ROOT = PROJECT
 SRC = PROJECT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from short_alpha_admission.runner import run_registered
+from short_alpha_admission.paths import canonical_output_root
 
 
 def main() -> int:
@@ -26,7 +27,7 @@ def main() -> int:
     parser.add_argument("--max-open-gap", type=float)
     parser.add_argument("--participation-rate", type=float)
     parser.add_argument("--run-id", default="multi_admission_latest")
-    parser.add_argument("--output-root", default=str(ROOT / "output" / "short_alpha_review" / "runs"))
+    parser.add_argument("--output-root", default=str(canonical_output_root(PROJECT) / "runs"))
     parser.add_argument("--config", default=str(PROJECT / "config" / "admission.yaml"))
     parser.add_argument("--all-scenarios", action="store_true")
     args = parser.parse_args()

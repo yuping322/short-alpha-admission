@@ -4,7 +4,7 @@
 
 ## 1. 设计目标
 
-目标不是重写大框架，而是在现有 qsearch 和 analysis_v2 基础上，搭一条短周期进攻策略准入流水线。
+目标不是重写大框架，而是在版本化 market-data release 和可选 `analysis_v2` 指标包基础上，搭一条短周期进攻策略准入流水线。
 
 第一版技术目标：
 
@@ -45,7 +45,7 @@ scripts/short_alpha_review.py
 当脚本超过维护边界后，迁移到：
 
 ```text
-short_alpha_admission_system/src/short_alpha_admission/
+src/short_alpha_admission/
 ```
 
 拆分：
@@ -520,7 +520,7 @@ Reject if:
 CLI：
 
 ```bash
-python short_alpha_admission_system/run_multi_admission.py \
+python run_multi_admission.py \
   --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair \
   --start 2021-01-01 \
   --end 2026-06-30 \
@@ -853,13 +853,13 @@ DataCatalog 负责路径解析、存在性、schema、覆盖日期和 fingerprin
 Runner 先写临时目录：
 
 ```text
-output/short_alpha_review/.staging/{run_id}/
+var/short_alpha_review/.staging/{run_id}/
 ```
 
 全部 hard validation 和 manifest hash 完成后，原子移动到：
 
 ```text
-output/short_alpha_review/runs/{run_id}/
+var/short_alpha_review/runs/{run_id}/
 ```
 
 失败 run 保留 `run_status.json` 和日志，但不更新 latest。`latest` 只指向最后一个成功完整 run。
@@ -869,9 +869,9 @@ output/short_alpha_review/runs/{run_id}/
 当前可运行命令：
 
 ```bash
-python short_alpha_admission_system/run_multi_admission.py --strategies industry_heat --run-id <run_id>
-python short_alpha_admission_system/run_multi_admission.py --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <run_id>
-python short_alpha_admission_system/run_paper.py --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <paper_run_id>
+python run_multi_admission.py --strategies industry_heat --run-id <run_id>
+python run_multi_admission.py --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <run_id>
+python run_paper.py --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <paper_run_id>
 python -m pytest tests/test_short_alpha_registry.py tests/test_short_alpha_admission_migration.py tests/test_regime_activation.py -q
 ```
 
@@ -974,7 +974,7 @@ Profile 读取后不可修改，内容 hash 写入 activation plan。正式工�
 ## 29. 每日正式输出
 
 ```text
-output/short_alpha_review/runtime/{trade_date}/
+var/short_alpha_review/runtime/{trade_date}/
   regime_snapshot.json
   activation_plan.json
   active_strategy_signals.parquet

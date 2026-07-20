@@ -12,6 +12,7 @@ from .normalize import normalize
 from .publish import commit_staged_publications, publish_dataset, sha256
 from .sources import DailySource, fetched_at_utc
 from .validate import validate
+from ..paths import canonical_output_root
 
 
 CORE_DATASETS = ("trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow", "benchmark_csi1000")
@@ -38,7 +39,7 @@ class DailyRefresh:
         self.source = source
         # Keep mutable operational receipts separate from immutable,
         # profile-aware releases published by data_release.py.
-        self.output_root = output_root or self.root / "output" / "short_alpha_review" / "daily_refresh_runs"
+        self.output_root = output_root or canonical_output_root(self.root) / "daily_refresh_runs"
 
     @staticmethod
     def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:

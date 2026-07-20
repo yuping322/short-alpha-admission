@@ -83,7 +83,7 @@ class RunConfig:
     block_star_board: bool = True
     max_exit_delay: int = 5
     renormalize_after_reject: bool = False
-    output_root: Path = Path("output/short_alpha_review/runs")
+    output_root: Path = Path("var/short_alpha_review/runs")
     data: DataConfig = field(default_factory=DataConfig)
     fingerprint_inputs: bool = True
     extra: dict[str, Any] = field(default_factory=dict)

@@ -47,7 +47,7 @@ flowchart LR
   subgraph Inputs["Inputs"]
     I1["qsearch data/stocks"]
     I2["qsearch output/d1d3_alpha_poc"]
-    I3["qsearch output/short_alpha_review"]
+    I3["qsearch var/short_alpha_review"]
     I4["analysis_v2 factor cache"]
     I5["analysis_v2 backtesting/evaluation"]
     I6["Tushare/LHB/Moneyflow caches"]
@@ -227,8 +227,8 @@ flowchart LR
 当前通用入口：
 
 ```text
-short_alpha_admission_system/run_multi_admission.py
-short_alpha_admission_system/run_paper.py
+run_multi_admission.py
+run_paper.py
 ```
 
 `scripts/short_alpha_review.py` 是冻结的第一版历史研究/终审混合入口，只作为 legacy reference。

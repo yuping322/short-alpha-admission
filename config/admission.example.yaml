@@ -3,8 +3,8 @@ mode: admission
 
 data:
   provider: local_tushare
-  root: ../
-  factor_cache_root: ../data/factor_cache/e5c_embedded_v2
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 
 run:
@@ -50,11 +50,11 @@ portfolio:
   idle_cash_return: 0.0
 
 dependency:
-  analysis_v2_lock: short_alpha_admission_system/dependency/analysis_v2.lock.yaml
+  analysis_v2_lock: dependency/analysis_v2.lock.yaml
   fallback_allowed: false
 
 outputs:
-  root: output/short_alpha_review/runs
+  root: var/short_alpha_review/runs
   update_latest_on_success: true
   fingerprint_inputs: true
 

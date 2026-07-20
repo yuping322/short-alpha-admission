@@ -35,7 +35,7 @@ formal v6 NAV.
 Create a new book only after all of the following are true:
 
 1. A `DATA_READY` manifest exists for the actual trade date under
-   `output/short_alpha_review/data_refresh/`.
+   `var/short_alpha_review/data_refresh/`.
 2. The preflight command returns no `BLOCK` rows.
 3. The book was frozen before the first eligible signal date using
    `run_paper.py --paper-init --book-kind FORWARD`.
@@ -54,7 +54,7 @@ After the market closes and data updates complete, run the freshness gate:
 
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
-  --output-root output/short_alpha_review/paper \
+  --output-root var/short_alpha_review/paper \
   --run-id forward_paper_daily_v6 --book-kind FORWARD --check-only
 ```
 
@@ -67,7 +67,7 @@ When the preflight passes, create the session:
 ```bash
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
-  --output-root output/short_alpha_review/paper \
+  --output-root var/short_alpha_review/paper \
   --history-start 2021-01-01 --run-id forward_paper_daily_v6 --book-kind FORWARD
 ```
 
@@ -78,7 +78,7 @@ configuration.
 ## Book Layout
 
 ```text
-output/short_alpha_review/paper/forward_paper_daily_v6/
+var/short_alpha_review/paper/forward_paper_daily_v6/
   state.json
   manifest.json
   sessions/trade_date=YYYY-MM-DD/
@@ -114,7 +114,7 @@ forward book is never silently continued with altered logic.
 
 The scheduler shares one data release and regime observation with the formal
 book, then appends the same trade date to
-`output/short_alpha_review/paper/forward_paper_candidates_v1/`. This book is
+`var/short_alpha_review/paper/forward_paper_candidates_v1/`. This book is
 deliberately isolated: its 11 runnable strategies are reviewed by sleeve and
 family, while 6 blocked definitions remain archived. Candidate NAV never
 changes the formal v6 readout. A candidate failure
@@ -129,7 +129,7 @@ For the first settlement on `2026-07-21`:
 
 ```bash
 .venv/bin/python ops/forward_paper_check.py \
-  --book ../output/short_alpha_review/paper/forward_paper_daily_v6 \
+  --book ../var/short_alpha_review/paper/forward_paper_daily_v6 \
   --trade-date 2026-07-21
 ```
 

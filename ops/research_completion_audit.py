@@ -13,7 +13,7 @@ import pandas as pd
 import yaml
 
 PROJECT = Path(__file__).resolve().parents[1]
-WORKSPACE = PROJECT.parent
+WORKSPACE = PROJECT
 DEFAULT_RUN = "unified_four_strategy_long_v1_20260718c"
 DEFAULT_BOOK = "forward_paper_research_v18"
 DEFAULT_FORWARD_POLICY = "activation_policy.forward_holdout_v1.yaml"
@@ -21,6 +21,7 @@ DEFAULT_FORWARD_POLICY = "activation_policy.forward_holdout_v1.yaml"
 sys.path.insert(0, str(PROJECT / "src"))
 sys.path.insert(0, str(PROJECT / "ops"))
 from short_alpha_admission.baseline import compare_baseline
+from short_alpha_admission.paths import canonical_output_root
 from forward_paper_check import build_book_status
 
 
@@ -147,7 +148,7 @@ def _classify_baseline_change(identity: dict[str, object]) -> dict[str, object]:
 
 
 def _latest_regime_snapshot(workspace: Path) -> Path | None:
-    root = workspace / "output/short_alpha_review/regime_checks"
+    root = canonical_output_root(workspace) / "regime_checks"
     candidates = sorted(root.glob("trade_date=*/regime_snapshot.json"))
     return candidates[-1] if candidates else None
 
@@ -244,13 +245,14 @@ def main() -> int:
     parser.add_argument("--review-dir", help="versioned longitudinal review directory; defaults to the fixed baseline review")
     parser.add_argument("--output")
     args = parser.parse_args()
-    run_dir = PROJECT / "output/short_alpha_review/runs" / args.run_id
-    html_dir = Path(args.review_dir).expanduser() if args.review_dir else PROJECT / "output/short_alpha_review/longitudinal" / args.run_id
-    book_dir = PROJECT / "output/short_alpha_review/paper" / args.book_id
-    registry = PROJECT / "output/short_alpha_review/baseline_registry.json"
+    state = canonical_output_root(PROJECT)
+    run_dir = state / "runs" / args.run_id
+    html_dir = Path(args.review_dir).expanduser() if args.review_dir else state / "longitudinal" / args.run_id
+    book_dir = state / "paper" / args.book_id
+    registry = state / "baseline_registry.json"
     regime = _latest_regime_snapshot(WORKSPACE)
     forward_policy = PROJECT / "config/regime" / DEFAULT_FORWARD_POLICY
-    output = Path(args.output).expanduser() if args.output else PROJECT / "output/short_alpha_review/audits/research_completion_audit.json"
+    output = Path(args.output).expanduser() if args.output else state / "audits/research_completion_audit.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     payload = build_audit(run_dir, html_dir, book_dir, registry, args.baseline_name, regime, forward_policy)
     output.write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")

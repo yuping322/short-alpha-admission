@@ -16,7 +16,7 @@
 | 生效权重 | `base_weight * activation_multiplier`，暂停资金保留为现金，不再重新分配 |
 | Admission 回测 | `regime=observe`；不允许开发态 activation 改写策略准入收益 |
 | Activation | 统一检查 admission、`current_production_eligible`、数据健康、market regime、kill switch |
-| 运行产物 | 唯一根目录 `qsearch/output/short_alpha_review/` |
+| 运行产物 | 唯一根目录 `var/short_alpha_review/` |
 | Paper | 默认 `REHEARSAL`；`FORWARD` 必须预先 `paper-init` 并引用 `DATA_READY` release |
 | 实盘 | 没有 broker routing；所有订单和成交均为模拟 |
 
@@ -37,7 +37,7 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 本地读取验证至 `2026-07-17`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR 与 PIT 行业归属均可读。profile 预检全部通过；LHB 当日没有事件为预期的 `WARN`，不是数据阻断。
 
-正式 forward book 为 `output/short_alpha_review/paper/forward_paper_daily_v6/`，扩展证据 book 为 `output/short_alpha_review/paper/forward_paper_candidates_v1/`，首个可记录交易日均为 `2026-07-20`。v5、v18 和更早账本保留为只读证据，不再追加。截至本盘点日还没有可写入的 forward session，这是因为本地数据只到 `2026-07-17`，不能提前伪造未来交易日。
+正式 forward book 为 `var/short_alpha_review/paper/forward_paper_daily_v6/`，扩展证据 book 为 `var/short_alpha_review/paper/forward_paper_candidates_v1/`，首个可记录交易日均为 `2026-07-20`。v5、v18 和更早账本保留为只读证据，不再追加。截至本盘点日还没有可写入的 forward session，这是因为本地数据只到 `2026-07-17`，不能提前伪造未来交易日。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 
@@ -50,7 +50,7 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 `policy_frozen_before=2026-07-18`，仍然是 holdout candidate，不是 approved
 或 production policy；首个 forward session 之后禁止原地修改。
 
-产物在 `output/short_alpha_review/regime_checks/trade_date=2026-07-17/`。本次结果为 `STRESS`，候选动作是四个策略均 `PAUSE`；这是研究观察和 paper 记录的输入，不是生产启停命令，manifest 中 `live_activation_allowed=false`。
+产物在 `var/short_alpha_review/regime_checks/trade_date=2026-07-17/`。本次结果为 `STRESS`，候选动作是四个策略均 `PAUSE`；这是研究观察和 paper 记录的输入，不是生产启停命令，manifest 中 `live_activation_allowed=false`。
 
 纵向 HTML 另有 `review_gate_evidence_status.csv`：当前 policy 明确为
 `NOT_INDEPENDENT`，历史 paper replay 的日期不计入 forward paper。只有新的
@@ -71,7 +71,7 @@ holdout 后，才允许另行开启 policy PnL 对照。
 `FROZEN_CANDIDATE`，真正阻塞项只有历史 gate 的独立证据和
 `forward_paper_sessions`；它不会因为工程链路通过而
 返回“终审完成”。结果保存在
-`output/short_alpha_review/audits/research_completion_audit.json`。
+`var/short_alpha_review/audits/research_completion_audit.json`。
 
 在正式 forward 开始前做过两次临时真实数据回归：2026-07-17 单日回归
 验证了四策略信号、计划订单、regime 快照和 manifest 链路；2026-06-22
@@ -90,7 +90,7 @@ holdout 后，才允许另行开启 policy PnL 对照。
 
 # 首个交易日前或每日收盘后检查冻结账本
 .venv/bin/python ops/forward_paper_check.py \
-  --book output/short_alpha_review/paper/forward_paper_daily_v6
+  --book var/short_alpha_review/paper/forward_paper_daily_v6
 
 # 需要 TUSHARE_TOKEN；刷新 core 数据并发布不可变 release
 .venv/bin/python ops/daily_refresh.py refresh --trade-date YYYY-MM-DD
@@ -98,13 +98,13 @@ holdout 后，才允许另行开启 policy PnL 对照。
 # 市场数据出现前冻结一本 forward book
 .venv/bin/python run_paper.py --paper-init --book-kind FORWARD \
   --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
-  --output-root output/short_alpha_review/paper \
+  --output-root var/short_alpha_review/paper \
   --run-id forward_paper_daily_v6 --first-eligible-trade-date 2026-07-20
 
 # 只有 DATA_READY 后才允许写 forward session
 .venv/bin/python run_paper.py --book-kind FORWARD --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
-  --output-root output/short_alpha_review/paper \
+  --output-root var/short_alpha_review/paper \
   --run-id forward_paper_daily_v6
 ```
 

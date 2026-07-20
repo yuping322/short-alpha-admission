@@ -18,13 +18,14 @@ from short_alpha_admission.reporting.server import serve
 from short_alpha_admission.reporting.source import RunSource
 from short_alpha_admission.baseline import compare_baseline, register_baseline
 from short_alpha_admission.longitudinal import build_longitudinal_review
+from short_alpha_admission.paths import canonical_output_root
 
 
 def _build(args: argparse.Namespace) -> int:
     source = RunSource.open(Path(args.run_dir), verify_hashes=not args.skip_hashes)
     paper = RunSource.open(Path(args.paper_dir), verify_hashes=not args.skip_hashes) if args.paper_dir else None
     views = build_views(source, paper, PROJECT / "strategy_cards")
-    output = Path(args.output_dir) if args.output_dir else PROJECT.parent / "output" / "short_alpha_review" / "reviews" / source.run_id
+    output = Path(args.output_dir) if args.output_dir else canonical_output_root(PROJECT) / "reviews" / source.run_id
     if output.exists() and any(output.iterdir()) and not args.overwrite:
         raise FileExistsError(f"review packet exists; use --overwrite: {output}")
     if output.exists() and args.overwrite:

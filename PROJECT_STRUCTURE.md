@@ -2,7 +2,7 @@
 
 ## 1. 目录目标
 
-`short_alpha_admission_system/` 是一个独立方案包，用来沉淀短周期进攻策略准入系统。
+`` 是一个独立方案包，用来沉淀短周期进攻策略准入系统。
 
 它不直接承载大体量数据和回测结果，主要承载：
 
@@ -17,26 +17,26 @@
 大规模运行结果仍然放在：
 
 ```text
-output/short_alpha_review/
+var/short_alpha_review/
 ```
 
 当前正式通用入口是：
 
 ```text
-short_alpha_admission_system/run_multi_admission.py
-short_alpha_admission_system/run_paper.py
+run_multi_admission.py
+run_paper.py
 ```
 
 正式包代码位于：
 
 ```text
-short_alpha_admission_system/src/short_alpha_admission/
+src/short_alpha_admission/
 ```
 
 ## 2. 当前方案包结构
 
 ```text
-short_alpha_admission_system/
+
   README.md
   PLAIN_LANGUAGE_OVERVIEW.md
   CURRENT_STATE.md
@@ -91,7 +91,7 @@ short_alpha_admission_system/
 本节是后续拆包目标，不是当前目录清单。当前真实完成度以 `CURRENT_STATE.md` 为准；当前代码仍采用较扁平的 `data.py/execution.py/accounting.py/review.py/runner.py` 结构。
 
 ```text
-short_alpha_admission_system/src/short_alpha_admission/
+src/short_alpha_admission/
   __init__.py
   api.py                         # 稳定的程序入口，不放业务实现
   config.py                      # YAML -> 强类型运行配置
@@ -124,7 +124,7 @@ short_alpha_admission_system/src/short_alpha_admission/
 
   data/
     catalog.py                   # 数据逻辑名 -> 物理路径
-    loaders.py                   # qsearch 本地数据读取
+    loaders.py                   # 已配置 market-data release 的读取
     point_in_time.py             # known_at、发布日期校验
     universe.py                  # 股票池和交易日历
 
@@ -187,7 +187,7 @@ scripts/run_short_alpha_admission.py
 ## 3.1 配置和登记文件
 
 ```text
-short_alpha_admission_system/config/
+config/
   import_validation.yaml
   admission.yaml
   live_readiness.yaml
@@ -196,13 +196,13 @@ short_alpha_admission_system/config/
   regime/
   strategy_profiles/
 
-short_alpha_admission_system/strategy_cards/
+strategy_cards/
   e5c.yaml
   industry_heat.yaml
   moneyflow_repair.yaml
   lhb_overlay.yaml
 
-short_alpha_admission_system/
+
   dependency/
     analysis_v2.lock.yaml
     analysis_v2_api_contract.md
@@ -246,7 +246,7 @@ tests/short_alpha_admission/
 目标运行结果固定到。当前 generic runner 只生成其中的信号、执行、持仓、日度 PnL、基础汇总和 manifest；其余 review boards 仍待补：
 
 ```text
-output/short_alpha_review/
+var/short_alpha_review/
   latest/
     manifest.json
     strategy_cards.jsonl
@@ -347,18 +347,18 @@ admission:
 一个外部候选冻结并准备统一终审后，最多新增四类正式文件：
 
 ```text
-short_alpha_admission_system/strategy_cards/{strategy_id}.yaml
-short_alpha_admission_system/src/short_alpha_admission/strategies/{strategy_id}.py
-short_alpha_admission_system/tests/strategies/test_{strategy_id}.py
-output/short_alpha_review/runs/{run_id}/...
+strategy_cards/{strategy_id}.yaml
+src/short_alpha_admission/strategies/{strategy_id}.py
+tests/strategies/test_{strategy_id}.py
+var/short_alpha_review/runs/{run_id}/...
 ```
 
 外部 `signal_board.parquet` 只用于迁入对照。正式启用策略必须有本地稳定信号实现；不允许生产系统长期依赖某个外部项目的 latest 输出。
 
 ## 10. 数据与代码禁止混放
 
-- `short_alpha_admission_system/src/short_alpha_admission/` 不放 parquet/csv 研究结果；
-- `short_alpha_admission_system/` 不放运行产生的大表；
-- `output/short_alpha_review/runs/` 不作为代码输入的隐式 latest；
+- `src/short_alpha_admission/` 不放 parquet/csv 研究结果；
+- `` 不放运行产生的大表；
+- `var/short_alpha_review/runs/` 不作为代码输入的隐式 latest；
 - 生产运行必须通过 manifest 指向明确的输入 run ID；
 - 外部绝对路径只允许出现在配置或数据 catalog，不写死在模块中。

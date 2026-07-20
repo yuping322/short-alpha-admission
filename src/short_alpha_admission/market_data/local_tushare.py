@@ -306,10 +306,6 @@ class LocalTushareProvider:
         return frame[[column for column in ["stock_code", "name", "list_date", "delist_date", "is_st_static"] if column in frame.columns]], [path], ["static_st_fallback"]
 
     def _st_flags_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        import sys
-        src = self.root / "short_alpha_admission_system" / "src"
-        if src.exists() and str(src) not in sys.path:
-            sys.path.insert(0, str(src))
         from ..pit_st import build_pit_st_flags
         codes = list(request.stock_codes) if request.stock_codes else []
         if not codes:
@@ -323,7 +319,7 @@ class LocalTushareProvider:
         issues = []
         if not namechange_files:
             issues.append("namechange_data_missing_falling_back_to_static")
-        frame = build_pit_st_flags(self.root.parent, codes, start=request.start, end=request.end)
+        frame = build_pit_st_flags(self.data_root, codes, start=request.start, end=request.end)
         if frame.empty:
             return self._empty("st_flags_pit"), [], issues or ["no_rows"]
         frame = self._date_filter(frame, request)

@@ -5,12 +5,13 @@ Usage:
     .venv/bin/python scripts/compare_e5c_variants.py
 
 Output:
-    output/short_alpha_review/e5c_variant_comparison_v3.csv
+    var/short_alpha_review/e5c_variant_comparison_v3.csv
 """
 from __future__ import annotations
 
 import sys
 import time
+import os
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +31,7 @@ from short_alpha_admission.strategies.e5c import (
 from short_alpha_admission.market_data.local_tushare import LocalTushareProvider, normalize_stock_code
 from short_alpha_admission.market_data.contracts import DataRequest
 
-DATA_ROOT = "/Users/yuping/Downloads/git/qsearch"
+DATA_ROOT = Path(os.environ.get("SAA_DATA_ROOT", ROOT / "data")).expanduser()
 START = "2021-01-04"
 END = "2026-06-30"
 TOP_PCT = 0.25
@@ -52,7 +53,8 @@ def load_and_compute():
     print(f"stock_daily: {len(daily):,} rows, {n_dates} dates, {n_stocks} stocks")
 
     # ── Daily basic (raw) — load ALL columns including ps ──
-    raw_path = Path(DATA_ROOT) / "data" / "tushare" / "daily_basic" / "all_daily_basic.parquet"
+    data_root = DATA_ROOT / "data" if (DATA_ROOT / "data").exists() else DATA_ROOT
+    raw_path = data_root / "tushare" / "daily_basic" / "all_daily_basic.parquet"
     if raw_path.exists():
         raw_basic = pd.read_parquet(raw_path)
         if "stock_code" not in raw_basic.columns:
@@ -238,7 +240,7 @@ def main():
                       f"{s['ic_sharpe']:>9.2f} {s['win_rate']:>5.2f} {s['n_days']:>6} {s['mean_ls']:>8.4f}")
 
     result = pd.DataFrame(all_rows)
-    out_path = ROOT / "output" / "short_alpha_review" / "e5c_variant_comparison_v3.csv"
+    out_path = ROOT / "var" / "short_alpha_review" / "e5c_variant_comparison_v3.csv"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(out_path, index=False)
 

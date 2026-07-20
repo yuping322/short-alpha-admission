@@ -85,7 +85,8 @@ def build_pit_st_flags(
     Parameters
     ----------
     root : Path
-        Project root (used to locate ``data/tushare/namechange/``).
+        Project root or a data-release root (used to locate
+        ``data/tushare/namechange/`` or ``tushare/namechange/``).
     codes : iterable of str
         Stock codes to include (e.g. ``['sz.000001', 'sh.600000']``).
     start, end : str, optional
@@ -99,7 +100,8 @@ def build_pit_st_flags(
         ``is_st_pit`` is True when the stock name contained ST/*ST.
         Missing namechange data falls back to the static snapshot.
     """
-    namechange_dir = root / "data" / "tushare" / "namechange"
+    data_root = root / "data" if (root / "data").exists() else root
+    namechange_dir = data_root / "tushare" / "namechange"
     codes_set = set(codes)
     records: list[pd.DataFrame] = []
     missing_codes: list[str] = []

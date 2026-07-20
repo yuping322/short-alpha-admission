@@ -1,16 +1,28 @@
 from __future__ import annotations
 
-from pathlib import Path
 import json
+import os
+from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from short_alpha_admission.paper import paper_preflight, run_paper_daily
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _data_root() -> Path:
+    root = Path(os.environ.get("SAA_TEST_DATA_ROOT", PROJECT_ROOT / "data")).expanduser()
+    if not root.exists():
+        pytest.skip("requires a local market-data release; set SAA_TEST_DATA_ROOT")
+    return root
+
+
 def test_daily_paper_uses_provider_and_keeps_an_isolated_book(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[2]
-    project = root / "short_alpha_admission_system"
+    root = _data_root()
+    project = PROJECT_ROOT
     health = paper_preflight(root, project, ["industry_heat"], "2025-02-06")
     assert not health.empty
     assert not health.status.eq("BLOCK").any()
@@ -45,8 +57,8 @@ def test_daily_paper_uses_provider_and_keeps_an_isolated_book(tmp_path: Path) ->
 
 
 def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[2]
-    project = root / "short_alpha_admission_system"
+    root = _data_root()
+    project = PROJECT_ROOT
     first = run_paper_daily(
         root=root, project_root=project, strategy_ids=["moneyflow_repair"],
         trade_date="2025-02-06", history_start="2025-01-01",
@@ -68,8 +80,8 @@ def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path) -
 
 
 def test_daily_paper_attaches_regime_observation_without_applying_it(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[2]
-    project = root / "short_alpha_admission_system"
+    root = _data_root()
+    project = PROJECT_ROOT
     regime = tmp_path / "regime"
     regime.mkdir()
     (regime / "regime_snapshot.json").write_text(json.dumps({"status": "STRESS"}), encoding="utf-8")

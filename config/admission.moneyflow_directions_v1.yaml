@@ -1,6 +1,6 @@
 schema_version: admission_config/1.1
 mode: admission
-data: {provider: local_tushare, root: ../data, strict: false}
+data: {provider: local_tushare, root: data, strict: false}
 run: {run_id: moneyflow_directions_v1, start: 2024-01-01, end: 2024-06-30}
 strategies:
   # 方向1: structure_repair (Core主腿) + moneyflow_confirm (Overlay覆层)
@@ -38,4 +38,4 @@ execution:
   block_limit_locked: true
   renormalize_after_reject: false
 portfolio: {capital_base_cny: 10000000}
-outputs: {root: output/short_alpha_review/runs, fingerprint_inputs: true}
+outputs: {root: var/short_alpha_review/runs, fingerprint_inputs: true}

@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
-WORKSPACE = PROJECT.parent
+WORKSPACE = PROJECT
 sys.path.insert(0, str(PROJECT / "src"))
 
 from short_alpha_admission.data_release import publish_existing_release, verify_release

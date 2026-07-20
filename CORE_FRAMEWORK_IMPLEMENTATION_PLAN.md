@@ -396,7 +396,7 @@ T+1 数据到齐：模拟 fill -> trade/holding ledger -> daily PnL -> deviation
 目录按日期分区：
 
 ```text
-output/short_alpha_review/paper/current/
+var/short_alpha_review/paper/current/
   state.json
   sessions/trade_date=YYYY-MM-DD/
     data_snapshot.json
@@ -424,7 +424,7 @@ output/short_alpha_review/paper/current/
 每次 run 先写：
 
 ```text
-output/short_alpha_review/.staging/{run_id}/
+var/short_alpha_review/.staging/{run_id}/
 ```
 
 通过 hard validation 后原子移动到 `runs/{run_id}`。输出至少包括：

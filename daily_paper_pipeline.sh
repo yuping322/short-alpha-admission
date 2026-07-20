@@ -5,26 +5,27 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$SCRIPT_DIR"
-ROOT="$(cd -- "$PROJECT/.." && pwd)"
-PYTHON="${QSEARCH_PYTHON:-$ROOT/.venv/bin/python}"
-PROFILE="${QSEARCH_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v6r1.yaml}"
-BOOK_ID="${QSEARCH_PAPER_BOOK_ID:-forward_paper_daily_v6r1}"
-CANDIDATE_PROFILE="${QSEARCH_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1r1.yaml}"
-CANDIDATE_BOOK_ID="${QSEARCH_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1r1}"
-BASELINE_RUN_ID="${QSEARCH_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
-REGIME_POLICY="${QSEARCH_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
-OUTPUT_ROOT="${QSEARCH_PAPER_OUTPUT_ROOT:-$ROOT/output/short_alpha_review/paper}"
-CANDIDATE_OUTPUT_ROOT="${QSEARCH_CANDIDATE_OUTPUT_ROOT:-$ROOT/output/short_alpha_review/paper}"
-REGIME_OUTPUT_ROOT="${QSEARCH_REGIME_OUTPUT_ROOT:-$ROOT/output/short_alpha_review/regime_checks}"
-ROLLING_REVIEW_ROOT="${QSEARCH_ROLLING_REVIEW_ROOT:-$ROOT/output/short_alpha_review/longitudinal/rolling/$BOOK_ID}"
-CANDIDATE_ROLLING_REVIEW_ROOT="${QSEARCH_CANDIDATE_ROLLING_REVIEW_ROOT:-$ROOT/output/short_alpha_review/longitudinal/rolling/$CANDIDATE_BOOK_ID}"
+ROOT="$PROJECT"
+STATE_ROOT="${SAA_STATE_ROOT:-$ROOT/var}"
+PYTHON="${SAA_PYTHON:-$ROOT/.venv/bin/python}"
+PROFILE="${SAA_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v6r1.yaml}"
+BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v6r1}"
+CANDIDATE_PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1r1.yaml}"
+CANDIDATE_BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1r1}"
+BASELINE_RUN_ID="${SAA_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
+REGIME_POLICY="${SAA_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
+OUTPUT_ROOT="${SAA_PAPER_OUTPUT_ROOT:-$STATE_ROOT/short_alpha_review/paper}"
+CANDIDATE_OUTPUT_ROOT="${SAA_CANDIDATE_OUTPUT_ROOT:-$STATE_ROOT/short_alpha_review/paper}"
+REGIME_OUTPUT_ROOT="${SAA_REGIME_OUTPUT_ROOT:-$STATE_ROOT/short_alpha_review/regime_checks}"
+ROLLING_REVIEW_ROOT="${SAA_ROLLING_REVIEW_ROOT:-$STATE_ROOT/short_alpha_review/longitudinal/rolling/$BOOK_ID}"
+CANDIDATE_ROLLING_REVIEW_ROOT="${SAA_CANDIDATE_ROLLING_REVIEW_ROOT:-$STATE_ROOT/short_alpha_review/longitudinal/rolling/$CANDIDATE_BOOK_ID}"
 TRADE_DATE="${1:-$(date +%F)}"
-LOG_DIR="$ROOT/logs"
-LOCK_FILE="/tmp/qsearch_forward_paper_daily.lock"
+LOG_DIR="$STATE_ROOT/logs"
+LOCK_FILE="/tmp/short_alpha_forward_paper_daily.lock"
 LOG_FILE="$LOG_DIR/forward_paper_${TRADE_DATE//-/}.log"
-MAX_ATTEMPTS="${QSEARCH_PIPELINE_MAX_ATTEMPTS:-3}"
-RETRY_DELAY_SECONDS="${QSEARCH_PIPELINE_RETRY_DELAY_SECONDS:-300}"
-ALERT_DIR="${QSEARCH_ALERT_DIR:-$ROOT/output/short_alpha_review/alerts}"
+MAX_ATTEMPTS="${SAA_PIPELINE_MAX_ATTEMPTS:-3}"
+RETRY_DELAY_SECONDS="${SAA_PIPELINE_RETRY_DELAY_SECONDS:-300}"
+ALERT_DIR="${SAA_ALERT_DIR:-$STATE_ROOT/short_alpha_review/alerts}"
 PIPELINE_DEGRADED=0
 
 for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY"; do
@@ -34,7 +35,7 @@ for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY";
     fi
 done
 if [ ! -x "$PYTHON" ]; then
-    echo "QSEARCH_PYTHON is not executable: $PYTHON" >&2
+    echo "SAA_PYTHON is not executable: $PYTHON" >&2
     exit 2
 fi
 
@@ -58,7 +59,7 @@ notify_failure() {
     printf '[%s] ALERT %s\n' "$(date '+%F %T')" "$message" >> "$LOG_FILE"
     printf '{"status":"OPEN","trade_date":"%s","stage":"%s","message":"%s","log":"%s"}\n' \
         "$TRADE_DATE" "$stage" "$message" "$LOG_FILE" > "$ALERT_DIR/forward_paper_${TRADE_DATE//-/}.json"
-    command -v logger >/dev/null 2>&1 && logger -t qsearch-short-alpha -- "$message" || true
+    command -v logger >/dev/null 2>&1 && logger -t short-alpha-admission -- "$message" || true
     if command -v osascript >/dev/null 2>&1; then
         osascript -e "display notification \"$message\" with title \"short-alpha cron ALERT\"" >/dev/null 2>&1 || true
     fi
@@ -120,7 +121,7 @@ run_rolling_review() {
     local output_root="$2"
     local review_root="$3"
     run_with_retry "${book_id}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
-        longitudinal --run-dir "$PROJECT/output/short_alpha_review/runs/$BASELINE_RUN_ID" \
+        longitudinal --run-dir "$STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
         --paper-dir "$output_root/$book_id" --output-dir "$review_root/trade_date=$TRADE_DATE" \
         --activation-policy "$REGIME_POLICY" --overwrite
 }
@@ -151,7 +152,7 @@ run_optional candidate_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJEC
 run_optional "${CANDIDATE_BOOK_ID}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
     --book "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" --trade-date "$TRADE_DATE" || true
 run_optional "${CANDIDATE_BOOK_ID}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
-    longitudinal --run-dir "$PROJECT/output/short_alpha_review/runs/$BASELINE_RUN_ID" \
+    longitudinal --run-dir "$STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
     --paper-dir "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" \
     --output-dir "$CANDIDATE_ROLLING_REVIEW_ROOT/trade_date=$TRADE_DATE" \
     --activation-policy "$REGIME_POLICY" --overwrite || true

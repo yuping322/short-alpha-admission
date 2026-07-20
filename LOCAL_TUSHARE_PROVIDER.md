@@ -1,6 +1,6 @@
 # Local Tushare Provider
 
-`LocalTushareProvider` is the first formal data boundary for admission runs. It reads the existing qsearch cache in place; it does not download, mutate, merge, or silently fall back to another project.
+`LocalTushareProvider` is the first formal data boundary for admission runs. It reads an explicitly configured market-data release; it does not download, mutate, merge, or silently fall back to another project.
 
 ## Scope
 
@@ -32,7 +32,7 @@ data:
   strict: true
 ```
 
-`root` is resolved relative to `short_alpha_admission_system/`; `../` therefore points at the qsearch repository root. The provider itself is read-only and may later point at a detached data release directory.
+`root` is resolved relative to the admission project root. Set `SAA_DATA_ROOT` to an absolute immutable data release in production; the provider remains read-only.
 
 ## First migrated strategy
 

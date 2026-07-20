@@ -23,12 +23,13 @@ from zoneinfo import ZoneInfo
 import yaml
 
 
-ROOT = Path(__file__).resolve().parents[2]
-PROJECT_DIR = ROOT / "short_alpha_admission_system"
-ANALYSIS_V2_ROOT = ROOT.parent / "analysis_v2"
-LEGACY_SCRIPT = ROOT / "scripts" / "short_alpha_review.py"
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT_DIR = ROOT
+LEGACY_SOURCE_ROOT = Path(os.environ.get("SAA_LEGACY_SOURCE_ROOT", ROOT)).expanduser()
+ANALYSIS_V2_ROOT = Path(os.environ.get("SAA_ANALYSIS_V2_ROOT", ROOT / "vendor" / "analysis_v2"))
+LEGACY_SCRIPT = LEGACY_SOURCE_ROOT / "scripts" / "short_alpha_review.py"
 ANALYSIS_V2_LOCK = PROJECT_DIR / "dependency" / "analysis_v2.lock.yaml"
-DEFAULT_RUNS_ROOT = ROOT / "output" / "short_alpha_review" / "runs"
+DEFAULT_RUNS_ROOT = ROOT / "var" / "short_alpha_review" / "runs"
 DEFAULT_FACTOR_DIR = ANALYSIS_V2_ROOT / "data_cache" / "factors"
 DEFAULT_MARKET_DIR = (
     ANALYSIS_V2_ROOT
@@ -153,8 +154,8 @@ def discover_inputs(
     groups["e5c_market_cache"] = market_files
 
     groups["industry_heat_outputs"] = [
-        ROOT / "output" / "d1d3_alpha_poc" / "focused_daily_signals.csv",
-        ROOT / "output" / "d1d3_alpha_poc" / "focused_stock_signals.csv",
+        LEGACY_SOURCE_ROOT / "output" / "d1d3_alpha_poc" / "focused_daily_signals.csv",
+        LEGACY_SOURCE_ROOT / "output" / "d1d3_alpha_poc" / "focused_stock_signals.csv",
     ]
 
     lhb_candidates = [

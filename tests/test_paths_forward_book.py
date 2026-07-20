@@ -17,11 +17,11 @@ def fake_alpha_card(monkeypatch):
     )
 
 
-def test_relative_output_paths_are_workspace_relative(tmp_path: Path) -> None:
-    project = tmp_path / "short_alpha_admission_system"
+def test_relative_output_paths_are_project_relative(tmp_path: Path) -> None:
+    project = tmp_path / "short_alpha_admission"
     project.mkdir()
-    assert canonical_output_root(project) == tmp_path / "output" / "short_alpha_review"
-    assert resolve_output_root(project, "output/short_alpha_review/runs") == tmp_path / "output" / "short_alpha_review" / "runs"
+    assert canonical_output_root(project) == project / "var" / "short_alpha_review"
+    assert resolve_output_root(project, "var/short_alpha_review/runs") == project / "var" / "short_alpha_review" / "runs"
 
 
 def test_forward_book_must_be_frozen_and_profile_cannot_change(tmp_path: Path, fake_alpha_card) -> None:

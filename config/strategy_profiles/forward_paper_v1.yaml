@@ -2,8 +2,8 @@ schema_version: admission_config/1.1
 mode: paper_daily
 data:
   provider: local_tushare
-  root: ../data
-  factor_cache_root: ../data/factor_cache/e5c_embedded_v2
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 run:
   run_id: forward_paper_v1
@@ -32,4 +32,4 @@ execution:
   block_limit_locked: true
   renormalize_after_reject: false
 portfolio: {capital_base_cny: 10000000}
-outputs: {root: output/short_alpha_review/runs, fingerprint_inputs: true}
+outputs: {root: var/short_alpha_review/runs, fingerprint_inputs: true}

@@ -6,8 +6,8 @@ mode: paper_daily
 # sleeves are rebuilt and evaluated standalone at the 10m capital scale.
 data:
   provider: local_tushare
-  root: ../data
-  factor_cache_root: ../data/factor_cache/e5c_embedded_v2
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 
 run: {run_id: forward_paper_candidates_v1, start: 2021-01-01, end: null}
@@ -58,4 +58,4 @@ execution:
   renormalize_after_reject: false
 
 portfolio: {capital_base_cny: 10000000}
-outputs: {root: output/short_alpha_review/paper, fingerprint_inputs: true}
+outputs: {root: var/short_alpha_review/paper, fingerprint_inputs: true}

@@ -16,8 +16,8 @@ import pandas as pd
 import yaml
 
 # ── Path setup ──────────────────────────────────────────────
-ROOT = Path("/Users/yuping/Downloads/git/qsearch")
-PROJECT_ROOT = ROOT / "short_alpha_admission_system"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ROOT = PROJECT_ROOT
 SRC = PROJECT_ROOT / "src"
 sys.path.insert(0, str(SRC))
 
@@ -109,7 +109,7 @@ def main():
             print(f"  {row['strategy_id']:35s} {str(row.get('trial_census_status', '???')):12s} {str(row.get('selection_count', '?')):s}")
 
     # ── 6. Output CSVs ──
-    output_dir = PROJECT_ROOT / "output" / "trial_census"
+    output_dir = PROJECT_ROOT / "var" / "trial_census"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     census.to_csv(output_dir / "trial_census_board.csv", index=False)

@@ -34,11 +34,11 @@ There are two different receipts on purpose:
 
 | Artifact | Location | Mutability | Meaning |
 |---|---|---|---|
-| Operational refresh receipt | `output/short_alpha_review/daily_refresh_runs/trade_date=T/` | retryable | per-source staging, validation, publish progress |
-| Formal data release | `output/short_alpha_review/data_refresh/trade_date=T/` | immutable | profile, source snapshot and `DATA_READY` decision used by forward paper |
-| Formal paper session | `output/short_alpha_review/paper/forward_paper_daily_v6/sessions/trade_date=T/` | immutable | four-strategy status, signals, orders, fills and PnL |
-| Candidate paper session | `output/short_alpha_review/paper/forward_paper_candidates_v1/sessions/trade_date=T/` | immutable | 11 runnable strategies; 6 definitions archived pending feeds |
-| Rolling review | `output/short_alpha_review/longitudinal/rolling/<book_id>/trade_date=T/` | versioned | fixed baseline, paper sessions and forward gate evidence |
+| Operational refresh receipt | `var/short_alpha_review/daily_refresh_runs/trade_date=T/` | retryable | per-source staging, validation, publish progress |
+| Formal data release | `var/short_alpha_review/data_refresh/trade_date=T/` | immutable | profile, source snapshot and `DATA_READY` decision used by forward paper |
+| Formal paper session | `var/short_alpha_review/paper/forward_paper_daily_v6/sessions/trade_date=T/` | immutable | four-strategy status, signals, orders, fills and PnL |
+| Candidate paper session | `var/short_alpha_review/paper/forward_paper_candidates_v1/sessions/trade_date=T/` | immutable | 11 runnable strategies; 6 definitions archived pending feeds |
+| Rolling review | `var/short_alpha_review/longitudinal/rolling/<book_id>/trade_date=T/` | versioned | fixed baseline, paper sessions and forward gate evidence |
 
 Keeping the first two paths separate prevents an interrupted download receipt
 from masquerading as a release.
@@ -79,10 +79,10 @@ cache root (`e5c_embedded_v2`).
 The single operator command is:
 
 ```bash
-env PYTHONPATH=short_alpha_admission_system/src .venv/bin/python \
-  short_alpha_admission_system/ops/daily_refresh.py refresh \
+env PYTHONPATH=src .venv/bin/python \
+  ops/daily_refresh.py refresh \
   --trade-date YYYY-MM-DD \
-  --profile short_alpha_admission_system/config/strategy_profiles/forward_paper_daily_v6.yaml
+  --profile config/strategy_profiles/forward_paper_daily_v6.yaml
 ```
 
 It invokes the unified staged refresh with PCR and E5c, then publishes the

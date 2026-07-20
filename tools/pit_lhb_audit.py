@@ -31,8 +31,8 @@ from pathlib import Path
 import pandas as pd
 
 # ── Path setup ──────────────────────────────────────────────
-ROOT = Path("/Users/yuping/Downloads/git/qsearch")
-PROJECT_ROOT = ROOT / "short_alpha_admission_system"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ROOT = PROJECT_ROOT
 SRC = PROJECT_ROOT / "src"
 sys.path.insert(0, str(SRC))
 
@@ -43,7 +43,7 @@ from short_alpha_admission.data_catalog import (
     SourceSnapshot,
 )
 
-OUTPUT_DIR = PROJECT_ROOT / "output" / "trial_census"
+OUTPUT_DIR = PROJECT_ROOT / "var" / "trial_census"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 AUDIT_LOG = OUTPUT_DIR / "pit_audit_lhb.csv"

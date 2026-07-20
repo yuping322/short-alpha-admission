@@ -6,8 +6,8 @@ mode: paper_daily
 # receive a new profile/runtime hash and a new immutable book.
 data:
   provider: local_tushare
-  root: ../data
-  factor_cache_root: ../data/factor_cache/e5c_embedded_v2
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 run: {run_id: forward_paper_daily_v6r1, start: 2021-01-01, end: null}
 strategies:
@@ -37,4 +37,4 @@ execution:
   block_star_board: true
   renormalize_after_reject: false
 portfolio: {capital_base_cny: 10000000}
-outputs: {root: output/short_alpha_review/paper, fingerprint_inputs: true}
+outputs: {root: var/short_alpha_review/paper, fingerprint_inputs: true}

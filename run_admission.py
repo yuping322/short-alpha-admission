@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 PROJECT = Path(__file__).resolve().parent
-ROOT = PROJECT.parent
+ROOT = PROJECT
 SRC = PROJECT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
@@ -26,6 +26,7 @@ from short_alpha_admission.schema import validate_signals
 from short_alpha_admission.strategies import build_industry_heat, build_industry_heat_regime
 from short_alpha_admission.strategies.industry_heat import STRATEGY_VERSION as FOCUSED_VERSION
 from short_alpha_admission.strategies.industry_heat_regime import STRATEGY_VERSION as REGIME_VERSION
+from short_alpha_admission.paths import canonical_output_root
 
 
 # The legacy-focused entry point remains available for Industry Heat regression;
@@ -86,8 +87,8 @@ def period_label(values: pd.Series) -> pd.Series:
 
 def write_migration_diff(signals: pd.DataFrame, out: Path) -> None:
     """Compare legacy and migrated picks at both stock/date and date-summary levels."""
-    legacy_path = ROOT / "output" / "short_alpha_review" / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
-    legacy_csv_path = ROOT / "output" / "d1d3_alpha_poc" / "focused_stock_signals.csv"
+    legacy_path = canonical_output_root(PROJECT) / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
+    legacy_csv_path = canonical_output_root(PROJECT) / "legacy" / "d1d3_alpha_poc" / "focused_stock_signals.csv"
     if not legacy_path.exists() and not legacy_csv_path.exists():
         pd.DataFrame(columns=["signal_date", "stock_code", "legacy_present", "v2_present", "match_status"]).to_csv(
             out / "migration_diff.csv", index=False
@@ -217,7 +218,7 @@ def execution_sensitivity(signals: pd.DataFrame, prices: pd.DataFrame, args: arg
 
 def legacy_execution_isolation(prices: pd.DataFrame, args: argparse.Namespace) -> pd.DataFrame:
     """Run frozen legacy Industry Heat picks through the new execution ledger."""
-    path = ROOT / "output" / "short_alpha_review" / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
+    path = canonical_output_root(PROJECT) / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
     if not path.exists():
         return pd.DataFrame()
     legacy = pd.read_parquet(path)
@@ -369,7 +370,7 @@ def main() -> int:
     parser.add_argument("--strategies", help="comma-separated registered strategy ids; uses the generic runner")
     parser.add_argument("--weights", help="comma-separated strategy_id=weight pairs for generic runner")
     parser.add_argument("--run-id")
-    parser.add_argument("--output-root", default=str(ROOT / "output" / "short_alpha_review" / "runs"))
+    parser.add_argument("--output-root", default=str(canonical_output_root(PROJECT) / "runs"))
     args = parser.parse_args()
     if args.strategies:
         from short_alpha_admission.runner import run_registered

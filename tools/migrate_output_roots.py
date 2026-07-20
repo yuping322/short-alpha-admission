@@ -14,8 +14,8 @@ from pathlib import Path
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-WORKSPACE = PROJECT.parent
-CANONICAL = WORKSPACE / "output" / "short_alpha_review"
+WORKSPACE = PROJECT
+CANONICAL = WORKSPACE / "var" / "short_alpha_review"
 LEGACY = PROJECT / "output" / "short_alpha_review"
 
 

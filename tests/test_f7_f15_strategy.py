@@ -249,7 +249,7 @@ def mock_provider(mock_provider_factory):
 
 @pytest.fixture
 def project_root() -> Path:
-    """Return the short_alpha_admission_system directory."""
+    """Return the admission project directory."""
     return Path(__file__).resolve().parent.parent
 
 

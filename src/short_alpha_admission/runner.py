@@ -20,7 +20,7 @@ from .market_data import DataRequest, local_provider_from_config
 from .market_data.contracts import canonical_dataset_id
 from .market_data.provider import MarketDataProvider
 from .pit import validate_known_at
-from .paths import resolve_output_root
+from .paths import canonical_output_root, resolve_output_root
 from .registry import StrategySpec, resolve_registry
 from .review import add_evidence_status, strategy_board, strategy_board_extended
 from .review_combination import combination_board
@@ -106,7 +106,7 @@ def _weights(specs: list[StrategySpec], text: str | None) -> dict[str, float]:
 
 
 def _legacy_diff(root: Path, strategy_dir: Path, signals: pd.DataFrame, strategy_id: str) -> None:
-    legacy_path = root / "output" / "short_alpha_review" / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
+    legacy_path = canonical_output_root(project_root) / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
     if not legacy_path.exists():
         return
     legacy = pd.read_parquet(legacy_path, columns=["strategy_id", "trade_date", "stock_code"])
