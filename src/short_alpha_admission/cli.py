@@ -32,7 +32,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Short Alpha Admission operational CLI",
         epilog="Use --project-root for a cloned short-alpha-admission repository.",
+        add_help=False,
     )
+    parser.add_argument("-h", "--help", action="store_true", help="show this help message and exit")
     parser.add_argument("--project-root", type=Path, default=_default_project_root())
     parser.add_argument("--version", action="version", version="short-alpha-admission 0.1.1")
     parser.add_argument("command", choices=sorted(COMMANDS), nargs="?")
@@ -47,6 +49,22 @@ def main() -> int:
         parser.error(
             f"{script} is missing; pass --project-root pointing to a short-alpha-admission checkout"
         )
+    # Keep the package-level help flag useful after a command as well.  The
+    # standard argparse help action exits before parse_known_args can hand the
+    # remaining arguments to the selected operational entry point.
+    if args.help:
+        remainder.insert(0, "--help")
     sys.argv = [str(script), *remainder]
-    runpy.run_path(str(script), run_name="__main__")
+    try:
+        runpy.run_path(str(script), run_name="__main__")
+    except SystemExit as exc:
+        # Operational entry points conventionally terminate with
+        # ``raise SystemExit(main())``.  Convert that boundary back into the
+        # console-script return code instead of prematurely ending callers
+        # that invoke this dispatcher from Python.
+        if exc.code is None:
+            return 0
+        if isinstance(exc.code, int):
+            return exc.code
+        raise
     return 0

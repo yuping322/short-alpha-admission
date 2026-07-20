@@ -27,6 +27,7 @@ LHB 多品种过拟合审查 — DSR/PBO/FDR pipeline
 
 from __future__ import annotations
 
+import argparse
 import math
 import sys
 from dataclasses import dataclass
@@ -417,7 +418,18 @@ def _build_return_series(signal_frames: dict[str, pd.DataFrame]) -> dict[str, pd
     return return_series
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
+    global OUTPUT_DIR
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=OUTPUT_DIR,
+        help="directory for generated review artifacts",
+    )
+    args = parser.parse_args(argv)
+    OUTPUT_DIR = args.output_dir
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print("=" * 70)
     print("  LHB Overfitting Review - DSR / PBO / FDR")
     print(f"  Started at {datetime.now(timezone.utc).isoformat(timespec='seconds')}Z")
