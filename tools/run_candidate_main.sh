@@ -3,6 +3,16 @@
 # deliberately separate from the formal release pipeline.
 set -euo pipefail
 
+if [ -n "${SAA_ENV_FILE:-}" ]; then
+    if [ ! -r "$SAA_ENV_FILE" ]; then
+        echo "SAA_ENV_FILE is not readable: $SAA_ENV_FILE" >&2
+        exit 2
+    fi
+    set -a
+    . "$SAA_ENV_FILE"
+    set +a
+fi
+
 PROJECT="${SAA_CANDIDATE_PROJECT:?SAA_CANDIDATE_PROJECT must point to the isolated main worktree}"
 STATE_ROOT="${SAA_CANDIDATE_STATE_ROOT:-$HOME/.short-alpha-admission/candidate-state}"
 FORMAL_STATE_ROOT="${SAA_FORMAL_STATE_ROOT:-$HOME/.short-alpha-admission/formal-state}"

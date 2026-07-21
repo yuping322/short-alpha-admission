@@ -3,6 +3,18 @@
 # orders: a failed refresh exits before a paper session can be created.
 set -euo pipefail
 
+if [ -n "${SAA_ENV_FILE:-}" ]; then
+    if [ ! -r "$SAA_ENV_FILE" ]; then
+        echo "SAA_ENV_FILE is not readable: $SAA_ENV_FILE" >&2
+        exit 2
+    fi
+    set -a
+    # The file is operator-owned and restricted to the current user (mode 600).
+    # It supplies runtime credentials without embedding them in a release or cron.
+    . "$SAA_ENV_FILE"
+    set +a
+fi
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$SCRIPT_DIR"
 ROOT="$PROJECT"
