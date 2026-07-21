@@ -228,6 +228,20 @@ def test_paper_comparison_marks_version_mismatch(tmp_path):
     assert gate_evidence.forward_paper_days.eq(0).all()
 
 
+def test_longitudinal_review_accepts_first_forward_session_without_pnl(tmp_path):
+    run = tmp_path / "run"
+    _write_run(run, "run", 0.01)
+    paper = tmp_path / "paper"
+    paper.mkdir()
+    pd.DataFrame().to_parquet(paper / "paper_daily_pnl.parquet", index=False)
+    (paper / "book_config.json").write_text(json.dumps({"book_kind": "FORWARD"}), encoding="utf-8")
+    out = build_longitudinal_review([run], tmp_path / "out", paper)
+    payload = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert payload["paper"]["rows"] == 0
+    assert payload["paper"]["date_min"] is None
+    assert (out / "review_forward_gate_board.csv").exists()
+
+
 def test_lhb_horizon_diagnosis_compares_held_days():
     holdings = pd.DataFrame({
         "tranche_id": ["a", "a", "a", "b", "b", "b"],
