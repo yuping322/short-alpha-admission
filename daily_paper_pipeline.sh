@@ -7,7 +7,14 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$SCRIPT_DIR"
 ROOT="$PROJECT"
 STATE_ROOT="${SAA_STATE_ROOT:-$ROOT/var}"
-PYTHON="${SAA_PYTHON:-$ROOT/.venv/bin/python}"
+if [ -n "${SAA_PYTHON:-}" ]; then
+    PYTHON="$SAA_PYTHON"
+elif [ -x "$PROJECT/../venv/bin/python" ]; then
+    # Immutable releases are laid out as <release>/source and <release>/venv.
+    PYTHON="$PROJECT/../venv/bin/python"
+else
+    PYTHON="$ROOT/.venv/bin/python"
+fi
 RELEASE_MANIFEST="${SAA_RELEASE_MANIFEST:-$PROJECT/../release-manifest.json}"
 REQUIRE_RELEASE_MANIFEST="${SAA_REQUIRE_RELEASE_MANIFEST:-0}"
 PROFILE="${SAA_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v6r1.yaml}"
