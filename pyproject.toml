@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "short-alpha-admission"
-version = "0.1.4"
+version = "0.1.5"
 description = "Formal short-cycle alpha admission and activation runtime"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "pandas>=2.0", "pyarrow>=14", "pyyaml>=6", "scipy>=1.10"]

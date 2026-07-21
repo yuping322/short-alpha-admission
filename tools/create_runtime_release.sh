@@ -44,7 +44,7 @@ trap cleanup EXIT
 mkdir -p "$STAGING/source"
 git -C "$PROJECT" archive "$SHA" | tar -x -C "$STAGING/source"
 "$BOOTSTRAP_PYTHON" -m venv "$STAGING/venv"
-"$STAGING/venv/bin/python" -m pip install --disable-pip-version-check --no-input "$STAGING/source"
+"$STAGING/venv/bin/python" -m pip install --disable-pip-version-check --no-input "$STAGING/source[ops]"
 
 SOURCE_HASH="$(shasum -a 256 "$STAGING/source/daily_paper_pipeline.sh" | awk '{print $1}')"
 cat > "$STAGING/release-manifest.json" <<EOF
