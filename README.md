@@ -136,9 +136,9 @@ PYTHONPATH=src \
 src/short_alpha_admission/strategies/
 ```
 
-探索代码不放在本项目。四个现有策略要迁入正式代码目录，因为它们是第一批基线，即使 `structure_repair` 当前是 Reject，也需要保留当前终审结论的可复现实现。迁移的是最终信号构造和必要 adapter，不是历史脚本、参数扫描和研究过程。
+探索代码不放在本项目。首批四条线（E5c、industry_heat、structure_repair、lhb_overlay）只是第一批迁移基线，需要保留当前终审结论的可复现实现。迁移的是最终信号构造和必要 adapter，不是历史脚本、参数扫描和研究过程。
 
-后续新策略在任意外部项目开发。准备统一终审时，按 [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) 整理最终迁入包；本项目只约束迁入后的代码。
+策略会持续开发。后续新增短周期进攻策略在按 [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) 完成外部验证、并补齐 `strategy_card`、`signal_board`、`daily_strategy_pnl` 契约后，即可整理迁入 `src/short_alpha_admission/strategies/` 与 `strategy_cards/`；它们与首批四条线共用同一套 registry、generic runner、执行会计、终审表和生命周期纪律。`strategies/` 目录里出现的不止四个文件，是这套制度正常运作的结果，不是范围扩散——但只有经过准入评审的版本才能进入 forward paper 与小资金阶段。
 
 ## 1. 目标定位
 
@@ -194,9 +194,9 @@ src/short_alpha_admission/strategies/
 
 ## 3. 当前第一版接入对象
 
-四条线已经接入通用 registry 和 generic runner。这里的“接入”只表示工程上能使用统一 signal、execution、accounting、benchmark、manifest 和 paper log，不代表策略已经证明赚钱。
+首批四条线已经接入通用 registry 和 generic runner。这里的"接入"只表示工程上能使用统一 signal、execution、accounting、benchmark、manifest 和 paper log，不代表策略已经证明赚钱。Strategy 持续开发，新策略通过 [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) 持续接入；它们与首批四条线使用同一套契约和评审门槛。
 
-第一批策略只保留四类。
+首批基线只保留四类，作为后续新策略的对照锚点。
 
 | strategy_id | 定位 | 当前角色 | 当前证据 | 当前问题 |
 |---|---|---|---|---|
@@ -804,9 +804,9 @@ live/strategy_lifecycle.md
 
 ## 18. 当前最该做的下一步
 
-四条线的工程迁移已经完成第一版。当前范围冻结为通用框架：配置与契约、PIT 数据健康、统一执行会计、终审表、组合重叠/边际贡献、市场状态接入和增量 paper。
+首批四条线的工程迁移已完成第一版，但策略研发是长期持续过程。新短周期进攻策略会按 [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) 不断加入 `strategies/` 与 `strategy_cards/`，与首批四条线共用同一套 admission 框架。当前范围冻结为通用框架：配置与契约、PIT 数据健康、统一执行会计、终审表、组合重叠/边际贡献、市场状态接入和增量 paper。
 
-新增策略和结果展示暂缓。逐批开发和验收标准见 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](docs/plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)。
+新增策略的结果展示暂缓到通用框架完成后；逐批开发和验收标准见 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](docs/plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)。
 
 ## 19. 一句话结论
 
