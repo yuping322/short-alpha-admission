@@ -62,10 +62,12 @@ fi
 
 printf '[%s] candidate main commit=%s trade_date=%s\n' "$(date '+%F %T')" "$COMMIT" "$TRADE_DATE" >> "$LOG_FILE"
 cd "$PROJECT"
-env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
-    --paper-init --book-kind FORWARD --run-id "$BOOK_ID" \
-    --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
-    --activation-policy "$POLICY" >> "$LOG_FILE" 2>&1
+if [ ! -f "$OUTPUT_ROOT/$BOOK_ID/book_config.json" ]; then
+    env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+        --paper-init --book-kind FORWARD --run-id "$BOOK_ID" \
+        --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
+        --activation-policy "$POLICY" >> "$LOG_FILE" 2>&1
+fi
 env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
     refresh --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1
 env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
