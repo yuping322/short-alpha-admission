@@ -8,7 +8,12 @@ import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
-ROOT = PROJECT
+# The scheduler may keep market data outside an immutable runtime release.
+# DailyRefresh writes to ``root / data`` while the paper provider receives the
+# explicit ``SAA_DATA_ROOT`` path, so derive the refresh root from the same
+# setting.  This keeps a successful refresh visible to the subsequent gate.
+DATA_ROOT = Path(os.environ.get("SAA_DATA_ROOT", PROJECT / "data")).expanduser().resolve()
+ROOT = DATA_ROOT.parent
 SRC = PROJECT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))

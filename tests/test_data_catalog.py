@@ -88,6 +88,24 @@ class TestFreshnessRules:
         assert snapshots[0].status == "BLOCK"
         assert "pit_publish_timestamp_unavailable" in snapshots[0].issues
 
+    def test_event_source_without_publication_receipt_warns_without_blocking_other_sleeves(self, tmp_path):
+        path = tmp_path / "data" / "tushare" / "lhb_detail"
+        path.mkdir(parents=True)
+        pd.DataFrame({"上榜日": pd.to_datetime(["2021-01-04"]), "代码": ["000001"]}).to_parquet(
+            path / "lhb_detail_full.parquet", index=False,
+        )
+
+        class Card:
+            data_sources = [{"logical_name": "lhb_detail_summary", "known_at": "T_after_close_assumed"}]
+
+        class Provider:
+            def published_at(self, _name):
+                return None
+
+        snapshots = snapshot_sources(tmp_path, [Card()], "2021-01-04", "2021-01-04", provider=Provider())
+        assert snapshots[0].status == "WARN"
+        assert "pit_publish_timestamp_unavailable" in snapshots[0].issues
+
 
 # ── Tests: check_freshness (with mock provider) ──────────────────────────
 

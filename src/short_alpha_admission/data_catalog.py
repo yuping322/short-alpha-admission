@@ -418,7 +418,10 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
             and ("after_close" in str(known_at).lower() or name in {"lhb_detail_summary", "option_pcr"})
         )
         if requires_publish_proof and actual_fetch_ts is None and status != "BLOCK":
-            status = "BLOCK"
+            # LHB is an event-driven research sleeve.  On a quiet day, an
+            # unavailable publication receipt must remain visible but cannot
+            # invalidate the entire multi-strategy candidate release.
+            status = "WARN" if name == "lhb_detail_summary" else "BLOCK"
             if "pit_publish_timestamp_unavailable" not in issues:
                 issues.append("pit_publish_timestamp_unavailable")
         unit = spec.get("unit") or ("moneyflow_source_units_pending_audit" if name == "moneyflow" else None)

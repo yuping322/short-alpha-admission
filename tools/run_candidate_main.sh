@@ -17,8 +17,8 @@ PROJECT="${SAA_CANDIDATE_PROJECT:?SAA_CANDIDATE_PROJECT must point to the isolat
 STATE_ROOT="${SAA_CANDIDATE_STATE_ROOT:-$HOME/.short-alpha-admission/candidate-state}"
 FORMAL_STATE_ROOT="${SAA_FORMAL_STATE_ROOT:-$HOME/.short-alpha-admission/formal-state}"
 PYTHON="${SAA_CANDIDATE_PYTHON:-$PROJECT/.venv/bin/python}"
-PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1r1.yaml}"
-BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1r1_main}"
+PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1.yaml}"
+BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1_main}"
 POLICY="${SAA_CANDIDATE_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
 BASELINE_RUN_ID="${SAA_CANDIDATE_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
 OUTPUT_ROOT="${SAA_CANDIDATE_OUTPUT_ROOT:-$STATE_ROOT/paper}"
@@ -62,6 +62,10 @@ fi
 
 printf '[%s] candidate main commit=%s trade_date=%s\n' "$(date '+%F %T')" "$COMMIT" "$TRADE_DATE" >> "$LOG_FILE"
 cd "$PROJECT"
+env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+    --paper-init --book-kind FORWARD --run-id "$BOOK_ID" \
+    --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
+    --activation-policy "$POLICY" >> "$LOG_FILE" 2>&1
 env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
     refresh --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1
 env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \

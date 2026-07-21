@@ -84,7 +84,11 @@ def verify_release(root: Path, project_root: Path, profile_path: Path, trade_dat
     # immutable release that will be used by admission or forward paper.
     from .data_catalog import snapshot_sources
     pit_rows = []
-    for item in snapshot_sources(root, cards, date, date, provider=provider):
+    # ``SAA_DATA_ROOT`` can deliberately point outside an immutable release
+    # or isolated candidate worktree.  Snapshot the same root the provider
+    # reads, rather than the source checkout that invoked this command.
+    snapshot_root = provider.data_root.parent
+    for item in snapshot_sources(snapshot_root, cards, date, date, provider=provider):
         if item.status == "BLOCK":
             pit_rows.append({
                 "strategy_id": "__daily_release__",

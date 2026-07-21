@@ -11,6 +11,7 @@ manual recovery of an external source such as PCR or factor cache.
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -54,6 +55,12 @@ def main() -> int:
         only = {part.strip() for part in args.only.split(",") if part.strip()} if args.only else None
         _fetch_core(args.trade_date, only)
     release = publish_existing_release(WORKSPACE, PROJECT, profile, args.trade_date)
+    manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("status") != "DATA_READY":
+        raise RuntimeError(
+            f"data release is {manifest.get('status', 'UNKNOWN')}; "
+            f"see {release / 'source_status.csv'}"
+        )
     print(release)
     return 0
 

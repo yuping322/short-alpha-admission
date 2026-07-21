@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 import pandas as pd
 
@@ -39,6 +40,8 @@ def test_refresh_publishes_a_complete_core_release(tmp_path: Path) -> None:
     assert (tmp_path / "data" / "daily_refresh" / "stock_daily" / "trade_date=2026-07-17.parquet").exists()
     assert (tmp_path / "data" / "daily_refresh" / "stk_limit" / "trade_date=2026-07-17.parquet").exists()
     assert (tmp_path / "data" / "benchmark" / "benchmark_csi1000.parquet").exists()
+    receipts = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
+    assert set(receipts) >= {"daily_basic", "moneyflow", "stock_daily"}
     first = pd.read_parquet(tmp_path / "data" / "daily_refresh" / "stock_daily" / "trade_date=2026-07-17.parquet")
     assert first.loc[0, "stock_code"] == "sh.600000"
     assert first.loc[0, "trade_date"] == pd.Timestamp("2026-07-17")

@@ -127,6 +127,20 @@ class DailyRefresh:
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             })
             commit_staged_publications(self.data_root, publish_stage)
+            # The local provider deliberately refuses to treat a file mtime as
+            # point-in-time evidence.  Record this successful, post-close
+            # release explicitly so the next paper gate can distinguish data
+            # fetched by this run from an old cache merely read today.
+            published_at = datetime.now(timezone.utc).isoformat()
+            receipt_path = self.data_root / "source_publish_times.json"
+            existing_receipts: dict[str, str] = {}
+            if receipt_path.exists():
+                try:
+                    existing_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    existing_receipts = {}
+            existing_receipts.update({dataset_id: published_at for dataset_id in staged})
+            self._write_json_atomic(receipt_path, existing_receipts)
         status = "DATA_READY" if ready else "DATA_BLOCKED"
         board["published"] = bool(ready and publish)
         board.to_csv(out / "source_status.csv", index=False)
