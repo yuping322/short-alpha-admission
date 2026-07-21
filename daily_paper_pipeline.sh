@@ -8,6 +8,8 @@ PROJECT="$SCRIPT_DIR"
 ROOT="$PROJECT"
 STATE_ROOT="${SAA_STATE_ROOT:-$ROOT/var}"
 PYTHON="${SAA_PYTHON:-$ROOT/.venv/bin/python}"
+RELEASE_MANIFEST="${SAA_RELEASE_MANIFEST:-$PROJECT/../release-manifest.json}"
+REQUIRE_RELEASE_MANIFEST="${SAA_REQUIRE_RELEASE_MANIFEST:-0}"
 PROFILE="${SAA_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v6r1.yaml}"
 BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v6r1_standalone_v1}"
 CANDIDATE_PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1r1.yaml}"
@@ -19,6 +21,7 @@ CANDIDATE_OUTPUT_ROOT="${SAA_CANDIDATE_OUTPUT_ROOT:-$STATE_ROOT/short_alpha_revi
 REGIME_OUTPUT_ROOT="${SAA_REGIME_OUTPUT_ROOT:-$STATE_ROOT/short_alpha_review/regime_checks}"
 ROLLING_REVIEW_ROOT="${SAA_ROLLING_REVIEW_ROOT:-$STATE_ROOT/short_alpha_review/longitudinal/rolling/$BOOK_ID}"
 CANDIDATE_ROLLING_REVIEW_ROOT="${SAA_CANDIDATE_ROLLING_REVIEW_ROOT:-$STATE_ROOT/short_alpha_review/longitudinal/rolling/$CANDIDATE_BOOK_ID}"
+RUN_CANDIDATES="${SAA_RUN_CANDIDATES:-1}"
 TRADE_DATE="${1:-$(date +%F)}"
 LOG_DIR="$STATE_ROOT/logs"
 LOCK_FILE="/tmp/short_alpha_forward_paper_daily.lock"
@@ -36,6 +39,33 @@ for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY";
 done
 if [ ! -x "$PYTHON" ]; then
     echo "SAA_PYTHON is not executable: $PYTHON" >&2
+    exit 2
+fi
+if [ "$RUN_CANDIDATES" != "0" ] && [ "$RUN_CANDIDATES" != "1" ]; then
+    echo "SAA_RUN_CANDIDATES must be 0 or 1" >&2
+    exit 2
+fi
+
+if [ -f "$RELEASE_MANIFEST" ]; then
+    "$PYTHON" - "$RELEASE_MANIFEST" "$PROJECT/daily_paper_pipeline.sh" <<'PY'
+import hashlib
+import importlib.metadata as metadata
+import json
+import sys
+
+manifest_path, pipeline_path = sys.argv[1:]
+with open(manifest_path, encoding="utf-8") as handle:
+    manifest = json.load(handle)
+expected = manifest["release_version"]
+if metadata.version("short-alpha-admission") != expected:
+    raise SystemExit("installed package version does not match release manifest")
+with open(pipeline_path, "rb") as handle:
+    actual_hash = hashlib.sha256(handle.read()).hexdigest()
+if actual_hash != manifest["pipeline_sha256"]:
+    raise SystemExit("pipeline file does not match release manifest")
+PY
+elif [ "$REQUIRE_RELEASE_MANIFEST" = "1" ]; then
+    echo "formal runtime requires a release manifest: $RELEASE_MANIFEST" >&2
     exit 2
 fi
 
@@ -141,21 +171,23 @@ check_book "$BOOK_ID" "$OUTPUT_ROOT"
 printf '[%s] rolling review %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_rolling_review "$BOOK_ID" "$OUTPUT_ROOT" "$ROLLING_REVIEW_ROOT"
 
-# The broad candidate book is deliberately isolated from the formal v6 book:
-# a candidate failure is visible and retried, but never invalidates the formal
-# NAV session that is used for the primary daily readout.
-printf '[%s] candidate paper %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_optional candidate_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
-    --book-kind FORWARD --trade-date "$TRADE_DATE" --run-id "$CANDIDATE_BOOK_ID" \
-    --profile "$CANDIDATE_PROFILE" --output-root "$CANDIDATE_OUTPUT_ROOT" \
-    --regime-check-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE" --no-gen-html || true
-run_optional "${CANDIDATE_BOOK_ID}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
-    --book "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" --trade-date "$TRADE_DATE" || true
-run_optional "${CANDIDATE_BOOK_ID}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
-    longitudinal --run-dir "$STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
-    --paper-dir "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" \
-    --output-dir "$CANDIDATE_ROLLING_REVIEW_ROOT/trade_date=$TRADE_DATE" \
-    --activation-policy "$REGIME_POLICY" --overwrite || true
+if [ "$RUN_CANDIDATES" = "1" ]; then
+    # The broad candidate book is deliberately isolated from the formal v6 book:
+    # a candidate failure is visible and retried, but never invalidates the formal
+    # NAV session that is used for the primary daily readout.
+    printf '[%s] candidate paper %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
+    run_optional candidate_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+        --book-kind FORWARD --trade-date "$TRADE_DATE" --run-id "$CANDIDATE_BOOK_ID" \
+        --profile "$CANDIDATE_PROFILE" --output-root "$CANDIDATE_OUTPUT_ROOT" \
+        --regime-check-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE" --no-gen-html || true
+    run_optional "${CANDIDATE_BOOK_ID}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
+        --book "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" --trade-date "$TRADE_DATE" || true
+    run_optional "${CANDIDATE_BOOK_ID}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
+        longitudinal --run-dir "$STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
+        --paper-dir "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" \
+        --output-dir "$CANDIDATE_ROLLING_REVIEW_ROOT/trade_date=$TRADE_DATE" \
+        --activation-policy "$REGIME_POLICY" --overwrite || true
+fi
 
 printf '[%s] completed %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 if [ "$PIPELINE_DEGRADED" -eq 0 ]; then
