@@ -1,0 +1,33 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "sue_pead_v1",
+  "version": "v1",
+  "import_date": "2026-07-21",
+  "source_repo": "analysis_v2 (concept ref)",
+  "source_path": "factors/events.py SUEFactor (proxy impl here)",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/sue_pead.py::build_sue_pead",
+    "strategy_card": "strategy_cards/sue_pead_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (sue_pead_v1)",
+    "evidence_summary": "strategy_cards/sue_pead_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/sue_pead_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/sue_pead_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for sue_pead_v1 under forward_paper_batch3_v1.yaml",
+    "If favorable, scope quarterly-EPS-level data so a true SUE (seasonal RW expectation + sigma) can replace the netprofit_yoy proxy"
+  ],
+  "known_issues": [
+    "PROXY: netprofit_yoy z-score, not true SUE (which needs quarterly EPS-level history absent from fina_indicator).",
+    "netprofit_yoy is a growth ratio not an unexpected-earnings surprise -- direction is plausible but magnitude/timing differ from true SUE.",
+    "No in-project or source strategy-level backtest for this exact construction."
+  ],
+  "notes": "Batch3 Group B. Genuinely orthogonal mechanism (PEAD). Proxy version; fail-closed on missing fundamental data."
+}

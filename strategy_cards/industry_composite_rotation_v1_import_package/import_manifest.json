@@ -1,0 +1,36 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "industry_composite_rotation_v1",
+  "version": "v1",
+  "import_date": "2026-07-21",
+  "source_repo": "analysis_v2",
+  "source_path": "docs/research/industry_rotation_outcome.md (H_eps_reversal)",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "partial",
+  "files": {
+    "strategy_builder": "strategies/industry_composite_rotation.py::build_industry_composite_rotation",
+    "strategy_card": "strategy_cards/industry_composite_rotation_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (industry_composite_rotation_v1)",
+    "evidence_summary": "strategy_cards/industry_composite_rotation_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/industry_composite_rotation_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/industry_composite_rotation_v1_import_package/import_manifest.json",
+    "shared_helper": "strategies/industry_signals.py",
+    "reference_metrics": "strategy_cards/industry_composite_rotation_v1_import_package/reference_metrics.json"
+  },
+  "next_steps": [
+    "Run admission for industry_composite_rotation_v1 under forward_paper_batch3_v1.yaml",
+    "Reproduce the source ablation: run a no-industry-layer variant and confirm the industry-reversal layer adds value",
+    "Check whether SW L2 bottom-20pct behaves like the source's SW L1 bottom-3"
+  ],
+  "known_issues": [
+    "Two substitutions: SW L2 not L1 (bottom-20pct vs bottom-3), netprofit_yoy proxies per-stock EPS growth.",
+    "Source's +15.64%/OOS Sharpe 1.539 were on SW L1 full-A with its own cost model, not recomputed here.",
+    "Highest-evidence candidate of batch3, but still needs unified-cost recompute before any weight."
+  ],
+  "notes": "Batch3 Group A flagship. IS/OOS both positive and ablation-validated in the source -- second only to Cascade in evidence quality across all ammunition."
+}

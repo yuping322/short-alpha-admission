@@ -1,0 +1,46 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "industry_composite_rotation_v1",
+  "source": "analysis_v2 industry_rotation_outcome.md (10 variants compared)",
+  "generated_at": "2026-07-21T00:00:00+08:00",
+  "total_versions_explored": 4,
+  "experiment_family": "industry_rotation",
+  "final_experiment_id": "industry_composite_rotation_v1",
+  "census_completeness": "partial",
+  "census_completeness_note": "Documents analysis_v2's own 10-variant comparison; not an in-project search.",
+  "versions": [
+    {
+      "version_id": "H_eps_reversal",
+      "annual": 15.64,
+      "sharpe": 0.691,
+      "mdd": -29.68,
+      "is_sharpe": 0.495,
+      "oos_sharpe": 1.539,
+      "is_final": true,
+      "status": "import"
+    },
+    {
+      "version_id": "E_eps_growth",
+      "annual": 11.11,
+      "sharpe": 0.543,
+      "status": "runner_up"
+    },
+    {
+      "version_id": "J_no_industry_reversal",
+      "annual": -6.92,
+      "sharpe": -0.134,
+      "status": "ablation_proves_industry_layer_essential"
+    },
+    {
+      "version_id": "G_reversal_5d",
+      "annual": -15.38,
+      "sharpe": -0.548,
+      "status": "5d_too_short"
+    }
+  ],
+  "key_insights": [
+    "Industry layer is reversal not momentum (all industry momentum ICs negative; composite_3f IC@20d=-0.114, IR -19.86).",
+    "Removing the industry-reversal layer collapses returns to -6.92% -- the layer is the core alpha.",
+    "5d stock reversal too short; 20d is the sweet spot."
+  ]
+}

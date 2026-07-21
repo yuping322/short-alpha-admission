@@ -67,6 +67,11 @@ from .board_reject_rebound import build_board_reject_rebound
 from .pead_profit_gap import build_pead_profit_gap
 from .max_lottery_demand import build_max_lottery_demand
 from .st_risk_filter import chronic_loss_risk_mask
+from .industry_reversal import build_industry_reversal
+from .industry_composite_rotation import build_industry_composite_rotation
+from .sue_pead import build_sue_pead
+from .regime_timing_sleeve import build_regime_timing_sleeve
+from .industry_breadth_rotation import build_industry_breadth_rotation
 
 __all__ = [
     "build_e5c", "build_industry_heat", "build_industry_heat_regime",
@@ -109,5 +114,8 @@ __all__ = [
     "build_first_board_low_open", "build_limit_up_leader",
     "build_board_reject_rebound", "build_pead_profit_gap",
     "build_max_lottery_demand", "chronic_loss_risk_mask",
+    "build_industry_reversal", "build_industry_composite_rotation",
+    "build_sue_pead", "build_regime_timing_sleeve",
+    "build_industry_breadth_rotation",
     "VARIANTS",
 ]

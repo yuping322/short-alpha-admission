@@ -376,3 +376,38 @@ holdout 后，才允许另行开启 policy PnL 对照。
 检查（尤其 `pead_profit_gap_v1` 与 D/R簇的相关性、`board_reject_rebound_v1`
 与 `broken_board_reversal_v1` 的重叠比例）；`style_rotation_features.py`
 接入 `ops/regime_check.py` 研究通道。
+## Batch3 正交前沿（`2026-07-21`）：行业/事件/择时，5 策略 + 2 helper
+
+batch1/2 的 10 条全是个股量价/市值/事件。两个独立来源——analysis_v2 深挖
+（industry_rotation_outcome / industry_reversal_ic / factors/events.py）和
+webcli 系统审计（`jqtest/.api-harvest/merged_master_table.md`，2026-07-21，
+用 OOS 反复证明个股截面在 A 股基本枯竭）——都指向同一条未开采的**正交前沿**：
+行业级轮动/反转 + 基本面事件 + 市场择时。batch3 把它实现成可跑代码：
+
+**共享 helper（新）**：`industry_signals.py`（SW L2 行业收益/反转/动量/拥挤/景气/
+宽度/NHNL/GSISI，全 T-1-known）、`market_regime_signals.py`（牛熊指标/拥挤择时/
+市场宽度/PCR 分位，市场级标量）。
+
+**5 个可跑策略**（全 SHADOW 进 `forward_paper_batch3_v1.yaml`）：
+- **Group A（行业，旗舰组）**：`industry_reversal_v1`（-行业N日收益，CSI1000 OOS IC
+  +0.132/IR 1.05@60d，与 industry_heat 动量相反正交）；`industry_composite_rotation_v1`
+  （=H_eps_reversal，两层：行业 composite_3f 选弱行业 + 个股 EPS+反转；来源
+  +15.64%/Sharpe 0.691，OOS 1.539>IS 0.495，消融验证——全批证据最强）。
+- **Group B（基本面事件）**：`sue_pead_v1`（PEAD/盈余惊喜；真 SUE 需季度 EPS 历史，
+  本项目无，用 netprofit_yoy 代理，卡片明确标注）。
+- **Group C（市场择时）**：`regime_timing_sleeve_v1`（牛熊指标门控动量/低波基础选股；
+  **能真跑**，是 cascade_regime_v1 的可运行对照——后者因缺冻结模型 fail-closed）。
+- **Group D（行业宽度）**：`industry_breadth_rotation_v1`（轮进宽度改善的行业，与 A 的
+  反转互补/相反）。
+
+**两个已确认的数据替代**（写进卡片 defect_tags）：(1) industry_pit 只有 SW L2（无 L1），
+行业聚合在 L2、"bottom-3"改 bottom-20%；(2) fina_indicator 无原始季度 EPS，EPS 增长与
+SUE 均用 netprofit_yoy 代理。**明确砍掉**（数据不足）：C-VIX（需全 50ETF 期权链，
+option_pcr 不够）、精确 ST 预测过滤（需季度净利润/扣非水平）。
+
+本正交前沿 tranche 与同日的 batch3 机制补齐 tranche（panic/oversold 反弹、
+趋势突破、涨停生态 leader/gap/reject、PEAD、lottery demand）合并进同一本
+`forward_paper_batch3_v1.yaml`（共 16 条，含 industry_heat 正交基准）。合并后
+全量 **732 passed / 5 skipped**，无回退；注册表 **104 个策略**。仍无真实数据
+admission run。batch3 全部标注参考数字未经统一口径重算；探索性策略
+（C/D 及机制补齐 tranche 多数）trial_census=missing。

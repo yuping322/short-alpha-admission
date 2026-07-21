@@ -63,6 +63,11 @@ from .strategies import (
    build_board_reject_rebound,
    build_pead_profit_gap,
    build_max_lottery_demand,
+   build_industry_reversal,
+   build_industry_composite_rotation,
+   build_sue_pead,
+   build_regime_timing_sleeve,
+   build_industry_breadth_rotation,
 
 )
 from .strategies.moneyflow import (
@@ -186,6 +191,24 @@ def _build_pead_profit_gap(root: Path, start: str, end: str | None, *, data_prov
 
 def _build_max_lottery_demand(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     return build_max_lottery_demand(root, start, end, data_provider=data_provider)
+def _build_industry_reversal(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_industry_reversal(root, start, end, data_provider=data_provider)
+
+
+def _build_industry_composite_rotation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_industry_composite_rotation(root, start, end, data_provider=data_provider)
+
+
+def _build_sue_pead(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_sue_pead(root, start, end, data_provider=data_provider)
+
+
+def _build_regime_timing_sleeve(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_regime_timing_sleeve(root, start, end, data_provider=data_provider)
+
+
+def _build_industry_breadth_rotation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_industry_breadth_rotation(root, start, end, data_provider=data_provider)
 
 
 
@@ -933,6 +956,61 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "source_quality": "research_derived", "family": "lottery_demand",
             "known_at_policy": "T_after_close",
             "research_evidence": "Batch3 F-06. Independently computed trailing-20d MAX (Bali-Cakici-Whitelaw lottery-demand) factor -- the terminal strategy audit's source reference ('78 国盛59因子') turned out not to contain a portable MAX formula (see module docstring). Not a port; sign direction is an open question, not assumed. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "industry_reversal_v1": StrategySpec(
+        strategy_id="industry_reversal_v1", version="v1", builder=_build_industry_reversal,
+        card_path=cards / "industry_reversal_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "industry_reversal",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "analysis_v2 registered production factor industry_reversal_20d/60d. CSI1000 walk-forward OOS IC +0.055 (20d) / +0.132 (60d, IR +1.05), OOS >= IS. Orthogonal to the industry_heat momentum family (opposite mechanism). SW L2 aggregation (project has no L1).",
+        },
+        uses_market_data_provider=True,
+    ),
+    "industry_composite_rotation_v1": StrategySpec(
+        strategy_id="industry_composite_rotation_v1", version="v1", builder=_build_industry_composite_rotation,
+        card_path=cards / "industry_composite_rotation_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "industry_rotation",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Port of analysis_v2 H_eps_reversal (recommended strategy in industry_rotation_outcome.md). 2020-2026 +15.64%/Sharpe 0.691/MDD -29.68%, OOS Sharpe 1.539 > IS 0.495, ablation shows industry-reversal layer essential. Substitutions: SW L2 not L1, EPS growth proxied by netprofit_yoy.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "sue_pead_v1": StrategySpec(
+        strategy_id="sue_pead_v1", version="v1", builder=_build_sue_pead,
+        card_path=cards / "sue_pead_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "earnings_surprise",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Post-earnings-announcement-drift (PEAD) via a SUE proxy. True SUE needs quarterly EPS-level history (unavailable); uses netprofit_yoy cross-sectional z-score as the surprise proxy. Genuinely orthogonal to all price-volume/size/event sleeves. No in-project backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "regime_timing_sleeve_v1": StrategySpec(
+        strategy_id="regime_timing_sleeve_v1", version="v1", builder=_build_regime_timing_sleeve,
+        card_path=cards / "regime_timing_sleeve_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "regime_timing",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Bull-bear (realized-vol/turnover ratio + MA20/MA60 crossover, webcli Huatai replication) gating a momentum/low-vol base -> cash in bear. Unlike cascade_regime_v1 this CAN run (gate is computable). Bull-bear ~-0.55 correlated with market, 'uncorrelated with all alpha sources' per webcli, not OOS-tested -- exploratory.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "industry_breadth_rotation_v1": StrategySpec(
+        strategy_id="industry_breadth_rotation_v1", version="v1", builder=_build_industry_breadth_rotation,
+        card_path=cards / "industry_breadth_rotation_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=15,
+        metadata={
+            "source_quality": "research_derived", "family": "industry_breadth",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Rotate into SW L2 industries with highest breadth (% members above MA20). webcli #92 'unique industry-rotation alpha source', not OOS-tested -- exploratory. Complementary/opposite to industry_reversal_v1.",
         },
         uses_market_data_provider=True,
     ),

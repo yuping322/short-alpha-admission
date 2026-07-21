@@ -1,0 +1,35 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "regime_timing_sleeve_v1",
+  "version": "v1",
+  "import_date": "2026-07-21",
+  "source_repo": "webcli",
+  "source_path": "jqtest/.api-harvest/merged_master_table.md (bull-bear #63)",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/regime_timing_sleeve.py::build_regime_timing_sleeve",
+    "strategy_card": "strategy_cards/regime_timing_sleeve_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (regime_timing_sleeve_v1)",
+    "evidence_summary": "strategy_cards/regime_timing_sleeve_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/regime_timing_sleeve_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/regime_timing_sleeve_v1_import_package/import_manifest.json",
+    "shared_helper": "strategies/market_regime_signals.py"
+  },
+  "next_steps": [
+    "Run admission for regime_timing_sleeve_v1 under forward_paper_batch3_v1.yaml",
+    "Compare gated vs ungated base selection to isolate the bull-bear gate's contribution",
+    "If favorable, replace the universe-turnover proxy with a real index free-float turnover series"
+  ],
+  "known_issues": [
+    "Bull-bear indicator was NOT OOS-tested in webcli (marked 未测) -- exploratory.",
+    "Uses universe-mean turnover_rate_f_pct as an index-turnover proxy (no index free-float turnover in the data contract).",
+    "Base selection (20d mom + 20d lowvol) intentionally untuned; its only role is to give the gate an object."
+  ],
+  "notes": "Batch3 Group C. The runnable counterpart to cascade_regime_v1 -- same base+gate pattern but the gate is computable, so this one actually runs."
+}

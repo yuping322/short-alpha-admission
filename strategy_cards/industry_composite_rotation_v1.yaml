@@ -1,0 +1,89 @@
+schema_version: strategy_card/1.1
+strategy_id: industry_composite_rotation_v1
+version: v1
+display_name: 行业复合轮动（H_eps_reversal 移植）
+status: research
+hypothesis:
+  economic_logic: analysis_v2 行业轮动研究的推荐策略。两层——行业层 composite_3f=z(mom60)-z(crowding)+0.5·z(prosperity) 选最弱行业(bottom 20%)；个股层 score=0.5·rank(netprofit_yoy)+0.5·rank(-ret20d) 行业内选优。行业反转+回避拥挤+景气+个股反转/成长的正交组合。
+  expected_edge: 来源 2020-2026 全区间 +15.64%/Sharpe 0.691/MDD -29.68%（vs 等权 +4.13%/0.289/-45%），IS Sharpe 0.495→OOS Sharpe 1.539（OOS 优于 IS，非过拟合），消融证明行业反转层必要（去掉掉到 -6.92%）。
+  falsification: 统一口径下净收益不为正，或去掉行业层后表现不降（说明行业层无贡献），或 OOS 明显弱于来源声称。
+signal_definition:
+  beta: industry_rotation_reversal
+  alpha: composite_3f_industry_then_0.5rank(netprofit_yoy)+0.5rank(-ret20d)
+  selection: daily top 30 within bottom-20pct industries csi1000
+  side: long
+  hold_days: 20
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 30
+  mom_window: 60
+  reversal_window: 20
+  bottom_industry_pct: 0.20
+regime:
+  expected:
+  - repair_window
+  - neutral_rotation
+  - risk_on_diffusion
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: industry_pit
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks:
+  - sw_l2_membership_only_no_l1
+  - eps_growth_proxied_by_netprofit_yoy
+evidence:
+  external_project: analysis_v2
+  external_evidence_id: h_eps_reversal_industry_rotation_outcome_20260710
+  external_code_revision: analysis_v2@docs/research/industry_rotation_outcome.md
+  experiment_family: industry_rotation
+  final_experiment_id: industry_composite_rotation_v1
+  trial_census_status: partial
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- sw_l2_not_l1
+- eps_growth_proxied_by_netprofit_yoy
+- no_in_project_recompute
+risk_budget:
+  max_portfolio_weight: 0.12
+  max_single_name_weight: 0.04
+  max_industry_weight: 0.50
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/industry_composite_rotation.py::build_industry_composite_rotation
+  notes: 'Batch3 Group A flagship. Highest evidence quality of the batch (6.5y,
+    IS/OOS both positive, ablation-validated). Two substitutions: SW L2 not L1
+    (bottom-20pct instead of bottom-3), netprofit_yoy proxies per-stock EPS growth.
+    Reuses industry_signals.py helpers and quality_factors.merge_quality_into_panel.'
