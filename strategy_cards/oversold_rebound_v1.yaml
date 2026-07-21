@@ -1,0 +1,91 @@
+schema_version: strategy_card/1.1
+strategy_id: oversold_rebound_v1
+version: v1
+display_name: 超跌反弹（右侧确认版）
+status: research
+hypothesis:
+  economic_logic: 右侧确认的超跌反弹：连续下跌后首次上穿55日均线，且近10日未创新低（10日低=60日低），赌反转已经开始而非继续抄底接刀。相比 panic_rebound_v1（左侧、恐慌当日买入），本策略等确认信号出现后才买入，胜率与踏空风险的权衡方向相反。
+  expected_edge: 源文件未提供本项目可获取的独立回测数字；本 admission run 是首次统一口径证据。
+  falsification: 统一 T+1 VWAP + 15bp 口径下 lockbox 净收益不为正，或"右侧确认"信号本质上只是滞后追涨（与未确认的简单上穿相比无显著改善）。
+signal_definition:
+  beta: oversold_rebound
+  alpha: oversold_rebound
+  selection: daily top 5 csi1000 by roe_waa among right-side-confirmed names
+  side: long
+  hold_days: 5
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 5
+  hold_days: 5
+  ma_window: 55
+  cross_lookback: 40
+  min_crossings: 1
+  max_crossings: 3
+  short_low_window: 10
+  long_low_window: 60
+  min_circ_mv_cny: 5.0e9
+regime:
+  expected:
+  - repair_window
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: st_flags_pit
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks:
+  - circ_mv_unit_assumed_from_ambiguous_source_threshold
+evidence:
+  external_project: jk2bt-main
+  external_evidence_id: "93_【超跌反弹v1.0】3年2.3倍的超跌反弹小牛股"
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies
+  experiment_family: oversold_rebound
+  final_experiment_id: oversold_rebound_v1
+  trial_census_status: single_source_no_census
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- path_dependent_exit_not_modeled
+- csi1000_not_all_a
+- circ_mv_unit_assumed
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/oversold_rebound.py::build_oversold_rebound
+  notes: 'Batch3 onboarding candidate, R-02 in the terminal strategy audit. Must
+    be correlation-checked against panic_rebound_v1 and the existing reversal family
+    (cgo_disposition, broken_board_reversal, moneyflow_repair) before any weight
+    is considered.'

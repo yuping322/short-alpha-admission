@@ -264,3 +264,115 @@ holdout 后，才允许另行开启 policy PnL 对照。
 
 尚未开始：Cascade 真实训练系数接入（唯一能让 `cascade_regime_v1` 真正
 跑起来的前提）、任何策略的真实数据 admission run。
+
+## Batch3 弹药迁入进展（`2026-07-21`）
+
+范围文档：`STRATEGY_ONBOARDING_PLAN_BATCH3_20260721.md`（迁什么、为什么、
+与终审表的偏差）与 `BATCH3_PARKED_ITEMS.md`（明确未迁入项及恢复条件）。
+与 batch2 相同的边界：**代码和测试就绪，未跑真实数据**——本沙盒环境没有
+真实本地 Tushare 数据快照，所有断言均来自合成 fixture 单测，不代表已有
+统一口径回测结果。
+
+本批目标是填补 batch1/2 之后仍然存在的机制空白：趋势/突破（T簇，此前只
+有 e5c 且历史 -8.4%）、事件日历（E簇，此前完全空白）、打板生态里的"龙头
+跟随"和"当日炸板"（此前只有"1-2板延续"和"多日破板"两种）。源码核实过程
+中发现终审表对 3 个候选的描述与 `jk2bt-main/strategies/` 实际源码不符
+（E-01 其实不需要公告 PIT、X-09 标题与实现不符、F-06 引用的源文件公式
+缺失），已按源码为准调整范围，详见范围文档 §1。
+
+已完成（9 个新策略 + 1 个过滤器模块 + 1 个 regime 信号）：
+
+- `panic_rebound_v1`（R-01，`30 错杀反弹`）：源码用已持仓5只股票构成的
+  自建指数判定恐慌（有状态、路径依赖），与本项目 builder 的无状态截面
+  协议不兼容，已改写为池级判定（csi1000 底部市值25%分位、85%同跌判定
+  恐慌日、22%回撤阈值不变），改写点在模块 docstring 和策略卡里显式声明，
+  不是原样复现。
+- `oversold_rebound_v1`（R-02，`93 超跌反弹v1.0`）：MA55 右侧上穿确认
+  （40日内1-3次上穿、10日低=60日低），与 panic_rebound_v1 分工左右侧。
+- `ma_consolidation_breakout_v1`（T-01，`41 均线黏合+突破30日新高`）：
+  本项目第一个与 e5c 机制不同的趋势/突破代表，源码存在窗口标注歧义
+  （标题与一处代码摘录不一致），已在卡内和迁入包中记录为已知歧义，未
+  强行消歧。
+- `linear_trend_momentum_v1`（T-02，`15 苦咖啡上涨趋势`）：120日滚动OLS
+  趋势质量排序，周频Top2，与 ma_consolidation_breakout_v1（离散突破事件）
+  机制刻意不同，用于验证"趋势簇空白"是 e5c 特有弱点还是这批数据本身
+  没有趋势 alpha。滚动 OLS 用逐股 Python 循环实现（同 cgo_disposition.py
+  的参考价手法），未向量化，大规模数据下可能偏慢，已记为已知缺陷而非
+  正确性问题。
+- `first_board_low_open_v1`（D-01，`78 首板低开策略-终极版`）：双池次日
+  跳空入场，与 limit_up_ecology 家族（交易连板streak本身）机制不同。
+  源策略是同日进出（09:30决策、14:30前离场），本项目只有 T+1 entry，
+  这个执行时点错位是本策略最大的未验证假设，已在迁入包里标为"最优先
+  核实项"，不是一个和其他阈值同等重要的小缺陷。
+- `limit_up_leader_v1` / `limit_up_leader_gated_v1`（D-05/D-06，`02 连板
+  龙头策略` + `20 冲天炮最高板策略`）：复用已有 `limit_up_ecology.py` 的
+  连板计算，选市场当日最大连板数的龙头（而非 continuation 用的[1,2]低位
+  区间）。两张卡共享一个 builder（`require_market_gate` 参数区分），同
+  `cgo_disposition_v1`/`_v1_d10` 的模式。D-06 门控里源码要求的"市场涨停
+  家数>3"用本项目已有数据只能近似为"市场最大连板数>2"，已在卡内和模块
+  docstring 声明是近似不是原始指标。
+- `board_reject_rebound_v1`（D-13，`50 昨日炸板股策略`）：昨日盘中触及
+  涨停但收盘未封住（"当日破板未遂"），与已有 `broken_board_reversal_v1`
+  （"昨日已封板、今日不再封"，多日破板）机制不同。**明确不声称与
+  broken_board_reversal_v1 严格互斥**——同一天同一只股票理论上可能同时
+  满足两者条件，这一点在模块 docstring、策略卡和迁入包里如实记录，不像
+  limit_up_continuation_v1 vs broken_board_reversal_v1 那样有构造上的严格
+  互斥保证。市场门控用单一 CSI1000 指数（close+daily_return）近似源码要求
+  的"沪深+中小板多指数广度确认"。
+- `pead_profit_gap_v1`（E-01，`73 实现净利润跳空策略`）：终审表此前判定
+  该策略需要公告真实发布时间 PIT 管线而暂缓，**源码核实后发现只需要
+  `fina_indicator`（`micro_cap_core_v2` 已在用的同一契约）+ 净利润同比 +
+  2根K线跳空**，不必等公告时间管线，现在就迁入，标 PIT 政策假设
+  （`assumption_pending_source_timestamp`，同 LHB 口径）。这是本项目第一
+  个事件日历（E簇）代表，也是本批最需要优先做相关性核实的策略——终审表
+  的核心论点是 E簇应与市场情绪最不相关，如果真实数据显示它和 D/R簇同亏
+  日高度重叠，这个论点本身需要被推翻，不能假设它成立。
+- `max_lottery_demand_v1`（F-06）：终审表原判定该因子藏于 `78 国盛59因子`
+  文件，**源码核实后发现该文件里公式本身缺失**（只有列名引用，实际值
+  来自外部未提供的预计算CSV），且文件实际启用的是低波动因子而非MAX。
+  已改为独立实现标准学术定义（Bali-Cakici-Whitelaw trailing 20日最大单日
+  收益），在迁入包里明确标注"非源文件复现"，不冒充是移植。方向（高MAX
+  还是低MAX占优）不预设结论，留给 admission run 自己回答。
+- `st_risk_filter.py`（X-01，`86 预判ST并过滤避雷`）：X簇过滤器模块，不
+  建独立 sleeve、不注册 StrategySpec、不占权重。连续3财年慢性亏损判定
+  用 `roe_waa<0` 代理源码要求的净利润+调整后利润双负判定（本地数据只有
+  比率字段，没有利润绝对值字段）。源码的预告转正移除逻辑因缺少盈利预告
+  数据集未实现，因此本过滤器比源码更保守（转正后解除标记更慢）。X-03
+  （`06 国九小市值·空仓月份`）已被现有 `config/regime/micro_cap_overlay_candidates.yaml`
+  的 `quarter_end_cash_months` 候选覆盖，不重复登记。
+- `style_rotation_features.py`（I-03，`39 大小盘反复横跳V2.0`）：仅
+  Phase A（信号计算+单测，仿 cascade Phase A 的分阶段模式），未接入
+  `ops/regime_check.py`、不新增 `run_state`、不接任何 PnL。用 csi1000 域内
+  市值分位数近似源码的 399905/399303 指数成分对比。
+
+**明确不迁入**（登记在 `BATCH3_PARKED_ITEMS.md`，不写占位代码）：
+- A-01 基金溢价：本地数据目录完全没有基金净值/IOPV类数据集，登记所需
+  数据契约规格，等数据链到位后代码和数据目录条目一起加。
+- I-04 大小外择时扩展：需要海外/黄金ETF价格+多指数成分支持，
+  `LocalTushareProvider.universe()` 当前只有 csi1000 一个域；且本批连
+  I-04 的前提 I-03 本身都只做了 Phase A，I-04 排得更后。
+- X-09 节前躲一躲：源码核实后发现标题与实现不符（无日历门控，实际是
+  月频蓝筹质量轮动，机制与 I-03 的 BIG 篮子高度重叠），不是数据缺口
+  问题，不迁入。
+
+开发中未发现新的运行时 bug（batch2 wave1-3 已修复的 `merge_asof` dtype
+精度问题、`groupby().apply()` 丢列问题在本批复用的既有工具函数中未再
+触发）；但发现并修复了两处本批新代码自身的问题，均属于同一类 pandas
+陷阱：对布尔 Series 做 `.shift(n)` 后，因 NaN 需要 float 槽位而隐式升级
+为 float64，此时若直接对 `.fillna(False)` 后的结果取 `~`（按位取反），
+非空值仍是 1.0/0.0 而非 True/False，`~` 的语义会被破坏而不报错——已在
+`oversold_rebound.py` 的 MA55 上穿检测和 `first_board_low_open.py` 的
+"前2日未涨停"检测中改为显式 `.astype(bool)` 后再取反，并在代码注释里
+记录了这个陷阱，供后续复用同类模式时参考。
+
+全部 10 个 batch3 strategy_id（9 个策略 × 1 张卡 + `limit_up_leader` 的
+2 张卡）已加入 `forward_paper_batch3_v1.yaml`，全部 `SHADOW`。`registry.py`
+的 `resolve_registry()` 对全部 10 个 batch3 strategy_id 做过 dry-run 加载
+校验（card/registry 字段一致性），全部通过。全量 `pytest` 694 项测试
+全绿（5 skipped，较 batch2 末尾的 622 项净增 72 项，全部为本批新增），
+运行时间 302.04s，与新增测试量成比例，无异常放缓。
+
+尚未开始：任何策略的真实数据 admission run；本批列出的全部相关性/重叠
+检查（尤其 `pead_profit_gap_v1` 与 D/R簇的相关性、`board_reject_rebound_v1`
+与 `broken_board_reversal_v1` 的重叠比例）；`style_rotation_features.py`
+接入 `ops/regime_check.py` 研究通道。

@@ -1,0 +1,33 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "pead_profit_gap_v1",
+  "version": "v1",
+  "import_date": "2026-07-21",
+  "source_repo": "mycomgroup/stock-website-crawler",
+  "source_path": "jk2bt-main/strategies/73 实现净利润跳空策略.txt",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/pead_profit_gap.py::build_pead_profit_gap",
+    "strategy_card": "strategy_cards/pead_profit_gap_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (pead_profit_gap_v1)",
+    "evidence_summary": "strategy_cards/pead_profit_gap_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/pead_profit_gap_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/pead_profit_gap_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for pead_profit_gap_v1 under a batch3 profile once real data is available",
+    "This should be the HIGHEST-PRIORITY correlation check in the whole batch: same-day-loss overlap with D/R-cluster strategies, since the entire reason this strategy was migrated is its expected low correlation with market sentiment"
+  ],
+  "known_issues": [
+    "This project previously assumed E-01 required a true announcement-timestamp PIT pipeline and deferred it; source review found it only needs the existing fina_indicator contract (netprofit_yoy, pub_date) already used by micro_cap_core_v2 -- so it is migrated now rather than parked, but pub_date is still only a policy assumption for true disclosure timing (pit_status: assumption_pending_source_timestamp, same standing caveat as the LHB family).",
+    "The source's JQ threshold (indicator.inc_net_profit_annual > 0.2, a decimal fraction) is adapted to this project's netprofit_yoy field (percentage points) as > 20 -- a disclosed unit adaptation, not a re-searched parameter.",
+    "No prior backtest evidence exists anywhere for this exact construction."
+  ],
+  "notes": "E-01 in the terminal strategy audit. First event-calendar (E-cluster) representative in this registry -- previously entirely empty per this project's own strategy audit, which specifically flagged E-cluster strategies as the segment most likely to be genuinely low-correlation with the existing D/R-cluster-heavy roster."
+}

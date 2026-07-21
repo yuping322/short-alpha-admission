@@ -57,6 +57,16 @@ from .broken_board_reversal import build_broken_board_reversal
 from .lhb_cross_sectional import build_lhb_cross_sectional
 from .c7_regime_adaptive import build_c7_regime_adaptive
 from .cascade_sleeve import build_cascade_sleeve
+from .panic_rebound import build_panic_rebound
+from .oversold_rebound import build_oversold_rebound
+from .ma_consolidation_breakout import build_ma_consolidation_breakout
+from .linear_trend_momentum import build_linear_trend_momentum
+from .first_board_low_open import build_first_board_low_open
+from .limit_up_leader import build_limit_up_leader
+from .board_reject_rebound import build_board_reject_rebound
+from .pead_profit_gap import build_pead_profit_gap
+from .max_lottery_demand import build_max_lottery_demand
+from .st_risk_filter import chronic_loss_risk_mask
 
 __all__ = [
     "build_e5c", "build_industry_heat", "build_industry_heat_regime",
@@ -94,5 +104,10 @@ __all__ = [
     "build_broken_board_reversal",
     "build_lhb_cross_sectional", "build_c7_regime_adaptive",
     "build_cascade_sleeve",
+    "build_panic_rebound", "build_oversold_rebound",
+    "build_ma_consolidation_breakout", "build_linear_trend_momentum",
+    "build_first_board_low_open", "build_limit_up_leader",
+    "build_board_reject_rebound", "build_pead_profit_gap",
+    "build_max_lottery_demand", "chronic_loss_risk_mask",
     "VARIANTS",
 ]

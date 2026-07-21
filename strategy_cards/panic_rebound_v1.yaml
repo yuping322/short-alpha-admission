@@ -1,0 +1,84 @@
+schema_version: strategy_card/1.1
+strategy_id: panic_rebound_v1
+version: v1
+display_name: 恐慌反弹（池级适配版）
+status: research
+hypothesis:
+  economic_logic: 极端恐慌抛售者不看价格只要流动性，接盘者赚均值回复。源码用已持仓5只股票构成的自建指数判定恐慌（有状态、路径依赖），本项目改写为截面判定：小市值池内85%个股同时跌破开盘价和昨收视为恐慌日，恐慌日内选距10日高点回撤>=22%的个股。这是改写，不是原样复现，详见模块 docstring。
+  expected_edge: 源策略无本项目可获取的独立回测数字；本 admission run 是该改写口径下的首次证据，不是复现已有结论。
+  falsification: 统一 T+1 VWAP + 15bp 口径下 lockbox 净收益不为正，或改写后的池级恐慌判定与个股回归结果基本无关（说明改写丢失了源机制的核心信号）。
+signal_definition:
+  beta: panic_rebound
+  alpha: panic_rebound
+  selection: daily top 5 csi1000 bottom-mcap-quartile pool, panic-gated
+  side: long
+  hold_days: 5
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 5
+  hold_days: 5
+  pool_mcap_quantile: 0.25
+  panic_ratio_threshold: 0.85
+  drawdown_window: 10
+  drawdown_threshold: -0.22
+regime:
+  expected:
+  - systematic_selloff
+  - liquidity_stress
+  forbidden:
+  - risk_on_diffusion
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - pool_definition_is_a_disclosed_adaptation_not_source_formula
+evidence:
+  external_project: jk2bt-main
+  external_evidence_id: "30_错杀反弹，掌握人性规律，开启投资新纪元"
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies
+  experiment_family: panic_rebound
+  final_experiment_id: panic_rebound_v1
+  trial_census_status: single_source_no_census
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- pool_level_adaptation_not_held_basket
+- path_dependent_exit_not_modeled
+- csi1000_not_399101
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/panic_rebound.py::build_panic_rebound
+  notes: 'Batch3 onboarding candidate. Fills the R-cluster (panic reversal) alongside
+    R-02 oversold_rebound_v1. Must be correlation-checked against cgo_disposition,
+    broken_board_reversal, and moneyflow_repair before any weight is considered --
+    all are reversal-family mechanisms and same-day-loss overlap is expected.'

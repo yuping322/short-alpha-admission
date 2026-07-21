@@ -54,6 +54,15 @@ from .strategies import (
    build_lhb_cross_sectional,
    build_c7_regime_adaptive,
    build_cascade_sleeve,
+   build_panic_rebound,
+   build_oversold_rebound,
+   build_ma_consolidation_breakout,
+   build_linear_trend_momentum,
+   build_first_board_low_open,
+   build_limit_up_leader,
+   build_board_reject_rebound,
+   build_pead_profit_gap,
+   build_max_lottery_demand,
 
 )
 from .strategies.moneyflow import (
@@ -137,6 +146,46 @@ def _build_broken_board_reversal(root: Path, start: str, end: str | None, *, dat
 
 def _build_cascade_sleeve(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     return build_cascade_sleeve(root, start, end, data_provider=data_provider)
+
+
+def _build_panic_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_panic_rebound(root, start, end, data_provider=data_provider)
+
+
+def _build_oversold_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_oversold_rebound(root, start, end, data_provider=data_provider)
+
+
+def _build_ma_consolidation_breakout(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_ma_consolidation_breakout(root, start, end, data_provider=data_provider)
+
+
+def _build_linear_trend_momentum(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_linear_trend_momentum(root, start, end, data_provider=data_provider)
+
+
+def _build_first_board_low_open(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_first_board_low_open(root, start, end, data_provider=data_provider)
+
+
+def _build_limit_up_leader(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_limit_up_leader(root, start, end, data_provider=data_provider, require_market_gate=False)
+
+
+def _build_limit_up_leader_gated(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_limit_up_leader(root, start, end, data_provider=data_provider, require_market_gate=True)
+
+
+def _build_board_reject_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_board_reject_rebound(root, start, end, data_provider=data_provider)
+
+
+def _build_pead_profit_gap(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_pead_profit_gap(root, start, end, data_provider=data_provider)
+
+
+def _build_max_lottery_demand(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_max_lottery_demand(root, start, end, data_provider=data_provider)
 
 
 
@@ -773,6 +822,117 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "source_quality": "research_derived", "family": "cascade_regime",
             "known_at_policy": "T_after_close",
             "research_evidence": "Cascade Phase B: regime-transition-gated momentum/low-vol base. FAILS CLOSED -- requires load_cascade_model(require_frozen=True), and the only shipped artifact (config/regime/cascade_lr_v1.json) is an explicit PLACEHOLDER. This strategy cannot run in any admission attempt until a real status=FROZEN artifact from analysis_v2 replaces it.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "panic_rebound_v1": StrategySpec(
+        strategy_id="panic_rebound_v1", version="v1", builder=_build_panic_rebound,
+        card_path=cards / "panic_rebound_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "panic_rebound",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '30 错杀反弹'. Pool-level adaptation of the source's held-basket panic index (85% panic ratio, 22% drawdown-from-10d-high thresholds kept, mechanism redefined to a stateless cross-sectional gate -- see module docstring). No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "oversold_rebound_v1": StrategySpec(
+        strategy_id="oversold_rebound_v1", version="v1", builder=_build_oversold_rebound,
+        card_path=cards / "oversold_rebound_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "oversold_rebound",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '93 超跌反弹v1.0'. Right-side MA55-upcross confirmation (1-3 crossings in 40d, 10d-low==60d-low). CSI1000 domain substituted for source's all-A universe. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "ma_consolidation_breakout_v1": StrategySpec(
+        strategy_id="ma_consolidation_breakout_v1", version="v1", builder=_build_ma_consolidation_breakout,
+        card_path=cards / "ma_consolidation_breakout_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "trend_breakout",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '41 均线黏合+突破30日新高'. First genuine trend/breakout representative in this registry distinct from e5c -- fills the T-cluster gap flagged in this project's strategy audit. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "linear_trend_momentum_v1": StrategySpec(
+        strategy_id="linear_trend_momentum_v1", version="v1", builder=_build_linear_trend_momentum,
+        card_path=cards / "linear_trend_momentum_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "trend_breakout",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '15 苦咖啡上涨趋势'. Second, mechanistically distinct trend-cluster representative (rolling-OLS trend-quality ranking vs. T-01's discrete breakout event). CSI1000 domain substituted for source's HS300 constituents. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "first_board_low_open_v1": StrategySpec(
+        strategy_id="first_board_low_open_v1", version="v1", builder=_build_first_board_low_open,
+        card_path=cards / "first_board_low_open_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=1,
+        metadata={
+            "source_quality": "research_derived", "family": "first_board_gap",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '78 首板低开策略-终极版'. Two-pool next-morning gap entry, distinct from the limit_up_ecology family (trades the gap, not the board streak itself). Source is same-day intraday; this project's T+1-only execution model necessarily shifts the trade a day later -- disclosed. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "limit_up_leader_v1": StrategySpec(
+        strategy_id="limit_up_leader_v1", version="v1", builder=_build_limit_up_leader,
+        card_path=cards / "limit_up_leader_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '02 连板龙头策略' (D-05, ungated). Third limit_up_ecology member: buys the market-wide max-board-streak leader, distinct from limit_up_continuation_v1's bounded [1,2]-day band. Shares limit_up_ecology.py streak arithmetic. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "limit_up_leader_gated_v1": StrategySpec(
+        strategy_id="limit_up_leader_gated_v1", version="v1", builder=_build_limit_up_leader_gated,
+        card_path=cards / "limit_up_leader_gated_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '20 冲天炮最高板策略' (D-06, gated variant of limit_up_leader_v1 sharing the same builder). Adds a 3-day index-uptrend + market-wide-max-board>2 gate, approximated per the module docstring (source's separate 'limit-up count>3' reading is not directly reproducible from this project's per-name streak data). No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "board_reject_rebound_v1": StrategySpec(
+        strategy_id="board_reject_rebound_v1", version="v1", builder=_build_board_reject_rebound,
+        card_path=cards / "board_reject_rebound_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '50 昨日炸板股策略' (D-13). Fourth limit_up_ecology member: same-day board-touch-and-reject, distinct from broken_board_reversal_v1's multi-day break (not claimed mutually exclusive -- see module docstring). Market gate is a single-index (CSI1000) proxy for the source's multi-index breadth check. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "pead_profit_gap_v1": StrategySpec(
+        strategy_id="pead_profit_gap_v1", version="v1", builder=_build_pead_profit_gap,
+        card_path=cards / "pead_profit_gap_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=30,
+        metadata={
+            "source_quality": "research_derived", "family": "pead_event",
+            "known_at_policy": "T_after_close",
+            "pit_status": "assumption_pending_source_timestamp",
+            "research_evidence": "Batch3 port of jk2bt '73 实现净利润跳空策略' (E-01). First event-calendar (E-cluster) representative in this registry -- previously empty per this project's strategy audit. Built entirely from the existing fina_indicator contract (netprofit_yoy, industry_pit), not blocked on a true announcement-PIT pipeline as earlier assumed. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "max_lottery_demand_v1": StrategySpec(
+        strategy_id="max_lottery_demand_v1", version="v1", builder=_build_max_lottery_demand,
+        card_path=cards / "max_lottery_demand_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "lottery_demand",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 F-06. Independently computed trailing-20d MAX (Bali-Cakici-Whitelaw lottery-demand) factor -- the terminal strategy audit's source reference ('78 国盛59因子') turned out not to contain a portable MAX formula (see module docstring). Not a port; sign direction is an open question, not assumed. No independent backtest yet.",
         },
         uses_market_data_provider=True,
     ),

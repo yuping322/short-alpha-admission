@@ -1,0 +1,68 @@
+schema_version: admission_config/1.1
+mode: paper_daily
+
+# Batch3 onboarding evidence book (STRATEGY_ONBOARDING_PLAN_BATCH3_20260721.md).
+# Deliberately separate from forward_paper_daily_v6 (formal roster),
+# forward_paper_candidates_v1 (existing extended candidates), and
+# forward_paper_batch2_v1 (batch2 waves 1-3) -- this book only holds the
+# batch3 representatives so their evidence never mixes with any other
+# ledger. All strategies are SHADOW/allocation 0.0: code and tests are
+# complete, but no real-data admission run has been performed in this
+# environment (see CURRENT_STATE.md "Batch3" section).
+data:
+  provider: local_tushare
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
+  strict: true
+
+run: {run_id: forward_paper_batch3_v1, start: 2021-01-01, end: null}
+
+strategies:
+  # R-cluster (panic/oversold reversal) -- fills the gap alongside the
+  # existing reversal family (cgo_disposition, broken_board_reversal,
+  # moneyflow_repair); correlation check against those is a P0 next step.
+  - {strategy_id: panic_rebound_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: panic_rebound}
+  - {strategy_id: oversold_rebound_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: oversold_rebound}
+  # T-cluster (trend/breakout) -- previously only e5c (-8.4% historical),
+  # these are two mechanistically distinct new representatives.
+  - {strategy_id: ma_consolidation_breakout_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: trend_breakout}
+  - {strategy_id: linear_trend_momentum_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: trend_breakout}
+  # D-cluster additions: overnight-gap entry (distinct from the
+  # limit_up_ecology family's board-streak mechanics) and two new
+  # limit_up_ecology members (leader-following, ungated/gated).
+  - {strategy_id: first_board_low_open_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: first_board_gap}
+  - {strategy_id: limit_up_leader_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  - {strategy_id: limit_up_leader_gated_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  - {strategy_id: board_reject_rebound_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  # E-cluster (event calendar) -- previously entirely empty in this
+  # registry; highest-priority correlation check in this batch (expected
+  # to be the most market-sentiment-independent segment).
+  - {strategy_id: pead_profit_gap_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: pead_event}
+  # F-cluster factor sleeve -- independently computed, not a source port
+  # (see strategy_cards/max_lottery_demand_v1_import_package).
+  - {strategy_id: max_lottery_demand_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: lottery_demand}
+
+periods:
+  research: [2021-01-01, 2022-12-31]
+  validation: [2023-01-01, 2024-06-30]
+  lockbox: [2024-07-01, 2026-07-10]
+
+evaluation: {sleeve_mode: portfolio, benchmark: csi1000, enable_cross_strategy_coordination: false}
+
+execution:
+  default_entry: next_vwap
+  scenarios: [next_vwap]
+  one_way_costs: [0.0015]
+  primary_scenario: next_vwap_15bp_2pct
+  participation_rate: 0.02
+  min_amount_cny: 20000000
+  max_open_gap: 0.07
+  block_st: true
+  block_suspended: true
+  block_limit_locked: true
+  block_b_share: true
+  block_star_board: true
+  renormalize_after_reject: false
+
+portfolio: {capital_base_cny: 10000000}
+outputs: {root: var/short_alpha_review/paper, fingerprint_inputs: true}

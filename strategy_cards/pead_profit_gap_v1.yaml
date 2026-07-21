@@ -1,0 +1,87 @@
+schema_version: strategy_card/1.1
+strategy_id: pead_profit_gap_v1
+version: v1
+display_name: 净利润跳空漂移（E-01，PEAD）
+status: research
+hypothesis:
+  economic_logic: 盈余公告后市场消化不足——净利润同比大幅增长且股价出现真实跳空缺口的股票，大多数人嫌"已经涨了"不追，漂移留给持有者。这是本项目第一个事件日历（E簇）代表，终审表原判定其需要真实公告PIT时间戳而暂缓，但源码核实后发现仅依赖已有的 fina_indicator 契约（netprofit_yoy、industry_pit），可以现在迁入。
+  expected_edge: 源文件未提供本项目可获取的独立回测数字；本 admission run 是首次统一口径证据。
+  falsification: 统一 T+1 VWAP + 15bp 口径下 lockbox 净收益不为正，或与市场情绪类策略（D/R簇）同亏日高度重叠（说明并未提供真正与情绪无关的低相关段）。
+signal_definition:
+  beta: pead_event
+  alpha: pead_profit_gap
+  selection: 30-day cyclical rebalance, top 5 by netprofit_yoy among gap+growth eligible names, top-3 industries by count
+  side: long
+  hold_days: 30
+  rebalance: 30d
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 5
+  hold_days: 30
+  rebalance_cycle_days: 30
+  min_netprofit_yoy_pct: 20.0
+  top_industries: 3
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - repair_window
+  - recession
+  forbidden: []
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  point_in_time_risks:
+  - assumption_pending_source_timestamp
+evidence:
+  external_project: jk2bt-main
+  external_evidence_id: "73_实现净利润跳空策略"
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies
+  experiment_family: pead_event
+  final_experiment_id: pead_profit_gap_v1
+  trial_census_status: single_source_no_census
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- assumption_pending_source_timestamp
+- yoy_threshold_unit_adapted
+- csi1000_not_all_a
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.06
+  max_single_name_weight: 0.04
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/pead_profit_gap.py::build_pead_profit_gap
+  notes: 'Batch3 onboarding candidate, E-01 in the terminal strategy audit. This
+    is the highest-priority correlation check in this whole batch: the terminal
+    audit''s core thesis is that E-cluster strategies should be the most market-
+    neutral segment of the portfolio, so its same-day-loss overlap with D/R-cluster
+    strategies is the single most important number to check once real data lands.'
