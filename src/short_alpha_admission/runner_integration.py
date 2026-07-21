@@ -122,7 +122,6 @@ def add_regime_history_to_staging(staging: Path, provider, start: str, end: str)
 def add_risk_budget_violations(staging: Path, holdings: pd.DataFrame, specs: list) -> None:
     """Write risk_budget_violations.json from holdings and RuntimeSpecs."""
     from .risk import validate_risk_budget, write_risk_budget_violations
-    import pandas as pd
 
     if holdings.empty or not specs:
         return
