@@ -16,6 +16,9 @@ fi
 PROJECT="${SAA_CANDIDATE_PROJECT:?SAA_CANDIDATE_PROJECT must point to the isolated main worktree}"
 STATE_ROOT="${SAA_CANDIDATE_STATE_ROOT:-$HOME/.short-alpha-admission/candidate-state}"
 FORMAL_STATE_ROOT="${SAA_FORMAL_STATE_ROOT:-$HOME/.short-alpha-admission/formal-state}"
+# Lower-level path helpers use SAA_STATE_ROOT; keep every candidate artifact
+# under the isolated candidate state tree selected above.
+export SAA_STATE_ROOT="$STATE_ROOT"
 PYTHON="${SAA_CANDIDATE_PYTHON:-$PROJECT/.venv/bin/python}"
 PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1.yaml}"
 BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1_main}"
