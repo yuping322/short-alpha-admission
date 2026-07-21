@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Execute the candidate book from an isolated main worktree.  This script is
-# deliberately separate from the formal release pipeline.
+# Execute the candidate book from an isolated, pinned worktree.  This script
+# is deliberately separate from the formal release pipeline.
 set -euo pipefail
 
 if [ -n "${SAA_ENV_FILE:-}" ]; then
@@ -46,6 +46,10 @@ if ! git -C "$PROJECT" diff --quiet || ! git -C "$PROJECT" diff --cached --quiet
     echo "candidate worktree must be clean before it can be pinned" >&2
     exit 2
 fi
+if git -C "$PROJECT" symbolic-ref -q HEAD >/dev/null; then
+    echo "candidate worktree must use a detached, frozen commit" >&2
+    exit 2
+fi
 
 mkdir -p "$LOG_DIR"
 if [ -e "$LOCK_FILE" ] && kill -0 "$(cat "$LOCK_FILE" 2>/dev/null || true)" 2>/dev/null; then
@@ -55,15 +59,9 @@ fi
 printf '%s\n' "$$" > "$LOCK_FILE"
 trap 'rm -f "$LOCK_FILE"' EXIT
 
-git -C "$PROJECT" fetch --quiet origin main
-git -C "$PROJECT" checkout --detach --quiet origin/main
 COMMIT="$(git -C "$PROJECT" rev-parse HEAD)"
-if [ "$(git -C "$PROJECT" rev-parse HEAD)" != "$(git -C "$PROJECT" rev-parse origin/main)" ]; then
-    echo "candidate worktree did not pin to origin/main" >&2
-    exit 2
-fi
 
-printf '[%s] candidate main commit=%s trade_date=%s\n' "$(date '+%F %T')" "$COMMIT" "$TRADE_DATE" >> "$LOG_FILE"
+printf '[%s] candidate pinned commit=%s trade_date=%s\n' "$(date '+%F %T')" "$COMMIT" "$TRADE_DATE" >> "$LOG_FILE"
 cd "$PROJECT"
 if [ ! -f "$OUTPUT_ROOT/$BOOK_ID/book_config.json" ]; then
     env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
@@ -71,8 +69,13 @@ if [ ! -f "$OUTPUT_ROOT/$BOOK_ID/book_config.json" ]; then
         --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
         --activation-policy "$POLICY" >> "$LOG_FILE" 2>&1
 fi
-env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
-    refresh --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1
+# The formal job publishes the same shared daily inputs 90 minutes earlier.
+# Reuse them when ready; independently refresh only as a recovery path.
+if ! env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
+    publish-existing --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1; then
+    env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
+        refresh --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1
+fi
 env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
     --trade-date "$TRADE_DATE" --profile "$PROFILE" --policy "$POLICY" \
     --output-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" >> "$LOG_FILE" 2>&1
@@ -88,6 +91,6 @@ env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
     --activation-policy "$POLICY" --overwrite >> "$LOG_FILE" 2>&1
 
 cat > "$STATE_ROOT/candidate-manifest-${TRADE_DATE}.json" <<EOF
-{"source":"origin/main","git_commit":"$COMMIT","trade_date":"$TRADE_DATE","book_id":"$BOOK_ID","profile":"$PROFILE"}
+{"source":"pinned-worktree","git_commit":"$COMMIT","trade_date":"$TRADE_DATE","book_id":"$BOOK_ID","profile":"$PROFILE"}
 EOF
 printf '[%s] candidate completed commit=%s\n' "$(date '+%F %T')" "$COMMIT" >> "$LOG_FILE"
