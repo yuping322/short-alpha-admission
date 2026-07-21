@@ -127,11 +127,7 @@ def add_risk_budget_violations(staging: Path, holdings: pd.DataFrame, specs: lis
     if holdings.empty or not specs:
         return
 
-    max_trade_date = holdings["trade_date"].max()
-    if pd.isna(max_trade_date):
-        return
-
-    violations = validate_risk_budget(holdings, specs, pd.Timestamp(max_trade_date))
+    violations = validate_risk_budget(holdings, specs, None)
     violations_path = staging / "risk_budget_violations.json"
     write_risk_budget_violations(violations, str(violations_path))
 
@@ -209,8 +205,8 @@ def write_data_publish_time_evidence(staging: Path, provider) -> dict | None:
     this checks if the actual fetch timestamp recorded by the provider
     falls within a reasonable window after market close (15:00-19:00 CST).
     The result is written to ``publish_time_evidence.json`` in staging.
-    This directly addresses the ``publish_time_uncertain`` hard block
-    by providing empirical evidence of when data actually arrives.
+    Only explicit source publication metadata is accepted; local read time is
+    not treated as evidence for the PIT policy.
 
     Returns
     -------

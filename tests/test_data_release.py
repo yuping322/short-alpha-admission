@@ -33,3 +33,24 @@ def test_ready_retry_supersedes_a_blocked_release(tmp_path: Path, monkeypatch) -
     assert manifest["status"] == "DATA_READY"
     archived = list((release_root / ".superseded_release_artifacts").glob("trade_date=2026-07-17.*"))
     assert len(archived) == 1
+
+
+def test_release_profile_hash_is_part_of_identity(tmp_path: Path, monkeypatch) -> None:
+    profile = tmp_path / "forward.yaml"
+    profile.write_text("schema_version: admission_config/1.1\nprofile: one\n", encoding="utf-8")
+    release_root = tmp_path / "releases"
+    final = release_root / "trade_date=2026-07-17"
+    final.mkdir(parents=True)
+    (final / "manifest.json").write_text(json.dumps({
+        "schema_version": "data_release/1.1", "status": "DATA_READY",
+        "profile_sha256": "old-profile",
+    }), encoding="utf-8")
+    health = pd.DataFrame([{"status": "PASS"}])
+    monkeypatch.setattr(data_release, "data_release_root", lambda _: release_root)
+    monkeypatch.setattr(data_release, "verify_release", lambda *_: (health, {"provider_id": "fake"}))
+
+    result = data_release.publish_existing_release(tmp_path, tmp_path, profile, "2026-07-17")
+
+    manifest = json.loads((result / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["profile_sha256"] != "old-profile"
+    assert len(list((release_root / ".superseded_release_artifacts").glob("trade_date=2026-07-17.*"))) == 1

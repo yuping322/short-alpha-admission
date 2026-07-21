@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,6 +23,14 @@ _MANDATORY_DAILY_DATASETS = (
     "trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow",
     "benchmark_csi1000", "option_pcr", "e5c_factor_cache",
 )
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
@@ -70,6 +79,24 @@ def verify_release(root: Path, project_root: Path, profile_path: Path, trade_dat
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
     health = pd.concat([_mandatory_daily_health(provider, date), _source_health(provider, cards, date)], ignore_index=True)
+    # A DATA_READY receipt must also carry PIT publication evidence for
+    # after-close sources.  Date coverage alone is not enough for an
+    # immutable release that will be used by admission or forward paper.
+    from .data_catalog import snapshot_sources
+    pit_rows = []
+    for item in snapshot_sources(root, cards, date, date, provider=provider):
+        if item.status == "BLOCK":
+            pit_rows.append({
+                "strategy_id": "__daily_release__",
+                "dataset_id": item.logical_name,
+                "logical_name": item.logical_name,
+                "trade_date": date,
+                "status": "BLOCK",
+                "reason": ";".join(item.issues),
+                "row_count": item.file_count,
+            })
+    if pit_rows:
+        health = pd.concat([health, pd.DataFrame(pit_rows)], ignore_index=True)
     snapshot = provider.snapshot()
     return health, snapshot
 
@@ -83,19 +110,24 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
     health, snapshot = verify_release(root, project_root, profile_path, date)
     status = "DATA_READY" if not health.empty and not health.status.eq("BLOCK").any() else "DATA_BLOCKED"
+    profile_path = profile_path.resolve()
+    profile_sha256 = _file_sha256(profile_path)
     release_root = data_release_root(project_root)
     final = release_root / f"trade_date={date}"
     staging = release_root / ".staging" / f"trade_date={date}"
     if final.exists():
         manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
-        if manifest.get("schema_version") == "data_release/1.1" and manifest.get("status") == status:
+        if (manifest.get("schema_version") == "data_release/1.1"
+                and manifest.get("status") == status
+                and manifest.get("profile_sha256") == profile_sha256):
             return final
         replace_blocked = (
             manifest.get("schema_version") == "data_release/1.1"
             and manifest.get("status") == "DATA_BLOCKED"
             and status == "DATA_READY"
         )
-        if manifest.get("schema_version") != "data_release/1.1" or replace_blocked:
+        profile_mismatch = manifest.get("profile_sha256") != profile_sha256
+        if manifest.get("schema_version") != "data_release/1.1" or replace_blocked or profile_mismatch:
             # Older daily-refresh runners wrote their mutable receipt into the
             # immutable release namespace.  A blocked release is also
             # superseded when a later retry genuinely becomes ready.  Preserve
@@ -119,7 +151,8 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         "status": status,
         "trade_date": date,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "profile_path": str(profile_path.resolve()),
+        "profile_path": str(profile_path),
+        "profile_sha256": profile_sha256,
         "provider_snapshot": snapshot,
         "source_count": int(len(health)),
         "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,

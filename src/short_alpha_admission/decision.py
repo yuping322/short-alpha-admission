@@ -20,6 +20,7 @@ def decision_table(
     style_attribution: pd.DataFrame | None = None,
     forward_evidence: pd.DataFrame | None = None,
     risk_violations: pd.DataFrame | None = None,
+    overlap_risk: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Create a fail-closed admission view from already-generated evidence.
 
@@ -42,9 +43,9 @@ def decision_table(
         lockbox = periods[periods["period_label"].eq("lockbox")] if not periods.empty else pd.DataFrame()
         validation = periods[periods["period_label"].eq("validation")] if not periods.empty else pd.DataFrame()
         reasons: list[str] = []
-        if eng_status in {"FAILED", "DATA_BLOCKED"} or data_status == "BLOCK":
+        if eng_status in {"FAILED", "DATA_BLOCKED", "RISK_BLOCKED"} or data_status == "BLOCK":
             decision = "DataBlocked"
-            reasons.append("engineering_failed" if eng_status in {"FAILED", "DATA_BLOCKED"} else "data_blocked")
+            reasons.append("engineering_failed" if eng_status in {"FAILED", "DATA_BLOCKED", "RISK_BLOCKED"} else "data_blocked")
             if data_issues:
                 reasons.append(data_issues)
         elif validation.empty or lockbox.empty:
@@ -79,6 +80,33 @@ def decision_table(
                 reasons.append("combo_marginal_gate_failed")
                 decision = "Watch" if decision == "Promote" else decision
 
+        # Overlap is a separate correctness gate.  A marginal table without
+        # the pairwise risk board cannot support a same-source/two-choice
+        # decision, even when standalone PnL looks attractive.
+        overlap = overlap_risk if overlap_risk is not None else pd.DataFrame()
+        if overlap.empty or not {"left_strategy_id", "right_strategy_id"}.issubset(overlap.columns):
+            reasons.append("overlap_missing")
+            decision = "Watch" if decision == "Promote" else decision
+        else:
+            overlap_rows = overlap[
+                overlap["left_strategy_id"].eq(sid) | overlap["right_strategy_id"].eq(sid)
+            ]
+            if overlap_rows.empty:
+                reasons.append("overlap_missing")
+                decision = "Watch" if decision == "Promote" else decision
+            elif "evidence_status" in overlap_rows and overlap_rows["evidence_status"].eq("insufficient_sample").all():
+                reasons.append("overlap_evidence_insufficient")
+                decision = "Watch" if decision == "Promote" else decision
+            elif "same_experiment_family" in overlap_rows.columns and "family_variant_corr" in overlap_rows.columns:
+                high_same_family = overlap_rows[
+                    overlap_rows["same_experiment_family"].fillna(False).astype(bool)
+                    & overlap_rows["right_strategy_id"].ne(overlap_rows["left_strategy_id"])
+                    & pd.to_numeric(overlap_rows["family_variant_corr"], errors="coerce").ge(0.90)
+                ]
+                if not high_same_family.empty:
+                    reasons.append("same_family_overlap_high")
+                    decision = "Watch" if decision == "Promote" else decision
+
         capacity_rows = _rows(capacity, sid)
         if capacity_rows.empty or "fill_ratio" not in capacity_rows:
             reasons.append("capacity_missing")
@@ -103,7 +131,7 @@ def decision_table(
         violations = _rows(risk_violations, sid)
         if not violations.empty:
             reasons.append("risk_budget_violation")
-            decision = "Watch" if decision == "Promote" else decision
+            decision = "DataBlocked"
         rows.append({"strategy_id": sid, "strategy_version": row.get("strategy_version"),
                      "engineering_status": eng_status, "data_status": data_status,
                      "trial_census_status": trial_status, "admission_decision": decision,

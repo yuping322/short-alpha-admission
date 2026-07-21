@@ -235,25 +235,25 @@ def _missing_required_columns(paths: list[Path], logical_name: str) -> list[str]
 
 
 def _pit_timestamp_check(name: str, known_at: str | None, provider: object) -> tuple[list[str], str | None]:
-    """Check if the provider records an actual fetch timestamp for this source.
+    """Check if the provider records an explicit source publication timestamp.
 
     For sources with assumed publish times (e.g. ``lhb_detail_summary``),
-    having an actual fetch timestamp logged is the first step toward
-    verifying the ``known_at`` policy empirically.
+    A local process read/fetch timestamp is not publication evidence: reading
+    an old file now cannot prove it existed at the decision time.
 
     Returns a tuple of (issues, actual_fetch_ts) where actual_fetch_ts is
     an ISO-8601 string or None.
     """
     if provider is None:
         return [], None
-    if not hasattr(provider, "fetched_at"):
-        return [], None
+    if not hasattr(provider, "published_at"):
+        return ["pit_publish_timestamp_unavailable"], None
     try:
-        ts = provider.fetched_at(name)
+        ts = provider.published_at(name)
     except Exception:
-        return ["pit_fetch_timestamp_unavailable"], None
+        return ["pit_publish_timestamp_unavailable"], None
     if ts is None:
-        return ["pit_fetch_timestamp_unavailable"], None
+        return ["pit_publish_timestamp_unavailable"], None
     from datetime import timezone
     dt = datetime.fromtimestamp(ts, tz=timezone.utc)
     iso_ts = dt.isoformat(timespec="seconds")
@@ -386,7 +386,16 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
         if not paths:
             status, issues = "BLOCK", ["source_missing"]
         elif status == "PASS" and date_max and end and date_max < start:
-            status, issues = "BLOCK", ["source_ends_before_run"]
+            # Slow-moving PIT maps and sparse event feeds are intentionally
+            # carried forward/empty on quiet dates; they are not stale daily
+            # bars and must not be treated as missing current-day rows.
+            carry_forward = {
+                "industry_pit", "industry_pit.sw2021_membership_daily",
+                "universe_csi1000_pit", "universe.csi1000_pit", "st_flags_pit",
+                "lhb_detail_summary",
+            }
+            status = "WARN" if name in carry_forward else "BLOCK"
+            issues = ["source_ends_before_run"]
         elif status == "PASS" and end and date_min and date_min > end:
             status, issues = "BLOCK", ["source_starts_after_run"]
         elif status == "PASS" and date_min and date_min > start:
@@ -401,6 +410,17 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
         for pi in pit_issues:
             if pi not in issues:
                 issues.append(pi)
+        # After-close sources are not admissible on a date-only assumption.
+        # Keep rehearsal utilities usable, but admission snapshots fail closed
+        # whenever the provider cannot prove a source publication timestamp.
+        requires_publish_proof = (
+            provider is not None
+            and ("after_close" in str(known_at).lower() or name in {"lhb_detail_summary", "option_pcr"})
+        )
+        if requires_publish_proof and actual_fetch_ts is None and status != "BLOCK":
+            status = "BLOCK"
+            if "pit_publish_timestamp_unavailable" not in issues:
+                issues.append("pit_publish_timestamp_unavailable")
         unit = spec.get("unit") or ("moneyflow_source_units_pending_audit" if name == "moneyflow" else None)
         snapshots.append(SourceSnapshot(
             logical_name=name, paths=tuple(str(p) for p in paths), file_count=len(paths),

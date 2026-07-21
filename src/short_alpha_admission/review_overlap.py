@@ -124,4 +124,9 @@ def overlap_risk_board(daily: pd.DataFrame, holdings: pd.DataFrame | None = None
         pnl["drawdown_corr"] = None
     if "mean_position_jaccard" not in pnl.columns:
         pnl["mean_position_jaccard"] = None
+    # Evidence status uses n_days/n_observations.  Preserve the actual overlap
+    # sample size so a complete board is not mislabeled as insufficient merely
+    # because it is pairwise rather than a PnL board.
+    if "overlap_days" in pnl.columns and "n_days" not in pnl.columns:
+        pnl["n_days"] = pnl["overlap_days"]
     return pnl

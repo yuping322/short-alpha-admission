@@ -183,6 +183,20 @@ class TestValidateRiskBudget:
         )
         assert not violations
 
+    def test_all_dates_and_portfolio_cap_are_checked(self, mock_specs):
+        holdings = pd.DataFrame([
+            {"strategy_id": "strat_a", "stock_code": "sz.000001", "weight": 0.20,
+             "trade_date": pd.Timestamp("2025-01-15"), "industry": "tech"},
+            {"strategy_id": "strat_a", "stock_code": "sz.000002", "weight": 0.10,
+             "trade_date": pd.Timestamp("2025-01-15"), "industry": "energy"},
+            {"strategy_id": "strat_a", "stock_code": "sz.000003", "weight": 0.10,
+             "trade_date": pd.Timestamp("2025-01-16"), "industry": "energy"},
+        ])
+        violations = validate_risk_budget(holdings, mock_specs)
+        assert "strat_a" in violations
+        assert any("portfolio_weight" in value and "2025-01-15" in value
+                   for value in violations["strat_a"])
+
 
 # ── Tests: write_risk_budget_violations ──────────────────────────────────
 

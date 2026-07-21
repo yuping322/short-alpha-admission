@@ -7,10 +7,40 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.paper import paper_preflight, run_paper_daily
+from short_alpha_admission.paper import _apply_paper_fill_price, enhance_daily_pnl, paper_preflight, run_paper_daily
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_paper_fill_price_is_distinct_from_model_and_not_double_charged() -> None:
+    executions = pd.DataFrame([{
+        "entry_price": 100.0, "filled_shares": 100.0,
+        "requested_notional": 10000.0, "filled_notional": 10000.0,
+        "filled_weight": 0.01, "capital_base_cny": 100000.0,
+        "entry_cost": 0.0006, "exit_cost": 0.0006, "side": "long",
+        "can_enter": True,
+    }])
+    paper = _apply_paper_fill_price(executions, 5.0)
+    assert paper.loc[0, "model_entry_price"] == 100.0
+    assert paper.loc[0, "paper_fill_price"] == pytest.approx(100.05)
+    assert paper.loc[0, "entry_price"] == pytest.approx(100.05)
+    assert paper.loc[0, "entry_cost"] == pytest.approx(0.000595)
+
+
+def test_daily_pnl_receives_price_level_attribution() -> None:
+    pnl = pd.DataFrame([{
+        "strategy_id": "s", "trade_date": pd.Timestamp("2025-01-02"), "net_return": 0.01,
+    }])
+    executions = pd.DataFrame([{
+        "strategy_id": "s", "entry_date": pd.Timestamp("2025-01-02"),
+        "filled_shares": 100.0, "model_entry_price": 100.0, "paper_fill_price": 100.05,
+        "can_enter": True,
+    }])
+    result = enhance_daily_pnl(pnl, executions, 100000.0)
+    assert result.loc[0, "model_entry_price"] == pytest.approx(100.0)
+    assert result.loc[0, "paper_entry_price"] == pytest.approx(100.05)
+    assert result.loc[0, "paper_slippage_pnl_impact"] == pytest.approx(0.00005)
 
 
 def _data_root() -> Path:

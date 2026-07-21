@@ -576,11 +576,10 @@ def run_registered(
                                       "data_issues": "builder_failed", "trial_census_status": "unknown", "error": str(exc)})
 
         # ═══════════════════════════════════════════════════════════════
-        # Post-Phase 1: Re-check PIT fetch timestamps — sources read
-        # during Phase 1 (e.g. lhb_detail_summary) now have fetch
-        # timestamps recorded by the provider.
+        # Post-Phase 1: Re-check explicit source publication timestamps.
+        # A local read/fetch clock is not publication evidence.
         # ═══════════════════════════════════════════════════════════════
-        if pit_assumptions is not None and hasattr(provider, "fetched_at"):
+        if pit_assumptions is not None and hasattr(provider, "published_at"):
             from datetime import datetime, timezone
             from .data_catalog import verify_all_publish_time_assumptions as _verify_all_pit
             _updated = False
@@ -588,7 +587,7 @@ def run_registered(
                 if snap.actual_fetch_ts is not None:
                     continue
                 try:
-                    ts = provider.fetched_at(snap.logical_name)
+                    ts = provider.published_at(snap.logical_name)
                 except Exception:
                     ts = None
                 if ts is not None:
@@ -948,7 +947,7 @@ def run_registered(
                     spec_objects.append(MockSpec(rs_dict))
             violations = validate_risk_budget(
                 all_holdings, spec_objects,
-                pd.Timestamp(config.end) if config.end else pd.Timestamp.now(),
+                None,
             )
             if violations:
                 risk_violation_frame = pd.DataFrame([
@@ -964,7 +963,7 @@ def run_registered(
                         errors.append(f"risk_budget:{sid}:{v}")
                         for row in strategy_rows:
                             if row.get("strategy_id") == sid and row.get("engineering_status") == "PASS":
-                                row["engineering_status"] = "WARN"
+                                row["engineering_status"] = "RISK_BLOCKED"
 
         # ── Trial census with signal detail ──
         all_signal_frames: dict[str, pd.DataFrame] = {}
@@ -1005,6 +1004,7 @@ def run_registered(
             strategy_frame, periods, engineering, primary_scenario=config.primary_scenario,
             combo_marginal=combo, capacity=capacity, style_attribution=style,
             forward_evidence=pd.DataFrame(), risk_violations=risk_violation_frame,
+            overlap_risk=pd.read_csv(staging / "review_overlap_risk_board.csv"),
         )
         decisions.to_csv(staging / "decision_table.csv", index=False)
         allocation_ledger(base_allocation).to_csv(staging / "allocation_ledger.csv", index=False)

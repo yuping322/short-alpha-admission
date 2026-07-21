@@ -20,7 +20,7 @@ The implemented datasets are `stock_daily`, `daily_basic`, `moneyflow`, `stk_lim
 - Every stock-day dataset has primary key `stock_code, trade_date`; duplicates fail the read.
 - Missing source files above 5% of requested symbols fail a strict run. Smaller gaps remain an explicit warning and are recorded in the run data audit.
 - `amount_cny`, `volume_shares`, `circ_mv_cny`, and `net_mf_amount_cny` are the only fields used by migrated code. Raw ambiguous source fields are not exposed to strategies.
-- Signal `known_at` is derived from the maximum required source policy. The moneyflow strategy currently uses 20:00 Asia/Shanghai on T and labels the timestamp as a policy assumption rather than vendor-observed publication time.
+- Signal `known_at` is derived from the maximum required source policy. After-close sources are not admitted on a date-only assumption: the provider must find an explicit `data/source_publish_times.json` receipt mapping canonical dataset IDs to ISO-8601 publication timestamps, for example `{"moneyflow": "2026-07-17T20:05:00+08:00"}`. The local process read time is never accepted as publication evidence.
 - A run records every physically read source file and its SHA256 in `data_snapshot.json`. `data_read_audit.csv` records individual reads; `data_coverage_board.csv` records key coverage against the corresponding price request.
 
 ## Configuration

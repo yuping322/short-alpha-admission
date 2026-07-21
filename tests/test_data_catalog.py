@@ -68,6 +68,26 @@ class TestFreshnessRules:
         assert snapshots[0].logical_name == "industry_pit"
         assert snapshots[0].status == "PASS"
 
+    def test_after_close_source_without_publication_receipt_is_blocked(self, tmp_path):
+        path = tmp_path / "data" / "tushare" / "daily_basic"
+        path.mkdir(parents=True)
+        pd.DataFrame({
+            "stock_code": ["sz.000001"],
+            "trade_date": pd.to_datetime(["2021-01-04"]),
+            "pb": [1.0],
+        }).to_parquet(path / "sh_000001.parquet", index=False)
+
+        class Card:
+            data_sources = [{"logical_name": "daily_basic", "known_at": "T_after_close"}]
+
+        class Provider:
+            def published_at(self, _name):
+                return None
+
+        snapshots = snapshot_sources(tmp_path, [Card()], "2021-01-04", "2021-01-04", provider=Provider())
+        assert snapshots[0].status == "BLOCK"
+        assert "pit_publish_timestamp_unavailable" in snapshots[0].issues
+
 
 # ── Tests: check_freshness (with mock provider) ──────────────────────────
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import time as _time_module
 import re
 from dataclasses import asdict
@@ -79,6 +80,23 @@ class LocalTushareProvider:
     def fetched_at(self, dataset_id: str) -> float | None:
         canonical = canonical_dataset_id(dataset_id)
         return self._fetched_at.get(canonical)
+
+    def published_at(self, dataset_id: str) -> float | None:
+        """Read explicit vendor/release publication metadata when supplied.
+
+        A refresh job may provide ``data/source_publish_times.json`` mapping
+        canonical dataset IDs to ISO-8601 timestamps.  The local read clock
+        is deliberately not accepted as PIT evidence.
+        """
+        metadata = self.data_root / "source_publish_times.json"
+        if not metadata.exists():
+            return None
+        try:
+            payload = json.loads(metadata.read_text(encoding="utf-8"))
+            value = payload.get(canonical_dataset_id(dataset_id))
+            return pd.Timestamp(value).timestamp() if value is not None else None
+        except (OSError, TypeError, ValueError, json.JSONDecodeError):
+            return None
 
 
     def source_file_mtimes(self, dataset_id: str) -> list[dict[str, object]]:

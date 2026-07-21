@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 
 from .review import metrics
+from .review_overlap import pnl_overlap
 
 
 def _active_weights(weights: dict[str, float]) -> dict[str, float]:
@@ -20,11 +21,38 @@ def _portfolio(daily: pd.DataFrame, weights: dict[str, float]) -> pd.DataFrame:
     )
 
 
+def _crash_overlap(daily: pd.DataFrame, weights: dict[str, float]) -> float:
+    """Return the weighted mean pairwise crash-day Jaccard for a sleeve.
+
+    The old implementation emitted a constant zero, which made the marginal
+    board look complete while hiding the very risk it was meant to compare.
+    Diagonal rows are excluded; a one-sleeve portfolio has no pairwise overlap.
+    """
+    active = {sid: float(weight) for sid, weight in weights.items() if float(weight) > 0}
+    if len(active) < 2:
+        return 0.0
+    frame = daily[daily["strategy_id"].isin(active)].copy()
+    board = pnl_overlap(frame)
+    if board.empty:
+        return 0.0
+    board = board[board["left_strategy_id"] != board["right_strategy_id"]].copy()
+    if board.empty:
+        return 0.0
+    board["pair_weight"] = board.apply(
+        lambda row: min(active.get(str(row["left_strategy_id"]), 0.0),
+                        active.get(str(row["right_strategy_id"]), 0.0)), axis=1,
+    )
+    total = float(board["pair_weight"].sum())
+    return float((board["same_crash_jaccard"].fillna(0.0) * board["pair_weight"]).sum() / total) if total else 0.0
+
+
 def _row_with_deltas(
     portfolio: pd.DataFrame,
     base: pd.DataFrame,
     base_metrics: dict,
     base_max_dd: float,
+    crash_overlap: float,
+    base_crash_overlap: float,
 ) -> dict[str, float]:
     current = metrics(portfolio["net_return"])
     worst_dates = set(base.nsmallest(min(5, len(base)), "net_return")["trade_date"])
@@ -35,7 +63,7 @@ def _row_with_deltas(
         "delta_sharpe_vs_base": current.get("sharpe", 0.0) - base_metrics.get("sharpe", 0.0),
         "delta_total_return_vs_base": current.get("total_return", 0.0) - base_metrics.get("total_return", 0.0),
         "delta_max_drawdown": current.get("max_drawdown", 0.0) - base_max_dd,
-        "delta_crash_overlap_vs_base": 0.0,
+        "delta_crash_overlap_vs_base": crash_overlap - base_crash_overlap,
         "delta_worst_5_dates_return": current_worst - base_worst,
         "delta_capacity_usage_vs_base": float(portfolio["capital_usage"].mean() - base["capital_usage"].mean()),
     }
@@ -59,6 +87,7 @@ def combination_board(
     base = _portfolio(daily[daily.strategy_id.isin(base_weights)], base_weights)
     base_metrics = metrics(base["net_return"])
     base_max_dd = base_metrics.get("max_drawdown", 0.0)
+    base_crash_overlap = _crash_overlap(daily, base_weights)
     rows: list[dict[str, object]] = [{
         "comparison": "base", "removed_strategy_id": "", "candidate_strategy_id": "",
         "candidate_weight": 0.0, "cash_weight": 1.0 - sum(base_weights.values()),
@@ -72,7 +101,10 @@ def combination_board(
         row = {"comparison": "leave_one_out", "removed_strategy_id": removed,
                "candidate_strategy_id": "", "candidate_weight": 0.0,
                "cash_weight": 1.0 - sum(remaining.values())}
-        row.update(_row_with_deltas(_portfolio(daily[daily.strategy_id.isin(remaining)], remaining), base, base_metrics, base_max_dd))
+        row.update(_row_with_deltas(
+            _portfolio(daily[daily.strategy_id.isin(remaining)], remaining), base,
+            base_metrics, base_max_dd, _crash_overlap(daily, remaining), base_crash_overlap,
+        ))
         rows.append(row)
     grids = candidate_weights or {}
     for candidate, grid in sorted(grids.items()):
@@ -86,7 +118,10 @@ def combination_board(
             row = {"comparison": "add_one", "removed_strategy_id": "",
                    "candidate_strategy_id": candidate, "candidate_weight": weight,
                    "cash_weight": 1.0 - sum(augmented.values())}
-            row.update(_row_with_deltas(_portfolio(daily[daily.strategy_id.isin(augmented)], augmented), base, base_metrics, base_max_dd))
+            row.update(_row_with_deltas(
+                _portfolio(daily[daily.strategy_id.isin(augmented)], augmented), base,
+                base_metrics, base_max_dd, _crash_overlap(daily, augmented), base_crash_overlap,
+            ))
             rows.append(row)
     return pd.DataFrame(rows)
 

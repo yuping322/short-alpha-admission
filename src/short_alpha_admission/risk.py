@@ -8,7 +8,7 @@ import pandas as pd
 def validate_risk_budget(
     holdings: pd.DataFrame,
     specs: list,
-    trade_date: pd.Timestamp,
+    trade_date: pd.Timestamp | None = None,
 ) -> dict[str, list[str]]:
     """Return per-strategy list of risk budget violations.
 
@@ -19,8 +19,10 @@ def validate_risk_budget(
     specs : list
         List of RuntimeSpec objects (or objects with max_portfolio_weight,
         max_single_name_weight, max_industry_weight attributes).
-    trade_date : pd.Timestamp
-        Trade date for validation.
+    trade_date : pd.Timestamp, optional
+        Trade date for validation.  When omitted, every holding date is
+        checked; admission uses this mode so a violation cannot hide outside
+        the final backtest date.
 
     Returns
     -------
@@ -33,7 +35,7 @@ def validate_risk_budget(
 
     holdings = holdings.copy()
     holdings["trade_date"] = pd.to_datetime(holdings["trade_date"])
-    day_holdings = holdings[holdings["trade_date"].eq(trade_date)]
+    day_holdings = holdings if trade_date is None else holdings[holdings["trade_date"].eq(pd.Timestamp(trade_date))]
 
     if day_holdings.empty:
         return violations
@@ -49,6 +51,18 @@ def validate_risk_budget(
             continue
 
         strategy_violations: list[str] = []
+
+        # ``weight`` is the portfolio-scaled holding weight in admission
+        # runs.  Enforce the Card's sleeve cap on every date, not only at
+        # profile-load time or on the final date.
+        max_portfolio = getattr(s, "max_portfolio_weight", None)
+        if max_portfolio is not None and max_portfolio > 0:
+            by_day = group.groupby("trade_date")["weight"].sum()
+            over_days = by_day[by_day > max_portfolio + 1e-9]
+            for date, value in over_days.items():
+                strategy_violations.append(
+                    f"portfolio_weight={value:.4f} > max={max_portfolio:.4f} on {pd.Timestamp(date).date()}"
+                )
 
         # Single-name weight check
         max_single = getattr(s, "max_single_name_weight", None)

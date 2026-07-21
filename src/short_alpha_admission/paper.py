@@ -73,6 +73,39 @@ def _prices(provider, signals: pd.DataFrame, start: str, end: str | None) -> pd.
     return prices
 
 
+def _apply_paper_fill_price(executions: pd.DataFrame, one_way_slippage_bps: float) -> pd.DataFrame:
+    """Put simulated paper slippage into the execution price exactly once.
+
+    Backtest execution keeps ``entry_price`` as the model/reference price.
+    Paper execution records both prices, uses the slippage-adjusted price for
+    accounting, and removes the old synthetic slippage charge so the same
+    effect is not charged twice.
+    """
+    if executions.empty:
+        return executions
+    out = executions.copy()
+    bps = float(one_way_slippage_bps)
+    out["model_entry_price"] = pd.to_numeric(out["entry_price"], errors="coerce")
+    side = out.get("side", pd.Series("long", index=out.index)).astype(str).str.lower()
+    direction = side.eq("short").map({True: -1.0, False: 1.0})
+    out["paper_fill_price"] = out["model_entry_price"] * (1.0 + direction * bps / 10000.0)
+    old_weight = pd.to_numeric(out.get("filled_weight", 0.0), errors="coerce").fillna(0.0)
+    out["entry_price"] = out["paper_fill_price"]
+    if "filled_shares" in out:
+        out["filled_notional"] = pd.to_numeric(out["filled_shares"], errors="coerce").fillna(0.0) * out["paper_fill_price"]
+        capital = pd.to_numeric(out.get("capital_base_cny", 0.0), errors="coerce").replace(0, np.nan)
+        out["filled_weight"] = (out["filled_notional"] / capital).fillna(0.0)
+        out["fill_ratio"] = out["filled_notional"] / pd.to_numeric(out.get("requested_notional", 0.0), errors="coerce").replace(0, np.nan)
+    # apply_execution stores a round-trip slippage column but charges each leg
+    # separately.  Remove that synthetic leg before the price carries it.
+    slip_leg = old_weight * bps / 10000.0
+    if "entry_cost" in out:
+        out["entry_cost"] = (pd.to_numeric(out["entry_cost"], errors="coerce").fillna(0.0) - slip_leg).clip(lower=0.0)
+    if "exit_cost" in out:
+        out["exit_cost"] = (pd.to_numeric(out["exit_cost"], errors="coerce").fillna(0.0) - slip_leg).clip(lower=0.0)
+    return out
+
+
 def _default_profile(project_root: Path) -> Path:
     # The paper and admission CLIs must share the same default universe.
     # Legacy profiles remain available only when passed explicitly.
@@ -212,15 +245,12 @@ def _settle_pending_orders(
             scenario_id=f"paper_{entry_model}_{int(cost * 10000)}bp",
             slippage_mode="fixed", fixed_slippage_bps=paper_slippage_bps,
         ))
+        executions = _apply_paper_fill_price(executions, paper_slippage_bps)
         executions = executions[executions["entry_date"].eq(pd.Timestamp(date))].copy()
         if executions.empty:
             continue
         executions["paper_status"] = executions["can_enter"].map({True: "SIMULATED", False: "REJECTED"})
         executions["paper_slippage_bps"] = paper_slippage_bps
-        executions["model_entry_price"] = executions["entry_price"]
-        # Slippage is charged once by ExecutionConfig.  Preserve model price
-        # for audit instead of changing it and charging a second synthetic cost.
-        executions["paper_fill_price"] = executions["entry_price"]
         fills.append(executions)
     return pd.concat(fills, ignore_index=True) if fills else pd.DataFrame()
 
@@ -301,9 +331,11 @@ def paper_preflight(
         release_hash, release = release_manifest(data_release_root(project_root), date)
         health = health.copy()
         health["release_id"] = release_hash
-        if not release_hash or not release or release.get("status") != "DATA_READY":
+        effective_profile = (profile_path or _default_profile(project_root)).resolve()
+        profile_match = bool(release and release.get("profile_sha256") == file_sha256(effective_profile))
+        if not release_hash or not release or release.get("status") != "DATA_READY" or not profile_match:
             health.loc[:, "status"] = "BLOCK"
-            health.loc[:, "reason"] = "data_release_missing_or_not_ready"
+            health.loc[:, "reason"] = "data_release_missing_not_ready_or_profile_mismatch"
     return health
 
 
@@ -360,13 +392,13 @@ def run_paper_session(
             participation_rate=participation_rate, entry_model=entry_model,
             slippage_mode="fixed", fixed_slippage_bps=paper_slippage_bps,
         ))
+        executions = _apply_paper_fill_price(executions, paper_slippage_bps)
         orders = executions.copy()
         orders["paper_status"] = orders["can_enter"].map({True: "SIMULATED", False: "REJECTED"})
         orders["reference_open"] = orders["entry_open"]
         orders["reference_vwap"] = orders["entry_vwap"]
-        orders["model_vs_open_bps"] = (orders["entry_price"] / orders["reference_open"] - 1.0) * 10000.0
-        orders["model_vs_vwap_bps"] = (orders["entry_price"] / orders["reference_vwap"] - 1.0) * 10000.0
-        orders["paper_fill_price"] = orders["entry_price"]
+        orders["model_vs_open_bps"] = (orders["model_entry_price"] / orders["reference_open"] - 1.0) * 10000.0
+        orders["model_vs_vwap_bps"] = (orders["model_entry_price"] / orders["reference_vwap"] - 1.0) * 10000.0
         orders["paper_fill_weight"] = orders["filled_weight"]
         fills = orders[orders["can_enter"]].copy()
         fills["paper_slippage_bps"] = paper_slippage_bps
@@ -704,20 +736,26 @@ def enhance_daily_pnl(pnl: pd.DataFrame, executions: pd.DataFrame, capital_base:
     if pnl.empty or executions.empty:
         return pnl
     pnl = pnl.copy()
-    # Map entry prices from executions to daily PnL
-    model_prices = {}
-    paper_prices = {}
-    for _, erow in executions.iterrows():
-        sk = str(erow.get("stock_code", ""))
-        model_prices[sk] = float(erow.get("model_entry_price", erow.get("entry_price", 0)))
-        paper_prices[sk] = float(erow.get("paper_entry_price", erow.get("entry_price", 0)))
-    if "stock_code" in pnl.columns:
-        pnl["model_entry_price"] = pnl["stock_code"].map(model_prices)
-        pnl["paper_entry_price"] = pnl["stock_code"].map(paper_prices)
-        pnl["paper_slippage_pnl_impact"] = (
-            (pnl["paper_entry_price"].fillna(0) - pnl["model_entry_price"].fillna(0))
-            * pnl.get("filled_shares", 0) / capital_base
-        ) if capital_base > 0 else 0.0
+    fills = executions[executions.get("can_enter", True).astype(bool)].copy() if "can_enter" in executions else executions.copy()
+    if fills.empty or "strategy_id" not in fills or "entry_date" not in fills:
+        return pnl
+    fills["_shares"] = pd.to_numeric(fills.get("filled_shares", 0.0), errors="coerce").fillna(0.0)
+    fills["_model"] = pd.to_numeric(fills.get("model_entry_price", fills.get("entry_price", np.nan)), errors="coerce")
+    fills["_paper"] = pd.to_numeric(fills.get("paper_fill_price", fills.get("entry_price", np.nan)), errors="coerce")
+    fills["_notional"] = fills["_shares"] * fills["_paper"]
+    fills["_model_notional"] = fills["_shares"] * fills["_model"]
+    grouped = fills.groupby(["strategy_id", "entry_date"], as_index=False).agg(
+        _shares=("_shares", "sum"), _notional=("_notional", "sum"), _model_notional=("_model_notional", "sum"),
+    )
+    grouped["model_entry_price"] = grouped["_model_notional"] / grouped["_shares"].replace(0, np.nan)
+    grouped["paper_entry_price"] = grouped["_notional"] / grouped["_shares"].replace(0, np.nan)
+    grouped["paper_slippage_pnl_impact"] = (
+        (grouped["paper_entry_price"] - grouped["model_entry_price"]) * grouped["_shares"] / capital_base
+        if capital_base > 0 else 0.0
+    )
+    grouped = grouped.rename(columns={"entry_date": "trade_date"})
+    pnl = pnl.merge(grouped[["strategy_id", "trade_date", "model_entry_price", "paper_entry_price", "paper_slippage_pnl_impact"]],
+                    on=["strategy_id", "trade_date"], how="left")
     return pnl
 
 
