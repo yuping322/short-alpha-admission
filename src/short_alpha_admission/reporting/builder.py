@@ -11,6 +11,7 @@ import yaml
 
 from .source import RunSource, records
 from ..review_health import health_check_board
+from ..review_artifacts import review_artifact_filename
 
 
 REPORT_VERSION = "review_packet/1.0"
@@ -142,7 +143,7 @@ def _strategy_view(source: RunSource, strategy_id: str, paper: RunSource | None,
         latest_date = pd.to_datetime(holdings["trade_date"]).max()
         latest_holdings = holdings[pd.to_datetime(holdings["trade_date"]).eq(latest_date)].copy()
     spec = next((x for x in source.manifest.get("strategies", []) if x.get("strategy_id") == strategy_id), {})
-    decision = source.optional_csv("decision_table.csv")
+    decision = source.optional_csv(review_artifact_filename("decision_table"))
     decision_row = decision[decision.get("strategy_id", pd.Series(dtype=str)).eq(strategy_id)] if not decision.empty and "strategy_id" in decision else pd.DataFrame()
     return {
         "strategy_id": strategy_id,
@@ -175,8 +176,8 @@ def _overlap_view(source: RunSource, strategy_views: list[dict[str, Any]]) -> di
     if correlation.empty:
         correlation = source.optional_csv("review_overlap_risk_board.csv")
     drawdown = source.optional_csv("review_drawdown_overlap.csv")
-    holdings = source.optional_csv("review_holding_overlap.csv")
-    marginal = source.optional_csv("review_combo_marginal.csv")
+    holdings = source.optional_csv(review_artifact_filename("holding_overlap_board"))
+    marginal = source.optional_csv(review_artifact_filename("combo_marginal_board"))
     if correlation.empty:
         return {"status": "data_blocked", "reason": "review_pnl_overlap.csv is absent", "pnl_correlation": [], "same_crash": [], "holding_overlap": [], "drawdown": [], "marginal": []}
     return {
@@ -207,15 +208,15 @@ def _quality_view(source: RunSource, strategy_views: list[dict[str, Any]], paper
     optional = {
         "regime_snapshot.json": (source.path / "regime_snapshot.json").exists(),
         "activation_plan.csv": (source.path / "activation_plan.csv").exists(),
-        "decision_table.csv": (source.path / "decision_table.csv").exists(),
+        review_artifact_filename("decision_table"): (source.path / review_artifact_filename("decision_table")).exists(),
         "review_pnl_overlap.csv": (source.path / "review_pnl_overlap.csv").exists(),
-        "review_style_attribution.csv": (source.path / "review_style_attribution.csv").exists(),
+        review_artifact_filename("style_attribution_board"): (source.path / review_artifact_filename("style_attribution_board")).exists(),
         "review_drawdown_overlap.csv": (source.path / "review_drawdown_overlap.csv").exists(),
-        "review_holding_overlap.csv": (source.path / "review_holding_overlap.csv").exists(),
-        "review_combo_marginal.csv": (source.path / "review_combo_marginal.csv").exists(),
-        "review_health_check_board.csv": (source.path / "review_health_check_board.csv").exists(),
-        "review_lhb_diagnosis.csv": (source.path / "review_lhb_diagnosis.csv").exists(),
-        "review_activation_gate_board.csv": (source.path / "review_activation_gate_board.csv").exists(),
+        review_artifact_filename("holding_overlap_board"): (source.path / review_artifact_filename("holding_overlap_board")).exists(),
+        review_artifact_filename("combo_marginal_board"): (source.path / review_artifact_filename("combo_marginal_board")).exists(),
+        review_artifact_filename("health_check_board"): (source.path / review_artifact_filename("health_check_board")).exists(),
+        review_artifact_filename("lhb_diagnosis_board"): (source.path / review_artifact_filename("lhb_diagnosis_board")).exists(),
+        review_artifact_filename("activation_gate_board"): (source.path / review_artifact_filename("activation_gate_board")).exists(),
     }
     missing = [name for name, exists in optional.items() if not exists]
     return {
@@ -228,7 +229,7 @@ def _quality_view(source: RunSource, strategy_views: list[dict[str, Any]], paper
 
 
 def _health_view(source: RunSource) -> list[dict[str, Any]]:
-    existing = source.optional_csv("review_health_check_board.csv")
+    existing = source.optional_csv(review_artifact_filename("health_check_board"))
     if not existing.empty:
         return records(existing)
     daily = source.optional_parquet("all_strategy_daily_pnl.parquet")
