@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+from types import SimpleNamespace
+import sys
 
 import pandas as pd
 
 from short_alpha_admission.refresh.orchestrator import DailyRefresh
-from short_alpha_admission.refresh.sources import EmbeddedE5CFactorSource, RoutedSource
+from short_alpha_admission.refresh.sources import AksharePCRSource, EmbeddedE5CFactorSource, RoutedSource
 from short_alpha_admission.refresh.publish import _merge, commit_staged_publications, publish_dataset
 from short_alpha_admission.market_data import DataRequest, LocalTushareProvider
 
@@ -30,6 +32,25 @@ class FakeTushare:
         if dataset_id == "moneyflow":
             return pd.DataFrame({**base, "net_mf_amount": [10.0, -5.0], "net_mf_vol": [100.0, -50.0]})
         raise KeyError(dataset_id)
+
+
+def test_akshare_pcr_uses_current_tushare_option_tape_when_sse_schema_breaks(monkeypatch) -> None:
+    def broken_sse(**_kwargs):
+        raise KeyError("SSE aggregate payload schema changed")
+
+    class OptionTape:
+        def opt_daily(self, **_kwargs) -> pd.DataFrame:
+            return pd.DataFrame({"ts_code": ["10000001.SH", "10000002.SH", "10000003.SH"], "vol": [100.0, 40.0, 60.0]})
+
+        def opt_basic(self, **_kwargs) -> pd.DataFrame:
+            return pd.DataFrame({"ts_code": ["10000001.SH", "10000002.SH", "10000003.SH"], "call_put": ["C", "P", "P"]})
+
+    monkeypatch.setitem(sys.modules, "akshare", SimpleNamespace(option_daily_stats_sse=broken_sse))
+    result = AksharePCRSource(tushare_pro=OptionTape()).fetch("option_pcr", "2026-07-21")
+    assert result.loc[0, "option_symbol"] == "SSE_ALL"
+    assert result.loc[0, "call_volume"] == 100.0
+    assert result.loc[0, "put_volume"] == 100.0
+    assert result.loc[0, "pcr_volume"] == 1.0
 
 
 def test_refresh_publishes_a_complete_core_release(tmp_path: Path) -> None:

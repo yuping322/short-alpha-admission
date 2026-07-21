@@ -73,27 +73,70 @@ class TushareDailySource:
 
 @dataclass
 class AksharePCRSource:
-    """Date-scoped SSE option PCR source, kept separate from Tushare."""
+    """Date-scoped SSE option PCR source with a Tushare volume fallback."""
 
     source_id: str = "akshare_sse_option_stats"
+    tushare_pro: object | None = None
+
+    def _tushare_volume_pcr(self, trade_date: str) -> pd.DataFrame:
+        """Derive SSE put/call volume from the same-day option tape.
+
+        SSE's aggregate endpoint has changed its payload schema several times.
+        Tushare's contract-level tape plus option master is a transparent,
+        date-scoped fallback; it never carries an older PCR forward.
+        """
+        if self.tushare_pro is None:
+            import tushare as ts
+
+            pro = ts.pro_api()
+        else:
+            pro = self.tushare_pro
+        date = pd.Timestamp(trade_date).strftime("%Y%m%d")
+        daily = pro.opt_daily(exchange="SSE", trade_date=date)
+        basic = pro.opt_basic(
+            exchange="SSE",
+            fields="ts_code,call_put,list_date,delist_date",
+        )
+        if not isinstance(daily, pd.DataFrame) or daily.empty or not isinstance(basic, pd.DataFrame) or basic.empty:
+            return pd.DataFrame()
+        merged = daily.merge(basic[["ts_code", "call_put"]], on="ts_code", how="left")
+        volume = pd.to_numeric(merged.get("vol"), errors="coerce").fillna(0.0)
+        kind = merged.get("call_put", pd.Series("", index=merged.index)).astype(str).str.upper()
+        call_volume = float(volume.loc[kind.eq("C")].sum())
+        put_volume = float(volume.loc[kind.eq("P")].sum())
+        if call_volume <= 0.0 or put_volume < 0.0:
+            return pd.DataFrame()
+        return pd.DataFrame({
+            "trade_date": [pd.Timestamp(trade_date)],
+            "option_symbol": ["SSE_ALL"],
+            "option_name": ["SSE option volume aggregate"],
+            "pcr_volume": [put_volume / call_volume],
+            "call_volume": [call_volume],
+            "put_volume": [put_volume],
+            "total_volume": [call_volume + put_volume],
+        })
 
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
         if dataset_id != "option_pcr":
             raise KeyError(dataset_id)
         import akshare as ak
-        raw = ak.option_daily_stats_sse(date=pd.Timestamp(trade_date).strftime("%Y%m%d"))
-        if raw is None or raw.empty:
-            return pd.DataFrame()
-        out = pd.DataFrame({
-            "trade_date": pd.Timestamp(trade_date),
-            "option_symbol": raw.get("合约标的代码", pd.Series("", index=raw.index)).astype(str),
-            "option_name": raw.get("合约标的名称", pd.Series("", index=raw.index)).astype(str),
-            "pcr_volume": pd.to_numeric(raw.get("认沽/认购", pd.Series(index=raw.index)), errors="coerce"),
-            "call_volume": pd.to_numeric(raw.get("认购成交量", pd.Series(index=raw.index)), errors="coerce"),
-            "put_volume": pd.to_numeric(raw.get("认沽成交量", pd.Series(index=raw.index)), errors="coerce"),
-            "total_volume": pd.to_numeric(raw.get("总成交量", pd.Series(index=raw.index)), errors="coerce"),
-        })
-        return out
+        try:
+            raw = ak.option_daily_stats_sse(date=pd.Timestamp(trade_date).strftime("%Y%m%d"))
+        except KeyError:
+            raw = pd.DataFrame()
+        if raw is not None and not raw.empty:
+            out = pd.DataFrame({
+                "trade_date": pd.Timestamp(trade_date),
+                "option_symbol": raw.get("合约标的代码", pd.Series("", index=raw.index)).astype(str),
+                "option_name": raw.get("合约标的名称", pd.Series("", index=raw.index)).astype(str),
+                "pcr_volume": pd.to_numeric(raw.get("认沽/认购", pd.Series(index=raw.index)), errors="coerce"),
+                "call_volume": pd.to_numeric(raw.get("认购成交量", pd.Series(index=raw.index)), errors="coerce"),
+                "put_volume": pd.to_numeric(raw.get("认沽成交量", pd.Series(index=raw.index)), errors="coerce"),
+                "total_volume": pd.to_numeric(raw.get("总成交量", pd.Series(index=raw.index)), errors="coerce"),
+            })
+            if out["pcr_volume"].notna().any():
+                return out
+        return self._tushare_volume_pcr(trade_date)
 
 
 @dataclass
