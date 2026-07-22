@@ -14,7 +14,35 @@
 | `combo_marginal_board.csv` | base combo + candidate + scenario | 边际贡献 |
 | `decision_table.csv` | strategy version + run ID | 标签、置信度、原因 |
 
-## 1.1 最低指标要求
+## 1.1 Artifact filename mapping
+
+正式命名规则分为两层：
+
+- **规范表名**：schema 中使用的逻辑表名，描述字段契约与审计语义。
+- **当前 artifact 文件名**：runner 实际写入、reporting builder 实际读取、manifest 实际记录的稳定文件名。当前实现对 review board 采用 `review_` 前缀；`decision_table.csv` 保持无 `review_` 前缀，以兼容决策引擎和报告入口。
+
+| 规范表名 | 当前 artifact 文件名 | 说明 |
+|---|---|---|
+| `single_strategy_board` | `review_single_strategy_board.csv` | 单策略终审表 |
+| `period_board` | `review_period_board.csv` | 分段终审表 |
+| `yearly_board` | `review_yearly_board.csv` | 年度辅助终审表 |
+| `execution_cost_board` | `review_execution_board.csv` | 执行与成本敏感性表 |
+| `capacity_board` | `review_capacity_board.csv` | 容量辅助表 |
+| `tradability_board` | `review_tradability_board.csv` | 可交易性辅助表 |
+| `overlap_risk_board` | `review_overlap_risk_board.csv` | 重叠风险表 |
+| `holding_overlap_board` | `review_holding_overlap.csv` | 持仓重叠辅助表 |
+| `gate_review_board` | `review_gate_board.csv` | gate on/off 终审表 |
+| `activation_gate_board` | `review_activation_gate_board.csv` | 激活 gate 辅助表 |
+| `style_attribution_board` | `review_style_attribution_board.csv` | 风格归因表 |
+| `combo_marginal_board` | `review_combo_marginal_board.csv` | 组合边际贡献表 |
+| `portfolio_contribution_board` | `review_portfolio_contribution_board.csv` | 组合贡献辅助表 |
+| `health_check_board` | `review_health_check_board.csv` | 健康检查辅助表 |
+| `lhb_diagnosis_board` | `review_lhb_diagnosis.csv` | 龙虎榜诊断辅助表 |
+| `decision_table` | `decision_table.csv` | 最终决策表 |
+
+新增或重命名 artifact 时，必须同步更新 `short_alpha_admission.review_artifacts.REVIEW_ARTIFACT_FILENAMES`、runner 写入路径、reporting builder 读取路径、schema fixture 生成脚本和 schema contract tests。
+
+## 1.2 最低指标要求
 
 `single_strategy_board` 除常规 return/Sharpe/drawdown/turnover/active/empty/capacity 指标外，必须包含：
 

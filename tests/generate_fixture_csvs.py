@@ -32,6 +32,7 @@ from short_alpha_admission.review_execution import execution_board, capacity_boa
 from short_alpha_admission.review_gate import gate_board
 from short_alpha_admission.review_style import style_attribution
 from short_alpha_admission.decision import decision_table
+from short_alpha_admission.review_artifacts import review_artifact_filename
 from short_alpha_admission.config import PeriodSpec
 
 
@@ -147,14 +148,14 @@ def _generate_all(output_dir: Path) -> dict[str, pd.DataFrame]:
     weights = {sid: 1.0 / len(sids_subset) for sid in sids_subset}
     boards["combo_marginal_board"] = combination_board(daily_pnl[daily_pnl["strategy_id"].isin(sids_subset)], weights)
 
-    boards["execution_board"] = execution_board(executions, daily_pnl, period_config)
-    boards["execution_board"] = add_evidence_status(boards["execution_board"])
+    boards["execution_cost_board"] = execution_board(executions, daily_pnl, period_config)
+    boards["execution_cost_board"] = add_evidence_status(boards["execution_cost_board"])
 
     boards["capacity_board"] = capacity_board(executions, daily_pnl, period_config)
 
     boards["style_attribution_board"] = style_attribution(holdings)
 
-    boards["gate_board"] = gate_board(daily_pnl, gate_signals=None, periods=[
+    boards["gate_review_board"] = gate_board(daily_pnl, gate_signals=None, periods=[
         {"label": "total", "start": "2023-01-01", "end": "2024-12-31"},
     ])
 
@@ -165,7 +166,7 @@ def _generate_all(output_dir: Path) -> dict[str, pd.DataFrame]:
     # ── Write CSVs ──
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, df in boards.items():
-        path = output_dir / f"review_{name}.csv"
+        path = output_dir / review_artifact_filename(name)
         df.to_csv(path, index=False)
         print(f"  wrote {path.name}  ({len(df)} rows, {len(df.columns)} cols)")
 

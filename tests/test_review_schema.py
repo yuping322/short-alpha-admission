@@ -40,6 +40,7 @@ from short_alpha_admission.review_gate import gate_board
 from short_alpha_admission.review_style import style_attribution
 from short_alpha_admission.decision import decision_table
 from short_alpha_admission.config import PeriodSpec
+from short_alpha_admission.review_artifacts import review_artifact_filename
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────
@@ -111,7 +112,7 @@ REVIEW_BOARD_SCHEMAS: dict[str, dict] = {
         "required_types": {"ann_return": float, "sharpe": float, "n_days": int},
         "min_rows": 0,
     },
-    "execution_board": {
+    "execution_cost_board": {
         "required_columns": [
             "strategy_id", "strategy_version", "scenario_id", "period_label",
             "signal_count", "tradable_signal_rate", "fill_ratio",
@@ -123,7 +124,7 @@ REVIEW_BOARD_SCHEMAS: dict[str, dict] = {
         ],
         "min_rows": 0,
     },
-    "gate_board": {
+    "gate_review_board": {
         "required_columns": [
             "gate_id", "gate_version", "target_strategy_id", "period_label",
             "gate_on_days", "gate_off_days",
@@ -162,7 +163,7 @@ REVIEW_BOARD_SCHEMAS: dict[str, dict] = {
 )
 def test_review_board_csv_has_rows(board_name, schema, review_output_fixture):
     """Board CSV exists and has at least min_rows."""
-    path = review_output_fixture / f"review_{board_name}.csv"
+    path = review_output_fixture / review_artifact_filename(board_name)
     assert path.exists(), f"Missing fixture: {path}"
     df = pd.read_csv(path)
     assert len(df) >= schema["min_rows"], (
@@ -176,7 +177,7 @@ def test_review_board_csv_has_rows(board_name, schema, review_output_fixture):
 )
 def test_review_board_csv_required_columns(board_name, schema, review_output_fixture):
     """Board CSV contains all required_columns."""
-    path = review_output_fixture / f"review_{board_name}.csv"
+    path = review_output_fixture / review_artifact_filename(board_name)
     if not path.exists():
         pytest.skip(f"Fixture not found: {path}")
     df = pd.read_csv(path)
@@ -192,7 +193,7 @@ def test_review_board_csv_required_columns(board_name, schema, review_output_fix
 )
 def test_review_board_csv_column_types(board_name, schema, review_output_fixture):
     """Non-null values in typed columns have the expected Python dtype."""
-    path = review_output_fixture / f"review_{board_name}.csv"
+    path = review_output_fixture / review_artifact_filename(board_name)
     if not path.exists():
         pytest.skip(f"Fixture not found: {path}")
     df = pd.read_csv(path)
@@ -215,7 +216,7 @@ def test_review_board_csv_column_types(board_name, schema, review_output_fixture
 )
 def test_review_board_csv_no_extra_required(board_name, schema, review_output_fixture):
     """Every CSV column outside the required set is documented (no silent drift)."""
-    path = review_output_fixture / f"review_{board_name}.csv"
+    path = review_output_fixture / review_artifact_filename(board_name)
     if not path.exists():
         pytest.skip(f"Fixture not found: {path}")
     df = pd.read_csv(path)
