@@ -262,16 +262,18 @@ holdout 后，才允许另行开启 policy PnL 对照。
 `micro_cap_core_v2`）+ 1 个 `ARCHIVED`（`cascade_regime_v1`）。622 项测试
 全绿（5 skipped）。
 
-尚未开始：Cascade 真实训练系数接入（唯一能让 `cascade_regime_v1` 真正
-跑起来的前提）、任何策略的真实数据 admission run。
+更新（2026-07-22）：已发布 `DATA_READY` release，并完成真实数据的
+observation-mode admission 验证；详见 `docs/evidence/ADMISSION_20260722.md`。
+Cascade 真实训练系数仍未接入，因此它继续 ARCHIVED。收益正负门禁在
+Batch2/3 onboarding 中暂时 defer 为 Watch，不能据此直接 ACTIVE。
 
 ## Batch3 弹药迁入进展（`2026-07-21`）
 
 范围文档：`STRATEGY_ONBOARDING_PLAN_BATCH3_20260721.md`（迁什么、为什么、
 与终审表的偏差）与 `BATCH3_PARKED_ITEMS.md`（明确未迁入项及恢复条件）。
-与 batch2 相同的边界：**代码和测试就绪，未跑真实数据**——本沙盒环境没有
-真实本地 Tushare 数据快照，所有断言均来自合成 fixture 单测，不代表已有
-统一口径回测结果。
+原先“未跑真实数据”的描述已过时：2026-07-22 已使用本地 Tushare 快照完成
+DATA_READY 检查并启动真实数据 admission；完整运行结果以 `var/` 下的
+run manifest 和 `docs/evidence/ADMISSION_20260722.md` 为准。
 
 本批目标是填补 batch1/2 之后仍然存在的机制空白：趋势/突破（T簇，此前只
 有 e5c 且历史 -8.4%）、事件日历（E簇，此前完全空白）、打板生态里的"龙头

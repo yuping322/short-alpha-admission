@@ -21,6 +21,7 @@ def decision_table(
     forward_evidence: pd.DataFrame | None = None,
     risk_violations: pd.DataFrame | None = None,
     overlap_risk: pd.DataFrame | None = None,
+    defer_return_gate: bool = False,
 ) -> pd.DataFrame:
     """Create a fail-closed admission view from already-generated evidence.
 
@@ -52,8 +53,8 @@ def decision_table(
             decision = "Watch"
             reasons.append("validation_or_lockbox_missing")
         elif float(validation["mean"].iloc[0]) <= 0 or float(lockbox["mean"].iloc[0]) <= 0:
-            decision = "Reject"
-            reasons.append("validation_or_lockbox_mean_non_positive")
+            decision = "Watch" if defer_return_gate else "Reject"
+            reasons.append("historical_return_gate_deferred" if defer_return_gate else "validation_or_lockbox_mean_non_positive")
         elif float(lockbox["sharpe"].iloc[0]) <= 0.6 or float(lockbox["max_drawdown"].iloc[0]) <= -0.20:
             decision = "Watch"
             reasons.append("lockbox_risk_gate_failed")
@@ -76,7 +77,10 @@ def decision_table(
                 & combo_rows.get("delta_sharpe_vs_base", pd.Series(index=combo_rows.index, dtype=float)).gt(0)
                 & combo_rows.get("delta_max_drawdown", pd.Series(index=combo_rows.index, dtype=float)).ge(-0.02)
             ]
-            if passing_combo.empty:
+            if combo_rows.get("evidence_status", pd.Series(dtype=object)).eq("not_applicable_observation_only").any():
+                reasons.append("combo_marginal_observation_only")
+                decision = "Watch" if decision == "Promote" else decision
+            elif passing_combo.empty:
                 reasons.append("combo_marginal_gate_failed")
                 decision = "Watch" if decision == "Promote" else decision
 

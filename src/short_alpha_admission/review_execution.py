@@ -41,13 +41,18 @@ def capacity_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> pd
     if executions.empty:
         return pd.DataFrame()
     rows = []
-    for participation, group in executions.groupby("participation_rate", dropna=False) if "participation_rate" in executions else [(None, executions)]:
-        rows.append({
-            "participation_rate": participation,
-            "strategy_count": int(group["strategy_id"].nunique()),
+    group_cols = ["strategy_id"] + (["participation_rate"] if "participation_rate" in executions else [])
+    for keys, group in executions.groupby(group_cols, dropna=False):
+        if not isinstance(keys, tuple):
+            keys = (keys,)
+        row = dict(zip(group_cols, keys))
+        row.update({
+            "strategy_count": 1,
             "signal_count": int(len(group)),
             "tradable_rate": float(group["can_enter"].mean()),
             "fill_ratio": float(group["fill_ratio"].fillna(0).mean()),
             "filled_notional": float(group["filled_notional"].sum()),
+            "evidence_status": "ok" if len(group) > 0 else "insufficient_sample",
         })
+        rows.append(row)
     return pd.DataFrame(rows)

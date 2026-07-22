@@ -61,10 +61,12 @@ strategies:
   # against this to confirm it is a distinct mechanism.
   - {strategy_id: industry_heat, version: tradable_diffusion_v1, allocation: 0.0, run_state: SHADOW, family_id: industry_heat}
 
+admission: {defer_return_gate: true}
+
 periods:
   research: [2021-01-01, 2022-12-31]
-  validation: [2023-01-01, 2024-06-30]
-  lockbox: [2024-07-01, 2026-07-10]
+  validation: [2023-01-01, 2024-09-23]
+  lockbox: [2024-09-24, 2026-07-17]
 
 evaluation: {sleeve_mode: portfolio, benchmark: csi1000, enable_cross_strategy_coordination: false}
 

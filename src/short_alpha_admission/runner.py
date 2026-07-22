@@ -1026,6 +1026,7 @@ def run_registered(
             combo_marginal=combo, capacity=capacity, style_attribution=style,
             forward_evidence=pd.DataFrame(), risk_violations=risk_violation_frame,
             overlap_risk=pd.read_csv(staging / review_artifact_filename("overlap_risk_board")),
+            defer_return_gate=bool(config.extra.get("admission", {}).get("defer_return_gate", False)),
         )
         decisions.to_csv(staging / review_artifact_filename("decision_table"), index=False)
         allocation_ledger(base_allocation).to_csv(staging / "allocation_ledger.csv", index=False)

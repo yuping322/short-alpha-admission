@@ -166,7 +166,7 @@ def add_evidence_status(board: pd.DataFrame, data_status_col: str | None = None)
             statuses.append("blocked")
         elif row.get("admission_decision") == "DataBlocked":
             statuses.append("blocked")
-        elif row.get("n_days", 0) == 0 or pd.isna(row.get("sharpe", np.nan)):
+        elif row.get("n_days", row.get("overlap_days", row.get("signal_count", 0))) == 0:
             statuses.append("insufficient_sample")
         else:
             statuses.append("ok")
