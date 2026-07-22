@@ -86,22 +86,31 @@ def drawdown_overlap(daily: pd.DataFrame) -> pd.DataFrame:
 def holding_overlap(holdings: pd.DataFrame) -> pd.DataFrame:
     if holdings.empty:
         return pd.DataFrame()
-    frame = holdings.copy()
-    by_day = {(date, sid): set(group["stock_code"].astype(str))
-              for (date, sid), group in frame.groupby(["trade_date", "strategy_id"])}
+    # Pre-aggregate once.  The previous implementation filtered the full
+    # holdings frame inside every strategy-pair/date iteration, turning a
+    # normal admission review into an O(pairs * days * rows) operation.
+    frame = holdings[["trade_date", "strategy_id", "stock_code", "weight"]].copy()
+    frame["stock_code"] = frame["stock_code"].astype(str)
+    grouped = frame.groupby(["trade_date", "strategy_id", "stock_code"], sort=False)["weight"].sum()
+    by_day: dict[tuple[object, object], dict[str, float]] = {}
+    for (date, sid, stock), weight in grouped.items():
+        by_day.setdefault((date, sid), {})[stock] = float(weight)
     strategies = sorted(frame["strategy_id"].unique())
+    dates = sorted(frame["trade_date"].unique())
     rows = []
     for left in strategies:
         for right in strategies:
             values = []
             weights = []
-            dates = sorted(set(frame["trade_date"]))
             for date in dates:
-                a, b = by_day.get((date, left), set()), by_day.get((date, right), set())
-                values.append(len(a & b) / len(a | b) if a | b else 0.0)
-                left_w = frame[(frame.trade_date == date) & (frame.strategy_id == left)].groupby("stock_code")["weight"].sum()
-                right_w = frame[(frame.trade_date == date) & (frame.strategy_id == right)].groupby("stock_code")["weight"].sum()
-                weights.append(float(pd.concat([left_w, right_w], axis=1).fillna(0).min(axis=1).sum()))
+                left_map = by_day.get((date, left), {})
+                right_map = by_day.get((date, right), {})
+                left_codes = set(left_map)
+                right_codes = set(right_map)
+                union = left_codes | right_codes
+                values.append(len(left_codes & right_codes) / len(union) if union else 0.0)
+                weights.append(sum(min(left_map.get(code, 0.0), right_map.get(code, 0.0))
+                                  for code in left_codes & right_codes))
             rows.append({"left_strategy_id": left, "right_strategy_id": right,
                          "mean_position_jaccard": float(np.mean(values)) if values else 0.0,
                          "mean_weight_overlap": float(np.mean(weights)) if weights else 0.0,
