@@ -8,7 +8,8 @@ this document records the reproducible configuration and gate interpretation.
 
 - Research: 2021-01-01 through 2022-12-31.
 - Validation: 2023-01-01 through 2024-09-24.
-- Lockbox: 2024-09-24 through 2026-07-17.
+- Lockbox: 2024-09-24 through 2026-07-10.
+- Normal out-of-sample run: 2026-07-11 through 2026-07-17.
 - Boundary convention: the 2024-09-24 session belongs to lockbox only.
 - Formal release: `var/short_alpha_review/data_refresh/trade_date=2026-07-17`;
   status `DATA_READY`, schema `data_release/1.1`.
@@ -44,3 +45,9 @@ run receipts are:
 The compact decision ledger is committed as
 `docs/evidence/admission_decisions_20260722.csv`; full parquet evidence remains
 under the ignored runtime tree.
+
+The online candidate book is the v1 profile: 11 runnable entries (plus 6
+archived definitions); the formal v6 book has 4 entries. The operational shell
+currently defaults to the engineering-corrected r1 profiles, which are a
+separate reduced 4+5 execution configuration and should not be conflated with
+the v1 inventory count.
