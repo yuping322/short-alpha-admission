@@ -44,15 +44,32 @@ def _metrics(daily: pd.DataFrame) -> dict[str, Any]:
     std = float(returns.std(ddof=0))
     active_positions = pd.to_numeric(frame["active_positions"], errors="coerce").fillna(0) if "active_positions" in frame else pd.Series(0, index=frame.index)
     capital_usage = pd.to_numeric(frame["capital_usage"], errors="coerce").fillna(0) if "capital_usage" in frame else pd.Series(0.0, index=frame.index)
+    recovery_days = 0
+    longest_recovery = 0
+    peak_index = 0
+    for index, value in enumerate(drawdown.tolist()):
+        if value >= -1e-12:
+            longest_recovery = max(longest_recovery, index - peak_index)
+            peak_index = index
+        else:
+            recovery_days = index - peak_index
+    longest_recovery = max(longest_recovery, recovery_days)
+    max_drawdown = float(drawdown.min())
+    ann_return = float(returns.mean() * 252)
     return {
         "status": "ok",
         "start": _date(frame["trade_date"].min()),
         "end": _date(frame["trade_date"].max()),
         "n_days": int(len(frame)),
         "total_return": _float(nav.iloc[-1] - 1.0),
-        "ann_return": _float(returns.mean() * 252),
+        "ann_return": _float(ann_return),
+        "annual_volatility": _float(std * math.sqrt(252)),
         "sharpe": _float(returns.mean() / std * math.sqrt(252)) if std else None,
-        "max_drawdown": _float(drawdown.min()),
+        "calmar": _float(ann_return / abs(max_drawdown)) if max_drawdown < 0 else None,
+        "max_drawdown": _float(max_drawdown),
+        "current_drawdown": _float(drawdown.iloc[-1]),
+        "worst_day": _float(returns.min()),
+        "longest_recovery_days": int(longest_recovery),
         "win_rate": _float((returns > 0).mean()),
         "latest_nav": _float(nav.iloc[-1]),
         "latest_daily_return": _float(returns.iloc[-1]),
@@ -81,6 +98,77 @@ def _series(daily: pd.DataFrame, limit: int = 5000) -> list[dict[str, Any]]:
             "capital_usage": _float(row.get("capital_usage", 0.0)),
         })
     return result
+
+
+def _comparison_view(portfolio: dict[str, Any], strategies: list[dict[str, Any]]) -> dict[str, Any]:
+    """Create aligned, common-start series for honest cross-strategy comparison."""
+    sources = [{
+        "id": "portfolio",
+        "label": "组合",
+        "role": "PORTFOLIO",
+        "weight": 1.0,
+        "points": portfolio.get("series", []),
+    }]
+    sources.extend({
+        "id": str(item.get("strategy_id")),
+        "label": str(item.get("strategy_id")),
+        "role": item.get("role", "UNKNOWN"),
+        "weight": item.get("portfolio_weight"),
+        "points": item.get("series", []),
+    } for item in strategies)
+    usable = [item for item in sources if item["points"]]
+    if not usable:
+        return {"status": "data_missing", "series": [], "common_start": None, "common_end": None}
+    common_dates = {point.get("date") for point in usable[0]["points"]}
+    for item in usable:
+        common_dates &= {point.get("date") for point in item["points"]}
+    common_dates.discard(None)
+    if not common_dates:
+        return {"status": "data_missing", "series": [], "common_start": None, "common_end": None}
+    ordered_dates = sorted(common_dates)
+    output = []
+    for item in usable:
+        by_date = {point.get("date"): point for point in item["points"]}
+        base = by_date[ordered_dates[0]].get("nav")
+        if base in (None, 0):
+            continue
+        navs = []
+        for date in ordered_dates:
+            raw = by_date[date].get("nav")
+            if raw is not None:
+                navs.append(float(raw) / float(base))
+        if not navs:
+            continue
+        running_max = navs[0]
+        points = []
+        for date, nav in zip(ordered_dates, navs):
+            running_max = max(running_max, nav)
+            points.append({"date": date, "nav": _float(nav), "drawdown": _float(nav / running_max - 1.0)})
+        output.append({
+            "id": item["id"], "label": item["label"], "role": item["role"],
+            "weight": item["weight"], "points": points,
+        })
+    return {"status": "ok", "common_start": ordered_dates[0], "common_end": ordered_dates[-1], "series": output}
+
+
+def _risk_return_view(strategies: list[dict[str, Any]], portfolio: dict[str, Any]) -> list[dict[str, Any]]:
+    items = [{"strategy_id": "portfolio", "label": "组合", "role": "PORTFOLIO", "portfolio_weight": 1.0, "metrics": portfolio.get("metrics", {})}]
+    items.extend({
+        "strategy_id": item.get("strategy_id"), "label": item.get("strategy_id"),
+        "role": item.get("role", "UNKNOWN"), "portfolio_weight": item.get("portfolio_weight"),
+        "metrics": item.get("metrics", {}),
+    } for item in strategies)
+    return [{
+        "strategy_id": item["strategy_id"], "label": item["label"], "role": item["role"],
+        "portfolio_weight": item["portfolio_weight"],
+        "total_return": item["metrics"].get("total_return"),
+        "ann_return": item["metrics"].get("ann_return"),
+        "annual_volatility": item["metrics"].get("annual_volatility"),
+        "sharpe": item["metrics"].get("sharpe"),
+        "max_drawdown": item["metrics"].get("max_drawdown"),
+        "rolling_20_return": item["metrics"].get("rolling_20_return"),
+        "rolling_60_return": item["metrics"].get("rolling_60_return"),
+    } for item in items]
 
 
 def _execution(executions: pd.DataFrame) -> dict[str, Any]:
@@ -253,6 +341,7 @@ def build_views(source: RunSource, paper: RunSource | None = None, cards_dir: Pa
             cards[str(item["strategy_id"])] = yaml.safe_load(card_path.read_text(encoding="utf-8")) or {}
     strategies = [_strategy_view(source, sid, paper, cards.get(sid)) for sid in source.strategy_ids]
     portfolio_daily = source.optional_parquet("portfolio_daily_pnl.parquet")
+    portfolio = {"metrics": _metrics(portfolio_daily), "series": _series(portfolio_daily)}
     regime = source.optional_json("regime_snapshot.json", {}) or {}
     activation = source.optional_csv("activation_plan.csv")
     return {
@@ -271,7 +360,9 @@ def build_views(source: RunSource, paper: RunSource | None = None, cards_dir: Pa
             "manifest_sha256": paper.manifest_sha256,
             "mode": "HISTORICAL_REPLAY",
         } if paper else None,
-        "portfolio": {"metrics": _metrics(portfolio_daily), "series": _series(portfolio_daily)},
+        "portfolio": portfolio,
+        "comparison": _comparison_view(portfolio, strategies),
+        "risk_return": _risk_return_view(strategies, portfolio),
         "regime": regime if regime else {"status": "DataBlocked", "reason": "regime_snapshot.json is absent"},
         "activation": records(activation),
         "strategies": strategies,

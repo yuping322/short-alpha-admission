@@ -10,9 +10,9 @@ mode: paper_daily
 #       deep-dive and the webcli 558-strategy audit independently pointed to.
 # Deliberately separate from forward_paper_daily_v6 (formal roster),
 # forward_paper_candidates_v1, and forward_paper_batch2_v1 so its evidence
-# never mixes with any existing ledger. All SHADOW/allocation 0.0: code and
-# tests complete, no real-data admission run performed in this environment
-# (see CURRENT_STATE.md "Batch3" sections).
+# never mixes with any existing ledger. All SHADOW/allocation 0.0: code,
+# tests, and the 2026-07-22 DATA_READY observation admission run are complete;
+# this book is not yet eligible for forward promotion (see CURRENT_STATE.md).
 data:
   provider: local_tushare
   root: data

@@ -1,12 +1,14 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-07-19`。
+盘点日期：`2026-07-22`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper、允许 production 是四个不同的结论；本文只报告有代码或产物证据支持的事实。
 
 ## 一句话状态
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
+
+发布链路：v0.1.9 是仅完成版本标记的中间标签；forward/data-release hardening 后的当前可部署版本为 v0.1.10。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验后，才能切换线上 cron。
 
 ## 正式运行边界
 
@@ -37,7 +39,7 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 本地读取验证至 `2026-07-17`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR 与 PIT 行业归属均可读。profile 预检全部通过；LHB 当日没有事件为预期的 `WARN`，不是数据阻断。
 
-正式 forward book 为 `var/short_alpha_review/paper/forward_paper_daily_v6/`，扩展证据 book 为 `var/short_alpha_review/paper/forward_paper_candidates_v1/`，首个可记录交易日均为 `2026-07-20`。v5、v18 和更早账本保留为只读证据，不再追加。截至本盘点日还没有可写入的 forward session，这是因为本地数据只到 `2026-07-17`，不能提前伪造未来交易日。
+正式 forward book 为 `var/short_alpha_review/paper/forward_paper_daily_v6r1_0_1_6/`，扩展证据 book 为 `var/short_alpha_review/paper/forward_paper_candidates_v1_0_1_6/`，首个可记录交易日为 `2026-07-20`。截至本盘点日，正式盘和候选盘均已生成 2026-07-21、2026-07-22 两个真实 session；正式盘 2026-07-22 的严格执行检查仍因一笔 ACTIVE `LOT_TOO_SMALL` 保持告警。v5、v18 和更早账本保留为只读证据，不再追加。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 

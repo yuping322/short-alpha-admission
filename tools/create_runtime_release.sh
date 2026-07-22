@@ -67,4 +67,23 @@ PY
 
 mv "$STAGING" "$TARGET"
 trap - EXIT
+
+# The venv was created under a staging path.  Moving a venv leaves generated
+# console-script shebangs pointing at that old path, so reinstall the local
+# package from the final immutable source directory after the move.  Runtime
+# jobs call venv/bin/python directly, but the public CLI must work too.
+"$TARGET/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-deps --force-reinstall "$TARGET/source"
+
+"$TARGET/venv/bin/python" - <<PY
+import importlib.metadata as metadata
+import short_alpha_admission
+assert metadata.version("short-alpha-admission") == "$VERSION"
+assert short_alpha_admission.__version__ == "$VERSION"
+assert "/source/src/" not in short_alpha_admission.__file__
+PY
+CLI_VERSION="$("$TARGET/venv/bin/short-alpha-admission" --version)"
+if [ "$CLI_VERSION" != "short-alpha-admission $VERSION" ]; then
+    echo "runtime CLI reports '$CLI_VERSION', expected 'short-alpha-admission $VERSION'" >&2
+    exit 2
+fi
 echo "$TARGET"

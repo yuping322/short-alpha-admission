@@ -28,11 +28,12 @@ def test_ready_retry_supersedes_a_blocked_release(tmp_path: Path, monkeypatch) -
 
     result = data_release.publish_existing_release(tmp_path, tmp_path, profile, "2026-07-17")
 
-    assert result == final
-    manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8"))
+    assert result.parent == final
+    assert result.name.startswith("profile=")
+    manifest = json.loads((result / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "DATA_READY"
-    archived = list((release_root / ".superseded_release_artifacts").glob("trade_date=2026-07-17.*"))
-    assert len(archived) == 1
+    legacy_manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8"))
+    assert legacy_manifest["status"] == "DATA_BLOCKED"
 
 
 def test_release_profile_hash_is_part_of_identity(tmp_path: Path, monkeypatch) -> None:
@@ -53,4 +54,7 @@ def test_release_profile_hash_is_part_of_identity(tmp_path: Path, monkeypatch) -
 
     manifest = json.loads((result / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["profile_sha256"] != "old-profile"
-    assert len(list((release_root / ".superseded_release_artifacts").glob("trade_date=2026-07-17.*"))) == 1
+    # The legacy date-only receipt is preserved while the new profile-scoped
+    # receipt is published beside it.
+    legacy_manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8"))
+    assert legacy_manifest["profile_sha256"] == "old-profile"
