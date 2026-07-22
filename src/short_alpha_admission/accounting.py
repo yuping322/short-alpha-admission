@@ -222,6 +222,25 @@ def daily_pnl(
                 for column in scale_columns:
                     ledger.loc[mask, column] = ledger.loc[mask, column] * factor
     ledger["allocated_weight"] = ledger["weight"]
+    # A few execution paths can contribute more than one active tranche on the
+    # same date after the opening pass (for example, delayed exits overlapping
+    # a new entry).  Enforce the no-leverage invariant chronologically at the
+    # scenario level and propagate the factor across each affected tranche.
+    for _, scoped in ledger.groupby(grouping, sort=False):
+        scope_index = scoped.index
+        for trade_date in sorted(pd.to_datetime(ledger.loc[scope_index, "trade_date"]).unique()):
+            day_mask = ledger.index.isin(scope_index) & ledger["trade_date"].eq(trade_date)
+            usage = float(ledger.loc[day_mask, "weight"].sum())
+            if usage <= 1.0:
+                continue
+            factor = 1.0 / usage
+            tranche_ids = ledger.loc[day_mask, "tranche_id"].drop_duplicates().tolist()
+            affected = ledger.index.isin(scope_index) & ledger["tranche_id"].isin(tranche_ids)
+            ledger.loc[affected, "capital_scale_factor"] *= factor
+            ledger.loc[affected, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
+            for column in scale_columns:
+                ledger.loc[affected, column] = ledger.loc[affected, column] * factor
+    ledger["allocated_weight"] = ledger["weight"]
     rows: list[dict[str, object]] = []
     # Keep scenarios independent: each scenario is a separate counterfactual
     # ledger with its own capital budget.  Merging them here would double-count
