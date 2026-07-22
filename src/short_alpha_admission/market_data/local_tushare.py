@@ -664,6 +664,13 @@ class LocalTushareProvider:
                 piece["stock_code"] = normalize_stock_code(path.stem)
             else:
                 piece["stock_code"] = piece["stock_code"].map(normalize_stock_code)
+            # Legacy aggregates and refresh overlays may encode the same
+            # logical date respectively as string and Timestamp.  Normalize
+            # before forming replacement keys, otherwise an overlay cannot
+            # supersede its legacy row and the later contract check sees a
+            # false duplicate primary key.
+            if "trade_date" in piece.columns:
+                piece["trade_date"] = pd.to_datetime(piece["trade_date"], errors="coerce")
             if not piece.empty:
                 piece["_daily_refresh_overlay"] = path in overlays
                 frames.append(piece.dropna(axis=1, how="all"))

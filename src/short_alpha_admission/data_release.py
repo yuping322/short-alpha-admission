@@ -117,8 +117,13 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     profile_path = profile_path.resolve()
     profile_sha256 = _file_sha256(profile_path)
     release_root = data_release_root(project_root)
-    final = release_root / f"trade_date={date}"
-    staging = release_root / ".staging" / f"trade_date={date}"
+    # Two profiles may legitimately run against the same T-day market data
+    # (formal and candidate books).  A date-only receipt made the second
+    # publication supersede the first and broke the other book's forward gate.
+    # Keep each immutable evidence receipt in its own profile-hash namespace.
+    date_root = release_root / f"trade_date={date}"
+    final = date_root / f"profile={profile_sha256}"
+    staging = release_root / ".staging" / f"trade_date={date}" / f"profile={profile_sha256}"
     if final.exists():
         manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
         if (manifest.get("schema_version") == "data_release/1.1"
@@ -130,8 +135,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
             and manifest.get("status") == "DATA_BLOCKED"
             and status == "DATA_READY"
         )
-        profile_mismatch = manifest.get("profile_sha256") != profile_sha256
-        if manifest.get("schema_version") != "data_release/1.1" or replace_blocked or profile_mismatch:
+        if manifest.get("schema_version") != "data_release/1.1" or replace_blocked:
             # Older daily-refresh runners wrote their mutable receipt into the
             # immutable release namespace.  A blocked release is also
             # superseded when a later retry genuinely becomes ready.  Preserve
@@ -162,5 +166,6 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
     }
     write_json(staging / "manifest.json", manifest)
+    final.parent.mkdir(parents=True, exist_ok=True)
     os.replace(staging, final)
     return final

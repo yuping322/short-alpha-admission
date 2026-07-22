@@ -105,6 +105,10 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
         "execution_status": {},
         "lot_too_small_count": 0,
         "lot_too_small_ratio": 0.0,
+        "active_lot_too_small_count": 0,
+        "active_lot_too_small_ratio": 0.0,
+        "shadow_lot_too_small_count": 0,
+        "shadow_lot_too_small_ratio": 0.0,
         "portfolio_capital_usage": 0.0,
         "active_requested_notional": 0.0,
         "active_fill_ratio": None,
@@ -122,8 +126,13 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
     filled_notional = pd.to_numeric(fills.get("filled_notional", 0.0), errors="coerce").fillna(0.0)
     requested_notional = pd.to_numeric(fills.get("requested_notional", 0.0), errors="coerce").fillna(0.0)
     report["execution_status"] = execution_status.value_counts(dropna=False).to_dict()
-    report["lot_too_small_count"] = int(reject_reason.eq("LOT_TOO_SMALL").sum())
-    report["lot_too_small_ratio"] = float(reject_reason.eq("LOT_TOO_SMALL").mean())
+    lot_too_small = reject_reason.eq("LOT_TOO_SMALL")
+    report["lot_too_small_count"] = int(lot_too_small.sum())
+    report["lot_too_small_ratio"] = float(lot_too_small.mean())
+    report["active_lot_too_small_count"] = int((lot_too_small & active).sum())
+    report["active_lot_too_small_ratio"] = float((lot_too_small & active).sum() / active.sum()) if active.any() else 0.0
+    report["shadow_lot_too_small_count"] = int((lot_too_small & ~active).sum())
+    report["shadow_lot_too_small_ratio"] = float((lot_too_small & ~active).sum() / (~active).sum()) if (~active).any() else 0.0
     report["portfolio_capital_usage"] = float(filled_notional[active].sum() / capital_base_cny)
     active_requested = float(requested_notional[active].sum())
     shadow = ~active
@@ -203,8 +212,11 @@ def main() -> int:
         if not session.exists():
             raise SystemExit(f"session not found: {session}")
         payload = build_report(session, args.capital_base_cny)
-        if args.fail_on_lot_too_small and payload.get("lot_too_small_count", 0):
-            payload["check_status"] = "LOT_TOO_SMALL"
+        # Shadow books deliberately explore broad universes.  Their lot
+        # statistics remain visible, but only an ACTIVE sleeve can block the
+        # formal operational gate.
+        if args.fail_on_lot_too_small and payload.get("active_lot_too_small_count", 0):
+            payload["check_status"] = "ACTIVE_LOT_TOO_SMALL"
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
             return 2
         fill_ratio = payload.get("active_fill_ratio")

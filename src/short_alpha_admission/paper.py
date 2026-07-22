@@ -229,6 +229,43 @@ def _pending_orders_for_date(book: Path, date: str) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+def _paper_execution_config(
+    config,
+    *,
+    cost: float,
+    capital_base_cny: float,
+    min_amount_cny: float,
+    max_open_gap: float,
+    participation_rate: float,
+    entry_model: str,
+    paper_slippage_bps: float,
+) -> ExecutionConfig:
+    """Build the forward-paper execution contract from the frozen profile.
+
+    Forward paper must use the same eligibility and exit controls as the
+    profile used to initialise its book.  Keeping this in one constructor
+    prevents settlement from silently falling back to ExecutionConfig defaults.
+    """
+    return ExecutionConfig(
+        one_way_cost=cost,
+        capital_base_cny=capital_base_cny,
+        min_amount_cny=min_amount_cny,
+        max_open_gap=max_open_gap,
+        participation_rate=participation_rate,
+        entry_model=entry_model,
+        block_static_st=config.block_st,
+        block_entry_suspended=config.block_suspended,
+        block_entry_limit_locked=config.block_limit_locked,
+        block_b_share=config.block_b_share,
+        block_star_board=config.block_star_board,
+        scenario_id=config.primary.scenario_id,
+        slippage_mode="fixed",
+        fixed_slippage_bps=paper_slippage_bps,
+        stop_loss_pct=config.primary.stop_loss_pct,
+        trailing_stop_pct=config.primary.trailing_stop_pct,
+    )
+
+
 def _prior_fills(book: Path) -> pd.DataFrame:
     frames = []
     for session in sorted((book / "sessions").glob("trade_date=*")):
@@ -246,6 +283,7 @@ def _settle_pending_orders(
     specs,
     weights: dict[str, float],
     states: dict[str, str],
+    config,
     *,
     date: str,
     cost: float,
@@ -266,17 +304,17 @@ def _settle_pending_orders(
         entry_model = str(orders.get("entry_model", pd.Series([spec.entry_model])).iloc[0])
         prices = _prices(provider, orders, str(pd.to_datetime(orders["signal_date"]).min().date()), date)
         capital_weight = weights[spec.strategy_id] if states.get(spec.strategy_id, "ACTIVE") == "ACTIVE" else 1.0
-        executions = apply_execution(orders, prices, ExecutionConfig(
-            one_way_cost=cost, capital_base_cny=capital_base_cny * capital_weight,
+        executions = apply_execution(orders, prices, _paper_execution_config(
+            config, cost=cost, capital_base_cny=capital_base_cny * capital_weight,
             min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
             participation_rate=participation_rate, entry_model=entry_model,
-            scenario_id=f"paper_{entry_model}_{int(cost * 10000)}bp",
-            slippage_mode="fixed", fixed_slippage_bps=paper_slippage_bps,
+            paper_slippage_bps=paper_slippage_bps,
         ))
         executions = _apply_paper_fill_price(executions, paper_slippage_bps)
-        executions = executions[executions["entry_date"].eq(pd.Timestamp(date))].copy()
-        if executions.empty:
-            continue
+        # ``pending`` was selected by planned_entry_date.  Do not discard a
+        # due order merely because today's bar is absent: its PRICE_MISSING
+        # rejection is required evidence for planned-to-settled reconciliation.
+        executions["scheduled_entry_date"] = pd.Timestamp(date)
         executions["paper_status"] = executions["can_enter"].map({True: "SIMULATED", False: "REJECTED"})
         executions["paper_slippage_bps"] = paper_slippage_bps
         fills.append(executions)
@@ -351,15 +389,16 @@ def paper_preflight(
 ) -> pd.DataFrame:
     """Return the per-strategy current-day data gate without writing a book."""
     specs = resolve_registry(project_root, strategy_ids)
-    config, _, cards, _, _, _ = _paper_context(project_root, specs, weights_text, profile_path)
+    config, _, cards, _, _, effective_profile = _paper_context(project_root, specs, weights_text, profile_path)
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
     health = _source_health(provider, cards, date)
     if require_release:
-        release_hash, release = release_manifest(data_release_root(project_root), date)
+        release_hash, release = release_manifest(
+            data_release_root(project_root), date, file_sha256(effective_profile),
+        )
         health = health.copy()
         health["release_id"] = release_hash
-        effective_profile = (profile_path or _default_profile(project_root)).resolve()
         profile_match = bool(release and release.get("profile_sha256") == file_sha256(effective_profile))
         if not release_hash or not release or release.get("status") != "DATA_READY" or not profile_match:
             health.loc[:, "status"] = "BLOCK"
@@ -530,7 +569,9 @@ def run_paper_daily(
         previous_date = pd.Timestamp(json.loads(state.read_text(encoding="utf-8")).get("last_trade_date"))
         if previous_date > pd.Timestamp(date):
             raise ValueError(f"paper trade_date moves backwards: {date} < {previous_date.date()}")
-    release_hash, release = release_manifest(data_release_root(project_root), date)
+    release_hash, release = release_manifest(
+        data_release_root(project_root), date, file_sha256(resolved_profile),
+    )
     regime_check_dir = regime_check_dir.expanduser().resolve() if regime_check_dir else None
     regime_manifest = regime_check_dir / "manifest.json" if regime_check_dir else None
     regime_payload = {}
@@ -556,6 +597,11 @@ def run_paper_daily(
         "slippage_mode": "fixed", "accounting_schema_version": "chronological_capital_v2",
         "participation_rate": participation_rate, "capital_base_cny": capital_base_cny,
         "min_amount_cny": min_amount_cny, "max_open_gap": max_open_gap,
+        "block_st": config.block_st, "block_suspended": config.block_suspended,
+        "block_limit_locked": config.block_limit_locked,
+        "block_b_share": config.block_b_share, "block_star_board": config.block_star_board,
+        "stop_loss_pct": config.primary.stop_loss_pct,
+        "trailing_stop_pct": config.primary.trailing_stop_pct,
         "entry_model": configured_entry_model, "strategy_versions": {s.strategy_id: s.version for s in specs},
         "card_sha256": {s.strategy_id: c.sha256 for s, c in zip(specs, cards)},
         "profile_sha256": book_contract.get("profile_sha256"), "book_kind": book_kind.upper(),
@@ -631,7 +677,7 @@ def run_paper_daily(
     # Settlement deliberately reads yesterday's persisted orders.  It never
     # rebuilds historical signals with today's code or data.
     current_fills = _settle_pending_orders(
-        provider, _pending_orders_for_date(root_out, date), specs, weights, states,
+        provider, _pending_orders_for_date(root_out, date), specs, weights, states, config,
         date=date, cost=cost, paper_slippage_bps=paper_slippage_bps,
         capital_base_cny=capital_base_cny, min_amount_cny=min_amount_cny,
         max_open_gap=max_open_gap, participation_rate=participation_rate,
@@ -728,16 +774,17 @@ def run_paper_daily(
             broken = reconcile_pending(pending_df, fills_today, date)
             if not broken.empty:
                 broken.to_csv(session / "broken_pending_orders.csv", index=False)
-    # Build pending_t_plus_1 from incomplete fills
+    # State tracks orders created today that are due on the next trading day;
+    # it is not a list of partially filled orders from the settlement just run.
+    # The latter have already received a terminal fill/reject record.
     pending_t_plus_1 = []
-    if fill_frames:
-        all_fills = pd.concat(fill_frames, ignore_index=True)
-        incomplete = all_fills[all_fills.get("fill_ratio", 1.0) < 1.0]
-        for _, frow in incomplete.iterrows():
+    if order_frames:
+        newly_planned = pd.concat(order_frames, ignore_index=True)
+        for _, frow in newly_planned.iterrows():
             pending_t_plus_1.append({
                 "strategy_id": str(frow.get("strategy_id", "")),
                 "stock_code": str(frow.get("stock_code", "")),
-                "planned_entry_date": date,
+                "planned_entry_date": str(frow.get("planned_entry_date", ""))[:10],
                 "tranche_id": str(frow.get("tranche_id", frow.get("stock_code", ""))),
             })
     state_dict = {"schema_version": "paper_state/1.1", "last_trade_date": date,

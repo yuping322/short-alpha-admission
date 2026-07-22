@@ -12,7 +12,7 @@ OPS = Path(__file__).resolve().parents[1] / "ops"
 if str(OPS) not in sys.path:
     sys.path.insert(0, str(OPS))
 
-from regime_check import _cascade_research_snapshot, _coverage_health
+from regime_check import _cascade_research_snapshot, _coverage_health, _trailing_continuity_health
 
 from short_alpha_admission.cascade_model import CascadeModelError
 
@@ -102,3 +102,23 @@ def test_coverage_health_blocks_on_thin_price_snapshot():
     status, coverage = _coverage_health(1000, 799, 1000)
     assert status == "BLOCK"
     assert coverage["stock_daily_coverage"] == 0.799
+
+
+class _ContinuityProvider:
+    def __init__(self, dates):
+        self.dates = pd.to_datetime(dates)
+
+    def read(self, dataset_id, request):
+        assert dataset_id == "trade_calendar"
+        return pd.DataFrame({"trade_date": self.dates, "is_open": 1})
+
+
+def test_trailing_continuity_blocks_a_missing_exchange_session():
+    dates = pd.date_range("2026-07-01", periods=21, freq="B")
+    provider = _ContinuityProvider(dates)
+    prices = pd.DataFrame({"trade_date": dates.delete(8)})
+
+    status, detail = _trailing_continuity_health(provider, prices, "2026-07-29")
+
+    assert status == "BLOCK"
+    assert detail["missing_trade_dates"] == ["2026-07-13"]

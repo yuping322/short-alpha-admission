@@ -7,7 +7,14 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.paper import _apply_paper_fill_price, enhance_daily_pnl, paper_preflight, run_paper_daily
+from short_alpha_admission.config import load_config
+from short_alpha_admission.paper import (
+    _apply_paper_fill_price,
+    _paper_execution_config,
+    enhance_daily_pnl,
+    paper_preflight,
+    run_paper_daily,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +48,24 @@ def test_daily_pnl_receives_price_level_attribution() -> None:
     assert result.loc[0, "model_entry_price"] == pytest.approx(100.0)
     assert result.loc[0, "paper_entry_price"] == pytest.approx(100.05)
     assert result.loc[0, "paper_slippage_pnl_impact"] == pytest.approx(0.00005)
+
+
+def test_forward_execution_uses_profile_eligibility_and_stop_controls() -> None:
+    config = load_config(PROJECT_ROOT / "config" / "strategy_profiles" / "forward_paper_daily_v6r1.yaml")
+
+    execution = _paper_execution_config(
+        config, cost=0.0015, capital_base_cny=2_000_000.0,
+        min_amount_cny=20_000_000.0, max_open_gap=0.07,
+        participation_rate=0.02, entry_model="next_vwap", paper_slippage_bps=5.0,
+    )
+
+    assert execution.block_static_st is True
+    assert execution.block_b_share is True
+    assert execution.block_star_board is True
+    assert execution.block_entry_suspended is True
+    assert execution.block_entry_limit_locked is True
+    assert execution.stop_loss_pct == config.primary.stop_loss_pct
+    assert execution.trailing_stop_pct == config.primary.trailing_stop_pct
 
 
 def _data_root() -> Path:

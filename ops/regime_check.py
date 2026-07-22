@@ -73,6 +73,29 @@ def _coverage_health(universe_count: int, price_codes: int, limit_codes: int) ->
     }
 
 
+def _trailing_continuity_health(provider, prices: pd.DataFrame, as_of: str, lookback_sessions: int = 21) -> tuple[str, dict[str, object]]:
+    """Fail closed when return windows bridge missing exchange sessions.
+
+    A current-day coverage check cannot detect a stale historical panel.  The
+    regime and several strategies compute 5/20-day returns from ``close``, so
+    every exchange session in that trailing window must be represented before
+    those returns are trusted.
+    """
+    start = (pd.Timestamp(as_of) - timedelta(days=45)).strftime("%Y-%m-%d")
+    calendar = provider.read("trade_calendar", DataRequest.build(start=start, end=as_of))
+    if calendar.empty or "trade_date" not in calendar or "is_open" not in calendar:
+        return "BLOCK", {"reason": "trade_calendar_missing_for_continuity", "missing_trade_dates": []}
+    open_dates = pd.to_datetime(calendar.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1), "trade_date"], errors="coerce")
+    expected = sorted(open_dates.dropna().drop_duplicates().tolist())[-lookback_sessions:]
+    observed = set(pd.to_datetime(prices["trade_date"], errors="coerce").dropna().tolist())
+    missing = [day.strftime("%Y-%m-%d") for day in expected if day not in observed]
+    return ("PASS" if not missing else "BLOCK"), {
+        "expected_session_count": len(expected),
+        "observed_session_count": len(observed),
+        "missing_trade_dates": missing,
+    }
+
+
 def _cascade_research_snapshot(provider, trade_date: str, cascade_config: Path) -> dict[str, object]:
     """Compute a Cascade P(TD)/P(TU) research snapshot -- OBSERVE_ONLY.
 
@@ -126,9 +149,13 @@ def run_check(
     if {"up_limit", "down_limit"}.issubset(prices.columns):
         limit_codes = int(latest_prices.dropna(subset=["up_limit", "down_limit"])["stock_code"].nunique())
     health_status, source_coverage = _coverage_health(universe_count, price_codes, limit_codes)
+    continuity_status, continuity = _trailing_continuity_health(provider, prices, trade_date)
+    if continuity_status == "BLOCK":
+        health_status = "BLOCK"
     snapshot = market_snapshot(prices, trade_date)
     snapshot["health_status"] = health_status
     snapshot["source_coverage"] = source_coverage
+    snapshot["trailing_continuity"] = continuity
     versions = {item.strategy_id: str(item.version or "") for item in config.allocations if item.is_runnable}
     regime = pd.DataFrame([{"trade_date": pd.Timestamp(trade_date), "status": snapshot.get("status", "UNKNOWN")}])
     plan = research_activation_plan(regime, versions, policy_path.resolve())
