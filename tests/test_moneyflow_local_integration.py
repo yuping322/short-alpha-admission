@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data import LocalTushareProvider
+from short_alpha_admission.cascade_model import CascadeModelError
 from short_alpha_admission.registry import resolve_registry
 from short_alpha_admission.strategies.moneyflow import build_moneyflow_repair
 
@@ -42,6 +43,13 @@ def test_all_registered_strategies_build_from_project_provider() -> None:
     provider = LocalTushareProvider(root, factor_cache_root=root / "data" / "factor_cache" / "e5c_embedded_v2")
     for spec in resolve_registry(project):
         assert spec.uses_market_data_provider
+        if spec.strategy_id == "cascade_regime_v1":
+            # This registry entry is deliberately ARCHIVED until a real
+            # frozen coefficient artifact is supplied; its builder must fail
+            # closed instead of emitting placeholder signals.
+            with pytest.raises(CascadeModelError, match="not FROZEN"):
+                spec.builder(root, "2025-01-01", "2025-03-31", data_provider=provider)
+            continue
         signals, observations = spec.builder(root, "2025-01-01", "2025-03-31", data_provider=provider)
         assert not signals.empty, spec.strategy_id
         assert not observations.empty, spec.strategy_id

@@ -43,6 +43,7 @@ def _artifact_hashes(root: Path) -> dict[str, str]:
 
 _STATIC_DATASETS = {"stock_basic", "universe_csi1000"}
 _EVENT_DATASETS = {"lhb_detail_summary"}
+_PIT_ASOF_DATASETS = {"fina_indicator"}
 
 
 def _prices(provider, signals: pd.DataFrame, start: str, end: str | None) -> pd.DataFrame:
@@ -158,16 +159,43 @@ def _source_health(provider, cards, date: str) -> pd.DataFrame:
             dataset_id = canonical_dataset_id(logical)
             if not dataset_id:
                 continue
-            request = DataRequest.build(start=date, end=date,
-                                        stock_codes=codes if dataset_id in {"stock_daily", "daily_basic", "moneyflow", "stk_limit", "industry_pit"} else None)
+            if dataset_id in _PIT_ASOF_DATASETS:
+                # Quarterly/PIT sources do not publish a row on every trading
+                # day. Read a bounded history and validate pub_date <= T.
+                request_start = (as_of - pd.Timedelta(days=550)).strftime("%Y-%m-%d")
+            else:
+                request_start = date
+            request = DataRequest.build(
+                start=request_start,
+                end=date,
+                stock_codes=codes if dataset_id in {
+                    "stock_daily", "daily_basic", "moneyflow", "stk_limit",
+                    "industry_pit", "fina_indicator",
+                } else None,
+            )
             try:
                 frame = provider.read(dataset_id, request)
                 is_event = dataset_id in _EVENT_DATASETS
                 is_static = dataset_id in _STATIC_DATASETS
+                is_pit_asof = dataset_id in _PIT_ASOF_DATASETS
                 if is_static:
                     status, reason = "PASS", "static_or_snapshot_source"
                 elif is_event and frame.empty:
                     status, reason = "WARN", "no_event_rows_on_trade_date"
+                elif is_pit_asof:
+                    if frame.empty or "pub_date" not in frame.columns:
+                        available = frame
+                    else:
+                        pub_dates = pd.to_datetime(frame["pub_date"], errors="coerce")
+                        available = frame.loc[pub_dates.le(as_of)]
+                    covered = available["stock_code"].nunique() if "stock_code" in available else 0
+                    coverage = covered / len(codes) if codes else 0.0
+                    if not len(available):
+                        status, reason = "BLOCK", "no_pit_rows_as_of_trade_date"
+                    elif coverage < 0.95:
+                        status, reason = "BLOCK", f"pit_coverage_below_95pct:{coverage:.3f}"
+                    else:
+                        status, reason = "PASS", f"pit_asof_coverage:{coverage:.3f}"
                 elif frame.empty:
                     status, reason = "BLOCK", "no_rows_for_trade_date"
                 else:

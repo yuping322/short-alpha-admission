@@ -156,7 +156,9 @@ def _date_range(paths: list[Path]) -> tuple[str | None, str | None]:
         try:
             parquet = pq.ParquetFile(path)
             names = parquet.schema.names
-            date_col = next((col for col in ("trade_date", "snapshot_date", "date", "上榜日") if col in names), None)
+            date_col = next((col for col in (
+                "trade_date", "snapshot_date", "date", "上榜日", "pub_date",
+            ) if col in names), None)
             if date_col is None:
                 continue
             index = names.index(date_col)
@@ -193,6 +195,7 @@ def _paths_for_source(root: Path, logical_name: str) -> list[Path]:
         ],
         "stock_basic": [data / "tushare" / "stock_basic"],
         "st_flags_pit": [data / "tushare" / "namechange"],
+        "fina_indicator": [data / "tushare" / "fina_indicator"],
         "gdhs.daily": [data / "tushare" / "gdhs_daily_rebuilt.parquet"],
         "universe.csi1000_pit": [data / "tushare" / "index_weight" / "csi1000_pit.parquet"],
         "universe_csi1000_pit": [data / "tushare" / "index_weight" / "csi1000_pit.parquet"],
@@ -214,6 +217,7 @@ def _missing_required_columns(paths: list[Path], logical_name: str) -> list[str]
         "daily_basic.turnover_rate_f": {"trade_date", "turnover_rate_f"},
         "stk_limit": {"trade_date"},
         "moneyflow": {"trade_date"},
+        "fina_indicator": {"stock_code", "pub_date", "stat_date"},
         "lhb_detail_summary": {"上榜日", "代码"},
         "industry_pit": {"trade_date"},
         "industry_pit.sw2021_membership_daily": {"trade_date"},
@@ -392,6 +396,7 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
             carry_forward = {
                 "industry_pit", "industry_pit.sw2021_membership_daily",
                 "universe_csi1000_pit", "universe.csi1000_pit", "st_flags_pit",
+                "fina_indicator",
                 "lhb_detail_summary",
             }
             status = "WARN" if name in carry_forward else "BLOCK"
@@ -420,8 +425,15 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
         if requires_publish_proof and actual_fetch_ts is None and status != "BLOCK":
             # LHB is an event-driven research sleeve.  On a quiet day, an
             # unavailable publication receipt must remain visible but cannot
-            # invalidate the entire multi-strategy candidate release.
-            status = "WARN" if name == "lhb_detail_summary" else "BLOCK"
+            # invalidate the entire multi-strategy candidate release.  The
+            # local quarterly/PIT caches (financial indicators and historical
+            # ST flags) have the same explicit source-time limitation: their
+            # card must carry the assumption, and the release must retain a
+            # WARN rather than pretending the timestamp was proven.
+            assumption_only = {
+                "lhb_detail_summary", "fina_indicator", "st_flags_pit",
+            }
+            status = "WARN" if name in assumption_only else "BLOCK"
             if "pit_publish_timestamp_unavailable" not in issues:
                 issues.append("pit_publish_timestamp_unavailable")
         unit = spec.get("unit") or ("moneyflow_source_units_pending_audit" if name == "moneyflow" else None)

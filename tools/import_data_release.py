@@ -14,11 +14,12 @@ Usage
 
     python tools/import_data_release.py \\
         --source /path/to/existing/local_tushare/data \\
+        --destination /path/to/standalone/data \\
         [--only stock_daily,daily_basic,...] \\
         [--dry-run]
 
 The source directory must have the same layout the local provider
-expects (``tushare/stocks/``, ``tushare/daily_basic/``, ``benchmark/``,
+expects (``stocks/``, ``tushare/daily_basic/``, ``benchmark/``,
 ``universe/``, ``industry_pit/``, etc. -- see
 ``LOCAL_TUSHARE_PROVIDER.md`` and ``market_data/local_tushare.py``).
 
@@ -48,7 +49,8 @@ MANIFEST_PATH = MANIFEST_DIR / "data_import_manifest.json"
 # than an unscoped tree copy) keeps the manifest meaningful and avoids
 # dragging in unrelated files that might live alongside a source cache.
 KNOWN_SUBTREES = {
-    "stock_daily": "tushare/stocks",
+    # LocalTushareProvider reads stock daily files from data/stocks.
+    "stock_daily": "stocks",
     "daily_basic": "tushare/daily_basic",
     "moneyflow": "tushare/moneyflow",
     "stk_limit": "tushare/stk_limit",
@@ -62,6 +64,7 @@ KNOWN_SUBTREES = {
     "universe_csi1000": "universe",
     "option_pcr": "cross_asset/option_pcr.parquet",
     "e5c_factor_cache": "factor_cache/e5c_embedded_v2",
+    "fina_indicator": "tushare/fina_indicator",
 }
 
 
@@ -105,10 +108,11 @@ def _sha256_of_tree(path: Path) -> tuple[str, int, int]:
 
 
 def import_subtree(
-    source_root: Path, dataset_id: str, relative_path: str, dry_run: bool,
+    source_root: Path, destination_root: Path, dataset_id: str,
+    relative_path: str, dry_run: bool,
 ) -> SubtreeResult:
     source = source_root / relative_path
-    dest = DATA_ROOT / relative_path
+    dest = destination_root / relative_path
     if not source.exists():
         return SubtreeResult(dataset_id, relative_path, existed_in_source=False,
                               issues=["source_path_missing"])
@@ -132,9 +136,18 @@ def import_subtree(
     )
 
 
-def run_import(source: Path, only: set[str] | None, dry_run: bool) -> dict[str, object]:
+def run_import(
+    source: Path,
+    destination: Path,
+    only: set[str] | None,
+    dry_run: bool,
+) -> dict[str, object]:
     if not source.exists():
         raise FileNotFoundError(f"source directory does not exist: {source}")
+    source = source.resolve()
+    destination = destination.expanduser().resolve()
+    if source == destination:
+        raise ValueError("source and destination resolve to the same directory")
 
     targets = {k: v for k, v in KNOWN_SUBTREES.items() if only is None or k in only}
     if only:
@@ -142,7 +155,7 @@ def run_import(source: Path, only: set[str] | None, dry_run: bool) -> dict[str, 
         if unknown:
             raise KeyError(f"unknown dataset ids in --only: {sorted(unknown)}")
 
-    results = [import_subtree(source, dataset_id, relative_path, dry_run)
+    results = [import_subtree(source, destination, dataset_id, relative_path, dry_run)
                for dataset_id, relative_path in sorted(targets.items())]
 
     missing = [r.dataset_id for r in results if not r.existed_in_source]
@@ -150,6 +163,7 @@ def run_import(source: Path, only: set[str] | None, dry_run: bool) -> dict[str, 
         "schema_version": "data_import_manifest/1.0",
         "imported_at": datetime.now(timezone.utc).isoformat(),
         "source_root": str(source.resolve()),
+        "destination_root": str(destination),
         "dry_run": dry_run,
         "datasets": [
             {
@@ -173,13 +187,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", required=True, type=Path,
                          help="Path to an existing local-Tushare-shaped data directory")
+    parser.add_argument("--destination", type=Path, default=DATA_ROOT,
+                         help="Destination data directory (default: project data/)")
     parser.add_argument("--only", help="Comma-separated dataset ids to import (default: all known subtrees)")
     parser.add_argument("--dry-run", action="store_true",
                          help="Compute what would be imported and fingerprint the SOURCE without copying")
     args = parser.parse_args()
 
     only = set(args.only.split(",")) if args.only else None
-    manifest = run_import(args.source, only, args.dry_run)
+    manifest = run_import(args.source, args.destination, only, args.dry_run)
 
     MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")

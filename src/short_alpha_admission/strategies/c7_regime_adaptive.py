@@ -110,6 +110,27 @@ REGIME_PRIOR = {
 }
 
 
+def _mature_daily_ic(
+    daily_ic: pd.DataFrame,
+    trade_dates: pd.DatetimeIndex,
+    horizon: int,
+) -> pd.DataFrame:
+    """Move each forward-return label to the date it becomes observable."""
+    if daily_ic.empty or horizon < 1:
+        return daily_ic.copy()
+    dates = pd.DatetimeIndex(pd.to_datetime(trade_dates)).sort_values().unique()
+    label_dates = pd.DatetimeIndex(pd.to_datetime(daily_ic.index))
+    positions = dates.get_indexer(label_dates)
+    valid = (positions >= 0) & ((positions + horizon) < len(dates))
+    if not valid.any():
+        return pd.DataFrame(columns=daily_ic.columns,
+                            index=pd.DatetimeIndex([], name="available_date"))
+    matured = daily_ic.iloc[np.flatnonzero(valid)].copy()
+    matured.index = dates.take(positions[valid] + horizon)
+    matured.index.name = "available_date"
+    return matured.sort_index()
+
+
 def _classify_regime(benchmark: pd.DataFrame) -> pd.DataFrame:
     """Self-contained regime classifier scoped to this strategy (see docstring)."""
     frame = benchmark.sort_values("trade_date").reset_index(drop=True).copy()
@@ -212,7 +233,9 @@ def build_c7_regime_adaptive(
     ).fillna(0.0)
 
     daily_ic = _compute_daily_rank_ic(panel, factor_zcols, "fwd_ret")
-    rolling_ic = _compute_rolling_ic(daily_ic) if not daily_ic.empty else pd.DataFrame()
+    factor_trade_dates = pd.DatetimeIndex(pd.to_datetime(sorted(panel["trade_date"].unique())))
+    matured_ic = _mature_daily_ic(daily_ic, factor_trade_dates, fwd_horizon)
+    rolling_ic = _compute_rolling_ic(matured_ic) if not matured_ic.empty else pd.DataFrame()
 
     panel["trade_date"] = pd.to_datetime(panel["trade_date"])
     panel = panel.merge(regime_by_date, on="trade_date", how="left")

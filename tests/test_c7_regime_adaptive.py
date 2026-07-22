@@ -19,6 +19,7 @@ from short_alpha_admission.strategies.c7_regime_adaptive import (
     _compute_value,
     _compute_momentum,
     _compute_reversal,
+    _mature_daily_ic,
 )
 
 N_STOCKS = 60
@@ -167,6 +168,14 @@ class TestRegimePrior:
         for regime, weights in REGIME_PRIOR.items():
             assert set(weights) == set(FACTOR_COLUMNS)
             assert sum(weights.values()) == pytest.approx(1.0)
+
+
+def test_forward_ic_is_available_only_after_horizon():
+    dates = pd.date_range("2024-01-01", periods=6, freq="D")
+    daily_ic = pd.DataFrame({"factor_z": np.arange(4, dtype=float)}, index=dates[:4])
+    matured = _mature_daily_ic(daily_ic, pd.DatetimeIndex(dates), horizon=2)
+    assert list(matured.index) == list(dates[2:6])
+    assert matured["factor_z"].tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
 class TestBuildC7RegimeAdaptive:
