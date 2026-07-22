@@ -1,0 +1,21 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "micro_cap_core_v1",
+  "source": "mycomgroup/stock-website-crawler jk2bt-main/strategies/ (~60 micro-cap/small-cap community strategies)",
+  "generated_at": "2026-07-20T00:00:00+08:00",
+  "total_versions_explored": "approximately_60_not_individually_catalogued",
+  "experiment_family": "micro_cap_core",
+  "final_experiment_id": "micro_cap_core_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "Per STRATEGY_IMPORT_GUIDE.md, an incomplete or missing trial census requires this project to degrade overfitting evidence and NOT compute precise DSR/PBO/FDR for this strategy. ~60 community-authored files were reviewed at the filename/family level (see AMMUNITION_SOURCING_PLAN_20260720.md) and found to share a market-cap-ascending core; individual backtests were not reproduced or catalogued line-by-line inside this project.",
+  "representative_examples_reviewed": [
+    {"name": "国九小市值策略", "claimed_annual_return_pct": 100.5, "claimed_max_drawdown_pct": -25.6, "period": "2014-02 to 2024-03", "positions": 4, "note": "extreme concentration, unaudited community backtest"},
+    {"name": "国九条后中小板微盘小改", "claimed_annual_return_pct": 135.4, "note": "unaudited community backtest"},
+    {"name": "小市值策略之再优化", "claimed_annual_return_pct": "approximately_doubling", "note": "unaudited community backtest"}
+  ],
+  "key_insights": [
+    "All reviewed variants share the same underlying alpha source (ascending market-cap rank); differences are in risk-control overlays (cash months, joint stop-loss, fundamental screens), not the factor itself.",
+    "Community-reported returns (60-135% annual) are from unaudited joinquant backtests at 4-10 name concentration -- not comparable to this project's Top-75 large-capacity version or its unified execution cost model.",
+    "No fundamental screen was reproduced; the frequently-cited 'national nine articles' filter requires financial statement data this project does not yet automate."
+  ]
+}

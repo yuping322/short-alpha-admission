@@ -1,0 +1,88 @@
+schema_version: strategy_card/1.1
+strategy_id: regime_timing_sleeve_v1
+version: v1
+display_name: 牛熊择时门控 sleeve
+status: research
+hypothesis:
+  economic_logic: 用牛熊指标（σ120/换手120 比值 + MA20/MA60 穿越，webcli 华泰复现）门控一个基础动量+低波选股：熊市清仓转现金，牛市跑基础选股。与 cascade_sleeve 同范式，但门控可计算（不像 cascade_regime_v1 需冻结模型而 fail-closed）。
+  economic_logic_caveat: 本项目无指数级自由流通换手，用全域 turnover_rate_f_pct 均值作代理。基础层（20d动量+20d低波等权）刻意不调优，只为给门控提供作用对象。
+  expected_edge: webcli 报告牛熊指标与大盘相关约 -0.55，"与所有 alpha 源完全不相关"，但未做 OOS。本 sleeve 为探索性，admission run 是首个证据。
+  falsification: 统一口径下加门控相对不加门控无改善（说明牛熊择时无效），或净收益不为正。
+signal_definition:
+  beta: bull_bear_gated_momentum_lowvol
+  alpha: mean(rank(mom20),rank(lowvol20)) gated by bull_bear.is_bull
+  selection: daily top 50 csi1000 on bull days, cash on bear days
+  side: long
+  hold_days: 10
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 50
+  vol_window: 120
+  turnover_window: 120
+  ma_fast: 20
+  ma_slow: 60
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  forbidden:
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - bull_bear_uses_universe_turnover_proxy_not_index_free_float
+  - base_selection_untuned
+evidence:
+  external_project: webcli
+  external_evidence_id: bull_bear_indicator_63_merged_master_table
+  external_code_revision: webcli@jqtest/.api-harvest/merged_master_table.md (bull-bear #63, not OOS-tested)
+  experiment_family: regime_timing
+  final_experiment_id: regime_timing_sleeve_v1
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- bull_bear_universe_turnover_proxy
+- base_selection_untuned
+- gate_not_oos_tested
+- no_trial_census
+- untested_new_signal
+risk_budget:
+  max_portfolio_weight: 0.08
+  max_single_name_weight: 0.03
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/regime_timing_sleeve.py::build_regime_timing_sleeve
+  notes: 'Batch3 Group C. The runnable counterpart to cascade_regime_v1: same
+    base+gate pattern but the gate (bull-bear indicator) is computable from data,
+    so this actually runs. Reuses market_regime_signals.py. Exploratory: bull-bear
+    was not OOS-tested in webcli.'

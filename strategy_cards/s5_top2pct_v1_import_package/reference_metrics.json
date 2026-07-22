@@ -1,0 +1,20 @@
+{
+  "schema_version": "reference_metrics/1.0",
+  "strategy_id": "s5_top2pct_v1",
+  "source": "qsearch 跨分支最优组合_v7_最终推荐.json, NOT recomputed by this project",
+  "scenario": "CSI500, Top-2%, linear weighting, 5d hold, 2020-01-01 to 2026-06-18",
+  "metrics": {
+    "sharpe": 0.86,
+    "annual_return_pct": 17.88,
+    "annual_vol_pct": 20.8,
+    "max_dd_pct": -21.6,
+    "calmar": 0.828,
+    "is_2020_2024_sharpe": 0.876,
+    "is_2020_2024_return_pct": 18.5,
+    "oos_2025_sharpe": 1.011,
+    "oos_2025_return_pct": 19.7,
+    "oos_2026_sharpe": 0.269,
+    "oos_2026_return_pct": 5.6
+  },
+  "caveat": "Source universe is CSI500, not CSI1000 as used by this project's builder. This is a fifth documented substitution beyond the four already noted for c7_regime_adaptive_v1 -- domain mismatch must be checked when interpreting this project's admission run against these reference numbers."
+}

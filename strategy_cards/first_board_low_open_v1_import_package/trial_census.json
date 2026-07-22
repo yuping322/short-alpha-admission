@@ -1,0 +1,18 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "first_board_low_open_v1",
+  "source": "jk2bt-main/strategies/78 首板低开策略-终极版 最大回撤15%，年化50%.txt (蓝猫量化)",
+  "generated_at": "2026-07-21T00:00:00+08:00",
+  "total_versions_explored": 1,
+  "experiment_family": "first_board_gap",
+  "final_experiment_id": "first_board_low_open_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "Only one configuration was implemented (the source's two frozen pools, kept as-is). No parameter sweep was performed inside this project. The title's '终极版' (ultimate/final version) suggests prior iteration by the source author, but no earlier version is available to this project.",
+  "versions": [
+    {"version_id": "first_board_low_open_v1", "config": "pool A ret[4,6]/gap[0,1], pool B ret[9,22]/gap[-4,-3], rel_pos_15<=0.3, rel_pos_30<=0.5, top20, D1", "is_final": true, "status": "first_and_only_configuration_tried"}
+  ],
+  "key_insights": [
+    "All numeric thresholds are kept frozen from the source's literal code.",
+    "The single biggest untested assumption is not a threshold but the execution-timing shift (same-day source vs. this project's T+1-only model) -- see evidence_summary.md."
+  ]
+}

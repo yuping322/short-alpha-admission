@@ -1,0 +1,97 @@
+schema_version: strategy_card/1.1
+strategy_id: micro_cap_core_v1
+version: v1
+display_name: 微盘核心（大容量市值因子代表）
+status: research
+hypothesis:
+  economic_logic: A股小市值效应的截面溢价。约60个JQ社区微盘变体收敛为同一个市值因子内核，差异主要在风控壳（空仓月、联合止损、财务筛选），本策略只迁入市值因子本体，风控壳单独登记为 activation 研究候选（见 config/regime/micro_cap_overlay_candidates.yaml），不写死进策略。
+  expected_edge: JQ 社区原文自报年化普遍 60-135%（如"国九小市值策略"年化100.5%回撤25.6%、"国九条微盘"135.4%），但均基于4-10只持仓的极端集中度和未经统一执行成本重算。本卡为大容量版本（Top 75、CSI1000域），预期收益显著低于原文但容量更高。
+  falsification: 统一口径下 lockbox 净收益不为正，或2017/2024.1等微盘尾部风险段回撤超过策略卡声明上限且无法被 activation gate 覆盖。
+signal_definition:
+  beta: micro_cap_size
+  alpha: negate(circ_mv_cny)
+  selection: weekly top 75 csi1000 (first trading day of ISO week)
+  side: long
+  hold_days: 5
+  rebalance: weekly
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 75
+  hold_days: 5
+  max_price_cny: 50
+  min_amount_20d_cny: 20000000
+  min_history_trading_days: 240
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: stk_limit
+    known_at: T_close
+  - logical_name: st_flags_pit
+    known_at: T_after_close
+  point_in_time_risks:
+  - csi1000_domain_not_all_a_universe
+  - listing_age_is_a_data_window_proxy_not_true_list_date
+  - fundamental_gj_screen_not_implemented_v1
+evidence:
+  external_project: jq_community_via_stock-website-crawler/jk2bt-main
+  external_evidence_id: micro_cap_family_digest_20260720
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies (~60 micro-cap variants, not individually migrated)
+  experiment_family: micro_cap_core
+  final_experiment_id: micro_cap_core_v1
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- csi1000_domain_not_all_a
+- fundamental_screen_pending
+- listing_age_proxy_only
+- size_drawdown_regime_sensitive
+- no_trial_census
+- overlay_risk_controls_not_included_by_design
+risk_budget:
+  max_portfolio_weight: 0.10
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/micro_cap_core.py::build_micro_cap_core
+  notes: 'Batch2 onboarding wave 1 candidate. Deliberately not a migration
+    of any single JQ strategy file -- see AMMUNITION_SOURCING_PLAN_20260720.md
+    for why the ~60 variants collapse to one independent alpha source.
+    Universe is CSI1000 (provider limitation), not all-A as most JQ
+    originals assumed; position count intentionally large (75, not the
+    4-10 names common in JQ originals) to respect the paper book capital
+    base. Fundamental (national-nine-articles) screen is v2 scope pending
+    a financial data pipeline.'

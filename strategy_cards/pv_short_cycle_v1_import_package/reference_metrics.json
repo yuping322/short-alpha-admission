@@ -1,0 +1,13 @@
+{
+  "schema_version": "reference_metrics/1.0",
+  "strategy_id": "pv_short_cycle_v1",
+  "source": "QuantGPT OOS walk-forward validation (factor-level, not strategy-level) + jk2bt IC study",
+  "scenario": "CSI1000/5d, 7 rolling walk-forward windows (QuantGPT); separate IC study 2025-04-01 to 2026-06-30 (jk2bt digest)",
+  "metrics": {
+    "corr_close_vol_oos_sharpe": 2.45,
+    "short_term_rev_oos_sharpe": 1.32,
+    "vol_rel_mean_oos_sharpe": 1.70,
+    "team_coin_ic_ir_5d": 1.343
+  },
+  "caveat": "These are single-factor OOS metrics from two different upstream pipelines, not a fused-strategy backtest and not run through this project's execution/cost model. The admission run under forward_paper_batch2_v1.yaml is the first joint test."
+}

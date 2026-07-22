@@ -1,0 +1,14 @@
+{
+  "schema_version": "reference_metrics/1.0",
+  "strategy_id": "cgo_disposition_v1",
+  "source": "analysis_v2 digest (jk2bt TC_CGO), NOT recomputed by this project",
+  "scenario": "Top-30, 20-day rebalance, 0.8bp one-way cost",
+  "metrics": {
+    "2025_full_year_return_pct": 19.3,
+    "2026_h1_return_pct": 39.7,
+    "mean_return_pct": 29.5,
+    "sharpe": 1.85,
+    "avg_positions": 27
+  },
+  "caveat": "This scenario's cost/rebalance assumptions differ materially from this project's frozen T+1 VWAP + 15bp / D5 or D10 model. These numbers are a directional reference only, not a claim about expected performance under this project's execution model. See evidence_summary.md."
+}

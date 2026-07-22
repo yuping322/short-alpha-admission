@@ -1,0 +1,89 @@
+schema_version: admission_config/1.1
+mode: paper_daily
+
+# Batch3 onboarding evidence book. Two complementary tranches merged into
+# one ledger (STRATEGY_ONBOARDING_PLAN_BATCH3_20260721.md):
+#   (1) mechanism-gap fills -- panic/oversold reversal, trend/breakout,
+#       limit-up-ecology (leader/gap/reject), PEAD event, lottery demand;
+#   (2) the orthogonal frontier -- industry rotation/reversal, fundamental
+#       events (SUE), and market-regime timing -- that both the analysis_v2
+#       deep-dive and the webcli 558-strategy audit independently pointed to.
+# Deliberately separate from forward_paper_daily_v6 (formal roster),
+# forward_paper_candidates_v1, and forward_paper_batch2_v1 so its evidence
+# never mixes with any existing ledger. All SHADOW/allocation 0.0: code and
+# tests complete, no real-data admission run performed in this environment
+# (see CURRENT_STATE.md "Batch3" sections).
+data:
+  provider: local_tushare
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
+  strict: true
+
+run: {run_id: forward_paper_batch3_v1, start: 2021-01-01, end: null}
+
+strategies:
+  # ── Tranche 1: mechanism-gap fills ──
+  # R-cluster (panic/oversold reversal) -- fills the gap alongside the
+  # existing reversal family (cgo_disposition, broken_board_reversal,
+  # moneyflow_repair); correlation check against those is a P0 next step.
+  - {strategy_id: panic_rebound_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: panic_rebound}
+  - {strategy_id: oversold_rebound_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: oversold_rebound}
+  # T-cluster (trend/breakout) -- previously only e5c (-8.4% historical),
+  # these are two mechanistically distinct new representatives.
+  - {strategy_id: ma_consolidation_breakout_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: trend_breakout}
+  - {strategy_id: linear_trend_momentum_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: trend_breakout}
+  # D-cluster additions: overnight-gap entry (distinct from the
+  # limit_up_ecology family's board-streak mechanics) and two new
+  # limit_up_ecology members (leader-following, ungated/gated).
+  - {strategy_id: first_board_low_open_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: first_board_gap}
+  - {strategy_id: limit_up_leader_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  - {strategy_id: limit_up_leader_gated_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  - {strategy_id: board_reject_rebound_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: limit_up_ecology}
+  # E-cluster (event calendar) -- previously entirely empty in this
+  # registry; highest-priority correlation check in this batch (expected
+  # to be the most market-sentiment-independent segment).
+  - {strategy_id: pead_profit_gap_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: pead_event}
+  # F-cluster factor sleeve -- independently computed, not a source port
+  # (see strategy_cards/max_lottery_demand_v1_import_package).
+  - {strategy_id: max_lottery_demand_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: lottery_demand}
+  # ── Tranche 2: the orthogonal frontier (industry / event / regime) ──
+  # Group A -- industry rotation/reversal (flagship; highest evidence).
+  - {strategy_id: industry_reversal_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: industry_reversal}
+  - {strategy_id: industry_composite_rotation_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: industry_rotation}
+  # Group B -- fundamental events (SUE / PEAD, proxy version).
+  - {strategy_id: sue_pead_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: earnings_surprise}
+  # Group C -- market-regime timing (runnable counterpart to cascade_regime_v1).
+  - {strategy_id: regime_timing_sleeve_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: regime_timing}
+  # Group D -- industry breadth rotation (complement/opposite of industry_reversal_v1).
+  - {strategy_id: industry_breadth_rotation_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: industry_breadth}
+  # Existing industry-momentum sleeve carried SHADOW as the orthogonality
+  # baseline: industry_reversal_v1 MUST show low/negative PnL correlation
+  # against this to confirm it is a distinct mechanism.
+  - {strategy_id: industry_heat, version: tradable_diffusion_v1, allocation: 0.0, run_state: SHADOW, family_id: industry_heat}
+
+periods:
+  research: [2021-01-01, 2022-12-31]
+  validation: [2023-01-01, 2024-06-30]
+  lockbox: [2024-07-01, 2026-07-10]
+
+evaluation: {sleeve_mode: portfolio, benchmark: csi1000, enable_cross_strategy_coordination: false}
+
+execution:
+  default_entry: next_vwap
+  scenarios: [next_vwap]
+  one_way_costs: [0.0015]
+  primary_scenario: next_vwap_15bp_2pct
+  participation_rate: 0.02
+  min_amount_cny: 20000000
+  max_open_gap: 0.07
+  stop_loss_pct: 0.05
+  trailing_stop_pct: 0.05
+  block_st: true
+  block_suspended: true
+  block_limit_locked: true
+  block_b_share: true
+  block_star_board: true
+  renormalize_after_reject: false
+
+portfolio: {capital_base_cny: 10000000}
+outputs: {root: var/short_alpha_review/paper, fingerprint_inputs: true}

@@ -1,0 +1,86 @@
+schema_version: strategy_card/1.1
+strategy_id: cgo_disposition_v1_d10
+version: v1
+display_name: CGO处置效应反转（D10）
+status: research
+hypothesis:
+  economic_logic: 与 cgo_disposition_v1（D5）相同的处置效应机制，持有期延长至10日以比较持有期敏感性。两者在同一 admission run 中并列比较，不在本项目内继续搜索其他持有期。
+  expected_edge: 同 cgo_disposition_v1；持有期拉长预期换手率降低、容量提升，收益/回撤特征待本系统数据验证。
+  falsification: 统一口径下 D10 相对 D5 的净收益衰减超过换手成本节省，应保留 D5 版本并淘汰本卡。
+signal_definition:
+  beta: disposition_reversal
+  alpha: negate(cgo_turnover_weighted_100d)
+  selection: daily top 30 csi1000
+  side: long
+  hold_days: 10
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 30
+  hold_days: 10
+  lookback_days: 100
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - repair_window
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: stk_limit
+    known_at: T_close
+  point_in_time_risks:
+  - turnover_rate_data_quality
+  - reference_price_lookback_truncated_at_series_start
+evidence:
+  external_project: analysis_v2
+  external_evidence_id: jk2bt_tc_cgo_digest_20260716
+  external_code_revision: analysis_v2@jk2bt_factors_design.md
+  experiment_family: cgo_disposition
+  final_experiment_id: cgo_disposition_v1_d10
+  trial_census_status: partial
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- turnover_data_dependency
+- single_factor
+- no_trial_census_beyond_jk2bt_digest
+- unified_cost_recompute_pending
+- hold_period_variant_comparison_pending
+risk_budget:
+  max_portfolio_weight: 0.08
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/cgo_disposition.py::build_cgo_disposition
+  notes: 'D10 comparison variant sharing build_cgo_disposition with hold_days=10.
+    Batch2 onboarding wave 1, see cgo_disposition_v1.yaml for the D5 primary card.'

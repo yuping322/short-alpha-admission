@@ -1,0 +1,15 @@
+{
+  "schema_version": "reference_metrics/1.0",
+  "strategy_id": "first_board_low_open_v1",
+  "source": "jk2bt-main/strategies/78 首板低开策略-终极版 最大回撤15%，年化50%.txt (蓝猫量化) -- filename/title claim only",
+  "verification_status": "self_reported_not_independently_verified",
+  "verification_note": "This number comes from the source file's own title, not a methodology section this project could review. It also describes a genuine same-day intraday strategy; this project's T+1-only execution model is a structurally different trade, so even if the source number were independently verifiable, it would not be a valid expectation for this port. Per this project's standing rule (terminal strategy audit red-card section), this figure MUST NOT be treated as evidence of expected performance for first_board_low_open_v1.",
+  "metrics": {
+    "annualized_return_pct": 50.0,
+    "max_drawdown_pct": 15.0,
+    "period": "unknown",
+    "cost_model": "unknown",
+    "execution_model": "same-day intraday (09:30 decision, 11:25/14:30 exit) -- NOT the T+1 VWAP model this project's port actually uses"
+  },
+  "this_project_recompute_status": "not_yet_run -- no real data available in this environment"
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "cgo_disposition_v1",
+  "version": "v1",
+  "import_date": "2026-07-20",
+  "source_repo": "yuping322/analysis_v2 (digest of mycomgroup/stock-website-crawler jk2bt-main/strategies/TC_CGO)",
+  "source_path": "docs/jk2bt_factors_design.md; factors/capital_gain_overhang.py",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "partial",
+  "files": {
+    "strategy_builder": "strategies/cgo_disposition.py::build_cgo_disposition",
+    "strategy_card_d5": "strategy_cards/cgo_disposition_v1.yaml",
+    "strategy_card_d10": "strategy_cards/cgo_disposition_v1_d10.yaml",
+    "registry_entry": "registry.py::build_registry() (cgo_disposition_v1, cgo_disposition_v1_d10)",
+    "evidence_summary": "strategy_cards/cgo_disposition_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/cgo_disposition_v1_import_package/trial_census.json",
+    "reference_metrics": "strategy_cards/cgo_disposition_v1_import_package/reference_metrics.json",
+    "import_manifest": "strategy_cards/cgo_disposition_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for cgo_disposition_v1 and cgo_disposition_v1_d10 side by side under forward_paper_batch2_v1.yaml",
+    "Compare unified T+1 VWAP + 15bp recompute against the analysis_v2 digest's 0.8bp / 20d reference numbers",
+    "Verify the 2026H1 counter-trend feature survives the unified execution model -- this is the strategy's stated selection reason",
+    "Check turnover_rate_f_pct data coverage/quality since RP depends on it entirely"
+  ],
+  "known_issues": [
+    "Reference numbers (Sharpe 1.85, mean annual +29.5%) come from a Top-30/20d/0.8bp cost regime, not this project's T+1 VWAP + 15bp model -- expect substantial attenuation.",
+    "This project did not independently search the jk2bt TC_CGO variant space; trial_census below reflects the jk2bt-side exploration as digested by analysis_v2, not a search performed inside this project.",
+    "Sign convention was corrected from the raw jk2bt factor (weight=+1, a momentum read) to weight=-1 (disposition-effect reversal) per the analysis_v2 design memo -- this project did not re-derive that correction independently.",
+    "N_LOOKBACK=100 trading days is frozen from the digest; not re-tuned here."
+  ],
+  "notes": "First representative of the 'behavioral/disposition-effect reversal' independent alpha source identified in AMMUNITION_SOURCING_PLAN_20260720.md (source #3 of 8). Selected because CGO showed the strongest counter-trend feature (2026H1 +39.7% in the source digest) among all reviewed candidates, which directly targets the current four-strategy roster's shared weakness in risk-contraction regimes."
+}

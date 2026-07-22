@@ -43,6 +43,30 @@ from .strategies import (
    build_rolling_ic_fusion,
    build_small_cap_fusion,
    build_small_cap_quality_flow_fusion,
+   build_cgo_disposition,
+   build_pv_short_cycle,
+   build_micro_cap_core,
+   build_micro_cap_core_v2,
+   build_s5_top2pct,
+   build_limit_up_continuation,
+   build_broken_board_reversal,
+   build_lhb_cross_sectional,
+   build_c7_regime_adaptive,
+   build_cascade_sleeve,
+   build_panic_rebound,
+   build_oversold_rebound,
+   build_ma_consolidation_breakout,
+   build_linear_trend_momentum,
+   build_first_board_low_open,
+   build_limit_up_leader,
+   build_board_reject_rebound,
+   build_pead_profit_gap,
+   build_max_lottery_demand,
+   build_industry_reversal,
+   build_industry_composite_rotation,
+   build_sue_pead,
+   build_regime_timing_sleeve,
+   build_industry_breadth_rotation,
 
 )
 from .strategies.moneyflow import (
@@ -82,6 +106,108 @@ def _build_gdhs_quality_fusion(root: Path, start: str, end: str | None, *, data_
 
 def _build_rolling_ic_fusion(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     return build_rolling_ic_fusion(root, start, end, data_provider=data_provider)
+
+
+def _build_cgo_disposition_v1(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_cgo_disposition(root, start, end, hold_days=5, data_provider=data_provider)
+
+
+def _build_cgo_disposition_v1_d10(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_cgo_disposition(root, start, end, hold_days=10, data_provider=data_provider)
+
+
+def _build_pv_short_cycle(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_pv_short_cycle(root, start, end, data_provider=data_provider)
+
+
+def _build_micro_cap_core(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_micro_cap_core(root, start, end, data_provider=data_provider)
+
+
+def _build_s5_top2pct(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_s5_top2pct(root, start, end, data_provider=data_provider)
+
+
+def _build_limit_up_continuation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_limit_up_continuation(root, start, end, data_provider=data_provider)
+
+
+def _build_lhb_cross_sectional(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_lhb_cross_sectional(root, start, end, data_provider=data_provider)
+
+
+def _build_c7_regime_adaptive(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_c7_regime_adaptive(root, start, end, data_provider=data_provider)
+
+
+def _build_micro_cap_core_v2(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_micro_cap_core_v2(root, start, end, data_provider=data_provider)
+
+
+def _build_broken_board_reversal(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_broken_board_reversal(root, start, end, data_provider=data_provider)
+
+
+def _build_cascade_sleeve(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_cascade_sleeve(root, start, end, data_provider=data_provider)
+
+
+def _build_panic_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_panic_rebound(root, start, end, data_provider=data_provider)
+
+
+def _build_oversold_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_oversold_rebound(root, start, end, data_provider=data_provider)
+
+
+def _build_ma_consolidation_breakout(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_ma_consolidation_breakout(root, start, end, data_provider=data_provider)
+
+
+def _build_linear_trend_momentum(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_linear_trend_momentum(root, start, end, data_provider=data_provider)
+
+
+def _build_first_board_low_open(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_first_board_low_open(root, start, end, data_provider=data_provider)
+
+
+def _build_limit_up_leader(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_limit_up_leader(root, start, end, data_provider=data_provider, require_market_gate=False)
+
+
+def _build_limit_up_leader_gated(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_limit_up_leader(root, start, end, data_provider=data_provider, require_market_gate=True)
+
+
+def _build_board_reject_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_board_reject_rebound(root, start, end, data_provider=data_provider)
+
+
+def _build_pead_profit_gap(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_pead_profit_gap(root, start, end, data_provider=data_provider)
+
+
+def _build_max_lottery_demand(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_max_lottery_demand(root, start, end, data_provider=data_provider)
+def _build_industry_reversal(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_industry_reversal(root, start, end, data_provider=data_provider)
+
+
+def _build_industry_composite_rotation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_industry_composite_rotation(root, start, end, data_provider=data_provider)
+
+
+def _build_sue_pead(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_sue_pead(root, start, end, data_provider=data_provider)
+
+
+def _build_regime_timing_sleeve(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_regime_timing_sleeve(root, start, end, data_provider=data_provider)
+
+
+def _build_industry_breadth_rotation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return build_industry_breadth_rotation(root, start, end, data_provider=data_provider)
 
 
 
@@ -598,6 +724,293 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         entry_model="next_vwap", hold_days=5,
         metadata={"source_quality": "local_contract_v1", "family": "small_cap_quality_flow_value",
                   "known_at_policy": "T_after_close"},
+        uses_market_data_provider=True,
+    ),
+    "cgo_disposition_v1": StrategySpec(
+        strategy_id="cgo_disposition_v1", version="v1", builder=_build_cgo_disposition_v1,
+        card_path=cards / "cgo_disposition_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "cgo_disposition",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "analysis_v2 jk2bt TC_CGO digest (Top-30/20d/0.8bp): 2025 +19.3%, 2026H1 +39.7%, mean +29.5%, Sharpe 1.85. Not yet recomputed on this project's unified execution/cost model.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "cgo_disposition_v1_d10": StrategySpec(
+        strategy_id="cgo_disposition_v1_d10", version="v1", builder=_build_cgo_disposition_v1_d10,
+        card_path=cards / "cgo_disposition_v1_d10.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "cgo_disposition",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "D10 hold-period comparison variant of cgo_disposition_v1, same builder and factor.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "pv_short_cycle_v1": StrategySpec(
+        strategy_id="pv_short_cycle_v1", version="v1", builder=_build_pv_short_cycle,
+        card_path=cards / "pv_short_cycle_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "pv_short_cycle",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "QuantGPT OOS walk-forward (7 windows, direction_consistency=1.0): corr_close_vol OOS Sharpe 2.45, short_term_rev 1.32, vol_rel_mean 1.70; plus jk2bt team_coin_cond_mom (IC_IR +1.34 @5d). Factor-level evidence, not yet a strategy-level backtest on this project's data.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "micro_cap_core_v1": StrategySpec(
+        strategy_id="micro_cap_core_v1", version="v1", builder=_build_micro_cap_core,
+        card_path=cards / "micro_cap_core_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "micro_cap_core",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Large-capacity representative of ~60 JQ-community micro-cap variants (size factor only; fundamental screens pending). No independent backtest yet -- runs on CSI1000 domain, not the all-A universe most JQ originals used.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "s5_top2pct_v1": StrategySpec(
+        strategy_id="s5_top2pct_v1", version="v1", builder=_build_s5_top2pct,
+        card_path=cards / "s5_top2pct_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "s5_moneyflow_momentum",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "qsearch S5 5-factor composite (moneyflow+52wk-high+10d/5d momentum+20d low-vol) at the Top-2%-linear-weighted config: source cross-branch iteration reports Sharpe 0.860, annual +17.9%, MDD -21.6%, but OOS-2026 Sharpe only 0.269 -- explicitly flagged weak by the source.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "limit_up_continuation_v1": StrategySpec(
+        strategy_id="limit_up_continuation_v1", version="v1", builder=_build_limit_up_continuation,
+        card_path=cards / "limit_up_continuation_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "First representative of the limit-up-ecology continuation/broken-board-reversal family flagged as P0 in NEXT_STAGE_BLUEPRINT.md. Continuation-only (1-2 day board height); no auction/minute data to verify fill quality. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "lhb_cross_sectional_v1": StrategySpec(
+        strategy_id="lhb_cross_sectional_v1", version="v1", builder=_build_lhb_cross_sectional,
+        card_path=cards / "lhb_cross_sectional_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "lhb_cross_sectional",
+            "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp",
+            "research_evidence": "Rolling cross-sectional LHB net-buy score, distinct from this registry's event-following lhb_* family (already PAUSE_CANDIDATE at -58.9% unified annual). Inspired by analysis_v2's noted P3 DT-Alpha cross-section (IC=0.13, IR=10.5), not a migration of that exact signal. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "c7_regime_adaptive_v1": StrategySpec(
+        strategy_id="c7_regime_adaptive_v1", version="v1", builder=_build_c7_regime_adaptive,
+        card_path=cards / "c7_regime_adaptive_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "c7_regime_adaptive",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Port of analysis_v2 C7/RAMA with four documented data-availability substitutions (CSI1000 not CSI800; momentum and reversal/sentiment factors replaced; low_vol_stability formula unverified). Source F2 fusion (P6+C7+P7, 2018-2025 full-A) reports annual +72.3%/Sharpe 1.856/MDD -63.5%; C7 standalone +78.4%/1.698/MDD -80.1% -- Tier-2 candidate specifically because of that drawdown, intended as a small-weight sleeve only.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "micro_cap_core_v2": StrategySpec(
+        strategy_id="micro_cap_core_v2", version="v2", builder=_build_micro_cap_core_v2,
+        card_path=cards / "micro_cap_core_v2.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "micro_cap_core",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "micro_cap_core_v1 plus a national-nine-articles-style fundamental screen (roe_waa>0, ocf_to_profit>0 via fina_indicator, fail-closed on missing data). Same CSI1000-domain caveat as v1; no independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "broken_board_reversal_v1": StrategySpec(
+        strategy_id="broken_board_reversal_v1", version="v1", builder=_build_broken_board_reversal,
+        card_path=cards / "broken_board_reversal_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Second representative of the limit-up-ecology family flagged as P0 in NEXT_STAGE_BLUEPRINT.md -- the broken-board-reversal half, selection-disjoint from limit_up_continuation_v1 by construction. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "cascade_regime_v1": StrategySpec(
+        strategy_id="cascade_regime_v1", version="v1", builder=_build_cascade_sleeve,
+        card_path=cards / "cascade_regime_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "cascade_regime",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Cascade Phase B: regime-transition-gated momentum/low-vol base. FAILS CLOSED -- requires load_cascade_model(require_frozen=True), and the only shipped artifact (config/regime/cascade_lr_v1.json) is an explicit PLACEHOLDER. This strategy cannot run in any admission attempt until a real status=FROZEN artifact from analysis_v2 replaces it.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "panic_rebound_v1": StrategySpec(
+        strategy_id="panic_rebound_v1", version="v1", builder=_build_panic_rebound,
+        card_path=cards / "panic_rebound_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "panic_rebound",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '30 错杀反弹'. Pool-level adaptation of the source's held-basket panic index (85% panic ratio, 22% drawdown-from-10d-high thresholds kept, mechanism redefined to a stateless cross-sectional gate -- see module docstring). No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "oversold_rebound_v1": StrategySpec(
+        strategy_id="oversold_rebound_v1", version="v1", builder=_build_oversold_rebound,
+        card_path=cards / "oversold_rebound_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "oversold_rebound",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '93 超跌反弹v1.0'. Right-side MA55-upcross confirmation (1-3 crossings in 40d, 10d-low==60d-low). CSI1000 domain substituted for source's all-A universe. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "ma_consolidation_breakout_v1": StrategySpec(
+        strategy_id="ma_consolidation_breakout_v1", version="v1", builder=_build_ma_consolidation_breakout,
+        card_path=cards / "ma_consolidation_breakout_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "trend_breakout",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '41 均线黏合+突破30日新高'. First genuine trend/breakout representative in this registry distinct from e5c -- fills the T-cluster gap flagged in this project's strategy audit. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "linear_trend_momentum_v1": StrategySpec(
+        strategy_id="linear_trend_momentum_v1", version="v1", builder=_build_linear_trend_momentum,
+        card_path=cards / "linear_trend_momentum_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "trend_breakout",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '15 苦咖啡上涨趋势'. Second, mechanistically distinct trend-cluster representative (rolling-OLS trend-quality ranking vs. T-01's discrete breakout event). CSI1000 domain substituted for source's HS300 constituents. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "first_board_low_open_v1": StrategySpec(
+        strategy_id="first_board_low_open_v1", version="v1", builder=_build_first_board_low_open,
+        card_path=cards / "first_board_low_open_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=1,
+        metadata={
+            "source_quality": "research_derived", "family": "first_board_gap",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '78 首板低开策略-终极版'. Two-pool next-morning gap entry, distinct from the limit_up_ecology family (trades the gap, not the board streak itself). Source is same-day intraday; this project's T+1-only execution model necessarily shifts the trade a day later -- disclosed. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "limit_up_leader_v1": StrategySpec(
+        strategy_id="limit_up_leader_v1", version="v1", builder=_build_limit_up_leader,
+        card_path=cards / "limit_up_leader_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '02 连板龙头策略' (D-05, ungated). Third limit_up_ecology member: buys the market-wide max-board-streak leader, distinct from limit_up_continuation_v1's bounded [1,2]-day band. Shares limit_up_ecology.py streak arithmetic. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "limit_up_leader_gated_v1": StrategySpec(
+        strategy_id="limit_up_leader_gated_v1", version="v1", builder=_build_limit_up_leader_gated,
+        card_path=cards / "limit_up_leader_gated_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '20 冲天炮最高板策略' (D-06, gated variant of limit_up_leader_v1 sharing the same builder). Adds a 3-day index-uptrend + market-wide-max-board>2 gate, approximated per the module docstring (source's separate 'limit-up count>3' reading is not directly reproducible from this project's per-name streak data). No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "board_reject_rebound_v1": StrategySpec(
+        strategy_id="board_reject_rebound_v1", version="v1", builder=_build_board_reject_rebound,
+        card_path=cards / "board_reject_rebound_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=3,
+        metadata={
+            "source_quality": "research_derived", "family": "limit_up_ecology",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 port of jk2bt '50 昨日炸板股策略' (D-13). Fourth limit_up_ecology member: same-day board-touch-and-reject, distinct from broken_board_reversal_v1's multi-day break (not claimed mutually exclusive -- see module docstring). Market gate is a single-index (CSI1000) proxy for the source's multi-index breadth check. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "pead_profit_gap_v1": StrategySpec(
+        strategy_id="pead_profit_gap_v1", version="v1", builder=_build_pead_profit_gap,
+        card_path=cards / "pead_profit_gap_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=30,
+        metadata={
+            "source_quality": "research_derived", "family": "pead_event",
+            "known_at_policy": "T_after_close",
+            "pit_status": "assumption_pending_source_timestamp",
+            "research_evidence": "Batch3 port of jk2bt '73 实现净利润跳空策略' (E-01). First event-calendar (E-cluster) representative in this registry -- previously empty per this project's strategy audit. Built entirely from the existing fina_indicator contract (netprofit_yoy, industry_pit), not blocked on a true announcement-PIT pipeline as earlier assumed. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "max_lottery_demand_v1": StrategySpec(
+        strategy_id="max_lottery_demand_v1", version="v1", builder=_build_max_lottery_demand,
+        card_path=cards / "max_lottery_demand_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=5,
+        metadata={
+            "source_quality": "research_derived", "family": "lottery_demand",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Batch3 F-06. Independently computed trailing-20d MAX (Bali-Cakici-Whitelaw lottery-demand) factor -- the terminal strategy audit's source reference ('78 国盛59因子') turned out not to contain a portable MAX formula (see module docstring). Not a port; sign direction is an open question, not assumed. No independent backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "industry_reversal_v1": StrategySpec(
+        strategy_id="industry_reversal_v1", version="v1", builder=_build_industry_reversal,
+        card_path=cards / "industry_reversal_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "industry_reversal",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "analysis_v2 registered production factor industry_reversal_20d/60d. CSI1000 walk-forward OOS IC +0.055 (20d) / +0.132 (60d, IR +1.05), OOS >= IS. Orthogonal to the industry_heat momentum family (opposite mechanism). SW L2 aggregation (project has no L1).",
+        },
+        uses_market_data_provider=True,
+    ),
+    "industry_composite_rotation_v1": StrategySpec(
+        strategy_id="industry_composite_rotation_v1", version="v1", builder=_build_industry_composite_rotation,
+        card_path=cards / "industry_composite_rotation_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "industry_rotation",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Port of analysis_v2 H_eps_reversal (recommended strategy in industry_rotation_outcome.md). 2020-2026 +15.64%/Sharpe 0.691/MDD -29.68%, OOS Sharpe 1.539 > IS 0.495, ablation shows industry-reversal layer essential. Substitutions: SW L2 not L1, EPS growth proxied by netprofit_yoy.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "sue_pead_v1": StrategySpec(
+        strategy_id="sue_pead_v1", version="v1", builder=_build_sue_pead,
+        card_path=cards / "sue_pead_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "earnings_surprise",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Post-earnings-announcement-drift (PEAD) via a SUE proxy. True SUE needs quarterly EPS-level history (unavailable); uses netprofit_yoy cross-sectional z-score as the surprise proxy. Genuinely orthogonal to all price-volume/size/event sleeves. No in-project backtest yet.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "regime_timing_sleeve_v1": StrategySpec(
+        strategy_id="regime_timing_sleeve_v1", version="v1", builder=_build_regime_timing_sleeve,
+        card_path=cards / "regime_timing_sleeve_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=10,
+        metadata={
+            "source_quality": "research_derived", "family": "regime_timing",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Bull-bear (realized-vol/turnover ratio + MA20/MA60 crossover, webcli Huatai replication) gating a momentum/low-vol base -> cash in bear. Unlike cascade_regime_v1 this CAN run (gate is computable). Bull-bear ~-0.55 correlated with market, 'uncorrelated with all alpha sources' per webcli, not OOS-tested -- exploratory.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "industry_breadth_rotation_v1": StrategySpec(
+        strategy_id="industry_breadth_rotation_v1", version="v1", builder=_build_industry_breadth_rotation,
+        card_path=cards / "industry_breadth_rotation_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=15,
+        metadata={
+            "source_quality": "research_derived", "family": "industry_breadth",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Rotate into SW L2 industries with highest breadth (% members above MA20). webcli #92 'unique industry-rotation alpha source', not OOS-tested -- exploratory. Complementary/opposite to industry_reversal_v1.",
+        },
         uses_market_data_provider=True,
     ),
     }

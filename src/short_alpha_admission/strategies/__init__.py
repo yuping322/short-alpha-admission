@@ -48,6 +48,30 @@ from .gdhs_quality_fusion import build_gdhs_quality_fusion
 from .rolling_ic_fusion import build_rolling_ic_fusion
 from .small_cap_fusion import build_small_cap_fusion
 from .small_cap_quality_flow_fusion import build_small_cap_quality_flow_fusion
+from .cgo_disposition import build_cgo_disposition
+from .pv_short_cycle import build_pv_short_cycle
+from .micro_cap_core import build_micro_cap_core, build_micro_cap_core_v2
+from .s5_top2pct import build_s5_top2pct
+from .limit_up_continuation import build_limit_up_continuation
+from .broken_board_reversal import build_broken_board_reversal
+from .lhb_cross_sectional import build_lhb_cross_sectional
+from .c7_regime_adaptive import build_c7_regime_adaptive
+from .cascade_sleeve import build_cascade_sleeve
+from .panic_rebound import build_panic_rebound
+from .oversold_rebound import build_oversold_rebound
+from .ma_consolidation_breakout import build_ma_consolidation_breakout
+from .linear_trend_momentum import build_linear_trend_momentum
+from .first_board_low_open import build_first_board_low_open
+from .limit_up_leader import build_limit_up_leader
+from .board_reject_rebound import build_board_reject_rebound
+from .pead_profit_gap import build_pead_profit_gap
+from .max_lottery_demand import build_max_lottery_demand
+from .st_risk_filter import chronic_loss_risk_mask
+from .industry_reversal import build_industry_reversal
+from .industry_composite_rotation import build_industry_composite_rotation
+from .sue_pead import build_sue_pead
+from .regime_timing_sleeve import build_regime_timing_sleeve
+from .industry_breadth_rotation import build_industry_breadth_rotation
 
 __all__ = [
     "build_e5c", "build_industry_heat", "build_industry_heat_regime",
@@ -83,5 +107,19 @@ __all__ = [
     "build_f7_f15_resonance", "build_f7_f15_resonance_v8",
     "build_rolling_ic_fusion",
     "build_small_cap_fusion", "build_small_cap_quality_flow_fusion",
+    "build_cgo_disposition", "build_pv_short_cycle", "build_micro_cap_core",
+    "build_micro_cap_core_v2",
+    "build_s5_top2pct", "build_limit_up_continuation",
+    "build_broken_board_reversal",
+    "build_lhb_cross_sectional", "build_c7_regime_adaptive",
+    "build_cascade_sleeve",
+    "build_panic_rebound", "build_oversold_rebound",
+    "build_ma_consolidation_breakout", "build_linear_trend_momentum",
+    "build_first_board_low_open", "build_limit_up_leader",
+    "build_board_reject_rebound", "build_pead_profit_gap",
+    "build_max_lottery_demand", "chronic_loss_risk_mask",
+    "build_industry_reversal", "build_industry_composite_rotation",
+    "build_sue_pead", "build_regime_timing_sleeve",
+    "build_industry_breadth_rotation",
     "VARIANTS",
 ]

@@ -1,0 +1,81 @@
+schema_version: strategy_card/1.1
+strategy_id: max_lottery_demand_v1
+version: v1
+display_name: MAX彩票需求因子（F-06，独立实现）
+status: research
+hypothesis:
+  economic_logic: 情绪扩散期散户偏好追逐trailing 20日最大单日收益（MAX）高的"彩票股"。终审表原以为该因子藏于'78 国盛59因子'文件，源码核实后发现该文件里公式本身缺失（只有列名引用，实际值来自外部未提供的预计算CSV），且该文件实际启用的是低波动因子而非MAX。本策略是独立实现的标准MAX定义，不是任何源文件的复现，方向（高MAX占优还是低MAX占优）本身是待验证的开放问题，不预设结论。
+  expected_edge: 任何方向均无本项目可获取的先验证据；本 admission run 是该构造的第一次测试，不是复现已有结论。
+  falsification: 统一 T+1 VWAP + 15bp 口径下 lockbox 净收益（无论排序方向）均不显著为正。
+signal_definition:
+  beta: lottery_demand
+  alpha: max_lottery_demand
+  selection: daily top 30 csi1000 by trailing-20d max daily return, high-MAX preferred
+  side: long
+  hold_days: 5
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 30
+  hold_days: 5
+  max_window: 20
+regime:
+  expected:
+  - risk_on_diffusion
+  forbidden:
+  - systematic_selloff
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_close
+  point_in_time_risks:
+  - independently_computed_not_a_source_port
+evidence:
+  external_project: jk2bt-main
+  external_evidence_id: "78_国盛多因子系列选股体系和基于Lasso的收益预测模型策略（9大类共59个因子）"
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies
+  experiment_family: lottery_demand
+  final_experiment_id: max_lottery_demand_v1
+  trial_census_status: no_source_formula_independently_authored
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- independently_computed_not_a_source_port
+- sign_direction_unvalidated
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/max_lottery_demand.py::build_max_lottery_demand
+  notes: 'Batch3 onboarding candidate, F-06 in the terminal strategy audit. Sign
+    direction is genuinely open -- the admission run itself, not a prior source
+    result, is the first evidence. Should probably be run both long-high-MAX and
+    long-low-MAX (a trivial score negation) to let the data decide rather than assuming
+    the "lottery demand in a diffusion window" narrative.'

@@ -1,0 +1,18 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "panic_rebound_v1",
+  "source": "jk2bt-main/strategies/30 错杀反弹，掌握人性规律，开启投资新纪元.txt (养家大哥)",
+  "generated_at": "2026-07-21T00:00:00+08:00",
+  "total_versions_explored": 1,
+  "experiment_family": "panic_rebound",
+  "final_experiment_id": "panic_rebound_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "Only one configuration was implemented (the pool-level adaptation of the source's two frozen thresholds: 85% panic ratio, 22% drawdown-from-10d-high). No parameter sweep was performed inside this project. DSR/PBO/FDR must not be computed for a single untested configuration.",
+  "versions": [
+    {"version_id": "panic_rebound_v1", "config": "csi1000 bottom-mcap-quartile pool, panic_ratio>=0.85, drawdown<=-0.22, top5, D5", "is_final": true, "status": "first_and_only_configuration_tried"}
+  ],
+  "key_insights": [
+    "The 85% and 22% thresholds are kept frozen from the source; only the level at which they are evaluated (pool vs. held-basket) was changed, to fit this project's stateless builder protocol.",
+    "No alternative pool definition (e.g. a different mcap quantile, or a different panic-ratio threshold) was tested; if this configuration fails, that would motivate a new, separately-registered version, not a silent change to this card."
+  ]
+}

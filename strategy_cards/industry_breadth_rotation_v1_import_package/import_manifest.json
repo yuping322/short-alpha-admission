@@ -1,0 +1,34 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "industry_breadth_rotation_v1",
+  "version": "v1",
+  "import_date": "2026-07-21",
+  "source_repo": "webcli",
+  "source_path": "jqtest/.api-harvest/merged_master_table.md (industry breadth #92)",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/industry_breadth_rotation.py::build_industry_breadth_rotation",
+    "strategy_card": "strategy_cards/industry_breadth_rotation_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (industry_breadth_rotation_v1)",
+    "evidence_summary": "strategy_cards/industry_breadth_rotation_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/industry_breadth_rotation_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/industry_breadth_rotation_v1_import_package/import_manifest.json",
+    "shared_helper": "strategies/industry_signals.py"
+  },
+  "next_steps": [
+    "Run admission for industry_breadth_rotation_v1 under forward_paper_batch3_v1.yaml",
+    "Run jointly with industry_reversal_v1 and compare -- the two bet in opposite industry directions"
+  ],
+  "known_issues": [
+    "webcli #92 was NOT OOS-tested (未测) -- exploratory.",
+    "SW L2 aggregation (no L1 in the data contract).",
+    "Momentum-direction industry bet -- the opposite of industry_reversal_v1; correlation between the two should be measured."
+  ],
+  "notes": "Batch3 Group D. Complement/opposite of industry_reversal_v1."
+}

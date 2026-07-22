@@ -1,0 +1,33 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "industry_reversal_v1",
+  "source": "analysis_v2 industry_reversal_20d/60d registered factors",
+  "generated_at": "2026-07-21T00:00:00+08:00",
+  "total_versions_explored": 2,
+  "experiment_family": "industry_reversal",
+  "final_experiment_id": "industry_reversal_v1",
+  "census_completeness": "partial",
+  "census_completeness_note": "Documents analysis_v2's own IS/OOS walk-forward across hs300/csi500/csi1000 x 5d/20d/60d. Not an in-project search.",
+  "versions": [
+    {
+      "version_id": "industry_reversal_20d_csi1000",
+      "is_ic": 0.038,
+      "oos_ic": 0.055,
+      "oos_ir": 0.49,
+      "status": "stable"
+    },
+    {
+      "version_id": "industry_reversal_60d_csi1000",
+      "is_ic": 0.035,
+      "oos_ic": 0.132,
+      "oos_ir": 1.05,
+      "is_final": true,
+      "status": "import_as_industry_reversal_v1"
+    }
+  ],
+  "key_insights": [
+    "60d window strongest on CSI1000 (OOS IR 1.05); 5d unstable.",
+    "OOS IC > IS IC across most pool/window cells -- reversal effect did not decay 2023->2026.",
+    "hs300 60d weak/negative -- effect is a small/mid-cap phenomenon, fitting the CSI1000 domain."
+  ]
+}

@@ -54,10 +54,13 @@ def merge_quality_into_panel(
 
     fina = fina.dropna(subset=["pub_date"]).copy()
     fina["_pub_dt"] = pd.to_datetime(fina["pub_date"])
-    # Normalize datetime resolution (parquet may store us but panel is ns)
-    if hasattr(fina["_pub_dt"], "dt") and fina["_pub_dt"].dt.unit != "ns":
-        fina["_pub_dt"] = fina["_pub_dt"].astype("datetime64[ns]")
     panel["_trade_dt"] = pd.to_datetime(panel["trade_date"])
+    # merge_asof requires identical datetime64 resolution on both sides;
+    # parquet-sourced columns and freshly-constructed date ranges do not
+    # always agree (e.g. datetime64[us] vs datetime64[ns]), so normalize
+    # both sides explicitly rather than assuming which one needs it.
+    fina["_pub_dt"] = fina["_pub_dt"].astype("datetime64[ns]")
+    panel["_trade_dt"] = panel["_trade_dt"].astype("datetime64[ns]")
 
     pieces = []
     for stock_code, group in panel.groupby("stock_code", sort=False):

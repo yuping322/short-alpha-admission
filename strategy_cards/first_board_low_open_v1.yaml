@@ -1,0 +1,94 @@
+schema_version: strategy_card/1.1
+strategy_id: first_board_low_open_v1
+version: v1
+display_name: 首板低开策略（D-01）
+status: research
+hypothesis:
+  economic_logic: 昨日追首板被套/恐慌者今早恐慌割肉，低开接带血筹码吃日内修复；或高开抢跑的弱转强票。两个并行池：池A（弱势追涨低开）、池B（真首板低开）。这是终审表 D 簇里唯一不依赖连板streak本身、而是依赖"隔夜跳空"信息差的机制，与已有的 limit_up_ecology 家族（continuation/broken_board/leader/board_reject）都不同。
+  expected_edge: 源文件标题自报"最大回撤15%，年化50%"，未经本项目口径复算，按终审表红牌区规则（"年化X倍标题一律以复测为准"）不采信原始数字。
+  falsification: 统一 T+1 VWAP + 15bp 口径下 lockbox 净收益不为正。源策略本是同日进出（09:30决策、14:30前离场），本项目只有 T+1 entry，是否仍有 edge 本身就是需要验证的问题。
+signal_definition:
+  beta: first_board_gap
+  alpha: first_board_low_open
+  selection: daily top 20 csi1000 by relative position among pool A/B eligible names
+  side: long
+  hold_days: 1
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 20
+  hold_days: 1
+  pool_a_ret_min: 4.0
+  pool_a_ret_max: 6.0
+  pool_a_min_close: 2.5
+  pool_a_gap_min: 0.0
+  pool_a_gap_max: 1.0
+  pool_b_ret_min: 9.0
+  pool_b_ret_max: 22.0
+  pool_b_gap_min: -4.0
+  pool_b_gap_max: -3.0
+  rel_pos_window_short: 15
+  rel_pos_window_long: 30
+  rel_pos_short_max: 0.3
+  rel_pos_long_max: 0.5
+regime:
+  expected:
+  - risk_on_diffusion
+  forbidden:
+  - systematic_selloff
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_close
+  point_in_time_risks:
+  - same_day_source_shifted_to_t_plus_1_execution_model_mismatch
+evidence:
+  external_project: jk2bt-main
+  external_evidence_id: "78_首板低开策略-终极版 最大回撤15%，年化50%"
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies
+  experiment_family: first_board_gap
+  final_experiment_id: first_board_low_open_v1
+  trial_census_status: single_source_no_census
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- same_day_source_shifted_to_t_plus_1
+- intraday_exit_not_modeled
+- csi1000_not_sse_szse
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.03
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/first_board_low_open.py::build_first_board_low_open
+  notes: 'Batch3 onboarding candidate, D-01 in the terminal strategy audit. Same-day-to-T+1
+    execution shift is the single biggest open question for this strategy -- it
+    should be the first thing checked once real data is available, since the source
+    edge may be entirely an intraday-timing effect that does not survive a 1-day
+    delay.'
