@@ -20,6 +20,7 @@
 - [详细技术设计](architecture/TECHNICAL_DESIGN.md)
 - [每日刷新设计](architecture/DAILY_REFRESH_TECHNICAL_DESIGN.md)
 - [市场状态与启停](architecture/MARKET_REGIME_AND_ACTIVATION.md)
+- [Python 代码分层整理建议](architecture/PYTHON_LAYERING.md)
 
 ### 指南
 

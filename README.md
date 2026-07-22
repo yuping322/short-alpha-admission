@@ -36,6 +36,7 @@ export SAA_STATE_ROOT="$PWD/var"
 | [TECHNICAL_DESIGN.md](docs/architecture/TECHNICAL_DESIGN.md) | 详细技术设计，后续开发按这份落地 |
 | [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) | 外部候选最后一步迁入当前工程的规范 |
 | [MARKET_REGIME_AND_ACTIVATION.md](docs/architecture/MARKET_REGIME_AND_ACTIVATION.md) | 当前市场环境、策略启停和参数档案设计 |
+| [PYTHON_LAYERING.md](docs/architecture/PYTHON_LAYERING.md) | Python 模块分层整理建议、依赖方向和迁移批次 |
 | [ANALYSIS_V2_REUSE_MAP.md](docs/decisions/ANALYSIS_V2_REUSE_MAP.md) | 锁定 `analysis_v2` wheel 的可复用组件映射 |
 | [LOCAL_TUSHARE_PROVIDER.md](docs/guides/LOCAL_TUSHARE_PROVIDER.md) | 本地 Tushare 数据契约、PIT/单位规则和迁移边界 |
 | [FORWARD_PAPER_TRADING.md](docs/operations/FORWARD_PAPER_TRADING.md) | 固定四策略的日级 Forward Shadow Paper 操作、数据门槛与账本约定 |
