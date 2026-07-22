@@ -223,7 +223,12 @@ def daily_pnl(
                     ledger.loc[mask, column] = ledger.loc[mask, column] * factor
     ledger["allocated_weight"] = ledger["weight"]
     rows: list[dict[str, object]] = []
-    for (sid, version, trade_date), group in ledger.groupby(["strategy_id", "strategy_version", "trade_date"]):
+    # Keep scenarios independent: each scenario is a separate counterfactual
+    # ledger with its own capital budget.  Merging them here would double-count
+    # weights across scenarios and falsely trip the one-capital-unit guard.
+    for (sid, version, scenario_id, trade_date), group in ledger.groupby(
+        ["strategy_id", "strategy_version", "scenario_id", "trade_date"]
+    ):
         capital_usage = float(group["weight"].sum())
         if capital_usage > 1.000001:
             raise ValueError(f"capital scaling failed for {sid}/{version} on {trade_date.date()}: {capital_usage:.6f}")
@@ -231,7 +236,7 @@ def daily_pnl(
             {
                 "strategy_id": sid,
                 "strategy_version": version,
-                "scenario_id": str(group["scenario_id"].iloc[0]) if "scenario_id" in group else "default",
+                "scenario_id": str(scenario_id),
                 "trade_date": trade_date,
                 "gross_return": float(group["gross_contribution"].sum()),
                 "entry_cost_return": float(group["entry_cost"].sum()),
