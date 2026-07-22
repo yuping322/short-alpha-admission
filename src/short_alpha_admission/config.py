@@ -17,6 +17,13 @@ class PeriodSpec:
 
     def label(self, date: Any) -> str:
         value = str(date)[:10]
+        # When validation and lockbox share a boundary date, the boundary is
+        # the first lockbox observation.  This keeps the profile's published
+        # intervals literal while avoiding double counting that session.
+        lockbox_start = getattr(self, "lockbox")[0]
+        validation_start, validation_end = getattr(self, "validation")
+        if value == lockbox_start and validation_start <= value <= validation_end:
+            return "lockbox"
         for name in ("research", "validation", "lockbox"):
             start, end = getattr(self, name)
             if start <= value <= end:

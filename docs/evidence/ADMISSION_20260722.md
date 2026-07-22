@@ -7,7 +7,7 @@ this document records the reproducible configuration and gate interpretation.
 ## Data contract
 
 - Research: 2021-01-01 through 2022-12-31.
-- Validation: 2023-01-01 through 2024-09-23.
+- Validation: 2023-01-01 through 2024-09-24.
 - Lockbox: 2024-09-24 through 2026-07-17.
 - Boundary convention: the 2024-09-24 session belongs to lockbox only.
 - Formal release: `var/short_alpha_review/data_refresh/trade_date=2026-07-17`;
@@ -32,9 +32,15 @@ still absent, so it cannot be ACTIVE or start forward paper.
 ## Remaining gates
 
 No strategy is ACTIVE from these onboarding books. A formal forward session
-still requires a completed admission run, populated style/combination/capacity
-and overlap evidence, and at least 60 complete forward sessions. Batch3 full
-execution was started but stopped before publication because the existing
-row-wise accounting hotspot exceeded 20 minutes. The exact-date full Batch2
-rerun hit the same hotspot. Thus the earlier `/tmp` full runs remain historical
-evidence; this receipt does not claim a complete new Batch2/3 decision table.
+still requires a completed forward session, populated style/combination/capacity
+and overlap evidence, and at least 60 complete forward sessions. The completed
+run receipts are:
+
+- Batch2: `var/short_alpha_review/runs/batch2_data_ready_20260722_final`
+  (13/13 engineering PASS, 13/13 Watch).
+- Batch3: `var/short_alpha_review/runs/batch3_data_ready_20260722_final`
+  (16/16 engineering PASS, 16/16 Watch).
+
+The compact decision ledger is committed as
+`docs/evidence/admission_decisions_20260722.csv`; full parquet evidence remains
+under the ignored runtime tree.

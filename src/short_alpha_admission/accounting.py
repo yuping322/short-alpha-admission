@@ -200,46 +200,74 @@ def daily_pnl(
     grouping = ["strategy_id", "strategy_version", "scenario_id"]
     scale_columns = ["weight", "gross_contribution", "entry_cost", "exit_cost", "net_contribution",
                      "filled_notional", "entry_filled_notional", "exit_filled_notional"]
+    # Maintain active capital with tranche entry/exit events.  The previous
+    # implementation rebuilt a full DataFrame mask for every date and then
+    # rescanned the entire ledger for every tranche.  On a multi-year,
+    # multi-strategy run that is quadratic in ledger size.  Event accounting
+    # is equivalent: a tranche contributes from entry through exit inclusive,
+    # and is removed before the first date after its exit.
     for _, scoped in ledger.groupby(grouping, sort=False):
         scope_index = scoped.index
+        tranche_info = (
+            scoped.sort_values("trade_date")
+            .groupby("tranche_id", sort=False)
+            .agg(entry_date=("entry_date", "first"), exit_date=("exit_date", "last"),
+                 base_weight=("weight", "first"))
+        )
+        tranche_info["entry_date"] = pd.to_datetime(tranche_info["entry_date"])
+        tranche_info["exit_date"] = pd.to_datetime(tranche_info["exit_date"])
+        opening_dates = tranche_info.groupby("entry_date", sort=True).groups
+        expiry_order = sorted(tranche_info.index, key=lambda tid: tranche_info.at[tid, "exit_date"])
         dates = sorted(pd.to_datetime(scoped["trade_date"]).unique())
+        factors: dict[object, float] = {}
+        active_weight = 0.0
+        expiry_cursor = 0
         for trade_date in dates:
-            today = ledger.loc[scope_index]
-            existing = today[(today["trade_date"].eq(trade_date)) & today["entry_date"].lt(trade_date)]
-            used = float(existing["weight"].sum())
-            opening = today[(today["trade_date"].eq(trade_date)) & today["entry_date"].eq(trade_date)]
-            tranche_ids = opening["tranche_id"].drop_duplicates().tolist()
+            trade_date = pd.Timestamp(trade_date)
+            while expiry_cursor < len(expiry_order):
+                tranche_id = expiry_order[expiry_cursor]
+                if tranche_info.at[tranche_id, "exit_date"] >= trade_date:
+                    break
+                active_weight -= float(tranche_info.at[tranche_id, "base_weight"]) * factors.get(tranche_id, 1.0)
+                expiry_cursor += 1
+            tranche_ids = list(opening_dates.get(trade_date, []))
             if not tranche_ids:
                 continue
-            requested = float(opening.drop_duplicates("tranche_id")["weight"].sum())
-            available = max(0.0, 1.0 - used)
+            requested = sum(float(tranche_info.at[tranche_id, "base_weight"]) for tranche_id in tranche_ids)
+            available = max(0.0, 1.0 - active_weight)
             factor = min(1.0, available / requested) if requested > 0 else 1.0
             for tranche_id in tranche_ids:
-                mask = ledger["tranche_id"].eq(tranche_id)
-                ledger.loc[mask, "capital_scale_factor"] = factor
-                if factor < 1.0:
-                    ledger.loc[mask, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
-                for column in scale_columns:
-                    ledger.loc[mask, column] = ledger.loc[mask, column] * factor
+                factors[tranche_id] = factor
+            active_weight += requested * factor
+
+        row_factors = ledger.loc[scope_index, "tranche_id"].map(factors).fillna(1.0).astype(float)
+        ledger.loc[scope_index, "capital_scale_factor"] = row_factors.to_numpy()
+        clipped = row_factors.lt(1.0).to_numpy()
+        if clipped.any():
+            clipped_index = scope_index[clipped]
+            ledger.loc[clipped_index, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
+        scaled = ledger.loc[scope_index, scale_columns].mul(row_factors.to_numpy(), axis=0)
+        ledger.loc[scope_index, scale_columns] = scaled.to_numpy()
     ledger["allocated_weight"] = ledger["weight"]
     # A few execution paths can contribute more than one active tranche on the
     # same date after the opening pass (for example, delayed exits overlapping
     # a new entry).  Enforce the no-leverage invariant chronologically at the
     # scenario level and propagate the factor across each affected tranche.
-    for _, scoped in ledger.groupby(grouping, sort=False):
-        scope_index = scoped.index
-        for trade_date in sorted(pd.to_datetime(ledger.loc[scope_index, "trade_date"]).unique()):
-            day_mask = ledger.index.isin(scope_index) & ledger["trade_date"].eq(trade_date)
-            usage = float(ledger.loc[day_mask, "weight"].sum())
-            if usage <= 1.0:
-                continue
-            factor = 1.0 / usage
-            tranche_ids = ledger.loc[day_mask, "tranche_id"].drop_duplicates().tolist()
-            affected = ledger.index.isin(scope_index) & ledger["tranche_id"].isin(tranche_ids)
-            ledger.loc[affected, "capital_scale_factor"] *= factor
-            ledger.loc[affected, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
-            for column in scale_columns:
-                ledger.loc[affected, column] = ledger.loc[affected, column] * factor
+    usage = ledger.groupby([*grouping, "trade_date"], sort=False)["weight"].sum()
+    excess = usage[usage > 1.0]
+    for keys, used in excess.items():
+        *scope_keys, trade_date = keys
+        scope_mask = np.ones(len(ledger), dtype=bool)
+        for column, value in zip(grouping, scope_keys):
+            scope_mask &= ledger[column].eq(value).to_numpy()
+        day_mask = scope_mask & ledger["trade_date"].eq(trade_date).to_numpy()
+        tranche_ids = ledger.loc[day_mask, "tranche_id"].drop_duplicates().tolist()
+        affected = scope_mask & ledger["tranche_id"].isin(tranche_ids).to_numpy()
+        factor = 1.0 / float(used)
+        ledger.loc[affected, "capital_scale_factor"] *= factor
+        ledger.loc[affected, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
+        scaled = ledger.loc[affected, scale_columns].mul(factor)
+        ledger.loc[affected, scale_columns] = scaled.to_numpy()
     ledger["allocated_weight"] = ledger["weight"]
     rows: list[dict[str, object]] = []
     # Keep scenarios independent: each scenario is a separate counterfactual

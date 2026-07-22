@@ -147,9 +147,9 @@ holdout 后，才允许另行开启 policy PnL 对照。
 ## Batch2 弹药迁入进展（`2026-07-20`）
 
 范围文档：`STRATEGY_ONBOARDING_PLAN_20260720.md`（迁什么）与
-`DEVELOPMENT_PLAN_BATCH2_20260720.md`（怎么做）。当前完成度是**代码和测试
-就绪，未跑真实数据**——本沙盒环境没有真实本地 Tushare 数据快照，所有断言
-均来自合成 fixture 单测，不代表已有统一口径回测结果。
+`DEVELOPMENT_PLAN_BATCH2_20260720.md`（怎么做）。这里的旧状态曾是“代码和测试
+就绪，未跑真实数据”；该状态已被 2026-07-22 的 DATA_READY 真实数据
+admission 运行覆盖，最新结果见 `docs/evidence/ADMISSION_20260722.md`。
 
 已完成：
 
@@ -182,14 +182,13 @@ holdout 后，才允许另行开启 policy PnL 对照。
   真实系数需由能访问 analysis_v2 训练产物的人补齐后替换为
   `status: FROZEN`。
 
-全部新增代码与既有 542 项测试（含本批新增约 60 项）一起通过；未做的是
-真实数据的 admission run——这需要在有本地 Tushare 数据的环境里先跑
-`tools/import_data_release.py`，再走 `ops/daily_refresh.py verify`。
+全部新增代码与既有测试一起通过；真实数据 release 和 admission run 已完成，
+但 forward paper 仍需独立的 60-session evidence。
 
 ### Wave 2（同日追加）：Tier 2/3 剩余候选
 
-补齐弹药盘点里 Tier 2/3 尚未迁入的四个方向，同样只到"代码就绪、测试通过"，
-未跑真实数据：
+补齐弹药盘点里 Tier 2/3 尚未迁入的四个方向；旧记录中的“未跑真实数据”已被
+2026-07-22 的 DATA_READY admission 结果覆盖：
 
 - `s5_top2pct_v1`：qsearch 自有 S5 五因子（资金流+52周新高+10日/5日动量+
   20日低波动）composite 的"Top2%+线性加权"配置，来自 qsearch 自身
@@ -374,10 +373,8 @@ run manifest 和 `docs/evidence/ADMISSION_20260722.md` 为准。
 全绿（5 skipped，较 batch2 末尾的 622 项净增 72 项，全部为本批新增），
 运行时间 302.04s，与新增测试量成比例，无异常放缓。
 
-尚未开始：任何策略的真实数据 admission run；本批列出的全部相关性/重叠
-检查（尤其 `pead_profit_gap_v1` 与 D/R簇的相关性、`board_reject_rebound_v1`
-与 `broken_board_reversal_v1` 的重叠比例）；`style_rotation_features.py`
-接入 `ops/regime_check.py` 研究通道。
+真实数据 admission 已完成；仍待完成的是 forward sessions、实组合 style
+attribution 和独立 capacity/组合边际的 production evidence。
 ## Batch3 正交前沿（`2026-07-21`）：行业/事件/择时，5 策略 + 2 helper
 
 batch1/2 的 10 条全是个股量价/市值/事件。两个独立来源——analysis_v2 深挖
@@ -410,6 +407,6 @@ option_pcr 不够）、精确 ST 预测过滤（需季度净利润/扣非水平�
 本正交前沿 tranche 与同日的 batch3 机制补齐 tranche（panic/oversold 反弹、
 趋势突破、涨停生态 leader/gap/reject、PEAD、lottery demand）合并进同一本
 `forward_paper_batch3_v1.yaml`（共 16 条，含 industry_heat 正交基准）。合并后
-全量 **732 passed / 5 skipped**，无回退；注册表 **104 个策略**。仍无真实数据
-admission run。batch3 全部标注参考数字未经统一口径重算；探索性策略
+全量 **732 passed / 5 skipped**，无回退；注册表 **104 个策略**。Batch3
+已完成真实数据 admission（16/16 engineering PASS，16/16 Watch）；探索性策略
 （C/D 及机制补齐 tranche 多数）trial_census=missing。

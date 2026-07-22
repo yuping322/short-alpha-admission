@@ -65,7 +65,7 @@ admission: {defer_return_gate: true}
 
 periods:
   research: [2021-01-01, 2022-12-31]
-  validation: [2023-01-01, 2024-09-23]
+  validation: [2023-01-01, 2024-09-24]
   lockbox: [2024-09-24, 2026-07-17]
 
 evaluation: {sleeve_mode: portfolio, benchmark: csi1000, enable_cross_strategy_coordination: false}

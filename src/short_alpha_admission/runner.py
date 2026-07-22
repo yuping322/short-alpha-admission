@@ -929,6 +929,18 @@ def run_registered(
             )
             style = add_evidence_status(style_attribution(all_holdings, style_panel))
             style.to_csv(staging / review_artifact_filename("style_attribution_board"), index=False)
+        else:
+            # Shadow-only books intentionally have no portfolio holdings from
+            # which to estimate style exposures.  Persist an explicit,
+            # strategy-level observation status rather than omitting the board
+            # and making the evidence look accidentally missing.
+            style = pd.DataFrame({
+                "strategy_id": sorted(strategy_frame["strategy_id"].dropna().unique())
+                if not strategy_frame.empty else [],
+                "exposure_status": "NOT_APPLICABLE_OBSERVATION_ONLY",
+                "evidence_status": "not_applicable_observation_only",
+            })
+            style.to_csv(staging / review_artifact_filename("style_attribution_board"), index=False)
         weights = allocations
         candidate_grid = config.extra.get("evaluation", {}).get("combo_candidate_weights", {})
         combo = combination_board(primary_daily, weights, candidate_weights=candidate_grid)

@@ -120,7 +120,13 @@ def decision_table(
             decision = "Watch" if decision == "Promote" else decision
 
         style_rows = _rows(style_attribution, sid)
-        if style_rows.empty or style_rows.get("exposure_status", pd.Series(dtype=object)).eq("UNAVAILABLE").any():
+        if style_rows.empty:
+            reasons.append("style_attribution_missing")
+            decision = "Watch" if decision == "Promote" else decision
+        elif style_rows.get("exposure_status", pd.Series(dtype=object)).eq("NOT_APPLICABLE_OBSERVATION_ONLY").any():
+            reasons.append("style_attribution_observation_only")
+            decision = "Watch" if decision == "Promote" else decision
+        elif style_rows.get("exposure_status", pd.Series(dtype=object)).eq("UNAVAILABLE").any():
             reasons.append("style_attribution_missing")
             decision = "Watch" if decision == "Promote" else decision
 
