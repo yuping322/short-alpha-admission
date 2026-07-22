@@ -1,6 +1,15 @@
 # 详细技术设计
 
-文档性质：目标设计。当前真实完成度只以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准；当前阶段的逐批实施、接口和验收只以 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](../plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) 为准。本文中的 class、目录和 CLI 若尚未出现在代码中，表示待实现接口，不表示已有能力。
+## 状态说明
+
+本文是混合文档：同时包含目标设计、当前已实现事实和早期迁移阶段留下的历史伪代码。为避免误用，阅读时请按以下优先级解释：
+
+1. **当前实现事实**：只以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为权威来源；本文凡涉及已完成能力、正式 run、paper book、artifact 根目录和生产边界，均应回到该文件核对。
+2. **当前实施计划**：当前阶段的逐批实施、接口和验收只以 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](../plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) 为准。
+3. **目标设计**：本文中的目标 schema、目标接口和目标运行目录表示希望收敛到的边界，不自动代表代码已经具备。
+4. **历史设计草图**：本文保留的 class、目录、CLI 和伪代码若尚未出现在代码中，均是历史设计说明或待实现接口，不是当前文件名、函数名或产物名的权威清单。
+
+> 快速校验：当前正式输出根目录、四策略 forward roster、最新 research baseline / paper replay 名称、production eligibility 和仍待完成事项，请先看 [CURRENT_STATE.md](../operations/CURRENT_STATE.md)。
 
 ## 1. 设计目标
 
@@ -265,6 +274,8 @@ D1、D3、D10 不能直接把持有期收益拼起来算组合。
 
 ### 6.2 算法
 
+#### Historical design sketch / not authoritative for current file names
+
 伪代码：
 
 ```python
@@ -374,6 +385,8 @@ decision
 ```
 
 Gate 准入：
+
+#### Historical design sketch / not authoritative for current file names
 
 ```python
 promote = (
@@ -520,6 +533,7 @@ Reject if:
 CLI：
 
 ```bash
+# 当前仓库保留的 admission 入口；CURRENT_STATE.md 中的 forward paper 操作另以 ops/daily_refresh.py、ops/forward_paper_check.py 和 run_paper.py 为准。
 python run_multi_admission.py \
   --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair \
   --start 2021-01-01 \
@@ -530,6 +544,10 @@ python run_multi_admission.py \
 该 CLI 当前已完成信号、执行、会计、终审 boards、Decision、Regime/Activation 和组合输出；下面的 `run_admission` 伪代码保留为模块边界说明。全历史准入仍需在数据补齐和长期 paper 后单独确认。
 
 主流程：
+
+#### Historical design sketch / not authoritative for current file names
+
+下列 `run_admission` 是模块边界草图；当前可运行入口仍以本节上方 CLI 和 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 的操作入口为准。
 
 ```python
 def run_admission(cfg):
@@ -589,7 +607,7 @@ decision:
 
 ## 14. 输出设计
 
-每次运行必须写：
+目标 admission run 每次运行必须写下列标准产物；这是目标清单，不等于当前所有运行模式都会生成全部文件。当前权威 artifact 根目录是 `var/short_alpha_review/`，当前 research baseline / paper replay / forward book 名称以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准。
 
 ```text
 manifest.json
@@ -629,14 +647,27 @@ decision_memo.md
 
 ## 15. 测试设计
 
-第一批测试：
+第一批测试（历史命名，仅作覆盖范围说明，不再作为当前文件名权威清单）：
 
 ```text
-tests/test_short_alpha_review.py
-tests/test_short_alpha_schema.py
-tests/test_short_alpha_tradability.py
-tests/test_short_alpha_accounting.py
-tests/test_short_alpha_decision.py
+tests/test_short_alpha_review.py          # historical name; current review/schema coverage is split across tests/test_review_schema.py, tests/test_review_disposition.py, tests/test_longitudinal_review.py, tests/test_runtime_correctness.py
+tests/test_short_alpha_schema.py          # historical name; current schema/spec coverage includes tests/test_spec.py and tests/test_manifest_validation.py
+tests/test_short_alpha_tradability.py     # historical name; current execution/tradability checks live in strategy/runtime/paper tests such as tests/test_paper_daily.py and tests/test_runtime_correctness.py
+tests/test_short_alpha_accounting.py      # historical name; current allocation/accounting coverage includes tests/test_allocation_activation.py and tests/test_paper_daily.py
+tests/test_short_alpha_decision.py        # historical name; current decision/disposition coverage includes tests/test_review_disposition.py and tests/test_regime_check.py
+```
+
+当前常用 smoke/contract 测试示例：
+
+```text
+tests/test_spec.py
+tests/test_review_schema.py
+tests/test_review_disposition.py
+tests/test_runtime_correctness.py
+tests/test_paper_daily.py
+tests/test_forward_paper_check.py
+tests/test_regime_check.py
+tests/test_allocation_activation.py
 ```
 
 必须覆盖：
@@ -650,6 +681,19 @@ tests/test_short_alpha_decision.py
 - proxy 策略不能直接 Promote 到 live。
 
 ## 16. 开发顺序
+
+本节是早期迁移顺序，部分内容已经完成或被后续 forward paper / data release 工作替代。不要把它和当前阻塞项混写；当前仍待完成事项单列如下。
+
+### 当前仍待完成事项
+
+1. 累计同版本 forward paper session，并在足够样本后评价回测偏差。
+2. 完成成本、执行敏感性和容量审计，确认收益不依赖理想成交。
+3. 复盘 LHB 可成交性、事件类别、缺口风险和持有期，并形成暂停、缩小事件集合或仅保留诊断的结论。
+4. 对 E5c、Moneyflow repair、Industry Heat 形成分年、分 period、分 regime 的单策略健康结论。
+5. 对 research counterfactual gate 做 research / validation / lockbox 审查；只有 OOS 改善且规则未由结果反推时，才创建 approved policy。
+6. 在上述证据稳定前，不新增策略、不做实盘参数优化、不绕过 `current_production_eligible=false`。
+
+### Historical development order / not authoritative for current backlog
 
 ### Step 1
 
@@ -685,6 +729,8 @@ tests/test_short_alpha_decision.py
 
 ## 17. 当前技术判断
 
+本节保留较早 admission-grade 判断。当前更完整的工程收口、数据与 paper 边界见 [CURRENT_STATE.md](../operations/CURRENT_STATE.md)。
+
 当前 generic runner 已经证明：
 
 - 四类策略可以统一进表；
@@ -708,6 +754,8 @@ incremental paper and human review packet
 这些补完后，才适合接收更多外部已验证候选的正式迁入。
 
 ## 18. 当前实现到目标实现的差距
+
+本节只列目标差距，不列日常排期；当前日常顺序见 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 的“下一步的唯一顺序”。
 
 | 领域 | 当前实现 | admission v1 目标 | 优先级 |
 |---|---|---|---:|
