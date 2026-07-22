@@ -472,7 +472,7 @@ beta timing / style timing / event beta
 
 ## 12. 标准终审输出
 
-正式输出不是固定“六张表”。当前 Schema 1.1 定义八类证据表加一张决策表，完整主键和共同字段见 [schema/review_outputs.schema.md](schema/review_outputs.schema.md)。
+正式输出不是固定“六张表”。当前 Schema 1.1 定义八类证据表加一张决策表，完整主键和共同字段见 [schema/review_outputs.schema.md](schema/review_outputs.schema.md)。当前运行产物以 run manifest 和 [docs/operations/CURRENT_STATE.md](docs/operations/CURRENT_STATE.md) 为准。
 
 ### 12.1 单策略终审表
 
@@ -705,14 +705,16 @@ execution/tradable_return_board.csv
 - LHB overlay；
 - 全部进入同一口径。
 
-产物：
+产物示例（当前 runner artifact 路径）：
 
 ```text
-review/single_strategy_board.csv
-review/overlap_risk_board.csv
-review/combo_marginal_board.csv
-review/decision_memo.md
+review_single_strategy_board.csv
+review_overlap_risk_board.csv
+review_combo_marginal.csv
+decision_table.csv
 ```
+
+若使用 `review/` 子目录组织这些表（例如 `review/single_strategy_board.csv`），应明确标注为目标结构，非当前 artifact 路径。
 
 ### Phase 4：Gate 评审
 
@@ -723,12 +725,15 @@ review/decision_memo.md
 - 资金修复 gate；
 - 市场风险 gate。
 
-产物：
+产物示例（当前 runner artifact 路径）：
 
 ```text
-gates/gate_review_board.csv
-gates/gate_decision_memo.md
+review_activation_gate_board.csv
+activation_plan.csv
+regime_snapshot.json
 ```
+
+若使用 `gates/` 子目录组织 gate 评审材料（例如 `gates/gate_review_board.csv`），应明确标注为目标结构，非当前 artifact 路径。
 
 ### Phase 5：上线纪律
 
