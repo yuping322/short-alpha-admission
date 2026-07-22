@@ -820,14 +820,29 @@ def run_registered(
             pd.concat(standalone_holdings_frames, ignore_index=True).to_parquet(
                 staging / "standalone_holdings.parquet", index=False
             )
-        if not daily_frames:
-            raise RuntimeError("no ACTIVE strategy produced an executable daily ledger")
-        all_daily = pd.concat(daily_frames, ignore_index=True)
-        primary_daily = all_daily[all_daily.scenario_id.eq(config.primary_scenario)].copy()
+        shadow_only = not daily_frames
+        if shadow_only:
+            if standalone_primary_daily.empty:
+                raise RuntimeError("no runnable strategy produced an executable standalone daily ledger")
+            # A shadow-only admission book is valid evidence, but it must not
+            # manufacture an ACTIVE portfolio. Keep the standalone streams as
+            # the primary evidence and emit a zero-exposure cash baseline.
+            all_daily = standalone_all_daily.copy()
+            primary_daily = standalone_primary_daily.copy()
+        else:
+            all_daily = pd.concat(daily_frames, ignore_index=True)
+            primary_daily = all_daily[all_daily.scenario_id.eq(config.primary_scenario)].copy()
         # Base allocation from config
         primary_daily["portfolio_allocation"] = (
             primary_daily["strategy_id"].map(allocations).fillna(0.0)
         )
+        if shadow_only:
+            for column in (
+                "active_positions", "active_tranches", "requested_notional",
+                "filled_notional", "capital_usage",
+            ):
+                if column in primary_daily.columns:
+                    primary_daily[column] = 0.0
         portfolio = primary_daily.groupby("trade_date", as_index=False).agg(
             gross_return=("gross_return", lambda s: float((s * primary_daily.loc[s.index, "portfolio_allocation"]).sum())),
             entry_cost_return=("entry_cost_return", lambda s: float((s * primary_daily.loc[s.index, "portfolio_allocation"]).sum())),
@@ -853,7 +868,10 @@ def run_registered(
             all_holdings = pd.concat(primary_holdings_frames, ignore_index=True)
             all_holdings.to_parquet(staging / "portfolio_holdings.parquet", index=False)
         all_daily.to_parquet(staging / "all_strategy_daily_pnl.parquet", index=False)
-        all_executions = pd.concat(execution_frames, ignore_index=True)
+        all_executions = pd.concat(
+            execution_frames if execution_frames else standalone_execution_frames,
+            ignore_index=True,
+        )
         all_executions.to_parquet(staging / "all_execution_board.parquet", index=False)
         strategy_frame = pd.concat([
             strategy_board_extended(group) for _, group in standalone_primary_daily.groupby(["strategy_id", "strategy_version"], dropna=False)
@@ -878,8 +896,10 @@ def run_registered(
             for _, group in contribution_daily.drop(columns=["net_return"]).groupby(["strategy_id", "strategy_version"], dropna=False)
         ], ignore_index=True) if not contribution_daily.empty else pd.DataFrame()
         if not contribution.empty:
-            contribution["run_state"] = "ACTIVE"
-            contribution["measurement_scope"] = "portfolio_contribution"
+            contribution["run_state"] = "SHADOW" if shadow_only else "ACTIVE"
+            contribution["measurement_scope"] = (
+                "standalone_shadow_zero_portfolio" if shadow_only else "portfolio_contribution"
+            )
         contribution.to_csv(staging / review_artifact_filename("portfolio_contribution_board"), index=False)
         style = pd.DataFrame()
         if primary_holdings_frames:
@@ -1080,6 +1100,7 @@ def run_registered(
             "scenarios": [scenario.__dict__ for scenario in scenario_list],
             "periods": config.periods.__dict__, "benchmark_id": config.benchmark_id,
             "pit_contract": {"future_returns_in_signal_layer": False, "signal_schema": "signal_board/1.1"},
+            "measurement_scope": "standalone_shadow_zero_portfolio" if shadow_only else "portfolio",
             "market_data": {"provider_id": provider.provider_id, "api_version": provider.api_version,
                             "snapshot_sha256": provider_snapshot["snapshot_sha256"],
                             "strict": config.data.strict},
