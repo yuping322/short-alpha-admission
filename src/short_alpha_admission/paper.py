@@ -648,6 +648,10 @@ def run_paper_daily(
     strategy_status: list[dict[str, object]] = []
     for spec in specs:
         run_state = states.get(spec.strategy_id, "ACTIVE")
+        if run_state not in {"ACTIVE", "SHADOW"}:
+            strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state,
+                                    "status": "NOT_RUN", "reason": f"inventory_state:{run_state}"})
+            continue
         if spec.strategy_id in blocked:
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "DATA_BLOCKED",
                                     "reason": ";".join(health.loc[(health.strategy_id.eq(spec.strategy_id)) & health.status.eq("BLOCK"), "reason"].tolist())})
@@ -739,7 +743,15 @@ def run_paper_daily(
     summary.to_csv(session / "deviation_summary.csv", index=False)
     pd.DataFrame(strategy_status).to_csv(session / "strategy_status.csv", index=False)
     active_ready = any(row.get("run_state") == "ACTIVE" and row.get("status") in {"READY", "NO_SIGNAL"} for row in strategy_status)
-    session_status = "PARTIAL" if any(row.get("status") in {"DATA_BLOCKED", "FAILED"} for row in strategy_status) else "COMPLETE"
+    # A candidate SHADOW sleeve is an observation, not a dependency of the
+    # portfolio.  Its stale feed or builder error is recorded per strategy but
+    # must not poison an otherwise valid daily session.  Formal ACTIVE errors
+    # remain fail-closed and make the session PARTIAL.
+    active_errors = any(
+        row.get("run_state") == "ACTIVE" and row.get("status") in {"DATA_BLOCKED", "FAILED"}
+        for row in strategy_status
+    )
+    session_status = "PARTIAL" if active_errors else "COMPLETE"
     if not active_ready:
         session_status = "FAILED"
     write_json(session / "manifest.json", {
@@ -760,6 +772,10 @@ def run_paper_daily(
         "status": session_status,
         "data_health": {"block_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
                         "warn_count": int(health.status.eq("WARN").sum()) if not health.empty else 0},
+        "shadow_failures": sum(
+            row.get("run_state") == "SHADOW" and row.get("status") in {"DATA_BLOCKED", "FAILED"}
+            for row in strategy_status
+        ),
         "data_snapshot": provider.snapshot(),
         "artifacts": _artifact_hashes(session),
     })

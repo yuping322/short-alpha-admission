@@ -1,5 +1,5 @@
 schema_version: strategy_card/1.1
-strategy_id: industry_heat
+strategy_id: industry_heat_v4
 version: tradable_diffusion_v4
 display_name: 行业热度多档位Regime + 资金流 + 残差动量 (V4+V1+V2)
 status: research_validated

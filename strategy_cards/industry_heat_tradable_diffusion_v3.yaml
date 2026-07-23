@@ -1,5 +1,5 @@
 schema_version: strategy_card/1.1
-strategy_id: industry_heat
+strategy_id: industry_heat_v3
 version: tradable_diffusion_v3
 display_name: 行业热度扩散窗口 v3 — 已验证的基准线（完整 variant 对比确认）
 status: research_validated

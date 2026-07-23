@@ -60,6 +60,13 @@ class StrategyAllocation:
     def is_runnable(self) -> bool:
         return self.enabled and self.run_state in {"ACTIVE", "SHADOW"}
 
+    @property
+    def is_inventory_only(self) -> bool:
+        """Whether this row is tracked but intentionally excluded from a run."""
+        return self.enabled and self.run_state in {
+            "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED", "SUPERSEDED", "ARCHIVED",
+        }
+
 
 @dataclass(frozen=True)
 class DataConfig:
@@ -260,7 +267,10 @@ def validate_config(config: RunConfig) -> None:
         raise ValueError("duplicate strategy allocations are not allowed")
     if any(item.allocation < 0 for item in config.allocations):
         raise ValueError("strategy allocations must be non-negative")
-    invalid_states = sorted({item.run_state for item in config.allocations} - {"ACTIVE", "SHADOW", "ARCHIVED"})
+    invalid_states = sorted({item.run_state for item in config.allocations} - {
+        "ACTIVE", "SHADOW", "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED",
+        "SUPERSEDED", "ARCHIVED",
+    })
     if invalid_states:
         raise ValueError(f"unsupported strategy run_state values: {', '.join(invalid_states)}")
     shadow_with_weight = [item.strategy_id for item in config.allocations if item.run_state == "SHADOW" and item.allocation != 0]

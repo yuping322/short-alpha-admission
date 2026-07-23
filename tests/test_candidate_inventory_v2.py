@@ -1,0 +1,32 @@
+from pathlib import Path
+
+from short_alpha_admission.config import load_config
+from short_alpha_admission.registry import build_registry, resolve_registry
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_registry_strategy_ids_are_unique() -> None:
+    registry = build_registry(PROJECT_ROOT)
+    assert len(registry) == 104
+    assert len({spec.strategy_id for spec in registry.values()}) == len(registry)
+    resolve_registry(PROJECT_ROOT, list(registry))
+
+
+def test_candidate_inventory_has_no_archived_rows() -> None:
+    config = load_config(PROJECT_ROOT / "config/strategy_profiles/forward_paper_candidates_v2.yaml")
+    assert len(config.allocations) == 104
+    assert not any(item.run_state == "ARCHIVED" for item in config.allocations)
+    assert sum(item.run_state == "ACTIVE" for item in config.allocations) == 5
+    assert sum(item.run_state == "SHADOW" for item in config.allocations) == 89
+    assert sum(item.run_state == "DATA_BLOCKED" for item in config.allocations) == 8
+    assert sum(item.run_state == "ERROR_BLOCKED" for item in config.allocations) == 1
+    assert sum(item.run_state == "REJECTED" for item in config.allocations) == 1
+
+
+def test_formal_v7_allocation_is_fully_active() -> None:
+    config = load_config(PROJECT_ROOT / "config/strategy_profiles/forward_paper_daily_v7.yaml")
+    assert len(config.allocations) == 4
+    assert all(item.run_state == "ACTIVE" for item in config.allocations)
+    assert sum(item.allocation for item in config.allocations) == 0.75

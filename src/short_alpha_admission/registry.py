@@ -327,7 +327,11 @@ def _build_industry_heat_v2(root: Path, start: str, end: str | None, *, data_pro
     signals, obs = build_industry_heat_enhanced(root, start, end, data_provider=data_provider)
     if not signals.empty:
         signals = signals.copy()
+        signals["strategy_id"] = "industry_heat_v2"
         signals["strategy_version"] = "tradable_diffusion_v2"
+    if not obs.empty:
+        obs = obs.copy()
+        obs["strategy_id"] = "industry_heat_v2"
     return signals, obs
 
 
@@ -335,12 +339,23 @@ def _build_industry_heat_v3(root: Path, start: str, end: str | None, *, data_pro
     signals, obs = build_industry_heat_enhanced(root, start, end, data_provider=data_provider)
     if not signals.empty:
         signals = signals.copy()
+        signals["strategy_id"] = "industry_heat_v3"
         signals["strategy_version"] = "tradable_diffusion_v3"
+    if not obs.empty:
+        obs = obs.copy()
+        obs["strategy_id"] = "industry_heat_v3"
     return signals, obs
 
 
 def _build_industry_heat_v4(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_industry_heat_v4(root, start, end, data_provider=data_provider)
+    signals, obs = build_industry_heat_v4(root, start, end, data_provider=data_provider)
+    if not signals.empty:
+        signals = signals.copy()
+        signals["strategy_id"] = "industry_heat_v4"
+    if not obs.empty:
+        obs = obs.copy()
+        obs["strategy_id"] = "industry_heat_v4"
+    return signals, obs
 
 
 def _build_moneyflow(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -412,7 +427,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "industry_heat_v2": StrategySpec(
-            strategy_id="industry_heat", version="tradable_diffusion_v2",
+            strategy_id="industry_heat_v2", version="tradable_diffusion_v2",
             builder=_build_industry_heat_v2,
             card_path=cards / "industry_heat_tradable_diffusion_v2.yaml", role="Window",
             default_weight=0.0, entry_model="next_vwap", hold_days=3,
@@ -420,7 +435,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "industry_heat_v3": StrategySpec(
-            strategy_id="industry_heat", version="tradable_diffusion_v3",
+            strategy_id="industry_heat_v3", version="tradable_diffusion_v3",
             builder=_build_industry_heat_v3,
             card_path=cards / "industry_heat_tradable_diffusion_v3.yaml", role="Window",
             default_weight=0.0, entry_model="next_vwap", hold_days=3,
@@ -429,7 +444,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "industry_heat_v4": StrategySpec(
-            strategy_id="industry_heat", version="tradable_diffusion_v4",
+            strategy_id="industry_heat_v4", version="tradable_diffusion_v4",
             builder=_build_industry_heat_v4,
             card_path=cards / "industry_heat_tradable_diffusion_v4.yaml", role="Window",
             default_weight=0.0, entry_model="next_vwap", hold_days=3,

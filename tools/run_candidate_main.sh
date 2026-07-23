@@ -20,8 +20,8 @@ FORMAL_STATE_ROOT="${SAA_FORMAL_STATE_ROOT:-$HOME/.short-alpha-admission/formal-
 # under the isolated candidate state tree selected above.
 export SAA_STATE_ROOT="$STATE_ROOT"
 PYTHON="${SAA_CANDIDATE_PYTHON:-$PROJECT/.venv/bin/python}"
-PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1.yaml}"
-BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1_main}"
+PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v2.yaml}"
+BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v2_main}"
 POLICY="${SAA_CANDIDATE_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
 BASELINE_RUN_ID="${SAA_CANDIDATE_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
 OUTPUT_ROOT="${SAA_CANDIDATE_OUTPUT_ROOT:-$STATE_ROOT/paper}"
@@ -64,9 +64,9 @@ COMMIT="$(git -C "$PROJECT" rev-parse HEAD)"
 printf '[%s] candidate pinned commit=%s trade_date=%s\n' "$(date '+%F %T')" "$COMMIT" "$TRADE_DATE" >> "$LOG_FILE"
 cd "$PROJECT"
 if [ ! -f "$OUTPUT_ROOT/$BOOK_ID/book_config.json" ]; then
-    env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
         --paper-init --book-kind FORWARD --run-id "$BOOK_ID" \
-        --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
+        --profile "$PROFILE" --output-root "$OUTPUT_ROOT" --inventory-from-config \
         --activation-policy "$POLICY" >> "$LOG_FILE" 2>&1
 fi
 # The formal job publishes the same shared daily inputs 90 minutes earlier.
@@ -81,7 +81,7 @@ env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
     --output-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" >> "$LOG_FILE" 2>&1
 env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
     --book-kind FORWARD --trade-date "$TRADE_DATE" --run-id "$BOOK_ID" \
-    --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
+    --profile "$PROFILE" --output-root "$OUTPUT_ROOT" --inventory-from-config \
     --regime-check-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" --no-gen-html >> "$LOG_FILE" 2>&1
 env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
     --book "$OUTPUT_ROOT/$BOOK_ID" --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1
