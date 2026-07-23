@@ -28,10 +28,10 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 | 策略 | 代码接入 | 当前结论 | 启用状态 |
 |---|---|---|---|
-| E5c Top 30 | 已接入统一 runner / paper | `Watch`，固定 Top 30 解决整手成交粒度；长期成本后表现仍弱 | Formal Shadow / 不可 production |
-| Industry Heat | 已接入统一 runner / paper | 窗口型、稀疏 alpha；保持小权重 paper 观测 | Formal 5% / 不可 production |
-| LHB overlay | 已接入统一 runner / paper | `PAUSE_CANDIDATE`，真实发布时间和长期收益均未通过 | Formal Shadow / 不可 production |
-| Moneyflow repair | 已接入统一 runner / paper | legacy 对照；当前 paper NAV 20%，不属于已获准策略 | Paper only / NOT_APPROVED |
+| E5c Top 30 | 已接入统一 runner / paper | `Watch`，固定 Top 30 解决整手成交粒度；长期成本后表现仍弱 | Formal Active 35% / 不可 production |
+| Industry Heat | 已接入统一 runner / paper | 窗口型、稀疏 alpha；保持小权重 paper 观测 | Formal Active 15% / 不可 production |
+| LHB overlay | 已接入统一 runner / paper | `PAUSE_CANDIDATE`，真实发布时间和长期收益均未通过 | Formal Active 5% / 不可 production |
+| Moneyflow repair | 已接入统一 runner / paper | legacy 对照；当前 paper NAV 20%，不属于已获准策略 | Formal Active 20% / NOT_APPROVED |
 
 `current_production_eligible` 在 live policy 中仍全部为 `false`；这是预期的 fail-closed 状态，不应人工绕过。
 
