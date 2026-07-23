@@ -49,6 +49,8 @@ MAX_ATTEMPTS="${SAA_PIPELINE_MAX_ATTEMPTS:-3}"
 RETRY_DELAY_SECONDS="${SAA_PIPELINE_RETRY_DELAY_SECONDS:-300}"
 ALERT_DIR="${SAA_ALERT_DIR:-$STATE_ROOT/short_alpha_review/alerts}"
 MAX_ACTIVE_LOT_TOO_SMALL_RATIO="${SAA_MAX_ACTIVE_LOT_TOO_SMALL_RATIO:-0.05}"
+HISTORY_DAYS="${SAA_PAPER_HISTORY_DAYS:-800}"
+HISTORY_START="$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")"
 PIPELINE_DEGRADED=0
 
 for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY"; do
@@ -151,26 +153,36 @@ run_with_retry() {
     return 1
 }
 
+run_once() {
+    local stage="$1"
+    shift
+    if "$@" >> "$LOG_FILE" 2>&1; then
+        return 0
+    fi
+    notify_failure "$stage"
+    return 1
+}
+
 cd "$ROOT"
 printf '[%s] refresh %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_with_retry refresh env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
     refresh --trade-date "$TRADE_DATE" --profile "$PROFILE"
 
 printf '[%s] regime check %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_with_retry regime_check env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
+run_once regime_check env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
     --trade-date "$TRADE_DATE" --profile "$PROFILE" --policy "$REGIME_POLICY" \
     --output-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE"
 
 printf '[%s] forward paper %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_with_retry forward_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
-    --book-kind FORWARD --trade-date "$TRADE_DATE" --run-id "$BOOK_ID" \
+run_once forward_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+    --book-kind FORWARD --trade-date "$TRADE_DATE" --history-start "$HISTORY_START" --run-id "$BOOK_ID" \
     --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
     --regime-check-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE" --no-gen-html
 
 check_book() {
     local book_id="$1"
     local output_root="$2"
-    run_with_retry "${book_id}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
+    run_once "${book_id}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
         --book "$output_root/$book_id" --trade-date "$TRADE_DATE" \
         --max-active-lot-too-small-ratio "$MAX_ACTIVE_LOT_TOO_SMALL_RATIO" \
         --min-active-fill-ratio 0.30
@@ -180,7 +192,7 @@ run_rolling_review() {
     local book_id="$1"
     local output_root="$2"
     local review_root="$3"
-    run_with_retry "${book_id}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
+    run_once "${book_id}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
         longitudinal --run-dir "$STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
         --paper-dir "$output_root/$book_id" --output-dir "$review_root/trade_date=$TRADE_DATE" \
         --activation-policy "$REGIME_POLICY" --overwrite
@@ -189,7 +201,7 @@ run_rolling_review() {
 run_optional() {
     local stage="$1"
     shift
-    if ! run_with_retry "$stage" "$@"; then
+    if ! run_once "$stage" "$@"; then
         printf '[%s] optional stage failed: %s\n' "$(date '+%F %T')" "$stage" >> "$LOG_FILE"
         PIPELINE_DEGRADED=1
         return 1

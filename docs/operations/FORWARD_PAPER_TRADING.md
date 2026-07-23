@@ -5,9 +5,9 @@
 The formal book records forward observations for the new profile
 `config/strategy_profiles/forward_paper_daily_v7.yaml` and book
 `forward_paper_daily_v7_standalone_v1`. A separate
-`forward_paper_candidates_v2` book records all 104 unique registry entries:
-five candidate ACTIVE sleeves, 89 SHADOW sleeves, eight DATA_BLOCKED rows,
-one ERROR_BLOCKED row, and one REJECTED row. Neither book routes live orders.
+`forward_paper_candidates_v2` inventory records all 104 unique registry entries:
+five candidate ACTIVE sleeves, 97 SHADOW sleeves, one ERROR_BLOCKED row, and
+one REJECTED row. Neither book routes live orders.
 It is not broker routing, not a live account, and not a place to optimize a
 strategy after each bad day.  A session is created only after T-day data has
 arrived; the resulting signal is a T+1 planned order.
@@ -27,9 +27,8 @@ No regime rule changes these weights in the first forward book. Moneyflow's
 admission status is `NOT_APPROVED`, and it cannot route live orders. Regime
 and activation remain observational outputs. The candidate book runs five
 ACTIVE research allocations and measures SHADOW standalone sleeves
-independently. Inventory-only rows retain explicit DATA_BLOCKED,
-ERROR_BLOCKED, or REJECTED reasons; their NAV is never combined with formal
-NAV.
+independently. Inventory-only rows retain explicit ERROR_BLOCKED or REJECTED
+reasons; their NAV is never combined with formal NAV.
 
 ## Start Conditions
 
@@ -54,9 +53,9 @@ After the market closes and data updates complete, run the freshness gate:
 .venv/bin/python ops/daily_refresh.py verify --trade-date YYYY-MM-DD
 
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
-  --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
+  --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v6 --book-kind FORWARD --check-only
+  --run-id forward_paper_daily_v7_0_1_12 --book-kind FORWARD --check-only
 ```
 
 `BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
@@ -67,9 +66,9 @@ When the preflight passes, create the session:
 
 ```bash
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
-  --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
+  --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --history-start 2021-01-01 --run-id forward_paper_daily_v6 --book-kind FORWARD
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_12 --book-kind FORWARD
 ```
 
 The command is idempotent for the same date and frozen configuration.  It
@@ -79,7 +78,7 @@ configuration.
 ## Book Layout
 
 ```text
-var/short_alpha_review/paper/forward_paper_daily_v6/
+var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12/
   state.json
   manifest.json
   sessions/trade_date=YYYY-MM-DD/
@@ -113,13 +112,14 @@ forward book is never silently continued with altered logic.
 
 ## Broad Candidate Evidence
 
-The scheduler shares one data release and regime observation with the formal
-book, then appends the same trade date to
-`var/short_alpha_review/paper/forward_paper_candidates_v1/`. This book is
-deliberately isolated: its 11 runnable strategies are reviewed by sleeve and
-family, while 6 blocked definitions remain archived. Candidate NAV never
-changes the formal v6 readout. A candidate failure
-is retried and alerted without invalidating a completed v6 session.
+The scheduler reuses the formal job's daily market-data refresh, rebuilds the
+GDHS PIT panel through the trade date, records same-day after-close receipts,
+and publishes a candidate-profile release. Each of the 104 inventory rows has
+its own frozen book and runs in a separate process. This prevents one large
+strategy from exhausting memory or erasing results already produced by other
+strategies. `ops/candidate_inventory_check.py` then requires exactly 104
+distinct status rows, complete book manifests, and no runnable `FAILED` or
+`DATA_BLOCKED` result. Candidate NAV never changes the formal v7 readout.
 
 ## What To Review
 
@@ -130,13 +130,13 @@ For the first settlement on `2026-07-21`:
 
 ```bash
 .venv/bin/python ops/forward_paper_check.py \
-  --book ../var/short_alpha_review/paper/forward_paper_daily_v6 \
+  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12 \
   --trade-date 2026-07-21
 ```
 
 Weekly: per-strategy returns, drawdown, turnover, signal count, empty-signal
 days, fill ratio, capacity rejects, and overlap across the four formal sleeves
-and 11 runnable candidate sleeves. Candidate results remain a separate table.
+and 102 runnable candidate sleeves. Candidate results remain a separate table.
 
 Monthly: compare forward results with the frozen review expectation. Do not
 change parameters from a short run of losses. Record a hypothesis first, test

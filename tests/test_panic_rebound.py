@@ -12,8 +12,6 @@ from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.strategies.panic_rebound import (
     STRATEGY_VERSION,
-    DRAWDOWN_THRESHOLD,
-    PANIC_RATIO_THRESHOLD,
     build_panic_rebound,
 )
 

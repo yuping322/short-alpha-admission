@@ -1,6 +1,7 @@
 """Hand-computed checks for industry_signals.py helpers."""
 from __future__ import annotations
-import numpy as np, pandas as pd, pytest
+import numpy as np
+import pandas as pd
 from short_alpha_admission.strategies.industry_signals import (
     industry_daily_return, industry_cum_return, industry_reversal_factor,
     industry_crowding, industry_breadth_ma20,

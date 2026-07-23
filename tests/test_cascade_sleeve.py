@@ -22,7 +22,6 @@ from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.strategies.cascade_sleeve import (
     STRATEGY_VERSION,
-    CASCADE_OVERRIDE_THRESHOLD,
     DEFAULT_CASCADE_CONFIG,
     build_cascade_sleeve,
     _compute_base_score,

@@ -33,3 +33,27 @@ def test_quarterly_financial_source_is_checked_as_of_trade_date():
     row = health.iloc[0]
     assert row["status"] == "PASS"
     assert str(row["reason"]).startswith("pit_asof_coverage:")
+
+
+class _UniverseCard:
+    strategy_id = "small_cap_div_lowvol"
+    data_sources = [{"logical_name": "universe_csi1000_pit"}]
+
+
+class _UniverseProvider(_Provider):
+    def read(self, dataset_id, request):
+        assert dataset_id == "universe_csi1000_pit"
+        older = pd.DataFrame({
+            "stock_code": self.codes,
+            "snapshot_date": pd.to_datetime(["2026-03-31"] * len(self.codes)),
+            "weight": [0.05] * len(self.codes),
+        })
+        latest = older.assign(snapshot_date=pd.Timestamp("2026-06-30"))
+        return pd.concat([older, latest], ignore_index=True)
+
+
+def test_universe_pit_source_uses_latest_snapshot_date_without_trade_date():
+    health = _source_health(_UniverseProvider(), [_UniverseCard()], "2026-07-17")
+    row = health.iloc[0]
+    assert row["status"] == "PASS"
+    assert row["reason"] == "pit_asof_coverage:1.000"

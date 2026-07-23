@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.strategies.linear_trend_momentum import (
     STRATEGY_VERSION,

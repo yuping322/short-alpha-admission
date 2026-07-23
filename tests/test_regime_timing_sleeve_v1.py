@@ -1,7 +1,7 @@
 """Tests for regime_timing_sleeve.py (regime_timing_sleeve_v1)."""
 from __future__ import annotations
 from pathlib import Path
-import pandas as pd, pytest
+import pytest
 from short_alpha_admission.strategies.regime_timing_sleeve import build_regime_timing_sleeve, STRATEGY_VERSION
 from short_alpha_admission.pit import validate_known_at
 from tests._batch3_fixtures import Batch3Provider, EmptyProvider

@@ -101,7 +101,8 @@ def _svg_multi_line(series: list[dict[str, Any]], key: str, title: str, subtitle
         legend.append(f'<span class="legend-item"><i style="background:{color}"></i>{_esc(item.get("label", item.get("id")))}</span>')
     first_date = usable[0]["points"][0].get("date")
     last_date = usable[0]["points"][-1].get("date")
-    fmt = lambda value: _pct(value) if percent else _num(value, 3)
+    def fmt(value: object) -> str:
+        return _pct(value) if percent else _num(value, 3)
     return f'''<div class="chart-wrap chart-wide"><div class="chart-heading"><div><div class="chart-title">{_esc(title)}</div>{f'<div class="chart-subtitle">{_esc(subtitle)}</div>' if subtitle else ''}</div><span class="chart-range">{_esc(first_date)} — {_esc(last_date)}</span></div><div class="legend">{"".join(legend)}</div>
 <svg viewBox="0 0 {width} {height}" role="img" aria-label="{_esc(title)}"><line x1="{pad}" y1="{height-pad}" x2="{width-pad}" y2="{height-pad}" class="axis"/><line x1="{pad}" y1="{pad}" x2="{width-pad}" y2="{pad}" class="gridline"/><line x1="{pad}" y1="{height/2:.1f}" x2="{width-pad}" y2="{height/2:.1f}" class="gridline"/> {''.join(paths)}<text x="{pad}" y="16" class="axis-label">{_esc(fmt(high))}</text><text x="{pad}" y="{height-4}" class="axis-label">{_esc(fmt(low))}</text><text x="{pad}" y="{height-4}" dx="{width-2*pad}" text-anchor="end" class="axis-label">{_esc(last_date)}</text></svg></div>'''
 
@@ -135,7 +136,7 @@ def _svg_heatmap(rows: list[dict[str, Any]], left_key: str, right_key: str, valu
     if not ids:
         return '<div class="empty-chart">暂无可展示数据</div>'
     lookup = {(str(row.get(left_key)), str(row.get(right_key))): row.get(value_key) for row in rows}
-    size, left, top, cell = 760, 150, 54, 48
+    left, top, cell = 150, 54, 48
     width = left + cell * len(ids) + 20
     height = top + cell * len(ids) + 22
     vals = [float(value) for value in lookup.values() if value is not None]

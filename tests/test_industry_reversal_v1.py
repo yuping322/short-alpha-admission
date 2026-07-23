@@ -1,7 +1,7 @@
 """Tests for industry_reversal.py (industry_reversal_v1)."""
 from __future__ import annotations
 from pathlib import Path
-import pandas as pd, pytest
+import pytest
 from short_alpha_admission.strategies.industry_reversal import build_industry_reversal, STRATEGY_VERSION
 from short_alpha_admission.pit import validate_known_at
 from tests._batch3_fixtures import Batch3Provider, EmptyProvider

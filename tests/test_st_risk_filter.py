@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.strategies.st_risk_filter import chronic_loss_risk_mask
@@ -40,11 +39,11 @@ class TestChronicLossRiskMask:
         })
         result = chronic_loss_risk_mask(panel, _provider(fina), _FakeRequest())
         # Before the third loss year's publication: not flagged.
-        assert result.iloc[0] == False
-        assert result.iloc[1] == False
+        assert not result.iloc[0]
+        assert not result.iloc[1]
         # On and after the third loss year's publication date: flagged.
-        assert result.iloc[2] == True
-        assert result.iloc[3] == True
+        assert result.iloc[2]
+        assert result.iloc[3]
 
     def test_streak_broken_by_a_profitable_year_never_flags(self):
         fina = pd.DataFrame([
@@ -113,5 +112,5 @@ class TestChronicLossRiskMask:
         })
         result = chronic_loss_risk_mask(panel, _provider(fina), _FakeRequest())
         by_stock = dict(zip(panel["stock_code"], result))
-        assert by_stock["loser"] == True
-        assert by_stock["winner"] == False
+        assert by_stock["loser"]
+        assert not by_stock["winner"]

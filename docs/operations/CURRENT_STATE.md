@@ -1,6 +1,6 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-07-22`。
+盘点日期：`2026-07-23`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper、允许 production 是四个不同的结论；本文只报告有代码或产物证据支持的事实。
 
@@ -8,7 +8,7 @@
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
 
-发布链路：v0.1.9 是仅完成版本标记的中间标签；forward/data-release hardening 后的当前可部署版本为 v0.1.10。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验后，才能切换线上 cron。
+发布链路：v0.1.9 是仅完成版本标记的中间标签；全量候选清单、PIT 数据闸门和候选进程隔离完成后的当前可部署版本为 v0.1.12。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验后，才能切换线上 cron。
 
 ## 正式运行边界
 
@@ -24,7 +24,7 @@
 
 ## 当前策略与证据状态
 
-Registry 中存在大量策略和变体，它们是研究候选，不等于正式策略货架。新的正式四策略 forward roster 使用 `config/strategy_profiles/forward_paper_daily_v7.yaml`，四个策略均为 paper `ACTIVE`。新的全量候选 profile 使用 `config/strategy_profiles/forward_paper_candidates_v2.yaml`，收录104个唯一注册项：5个候选 `ACTIVE`、89个 `SHADOW`、8个 `DATA_BLOCKED`、1个 `ERROR_BLOCKED`、1个 `REJECTED`。这些状态把“暂时不能跑”和“历史归档”分开；旧 v1/v6 账本仍只读保留。
+Registry 中存在大量策略和变体，它们是研究候选，不等于正式策略货架。新的正式四策略 forward roster 使用 `config/strategy_profiles/forward_paper_daily_v7.yaml`，四个策略均为 paper `ACTIVE`。新的全量候选 profile 使用 `config/strategy_profiles/forward_paper_candidates_v2.yaml`，收录104个唯一注册项：5个候选 `ACTIVE`、97个 `SHADOW`、1个 `ERROR_BLOCKED`、1个 `REJECTED`。GDHS日度PIT面板现由候选cron在运行前延展到当日，`universe_csi1000_pit` 按最新有效快照检查；旧 v1/v6 账本仍只读保留。
 
 | 策略 | 代码接入 | 当前结论 | 启用状态 |
 |---|---|---|---|
@@ -37,11 +37,11 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 ## 数据与 Forward Paper
 
-本地读取验证至 `2026-07-17`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR 与 PIT 行业归属均可读。profile 预检全部通过；LHB 当日没有事件为预期的 `WARN`，不是数据阻断。
+本地读取验证至 `2026-07-22`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。2026-07-22 真实数据演练中，正式盘 4/4 ACTIVE 为 `READY`；候选盘 104/104 有状态，其中 102 个可运行策略为 `READY`，1 个 ERROR_BLOCKED 和 1 个 REJECTED 为预期 `NOT_RUN`，无 `FAILED` 或 `DATA_BLOCKED`。LHB 当日没有事件为预期的 `WARN`，不是数据阻断。
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-旧 v0.1.8/v0.1.10 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。新 v0.1.11 runtime 使用 `forward_paper_daily_v7_standalone_v1` 与 `forward_paper_candidates_v2_standalone_v1` 作为新账本标识；首次运行前必须按新 profile 冻结新 book。
+旧 v0.1.8/v0.1.10/v0.1.11 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。新 v0.1.12 runtime 使用 `forward_paper_daily_v7_0_1_12` 与 `forward_paper_candidates_v2_0_1_12` 作为新账本标识；首次运行前必须按新 profile 冻结新 book。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 
@@ -94,22 +94,22 @@ holdout 后，才允许另行开启 policy PnL 对照。
 
 # 首个交易日前或每日收盘后检查冻结账本
 .venv/bin/python ops/forward_paper_check.py \
-  --book var/short_alpha_review/paper/forward_paper_daily_v6
+  --book var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12
 
 # 需要 TUSHARE_TOKEN；刷新 core 数据并发布不可变 release
 .venv/bin/python ops/daily_refresh.py refresh --trade-date YYYY-MM-DD
 
 # 市场数据出现前冻结一本 forward book
 .venv/bin/python run_paper.py --paper-init --book-kind FORWARD \
-  --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
+  --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v6 --first-eligible-trade-date 2026-07-20
+  --run-id forward_paper_daily_v7_0_1_12 --first-eligible-trade-date 2026-07-23
 
 # 只有 DATA_READY 后才允许写 forward session
 .venv/bin/python run_paper.py --book-kind FORWARD --trade-date YYYY-MM-DD \
-  --profile config/strategy_profiles/forward_paper_daily_v6.yaml \
+  --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v6
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_12
 ```
 
 每日 forward session 只结算前一 session 保存的 `planned_orders.parquet`；不会在 T+1 重算昨日信号。每个 session 保存 profile、Card、代码、release 和前序 session 的关联证据。
@@ -411,6 +411,6 @@ option_pcr 不够）、精确 ST 预测过滤（需季度净利润/扣非水平�
 本正交前沿 tranche 与同日的 batch3 机制补齐 tranche（panic/oversold 反弹、
 趋势突破、涨停生态 leader/gap/reject、PEAD、lottery demand）合并进同一本
 `forward_paper_batch3_v1.yaml`（共 16 条，含 industry_heat 正交基准）。合并后
-全量 **732 passed / 5 skipped**，无回退；注册表 **104 个策略**。Batch3
+全量 **767 passed**，静态检查 **0 项**；注册表 **104 个策略**。Batch3
 已完成真实数据 admission（16/16 engineering PASS，16/16 Watch）；探索性策略
 （C/D 及机制补齐 tranche 多数）trial_census=missing。

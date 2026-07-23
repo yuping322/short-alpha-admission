@@ -102,6 +102,7 @@ class TestFactorFunctions:
         result = _compute_f3_vol_rel_mean(synthetic_panel)
         assert len(result) == len(synthetic_panel)
         assert result.dtype == float
+        assert np.isfinite(result).all()
 
     def test_f4_team_coin_shape(self, synthetic_panel):
         result = _compute_f4_team_coin(synthetic_panel)

@@ -5,8 +5,8 @@ MockProvider mirrors LocalTushareProvider._date_filter's start/end
 truncation so tests behave like production (a lesson from batch2 wave3).
 """
 from __future__ import annotations
-import numpy as np, pandas as pd
-from short_alpha_admission.market_data import DataRequest
+import numpy as np
+import pandas as pd
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
 N_STOCKS, N_DAYS, N_INDUSTRIES = 80, 340, 9
@@ -54,23 +54,34 @@ class Batch3Provider(MarketDataProvider):
 
     def read(self, dsid, req):
         f = self._panel
-        if req.start: f = f[f["trade_date"] >= pd.Timestamp(req.start)]
-        if req.end: f = f[f["trade_date"] <= pd.Timestamp(req.end)]
+        if req.start:
+            f = f[f["trade_date"] >= pd.Timestamp(req.start)]
+        if req.end:
+            f = f[f["trade_date"] <= pd.Timestamp(req.end)]
         if dsid == "stock_daily":
             return f[["stock_code", "trade_date", "open", "high", "low", "close",
                       "volume_shares", "amount_cny", "vwap", "pct_change"]].copy()
         if dsid == "daily_basic":
             return f[["stock_code", "trade_date", "circ_mv_cny", "turnover_rate_f_pct"]].copy()
         if dsid == "industry_pit":
-            if not self._with_industry: return pd.DataFrame()
-            r = f[["stock_code", "trade_date"]].copy(); r["industry_l2"] = r["stock_code"].map(self._inds); return r
+            if not self._with_industry:
+                return pd.DataFrame()
+            r = f[["stock_code", "trade_date"]].copy()
+            r["industry_l2"] = r["stock_code"].map(self._inds)
+            return r
         if dsid == "benchmark_csi1000":
             b = self._bm
-            if req.start: b = b[b["trade_date"] >= pd.Timestamp(req.start)]
-            if req.end: b = b[b["trade_date"] <= pd.Timestamp(req.end)]
+            if req.start:
+                b = b[b["trade_date"] >= pd.Timestamp(req.start)]
+            if req.end:
+                b = b[b["trade_date"] <= pd.Timestamp(req.end)]
             return b.copy()
         if dsid == "fina_indicator":
-            if not self._with_fina: return pd.DataFrame(columns=["stock_code","pub_date","stat_date","netprofit_yoy","roe_waa","ocf_to_profit"])
+            if not self._with_fina:
+                return pd.DataFrame(columns=[
+                    "stock_code", "pub_date", "stat_date", "netprofit_yoy",
+                    "roe_waa", "ocf_to_profit",
+                ])
             first = self._panel["trade_date"].min()
             sub = self._panel[self._panel["trade_date"] == first]
             return pd.DataFrame(dict(stock_code=sub["stock_code"].to_numpy(), pub_date=first, stat_date=first,
@@ -81,7 +92,8 @@ class Batch3Provider(MarketDataProvider):
         return pd.DataFrame()
 
     def known_at(self, ds, dates):
-        if len(dates) == 0: return pd.Series(dtype=str)
+        if len(dates) == 0:
+            return pd.Series(dtype=str)
         return pd.Series(pd.to_datetime(dates).map(lambda d: f"{d.date()}T18:00:00+08:00"), index=dates.index)
 
 

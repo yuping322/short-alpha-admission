@@ -43,7 +43,10 @@ def _artifact_hashes(root: Path) -> dict[str, str]:
 
 _STATIC_DATASETS = {"stock_basic", "universe_csi1000"}
 _EVENT_DATASETS = {"lhb_detail_summary"}
-_PIT_ASOF_DATASETS = {"fina_indicator"}
+_PIT_ASOF_DATASETS = {
+    "fina_indicator": "pub_date",
+    "universe_csi1000_pit": "snapshot_date",
+}
 
 
 def _prices(provider, signals: pd.DataFrame, start: str, end: str | None) -> pd.DataFrame:
@@ -183,11 +186,19 @@ def _source_health(provider, cards, date: str) -> pd.DataFrame:
                 elif is_event and frame.empty:
                     status, reason = "WARN", "no_event_rows_on_trade_date"
                 elif is_pit_asof:
-                    if frame.empty or "pub_date" not in frame.columns:
+                    date_column = _PIT_ASOF_DATASETS[dataset_id]
+                    if frame.empty or date_column not in frame.columns:
                         available = frame
                     else:
-                        pub_dates = pd.to_datetime(frame["pub_date"], errors="coerce")
-                        available = frame.loc[pub_dates.le(as_of)]
+                        publish_dates = pd.to_datetime(frame[date_column], errors="coerce")
+                        available = frame.loc[publish_dates.le(as_of)].copy()
+                        if dataset_id == "universe_csi1000_pit" and not available.empty:
+                            latest_snapshot = pd.to_datetime(
+                                available[date_column], errors="coerce"
+                            ).max()
+                            available = available.loc[
+                                pd.to_datetime(available[date_column], errors="coerce").eq(latest_snapshot)
+                            ]
                     covered = available["stock_code"].nunique() if "stock_code" in available else 0
                     coverage = covered / len(codes) if codes else 0.0
                     if not len(available):
@@ -742,7 +753,15 @@ def run_paper_daily(
     }])
     summary.to_csv(session / "deviation_summary.csv", index=False)
     pd.DataFrame(strategy_status).to_csv(session / "strategy_status.csv", index=False)
-    active_ready = any(row.get("run_state") == "ACTIVE" and row.get("status") in {"READY", "NO_SIGNAL"} for row in strategy_status)
+    has_runnable = any(row.get("run_state") in {"ACTIVE", "SHADOW"} for row in strategy_status)
+    has_active = any(row.get("run_state") == "ACTIVE" for row in strategy_status)
+    ready = any(
+        row.get("run_state") == "ACTIVE" and row.get("status") in {"READY", "NO_SIGNAL"}
+        for row in strategy_status
+    ) if has_active else any(
+        row.get("run_state") == "SHADOW" and row.get("status") in {"READY", "NO_SIGNAL"}
+        for row in strategy_status
+    )
     # A candidate SHADOW sleeve is an observation, not a dependency of the
     # portfolio.  Its stale feed or builder error is recorded per strategy but
     # must not poison an otherwise valid daily session.  Formal ACTIVE errors
@@ -752,7 +771,7 @@ def run_paper_daily(
         for row in strategy_status
     )
     session_status = "PARTIAL" if active_errors else "COMPLETE"
-    if not active_ready:
+    if has_runnable and not ready:
         session_status = "FAILED"
     write_json(session / "manifest.json", {
         "schema_version": "paper_session/1.1", "run_id": run_id, "mode": "paper_daily",

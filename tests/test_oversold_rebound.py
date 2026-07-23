@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -12,7 +11,6 @@ from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.strategies.oversold_rebound import (
     STRATEGY_VERSION,
-    MIN_CIRC_MV_CNY,
     build_oversold_rebound,
 )
 

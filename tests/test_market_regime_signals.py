@@ -1,6 +1,6 @@
 """Hand-computed checks for market_regime_signals.py helpers."""
 from __future__ import annotations
-import numpy as np, pandas as pd
+import pandas as pd
 from short_alpha_admission.strategies.market_regime_signals import (
     bull_bear_regime, crowding_timing, market_breadth, pcr_panic_percentile,
 )

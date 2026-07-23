@@ -54,7 +54,7 @@ def _compute_f1_corr_close_vol(panel: pd.DataFrame) -> pd.Series:
 
     corr = panel.groupby("stock_code", group_keys=False)[["close", "volume_shares"]].apply(_roll_corr)
     corr.index = panel.index
-    return -corr.fillna(0.0)
+    return -corr.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
 def _compute_f2_short_term_rev(panel: pd.DataFrame) -> pd.Series:
@@ -67,7 +67,6 @@ def _compute_f2_short_term_rev(panel: pd.DataFrame) -> pd.Series:
 
 def _compute_f3_vol_rel_mean(panel: pd.DataFrame) -> pd.Series:
     """F3: rank(-1 * ts_delta(volume, 5) / ts_mean(volume, 20))."""
-    vol = panel["volume_shares"]
     delta = panel.groupby("stock_code", group_keys=False)["volume_shares"].transform(
         lambda x: x.diff(DELTA_WINDOW),
     )
@@ -75,13 +74,13 @@ def _compute_f3_vol_rel_mean(panel: pd.DataFrame) -> pd.Series:
         lambda x: x.rolling(VOLUME_MA_WINDOW, min_periods=5).mean(),
     )
     ratio = delta / ma.replace(0.0, np.nan)
-    return (-ratio).fillna(0.0)
+    return (-ratio).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
 def _compute_f4_team_coin(panel: pd.DataFrame) -> pd.Series:
     """F4: TeamCoin conditional intraday momentum (jk2bt digest)."""
     ret_intraday = panel["close"] / panel["open"].replace(0.0, np.nan) - 1.0
-    ret_intraday = ret_intraday.fillna(0.0)
+    ret_intraday = ret_intraday.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
     ret_20d = ret_intraday.groupby(panel["stock_code"], group_keys=False).transform(
         lambda x: x.rolling(TEAMCOIN_WINDOW, min_periods=5).mean(),

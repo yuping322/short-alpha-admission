@@ -41,16 +41,16 @@ strategies:
   - {strategy_id: flow_calm_flow_turn, version: v1, allocation: 0, run_state: SHADOW, family_id: moneyflow_family}
   - {strategy_id: f7_f15_resonance, version: v1_pure_resonance, allocation: 0, run_state: SHADOW, family_id: f7_f15_resonance}
   - {strategy_id: f7_f15_resonance_v8, version: v8_improved, allocation: 0.05, run_state: ACTIVE, family_id: f7_f15_resonance}
-  - {strategy_id: zhihu_gdhs_small_cap, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: gdhs_zhihu_small}
-  - {strategy_id: zhihu_momentum_fusion, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: gdhs_zhihu_small}
+  - {strategy_id: zhihu_gdhs_small_cap, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_zhihu_small}
+  - {strategy_id: zhihu_momentum_fusion, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_zhihu_small}
   - {strategy_id: pure_small_mv, version: v1, allocation: 0, run_state: SHADOW, family_id: pure_small_cap}
-  - {strategy_id: small_cap_enhanced, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: gdhs_zhihu_small}
-  - {strategy_id: small_cap_div_lowvol, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: small_cap_price_volume}
-  - {strategy_id: small_cap_momentum, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: gdhs_zhihu_small}
-  - {strategy_id: gdhs_quality_fusion, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: gdhs_quality}
+  - {strategy_id: small_cap_enhanced, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_zhihu_small}
+  - {strategy_id: small_cap_div_lowvol, version: v1, allocation: 0, run_state: SHADOW, family_id: small_cap_price_volume}
+  - {strategy_id: small_cap_momentum, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_zhihu_small}
+  - {strategy_id: gdhs_quality_fusion, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_quality}
   - {strategy_id: rolling_ic_fusion_v5_clean, version: v5_clean_v1, allocation: 0, run_state: SHADOW, family_id: rolling_ic_fusion}
-  - {strategy_id: small_cap_fusion, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: gdhs_zhihu_small}
-  - {strategy_id: small_cap_quality_flow_fusion, version: v1, allocation: 0, run_state: DATA_BLOCKED, family_id: small_cap_quality_flow_value}
+  - {strategy_id: small_cap_fusion, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_zhihu_small}
+  - {strategy_id: small_cap_quality_flow_fusion, version: v1, allocation: 0, run_state: SHADOW, family_id: small_cap_quality_flow_value}
   - {strategy_id: cgo_disposition_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: cgo_disposition}
   - {strategy_id: cgo_disposition_v1_d10, version: v1, allocation: 0, run_state: SHADOW, family_id: cgo_disposition}
   - {strategy_id: pv_short_cycle_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: pv_short_cycle}
@@ -138,4 +138,3 @@ execution:
   renormalize_after_reject: false
 portfolio: {capital_base_cny: 10000000}
 outputs: {root: var/short_alpha_review/paper, fingerprint_inputs: true}
-

@@ -12,7 +12,6 @@ from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.strategies.cgo_disposition import (
     STRATEGY_VERSION,
-    N_LOOKBACK,
     build_cgo_disposition,
     _reference_price,
     _compute_cgo,

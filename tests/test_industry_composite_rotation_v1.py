@@ -1,7 +1,7 @@
 """Tests for industry_composite_rotation.py (industry_composite_rotation_v1)."""
 from __future__ import annotations
 from pathlib import Path
-import pandas as pd, pytest
+import pytest
 from short_alpha_admission.strategies.industry_composite_rotation import build_industry_composite_rotation, STRATEGY_VERSION
 from short_alpha_admission.pit import validate_known_at
 from tests._batch3_fixtures import Batch3Provider, EmptyProvider

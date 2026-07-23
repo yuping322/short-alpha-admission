@@ -81,7 +81,6 @@ def mock_provider(synthetic_panel: pd.DataFrame, synthetic_benchmark: pd.DataFra
                 # pub_date at the very first trade_date so merge_asof has
                 # something to carry forward for every subsequent date.
                 first_date = self._panel["trade_date"].min()
-                codes = self._panel["stock_code"].unique()
                 sub = self._panel[self._panel["trade_date"] == first_date]
                 return pd.DataFrame({
                     "stock_code": sub["stock_code"].to_numpy(),

@@ -36,7 +36,7 @@ def main() -> int:
     parser.add_argument("--check-only", action="store_true", help="validate current-day source freshness without writing a paper session")
     parser.add_argument("--history-start", default="2021-01-01")
     parser.add_argument("--output-root", default=str(paper_root(PROJECT)))
-    parser.add_argument("--profile", default=str(PROJECT / "config" / "strategy_profiles" / "forward_paper_daily_v6.yaml"))
+    parser.add_argument("--profile", default=str(PROJECT / "config" / "strategy_profiles" / "forward_paper_daily_v7.yaml"))
     parser.add_argument("--book-kind", choices=["REHEARSAL", "FORWARD"], default="REHEARSAL")
     parser.add_argument("--paper-init", action="store_true", help="freeze a book before its first forward signal")
     parser.add_argument("--first-eligible-trade-date")

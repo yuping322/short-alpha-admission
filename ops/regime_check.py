@@ -213,7 +213,7 @@ def run_check(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate a T-day market regime and research activation candidate plan")
     parser.add_argument("--trade-date", required=True)
-    parser.add_argument("--profile", default=str(PROJECT / "config" / "strategy_profiles" / "forward_paper_daily_v6.yaml"))
+    parser.add_argument("--profile", default=str(PROJECT / "config" / "strategy_profiles" / "forward_paper_daily_v7.yaml"))
     parser.add_argument("--policy", default=str(PROJECT / "config" / "regime" / "activation_policy.forward_holdout_v1.yaml"))
     parser.add_argument("--output-dir")
     parser.add_argument(

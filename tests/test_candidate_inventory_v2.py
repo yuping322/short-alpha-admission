@@ -19,8 +19,8 @@ def test_candidate_inventory_has_no_archived_rows() -> None:
     assert len(config.allocations) == 104
     assert not any(item.run_state == "ARCHIVED" for item in config.allocations)
     assert sum(item.run_state == "ACTIVE" for item in config.allocations) == 5
-    assert sum(item.run_state == "SHADOW" for item in config.allocations) == 89
-    assert sum(item.run_state == "DATA_BLOCKED" for item in config.allocations) == 8
+    assert sum(item.run_state == "SHADOW" for item in config.allocations) == 97
+    assert sum(item.run_state == "DATA_BLOCKED" for item in config.allocations) == 0
     assert sum(item.run_state == "ERROR_BLOCKED" for item in config.allocations) == 1
     assert sum(item.run_state == "REJECTED" for item in config.allocations) == 1
 
