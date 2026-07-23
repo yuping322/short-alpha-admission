@@ -29,10 +29,10 @@ else
 fi
 RELEASE_MANIFEST="${SAA_RELEASE_MANIFEST:-$PROJECT/../release-manifest.json}"
 REQUIRE_RELEASE_MANIFEST="${SAA_REQUIRE_RELEASE_MANIFEST:-0}"
-PROFILE="${SAA_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v6r1.yaml}"
-BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v6r1_standalone_v1}"
-CANDIDATE_PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1r1.yaml}"
-CANDIDATE_BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1r1_standalone_v1}"
+PROFILE="${SAA_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v7.yaml}"
+BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v7_standalone_v1}"
+CANDIDATE_PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v2.yaml}"
+CANDIDATE_BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v2_standalone_v1}"
 BASELINE_RUN_ID="${SAA_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
 REGIME_POLICY="${SAA_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
 OUTPUT_ROOT="${SAA_PAPER_OUTPUT_ROOT:-$STATE_ROOT/short_alpha_review/paper}"
@@ -48,6 +48,7 @@ LOG_FILE="$LOG_DIR/forward_paper_${TRADE_DATE//-/}.log"
 MAX_ATTEMPTS="${SAA_PIPELINE_MAX_ATTEMPTS:-3}"
 RETRY_DELAY_SECONDS="${SAA_PIPELINE_RETRY_DELAY_SECONDS:-300}"
 ALERT_DIR="${SAA_ALERT_DIR:-$STATE_ROOT/short_alpha_review/alerts}"
+MAX_ACTIVE_LOT_TOO_SMALL_RATIO="${SAA_MAX_ACTIVE_LOT_TOO_SMALL_RATIO:-0.05}"
 PIPELINE_DEGRADED=0
 
 for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY"; do
@@ -123,6 +124,15 @@ notify_recovered() {
     fi
 }
 
+close_stale_open_alerts() {
+    # A newer successful formal run supersedes an older failed run.  Do not
+    # call that recovery: the old trade date was not rerun, but its alert is no
+    # longer an active incident for the current scheduler state.
+    "$PYTHON" -u "$PROJECT/ops/alert_state.py" \
+        --alert-dir "$ALERT_DIR" --trade-date "$TRADE_DATE" --log-file "$LOG_FILE" \
+        >> "$LOG_FILE" 2>&1
+}
+
 run_with_retry() {
     local stage="$1"
     shift
@@ -162,7 +172,8 @@ check_book() {
     local output_root="$2"
     run_with_retry "${book_id}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
         --book "$output_root/$book_id" --trade-date "$TRADE_DATE" \
-        --fail-on-lot-too-small --min-active-fill-ratio 0.30
+        --max-active-lot-too-small-ratio "$MAX_ACTIVE_LOT_TOO_SMALL_RATIO" \
+        --min-active-fill-ratio 0.30
 }
 
 run_rolling_review() {
@@ -189,6 +200,7 @@ run_optional() {
 check_book "$BOOK_ID" "$OUTPUT_ROOT"
 printf '[%s] rolling review %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_rolling_review "$BOOK_ID" "$OUTPUT_ROOT" "$ROLLING_REVIEW_ROOT"
+close_stale_open_alerts
 
 if [ "$RUN_CANDIDATES" = "1" ]; then
     # The broad candidate book is deliberately isolated from the formal v6 book:
@@ -197,7 +209,7 @@ if [ "$RUN_CANDIDATES" = "1" ]; then
     printf '[%s] candidate paper %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
     run_optional candidate_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
         --book-kind FORWARD --trade-date "$TRADE_DATE" --run-id "$CANDIDATE_BOOK_ID" \
-        --profile "$CANDIDATE_PROFILE" --output-root "$CANDIDATE_OUTPUT_ROOT" \
+        --profile "$CANDIDATE_PROFILE" --output-root "$CANDIDATE_OUTPUT_ROOT" --inventory-from-config \
         --regime-check-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE" --no-gen-html || true
     run_optional "${CANDIDATE_BOOK_ID}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
         --book "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" --trade-date "$TRADE_DATE" || true

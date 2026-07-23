@@ -53,6 +53,25 @@ def test_akshare_pcr_uses_current_tushare_option_tape_when_sse_schema_breaks(mon
     assert result.loc[0, "pcr_volume"] == 1.0
 
 
+def test_pcr_fallback_returns_empty_for_changed_tushare_schema(monkeypatch) -> None:
+    class BrokenOptionTape:
+        def opt_daily(self, **_kwargs) -> pd.DataFrame:
+            return pd.DataFrame({"contract": ["10000001.SH"]})
+
+        def opt_basic(self, **_kwargs) -> pd.DataFrame:
+            return pd.DataFrame({"ts_code": ["10000001.SH"]})
+
+    monkeypatch.setitem(
+        sys.modules,
+        "akshare",
+        SimpleNamespace(option_daily_stats_sse=lambda **_kwargs: pd.DataFrame()),
+    )
+
+    result = AksharePCRSource(tushare_pro=BrokenOptionTape()).fetch("option_pcr", "2026-07-21")
+
+    assert result.empty
+
+
 def test_refresh_publishes_a_complete_core_release(tmp_path: Path) -> None:
     result = DailyRefresh(tmp_path, FakeTushare()).run("2026-07-17")
     assert result.status == "DATA_READY"

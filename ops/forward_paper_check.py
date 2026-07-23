@@ -205,8 +205,16 @@ def main() -> int:
     parser.add_argument("--trade-date")
     parser.add_argument("--capital-base-cny", type=float, default=10_000_000.0)
     parser.add_argument("--fail-on-lot-too-small", action="store_true")
+    parser.add_argument(
+        "--max-active-lot-too-small-ratio",
+        type=float,
+        default=0.0,
+        help="fail when ACTIVE LOT_TOO_SMALL ratio exceeds this value; 0 disables the ratio gate",
+    )
     parser.add_argument("--min-active-fill-ratio", type=float, default=0.0)
     args = parser.parse_args()
+    if not 0.0 <= args.max_active_lot_too_small_ratio <= 1.0:
+        parser.error("--max-active-lot-too-small-ratio must be between 0 and 1")
     if args.trade_date:
         session = args.book / "sessions" / f"trade_date={args.trade_date}"
         if not session.exists():
@@ -217,6 +225,15 @@ def main() -> int:
         # formal operational gate.
         if args.fail_on_lot_too_small and payload.get("active_lot_too_small_count", 0):
             payload["check_status"] = "ACTIVE_LOT_TOO_SMALL"
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+            return 2
+        active_lot_ratio = float(payload.get("active_lot_too_small_ratio", 0.0) or 0.0)
+        if (
+            args.max_active_lot_too_small_ratio > 0.0
+            and active_lot_ratio > args.max_active_lot_too_small_ratio
+        ):
+            payload["check_status"] = "ACTIVE_LOT_TOO_SMALL_RATIO"
+            payload["max_active_lot_too_small_ratio"] = args.max_active_lot_too_small_ratio
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
             return 2
         fill_ratio = payload.get("active_fill_ratio")

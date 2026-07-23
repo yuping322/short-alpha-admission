@@ -157,7 +157,11 @@ present.
   orders to settle. On 2026-07-21, inspect fills, `LOT_TOO_SMALL`, capital use
   and first PnL with `ops/forward_paper_check.py`.
 - The scheduler retries each stage three times, persists an `OPEN` alert after
-  final failure, and marks it `RECOVERED` after a later successful run.
+  final failure, and marks it `RECOVERED` after a later same-date successful
+  run. A newer successful formal run marks older unresolved alerts
+  `SUPERSEDED`; this closes stale incidents without claiming the old date was
+  rerun. ACTIVE board-lot rejections remain visible and only block the formal
+  check when their ratio exceeds the configured threshold (5% by default).
 - The first reliable evaluation window begins only after continuous forward
   sessions. Treat the first 20 trading days as operational validation; use at
   least 60 trading days, and enough sparse LHB events, before discussing a

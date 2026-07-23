@@ -92,15 +92,27 @@ class AksharePCRSource:
         else:
             pro = self.tushare_pro
         date = pd.Timestamp(trade_date).strftime("%Y%m%d")
-        daily = pro.opt_daily(exchange="SSE", trade_date=date)
-        basic = pro.opt_basic(
-            exchange="SSE",
-            fields="ts_code,call_put,list_date,delist_date",
-        )
-        if not isinstance(daily, pd.DataFrame) or daily.empty or not isinstance(basic, pd.DataFrame) or basic.empty:
+        try:
+            daily = pro.opt_daily(exchange="SSE", trade_date=date)
+            basic = pro.opt_basic(
+                exchange="SSE",
+                fields="ts_code,call_put,list_date,delist_date",
+            )
+        except Exception:
+            # A vendor schema/API failure must degrade to an auditable empty
+            # source response, not leak a KeyError out of the refresh loop.
+            return pd.DataFrame()
+        if (
+            not isinstance(daily, pd.DataFrame)
+            or daily.empty
+            or not isinstance(basic, pd.DataFrame)
+            or basic.empty
+            or not {"ts_code", "vol"}.issubset(daily.columns)
+            or not {"ts_code", "call_put"}.issubset(basic.columns)
+        ):
             return pd.DataFrame()
         merged = daily.merge(basic[["ts_code", "call_put"]], on="ts_code", how="left")
-        volume = pd.to_numeric(merged.get("vol"), errors="coerce").fillna(0.0)
+        volume = pd.to_numeric(merged["vol"], errors="coerce").fillna(0.0)
         kind = merged.get("call_put", pd.Series("", index=merged.index)).astype(str).str.upper()
         call_volume = float(volume.loc[kind.eq("C")].sum())
         put_volume = float(volume.loc[kind.eq("P")].sum())
@@ -119,10 +131,10 @@ class AksharePCRSource:
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
         if dataset_id != "option_pcr":
             raise KeyError(dataset_id)
-        import akshare as ak
         try:
+            import akshare as ak
             raw = ak.option_daily_stats_sse(date=pd.Timestamp(trade_date).strftime("%Y%m%d"))
-        except KeyError:
+        except Exception:
             raw = pd.DataFrame()
         if raw is not None and not raw.empty:
             out = pd.DataFrame({
@@ -136,7 +148,10 @@ class AksharePCRSource:
             })
             if out["pcr_volume"].notna().any():
                 return out
-        return self._tushare_volume_pcr(trade_date)
+        try:
+            return self._tushare_volume_pcr(trade_date)
+        except Exception:
+            return pd.DataFrame()
 
 
 @dataclass

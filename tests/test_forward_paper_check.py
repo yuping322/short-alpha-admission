@@ -1,8 +1,11 @@
 from pathlib import Path
+import json
+import sys
 
 import pandas as pd
 
-from ops.forward_paper_check import build_book_status, build_report
+from ops.alert_state import supersede_open_alerts
+from ops.forward_paper_check import build_book_status, build_report, main
 from short_alpha_admission.paper_book import release_manifest
 
 
@@ -27,6 +30,37 @@ def test_forward_paper_check_reports_lot_rejections_and_active_usage(tmp_path: P
     assert report["active_fill_ratio"] == 0.5
     assert report["shadow_fill_ratio"] == 1.0
     assert report["portfolio_net_return"] == 0.01
+
+
+def test_forward_paper_check_supports_a_ratio_gate_for_active_lot_rejections(
+    tmp_path: Path, monkeypatch
+) -> None:
+    session = tmp_path / "sessions" / "trade_date=2026-07-21"
+    session.mkdir(parents=True)
+    fills = [
+        {"execution_status": "REJECTED", "reject_reason": "LOT_TOO_SMALL", "run_state": "ACTIVE", "requested_notional": 10_000.0, "filled_notional": 0.0},
+    ] + [
+        {"execution_status": "FILLED", "reject_reason": "", "run_state": "ACTIVE", "requested_notional": 10_000.0, "filled_notional": 10_000.0}
+        for _ in range(29)
+    ]
+    pd.DataFrame(fills).to_parquet(session / "fills.parquet", index=False)
+    monkeypatch.setattr(sys, "argv", [
+        "forward_paper_check", "--book", str(tmp_path), "--trade-date", "2026-07-21",
+        "--max-active-lot-too-small-ratio", "0.05",
+    ])
+    assert main() == 0
+
+
+def test_stale_open_alert_is_superseded_by_a_newer_successful_run(tmp_path: Path) -> None:
+    alert = tmp_path / "forward_paper_20260722.json"
+    alert.write_text(json.dumps({"status": "OPEN", "trade_date": "2026-07-22"}), encoding="utf-8")
+
+    changed = supersede_open_alerts(tmp_path, "2026-07-23", "/tmp/forward_paper_20260723.log")
+
+    assert changed == [alert]
+    payload = json.loads(alert.read_text(encoding="utf-8"))
+    assert payload["status"] == "SUPERSEDED"
+    assert payload["superseded_by_trade_date"] == "2026-07-23"
 
 
 def test_forward_paper_book_status_accepts_frozen_book_without_sessions(tmp_path: Path) -> None:
