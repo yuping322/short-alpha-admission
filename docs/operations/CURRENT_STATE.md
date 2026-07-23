@@ -24,7 +24,7 @@
 
 ## 当前策略与证据状态
 
-Registry 中存在大量策略和变体，它们是研究候选，不等于正式策略货架。正式四策略 forward roster 固定在 `config/strategy_profiles/forward_paper_daily_v6.yaml`。扩展 profile 保留 17 条定义，其中 11 条当前例行、6 条因 GDHS/财务/PIT 数据未自动化而 `ARCHIVED`；两本账本不能混合解释。
+Registry 中存在大量策略和变体，它们是研究候选，不等于正式策略货架。新的正式四策略 forward roster 使用 `config/strategy_profiles/forward_paper_daily_v7.yaml`，四个策略均为 paper `ACTIVE`。新的全量候选 profile 使用 `config/strategy_profiles/forward_paper_candidates_v2.yaml`，收录104个唯一注册项：5个候选 `ACTIVE`、89个 `SHADOW`、8个 `DATA_BLOCKED`、1个 `ERROR_BLOCKED`、1个 `REJECTED`。这些状态把“暂时不能跑”和“历史归档”分开；旧 v1/v6 账本仍只读保留。
 
 | 策略 | 代码接入 | 当前结论 | 启用状态 |
 |---|---|---|---|
@@ -41,7 +41,7 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-线上 v0.1.8 forward book 为 `forward_paper_daily_v6r1_0_1_6`，候选 book 为 `forward_paper_candidates_v1_0_1_6`；两本账截至本盘点日均已生成 2026-07-21、2026-07-22 两个真实 session。v0.1.10 的不可变 cutover books 已预建为 `forward_paper_daily_v6r1_0_1_10` 与 `forward_paper_candidates_v1_0_1_10`，首个可记录交易日为 `2026-07-23`；旧 books 保留只读，不原地改写。正式盘 2026-07-22 的旧 runtime 严格执行检查曾因一笔 ACTIVE `LOT_TOO_SMALL` 保持告警。v5、v18 和更早账本保留为只读证据，不再追加。
+旧 v0.1.8/v0.1.10 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。新 v0.1.11 runtime 使用 `forward_paper_daily_v7_standalone_v1` 与 `forward_paper_candidates_v2_standalone_v1` 作为新账本标识；首次运行前必须按新 profile 冻结新 book。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 

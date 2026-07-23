@@ -2,33 +2,34 @@
 
 ## Purpose
 
-The formal book records forward observations for the frozen profile
-`config/strategy_profiles/forward_paper_daily_v6.yaml` and book
-`forward_paper_daily_v6`. A separate `forward_paper_candidates_v1` book runs
-17 registered paper-roster definitions for broad evidence collection. Eleven
-currently have a daily-data contract; six remain `ARCHIVED` until their feeds
-are automated. Neither book routes live orders.
+The formal book records forward observations for the new profile
+`config/strategy_profiles/forward_paper_daily_v7.yaml` and book
+`forward_paper_daily_v7_standalone_v1`. A separate
+`forward_paper_candidates_v2` book records all 104 unique registry entries:
+five candidate ACTIVE sleeves, 89 SHADOW sleeves, eight DATA_BLOCKED rows,
+one ERROR_BLOCKED row, and one REJECTED row. Neither book routes live orders.
 It is not broker routing, not a live account, and not a place to optimize a
 strategy after each bad day.  A session is created only after T-day data has
 arrived; the resulting signal is a T+1 planned order.
 
-The fixed baseline is defined by the frozen paper profile:
+The new formal baseline is defined by the frozen paper profile:
 
 | Strategy | Allocation | Entry | Holding period |
 |---|---:|---|---:|
-| E5c Top 30 | 0% / Shadow | T+1 VWAP | D10 |
-| Industry Heat | 5% | T+1 VWAP | D3 |
+| E5c Top 30 | 35% / Active | T+1 VWAP | D10 |
+| Industry Heat | 15% / Active | T+1 VWAP | D3 |
 | Moneyflow repair (legacy control) | 20% | T+1 VWAP | D5 |
-| LHB overlay | 0% / Shadow | T+1 VWAP | D3 |
-| Cash | 75% | - | - |
+| LHB overlay | 5% / Active | T+1 VWAP | D3 |
+| Cash | 25% | - | - |
 
 No regime rule changes these weights in the first forward book. Moneyflow's
 20% is paper-NAV evidence only; its card remains `legacy_baseline`, its
 admission status is `NOT_APPROVED`, and it cannot route live orders. Regime
-and activation remain observational outputs. The candidate book runs 5 ACTIVE
-research allocations and 6 SHADOW standalone sleeves. Six additional
-definitions remain visible as `ARCHIVED`; its NAV must not be combined with
-formal v6 NAV.
+and activation remain observational outputs. The candidate book runs five
+ACTIVE research allocations and measures SHADOW standalone sleeves
+independently. Inventory-only rows retain explicit DATA_BLOCKED,
+ERROR_BLOCKED, or REJECTED reasons; their NAV is never combined with formal
+NAV.
 
 ## Start Conditions
 
