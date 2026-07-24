@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable
 
 import pandas as pd
 import yaml
@@ -81,6 +81,29 @@ from .strategies.f7_f15_resonance import (
     STRATEGY_VERSION as F7F15_VERSION,
     V8_VERSION as F7F15_V8_VERSION,
 )
+
+
+Builder = Callable[..., tuple[pd.DataFrame, pd.DataFrame]]
+
+
+def _adapt(fn: Builder, **fixed_kwargs: object) -> Builder:
+    """Adapt a strategies.build_xxx function to the registry Builder protocol.
+
+    Fixed kwargs (e.g. variant="multi_vote_any_two") are bound at adaptation
+    time; kwargs passed by the caller later override the fixed values.
+    """
+    def _builder(
+        root: Path,
+        start: str,
+        end: str | None,
+        *,
+        data_provider,
+        **kwargs,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        merged = {**fixed_kwargs, **kwargs}
+        return fn(root, start, end, data_provider=data_provider, **merged)
+    _builder.__name__ = f"_adapt_{getattr(fn, '__name__', 'unknown')}"
+    return _builder
 
 
 
@@ -211,9 +234,6 @@ def _build_industry_breadth_rotation(root: Path, start: str, end: str | None, *,
 
 
 
-
-
-Builder = Callable[[Path, str, Optional[str]], tuple[pd.DataFrame, pd.DataFrame]]
 
 
 @dataclass(frozen=True)
@@ -357,21 +377,6 @@ def _build_industry_heat_v4(root: Path, start: str, end: str | None, *, data_pro
         obs["strategy_id"] = "industry_heat_v4"
     return signals, obs
 
-
-def _build_moneyflow(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_moneyflow_repair(root, start, end, data_provider=data_provider)
-
-def _build_structure(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_structure_repair(root, start, end, data_provider=data_provider)
-
-def _build_mf_confirm(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_moneyflow_confirm(root, start, end, data_provider=data_provider)
-
-def _build_flow_netmf(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_flow_netmf_tech(root, start, end, data_provider=data_provider)
-
-def _build_flow_calm(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_flow_calm_flow_turn(root, start, end, data_provider=data_provider)
 
 def _build_zhihu_gdhs_small_cap(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     return build_zhihu_gdhs_small_cap(root, start, end, data_provider=data_provider)
@@ -560,14 +565,14 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         ),
 
         "moneyflow_repair": StrategySpec(
-            strategy_id="moneyflow_repair", version=MONEYFLOW_VERSION, builder=_build_moneyflow,
+            strategy_id="moneyflow_repair", version=MONEYFLOW_VERSION, builder=_adapt(build_moneyflow_repair),
             card_path=cards / "moneyflow_repair.yaml", role="Window", default_weight=0.0,
             entry_model="next_vwap", hold_days=5,
             metadata={"source_quality": "local_contract_v1", "family": "moneyflow_repair", "known_at_policy": "T_after_close"},
             uses_market_data_provider=True,
         ),
         "structure_repair": StrategySpec(
-            strategy_id="structure_repair", version=STRUCTURE_VERSION, builder=_build_structure,
+            strategy_id="structure_repair", version=STRUCTURE_VERSION, builder=_adapt(build_structure_repair),
             card_path=cards / "structure_repair.yaml", role="Core", default_weight=0.18,
             entry_model="next_vwap", hold_days=5,
             metadata={
@@ -578,7 +583,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "moneyflow_confirm": StrategySpec(
-            strategy_id="moneyflow_confirm", version=MONEYFLOW_CONFIRM_VERSION, builder=_build_mf_confirm,
+            strategy_id="moneyflow_confirm", version=MONEYFLOW_CONFIRM_VERSION, builder=_adapt(build_moneyflow_confirm),
             card_path=cards / "moneyflow_confirm.yaml", role="Overlay", default_weight=0.03,
             entry_model="next_vwap", hold_days=5,
             metadata={
@@ -589,7 +594,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "flow_netmf_tech": StrategySpec(
-            strategy_id="flow_netmf_tech", version=FLOW_NETMF_TECH_VERSION, builder=_build_flow_netmf,
+            strategy_id="flow_netmf_tech", version=FLOW_NETMF_TECH_VERSION, builder=_adapt(build_flow_netmf_tech),
             card_path=cards / "flow_netmf_tech.yaml", role="Window", default_weight=0.04,
             entry_model="next_vwap", hold_days=5,
             metadata={
@@ -600,7 +605,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
        "flow_calm_flow_turn": StrategySpec(
-           strategy_id="flow_calm_flow_turn", version=FLOW_CALM_FLOW_TURN_VERSION, builder=_build_flow_calm,
+           strategy_id="flow_calm_flow_turn", version=FLOW_CALM_FLOW_TURN_VERSION, builder=_adapt(build_flow_calm_flow_turn),
             card_path=cards / "flow_calm_flow_turn.yaml", role="Window", default_weight=0.05,
            entry_model="next_vwap", hold_days=5,
            metadata={
