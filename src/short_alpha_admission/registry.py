@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Any, Protocol
 
 import pandas as pd
 import yaml
+
+if TYPE_CHECKING:
+    from .market_data.provider import MarketDataProvider
 
 from .strategies import (
     build_e5c,
@@ -83,10 +86,18 @@ from .strategies.f7_f15_resonance import (
 )
 
 
-Builder = Callable[..., tuple[pd.DataFrame, pd.DataFrame]]
+class Builder(Protocol):
+    def __call__(
+        self,
+        root: Path,
+        start: str,
+        end: str | None,
+        *,
+        data_provider: MarketDataProvider,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]: ...
 
 
-def _adapt(fn: Builder, **fixed_kwargs: object) -> Builder:
+def _adapt(fn: Builder, **fixed_kwargs: Any) -> Builder:
     """Adapt a strategies.build_xxx function to the registry Builder protocol.
 
     Fixed kwargs (e.g. variant="multi_vote_any_two") are bound at adaptation
@@ -120,10 +131,6 @@ class StrategySpec:
     hold_days: int
     metadata: dict[str, object] = field(default_factory=dict)
     uses_market_data_provider: bool = False
-
-
-def _build_lhb(root: Path, start: str, end: str | None) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_overlay(root, start, end, variant="multi_vote_any_two")
 
 
 def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
