@@ -1,0 +1,86 @@
+schema_version: strategy_card/1.1
+strategy_id: limit_up_leader_gated_v1
+version: v1
+display_name: 冲天炮最高板（D-06，市场门控版）
+status: research
+hypothesis:
+  economic_logic: 与 limit_up_leader_v1 相同的龙头跟随机制，额外加一个市场广度门控——大盘3日线性拟合斜率>0 且市场当日最大连板数>2——只在"情绪扩散、连板梯队健康"的环境下才出手，回避冷淡期的假龙头。
+  expected_edge: 源文件未提供本项目可获取的独立回测数字；本 admission run 是首次统一口径证据。
+  falsification: 统一 T+1 VWAP + 15bp 口径下 lockbox 净收益不为正，或门控相比无门控版本(limit_up_leader_v1)没有带来可归因的风险调整收益改善。
+signal_definition:
+  beta: limit_up_ecology
+  alpha: limit_up_leader
+  selection: daily top 10 csi1000, market-wide max board-height names, gated
+  side: long
+  hold_days: 3
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 10
+  hold_days: 3
+  require_market_gate: true
+  market_gate_window: 3
+  min_market_max_board: 2
+regime:
+  expected:
+  - risk_on_diffusion
+  forbidden:
+  - systematic_selloff
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  point_in_time_risks:
+  - market_wide_limit_up_count_gate_approximated_via_max_board_height
+evidence:
+  external_project: jk2bt-main
+  external_evidence_id: "20_冲天炮最高板策略，收益惊呆了我"
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies
+  experiment_family: limit_up_ecology
+  final_experiment_id: limit_up_leader_gated_v1
+  trial_census_status: single_source_no_census
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- no_auction_or_minute_data
+- queue_join_fill_not_modeled
+- path_dependent_exit_not_modeled
+- market_wide_limit_up_count_gate_approximated_via_max_board_height
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.03
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/limit_up_leader.py::build_limit_up_leader
+  notes: 'Batch3 onboarding candidate, D-06 in the terminal strategy audit. Shares
+    the limit_up_leader.py builder with limit_up_leader_v1 via require_market_gate=True
+    (same pattern as cgo_disposition_v1/_v1_d10). Compare against the ungated version
+    to see whether the gate is worth its opportunity cost once real data is available.'

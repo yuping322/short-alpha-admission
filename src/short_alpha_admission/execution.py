@@ -166,7 +166,7 @@ def apply_execution(signals: pd.DataFrame, prices: pd.DataFrame, config: Executi
     # ── Board-level filters (方向二) ──
     if config.block_b_share:
         stock_code = out["stock_code"].fillna("")
-        reject(stock_code.str.contains(r"\.(200|900)\d{3}", na=False), "B_SHARE")
+        reject(stock_code.str.contains(r"\.(?:200|900)\d{3}", na=False), "B_SHARE")
     if config.block_star_board:
         stock_code = out["stock_code"].fillna("")
         reject(stock_code.str.contains(r"\.688\d{3}", na=False), "STAR_BOARD")

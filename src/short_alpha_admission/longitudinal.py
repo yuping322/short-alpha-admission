@@ -282,10 +282,12 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
         paper_path = paper_dir / "paper_daily_pnl.parquet"
         if paper_path.exists():
             paper = pd.read_parquet(paper_path)
-            paper["trade_date"] = pd.to_datetime(paper["trade_date"])
+            has_paper_dates = "trade_date" in paper.columns
+            if has_paper_dates:
+                paper["trade_date"] = pd.to_datetime(paper["trade_date"])
             paper_summary = {"path": str(paper_dir.resolve()), "rows": int(len(paper)),
-                             "date_min": str(paper["trade_date"].min().date()) if "trade_date" in paper else None,
-                             "date_max": str(paper["trade_date"].max().date()) if "trade_date" in paper else None,
+                             "date_min": str(paper["trade_date"].min().date()) if has_paper_dates and not paper.empty else None,
+                             "date_max": str(paper["trade_date"].max().date()) if has_paper_dates and not paper.empty else None,
                              "strategy_versions": (paper[["strategy_id", "strategy_version"]]
                                                    .drop_duplicates().to_dict("records")
                                                    if {"strategy_id", "strategy_version"}.issubset(paper.columns) else [])}

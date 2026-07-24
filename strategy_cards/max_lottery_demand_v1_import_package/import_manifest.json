@@ -1,0 +1,33 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "max_lottery_demand_v1",
+  "version": "v1",
+  "import_date": "2026-07-21",
+  "source_repo": "mycomgroup/stock-website-crawler (source formula not found; independently authored)",
+  "source_path": "jk2bt-main/strategies/78 国盛多因子系列选股体系和基于Lasso的收益预测模型策略（9大类共59个因子）.txt (reviewed, formula not portable -- see known_issues)",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "no_source_formula_independently_authored",
+  "files": {
+    "strategy_builder": "strategies/max_lottery_demand.py::build_max_lottery_demand",
+    "strategy_card": "strategy_cards/max_lottery_demand_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (max_lottery_demand_v1)",
+    "evidence_summary": "strategy_cards/max_lottery_demand_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/max_lottery_demand_v1_import_package/trial_census.json",
+    "import_manifest": "strategy_cards/max_lottery_demand_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for max_lottery_demand_v1 under a batch3 profile once real data is available",
+    "Consider also running a score-negated (low-MAX-preferred) variant, since the sign direction is genuinely unresolved rather than assumed"
+  ],
+  "known_issues": [
+    "The terminal strategy audit's original source reference for F-06 ('藏于78国盛59因子') turned out, on direct source review, not to contain a portable MAX formula: the referenced 'return_max_20d' column appears only inside a commented-out code block and its values were sourced from an external precomputed CSV not present in the repository. The file's actual ACTIVE factor combo uses an idiosyncratic-volatility-ratio (low-vol) tilt, not MAX/lottery-demand.",
+    "This strategy is therefore an INDEPENDENT implementation of the standard academic MAX definition (Bali-Cakici-Whitelaw), not a port of any source file's code -- flagged in trial_census.json as no_source_formula_independently_authored rather than falsely claiming a migration.",
+    "Sign direction (high-MAX vs. low-MAX preferred) is not assumed; the admission run itself is the first evidence in either direction."
+  ],
+  "notes": "F-06 in the terminal strategy audit. This is the one strategy in this batch where source verification changed the plan mid-course -- documented here rather than silently substituting a different formula under the same audit label."
+}

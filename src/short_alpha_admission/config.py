@@ -17,6 +17,13 @@ class PeriodSpec:
 
     def label(self, date: Any) -> str:
         value = str(date)[:10]
+        # When validation and lockbox share a boundary date, the boundary is
+        # the first lockbox observation.  This keeps the profile's published
+        # intervals literal while avoiding double counting that session.
+        lockbox_start = getattr(self, "lockbox")[0]
+        validation_start, validation_end = getattr(self, "validation")
+        if value == lockbox_start and validation_start <= value <= validation_end:
+            return "lockbox"
         for name in ("research", "validation", "lockbox"):
             start, end = getattr(self, name)
             if start <= value <= end:
@@ -52,6 +59,13 @@ class StrategyAllocation:
     @property
     def is_runnable(self) -> bool:
         return self.enabled and self.run_state in {"ACTIVE", "SHADOW"}
+
+    @property
+    def is_inventory_only(self) -> bool:
+        """Whether this row is tracked but intentionally excluded from a run."""
+        return self.enabled and self.run_state in {
+            "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED", "SUPERSEDED", "ARCHIVED",
+        }
 
 
 @dataclass(frozen=True)
@@ -253,7 +267,10 @@ def validate_config(config: RunConfig) -> None:
         raise ValueError("duplicate strategy allocations are not allowed")
     if any(item.allocation < 0 for item in config.allocations):
         raise ValueError("strategy allocations must be non-negative")
-    invalid_states = sorted({item.run_state for item in config.allocations} - {"ACTIVE", "SHADOW", "ARCHIVED"})
+    invalid_states = sorted({item.run_state for item in config.allocations} - {
+        "ACTIVE", "SHADOW", "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED",
+        "SUPERSEDED", "ARCHIVED",
+    })
     if invalid_states:
         raise ValueError(f"unsupported strategy run_state values: {', '.join(invalid_states)}")
     shadow_with_weight = [item.strategy_id for item in config.allocations if item.run_state == "SHADOW" and item.allocation != 0]

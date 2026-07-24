@@ -1,0 +1,18 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "max_lottery_demand_v1",
+  "source": "none -- independently authored; see import_manifest.json known_issues for why the originally-referenced source file did not contain a portable formula",
+  "generated_at": "2026-07-21T00:00:00+08:00",
+  "total_versions_explored": 1,
+  "experiment_family": "lottery_demand",
+  "final_experiment_id": "max_lottery_demand_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "Only one configuration was implemented (trailing 20-day MAX, high-preferred). No parameter sweep or sign-direction comparison was performed inside this project. Per STRATEGY_IMPORT_GUIDE.md, DSR/PBO/FDR must not be computed for a single untested configuration with no search history.",
+  "versions": [
+    {"version_id": "max_lottery_demand_v1", "config": "max_window=20, high-MAX preferred, top30, D5, CSI1000", "is_final": true, "status": "first_and_only_configuration_tried"}
+  ],
+  "key_insights": [
+    "The MAX window (20 days) is the standard academic convention (Bali-Cakici-Whitelaw), not tuned to any local data.",
+    "A low-MAX-preferred (score-negated) variant was NOT implemented as a separate version in this pass; if it is tested later it should be registered as a new, separately-evaluated version rather than a silent sign flip on this card."
+  ]
+}

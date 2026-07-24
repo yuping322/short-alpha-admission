@@ -1,0 +1,18 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "lhb_cross_sectional_v1",
+  "source": "none -- first implementation inside this project, concept-inspired by analysis_v2 P3",
+  "generated_at": "2026-07-20T00:00:00+08:00",
+  "total_versions_explored": 1,
+  "experiment_family": "lhb_cross_sectional",
+  "final_experiment_id": "lhb_cross_sectional_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "Only one rolling-window configuration (10-day sum, Top 20) was implemented. analysis_v2's own P3 signal (IC=0.13, IR=10.5) was noted in its research findings document but its exact construction (window length, aggregation method, eligible-universe definition) was not available for direct inspection -- this project's version is an independent construction inspired by the same concept, not a reproduction.",
+  "versions": [
+    {"version_id": "lhb_cross_sectional_v1", "config": "10d rolling net-buy sum, z-score within lhb-active subset, Top 20, D5", "is_final": true, "status": "first_and_only_configuration_tried"}
+  ],
+  "key_insights": [
+    "The 'eligible universe = stocks with recent LHB events only' design choice (rather than z-scoring across the full CSI1000 pool, where non-event stocks would all tie at zero) is a deliberate correctness decision, not a tuned parameter.",
+    "No window-length sweep (5d/10d/20d) or Top-N sweep was performed."
+  ]
+}

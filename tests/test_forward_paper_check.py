@@ -1,8 +1,12 @@
 from pathlib import Path
+import json
+import sys
 
 import pandas as pd
 
-from ops.forward_paper_check import build_book_status, build_report
+from ops.alert_state import supersede_open_alerts
+from ops.forward_paper_check import build_book_status, build_report, main
+from short_alpha_admission.paper_book import release_manifest
 
 
 def test_forward_paper_check_reports_lot_rejections_and_active_usage(tmp_path: Path) -> None:
@@ -20,10 +24,43 @@ def test_forward_paper_check_reports_lot_rejections_and_active_usage(tmp_path: P
 
     assert report["lot_too_small_count"] == 1
     assert report["lot_too_small_ratio"] == 1 / 3
+    assert report["active_lot_too_small_count"] == 1
+    assert report["shadow_lot_too_small_count"] == 0
     assert report["portfolio_capital_usage"] == 0.05
     assert report["active_fill_ratio"] == 0.5
     assert report["shadow_fill_ratio"] == 1.0
     assert report["portfolio_net_return"] == 0.01
+
+
+def test_forward_paper_check_supports_a_ratio_gate_for_active_lot_rejections(
+    tmp_path: Path, monkeypatch
+) -> None:
+    session = tmp_path / "sessions" / "trade_date=2026-07-21"
+    session.mkdir(parents=True)
+    fills = [
+        {"execution_status": "REJECTED", "reject_reason": "LOT_TOO_SMALL", "run_state": "ACTIVE", "requested_notional": 10_000.0, "filled_notional": 0.0},
+    ] + [
+        {"execution_status": "FILLED", "reject_reason": "", "run_state": "ACTIVE", "requested_notional": 10_000.0, "filled_notional": 10_000.0}
+        for _ in range(29)
+    ]
+    pd.DataFrame(fills).to_parquet(session / "fills.parquet", index=False)
+    monkeypatch.setattr(sys, "argv", [
+        "forward_paper_check", "--book", str(tmp_path), "--trade-date", "2026-07-21",
+        "--max-active-lot-too-small-ratio", "0.05",
+    ])
+    assert main() == 0
+
+
+def test_stale_open_alert_is_superseded_by_a_newer_successful_run(tmp_path: Path) -> None:
+    alert = tmp_path / "forward_paper_20260722.json"
+    alert.write_text(json.dumps({"status": "OPEN", "trade_date": "2026-07-22"}), encoding="utf-8")
+
+    changed = supersede_open_alerts(tmp_path, "2026-07-23", "/tmp/forward_paper_20260723.log")
+
+    assert changed == [alert]
+    payload = json.loads(alert.read_text(encoding="utf-8"))
+    assert payload["status"] == "SUPERSEDED"
+    assert payload["superseded_by_trade_date"] == "2026-07-23"
 
 
 def test_forward_paper_book_status_accepts_frozen_book_without_sessions(tmp_path: Path) -> None:
@@ -46,6 +83,22 @@ def test_forward_paper_book_status_accepts_frozen_book_without_sessions(tmp_path
     assert status["session_count"] == 0
     assert status["runtime_match"] is True
     assert status["activation_policy_match"] is None
+
+
+def test_release_manifest_is_scoped_to_the_frozen_profile(tmp_path: Path) -> None:
+    root = tmp_path / "releases" / "trade_date=2026-07-22"
+    formal = root / "profile=formal-hash"
+    candidate = root / "profile=candidate-hash"
+    formal.mkdir(parents=True)
+    candidate.mkdir()
+    formal_manifest = {"status": "DATA_READY", "profile_sha256": "formal-hash"}
+    candidate_manifest = {"status": "DATA_READY", "profile_sha256": "candidate-hash"}
+    formal.joinpath("manifest.json").write_text(__import__("json").dumps(formal_manifest), encoding="utf-8")
+    candidate.joinpath("manifest.json").write_text(__import__("json").dumps(candidate_manifest), encoding="utf-8")
+
+    _, selected = release_manifest(tmp_path / "releases", "2026-07-22", "formal-hash")
+
+    assert selected == formal_manifest
 
 
 def test_forward_paper_book_status_detects_activation_policy_drift(tmp_path: Path) -> None:

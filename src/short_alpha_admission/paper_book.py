@@ -108,8 +108,20 @@ def require_book(
     return payload
 
 
-def release_manifest(release_root: Path, trade_date: str) -> tuple[str | None, dict | None]:
-    path = release_root / f"trade_date={trade_date}" / "manifest.json"
+def release_manifest(
+    release_root: Path, trade_date: str, profile_sha256: str | None = None,
+) -> tuple[str | None, dict | None]:
+    """Load one immutable release receipt.
+
+    Current releases are scoped by both trade date and frozen profile.  The
+    legacy date-only path remains readable for previously created books.
+    """
+    date_root = release_root / f"trade_date={trade_date}"
+    path = (date_root / f"profile={profile_sha256}" / "manifest.json") if profile_sha256 else (date_root / "manifest.json")
+    if profile_sha256 and not path.exists():
+        # Backward compatibility for an old date-only receipt.  Its embedded
+        # profile hash is still checked by the caller before use.
+        path = date_root / "manifest.json"
     if not path.exists():
         return None, None
     payload = json.loads(path.read_text(encoding="utf-8"))

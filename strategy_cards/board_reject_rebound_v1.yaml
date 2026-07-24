@@ -1,0 +1,87 @@
+schema_version: strategy_card/1.1
+strategy_id: board_reject_rebound_v1
+version: v1
+display_name: 昨日炸板股（D-13，当日破板未遂）
+status: research
+hypothesis:
+  economic_logic: 昨日盘中触及涨停但未能封住、收盘仍翻红的股票，赌"不甘心资金"次日再冲一次。这是 limit_up_ecology 家族第四个成员，与 broken_board_reversal_v1（多日破板：昨日已封板、今日不再封）机制不同——本策略是"当日触板即破、从未真正封住"，不声称与 broken_board_reversal_v1 严格互斥（详见模块 docstring）。
+  expected_edge: 源文件未提供本项目可获取的独立回测数字；本 admission run 是首次统一口径证据。
+  falsification: 统一 T+1 VWAP + 15bp 口径下 lockbox 净收益不为正，或与 broken_board_reversal_v1 高度重叠（说明这不是一个真正独立的机制）。
+signal_definition:
+  beta: limit_up_ecology
+  alpha: board_reject_rebound
+  selection: daily top 3 csi1000 by upper-shadow-ratio among touch-and-reject names
+  side: long
+  hold_days: 3
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 3
+  hold_days: 3
+  upper_shadow_max: 0.3
+  index_ma_window: 5
+  macd_fast: 12
+  macd_slow: 26
+  macd_signal: 9
+regime:
+  expected:
+  - risk_on_diffusion
+  forbidden:
+  - systematic_selloff
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  point_in_time_risks:
+  - single_index_gate_proxy_for_multi_index_breadth_check
+evidence:
+  external_project: jk2bt-main
+  external_evidence_id: "50_昨日炸板股策略"
+  external_code_revision: mycomgroup/stock-website-crawler@jk2bt-main/strategies
+  experiment_family: limit_up_ecology
+  final_experiment_id: board_reject_rebound_v1
+  trial_census_status: single_source_no_census
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- single_index_gate_proxy
+- intraday_reclaim_trigger_not_modeled
+- overlap_with_broken_board_reversal_not_excluded
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.04
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/board_reject_rebound.py::build_board_reject_rebound
+  notes: 'Batch3 onboarding candidate, D-13 in the terminal strategy audit. Priority
+    overlap check against broken_board_reversal_v1 before any weight is considered
+    -- the two are not guaranteed disjoint by construction, unlike limit_up_continuation_v1
+    vs broken_board_reversal_v1.'

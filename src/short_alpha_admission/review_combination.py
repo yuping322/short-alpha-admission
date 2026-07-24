@@ -96,6 +96,20 @@ def combination_board(
         "delta_crash_overlap_vs_base": 0.0,
         "delta_capacity_usage_vs_base": 0.0,
     }]
+    if not base_weights:
+        # Shadow-only books have no live portfolio to perturb.  Emit an
+        # explicit per-strategy observation row instead of pretending the
+        # marginal experiment is missing.
+        for candidate in sorted(set(daily["strategy_id"])):
+            rows.append({
+                "comparison": "observation_only", "removed_strategy_id": "",
+                "candidate_strategy_id": candidate, "candidate_weight": 0.0,
+                "cash_weight": 1.0, "n_days": int(daily[daily.strategy_id.eq(candidate)]["trade_date"].nunique()),
+                "evidence_status": "not_applicable_observation_only",
+                "delta_sharpe_vs_base": 0.0, "delta_total_return_vs_base": 0.0,
+                "delta_max_drawdown": 0.0, "delta_worst_5_dates_return": 0.0,
+                "delta_crash_overlap_vs_base": 0.0, "delta_capacity_usage_vs_base": 0.0,
+            })
     for removed in sorted(base_weights):
         remaining = {key: value for key, value in base_weights.items() if key != removed}
         row = {"comparison": "leave_one_out", "removed_strategy_id": removed,

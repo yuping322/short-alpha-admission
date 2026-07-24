@@ -36,6 +36,7 @@ export SAA_STATE_ROOT="$PWD/var"
 | [TECHNICAL_DESIGN.md](docs/architecture/TECHNICAL_DESIGN.md) | 详细技术设计，后续开发按这份落地 |
 | [STRATEGY_IMPORT_GUIDE.md](docs/guides/STRATEGY_IMPORT_GUIDE.md) | 外部候选最后一步迁入当前工程的规范 |
 | [MARKET_REGIME_AND_ACTIVATION.md](docs/architecture/MARKET_REGIME_AND_ACTIVATION.md) | 当前市场环境、策略启停和参数档案设计 |
+| [PYTHON_LAYERING.md](docs/architecture/PYTHON_LAYERING.md) | Python 模块分层整理建议、依赖方向和迁移批次 |
 | [ANALYSIS_V2_REUSE_MAP.md](docs/decisions/ANALYSIS_V2_REUSE_MAP.md) | 锁定 `analysis_v2` wheel 的可复用组件映射 |
 | [LOCAL_TUSHARE_PROVIDER.md](docs/guides/LOCAL_TUSHARE_PROVIDER.md) | 本地 Tushare 数据契约、PIT/单位规则和迁移边界 |
 | [FORWARD_PAPER_TRADING.md](docs/operations/FORWARD_PAPER_TRADING.md) | 固定四策略的日级 Forward Shadow Paper 操作、数据门槛与账本约定 |
@@ -82,25 +83,31 @@ CORE_FRAMEWORK_IMPLEMENTATION_PLAN = 当前冻结范围内具体开发什么、�
 MIGRATION_PLAN = 下一步具体移动哪些代码、怎么保持结果不变
 ```
 
-## 0.1 当前基线（2026-07-13）
+## 0.1 当前基线（2026-07-19）
 
-当前正式通用入口是：
+当前状态以 [CURRENT_STATE.md](docs/operations/CURRENT_STATE.md) 的盘点为准：统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备；当前四策略研究基线为 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 为 `paper_four_strategy_current_v1_20260718c`。这些产物用于建立可比较的长期证据，不代表已经允许实盘。
+
+当前主要入口是：
 
 ```text
-run_multi_admission.py
-run_paper.py
+run_multi_admission.py   # 构建统一 admission / review 证据 run
+run_paper.py             # 初始化或追加 forward / rehearsal paper book
+run_review.py            # 从 immutable admission run 和可选 paper run 生成人类 review packet
+run_daily_refresh.py     # 执行日常数据刷新、校验和 release 包装入口
 ```
 
-`scripts/short_alpha_review.py` 仅保留为冻结的 legacy 研究基线；`run_admission.py` 保留 Industry Heat 专项回归模式。四条策略线都已完成第一版工程迁移，但 generic runner 还没有补齐 schema 中声明的全部终审表和自动启停能力。
+`scripts/short_alpha_review.py` 仅保留为冻结的 legacy 研究基线；`run_admission.py` 保留 Industry Heat 专项回归模式。四条正式策略线已经接入统一 runner / paper，并按冻结 profile 与 Strategy Card 记录权重、版本、成本和数据快照证据。当前 review 产物不再只是迁移占位：generic runner 已在 run staging 目录写出 `review_single_strategy_board.csv`、`review_period_board.csv`、`review_yearly_board.csv`、`review_execution_board.csv`、`review_capacity_board.csv`、`review_overlap_risk_board.csv`、`review_portfolio_contribution_board.csv`、`review_style_attribution.csv`、`review_combo_marginal.csv`、`review_health_check_board.csv`、`review_lhb_diagnosis.csv`、`review_activation_gate_board.csv` 以及 `decision_table.csv` 等终审证据表。
 
-| 策略 | 工程状态 | 可以相信的部分 | 还不能相信的部分 |
+| 策略 | 工程状态 | 当前可用证据 | 仍不可越过的边界 |
 |---|---|---|---|
-| `e5c/d10_v2_top30` | 已迁移 | T+1 VWAP、固定 Top 30、滚动 D10、资金占用可重放 | 因子生产版本与数据新鲜度仍需验证 |
-| `industry_heat/tradable_diffusion_v1` | 已迁移 | PIT 行业映射、T+1 VWAP、滚动 D3 已接通 | PCR 发布时间、历史 ST 和弱期仍需审计 |
-| `structure_repair/v2_local_tushare` | 已迁移 | 本地数据契约、单位、PIT policy、T+1 VWAP、滚动 D5 已接通 | 历史 ST、CSI1000 快照与资金流覆盖仍是 WARN；不代表已获准入 |
-| `lhb_overlay/vendor_event_v1` | 已迁移 | T+1 VWAP、滚动 D3，供应商未来收益不入账 | 实际公告发布时间未知，仍只能 Watch |
+| `e5c/d10_v2_top30` | 已接入统一 runner / paper | 固定 Top 30、T+1 执行、成本、allocation、manifest、review 和 paper replay 证据可重放；当前结论为 `Watch` | 长期成本后表现仍弱，`current_production_eligible=false`，不可 production |
+| `industry_heat/tradable_diffusion_v1` | 已接入统一 runner / paper | PIT 行业映射、PCR 输入、T+1 执行、窗口型稀疏 alpha、小权重 paper 观察链路已接通 | PCR 发布时间、弱期和独立 forward 样本仍需继续积累，不可 production |
+| `lhb_overlay/vendor_event_v1` | 已接入统一 runner / paper | 供应商未来收益不入账，LHB 诊断与 gate/review 证据已能生成 | 当前为 `PAUSE_CANDIDATE`，真实发布时间和长期收益未通过，不可 production |
+| `structure_repair/v2_local_tushare` | 已接入统一 runner / paper | 本地数据契约、资金流输入、T+1 执行、legacy 对照和 paper-only 账本可审计 | 当前不属于已获准策略，paper NAV 20% 只作观察，NOT_APPROVED / 不可 production |
 
-详细证据和字段差距见 [CURRENT_STATE.md](docs/operations/CURRENT_STATE.md)。
+必须保留的准入边界：`current_production_eligible` 在 live policy 中仍全部为 `false`；系统没有 broker routing，所有订单和成交均为模拟。工程链路完成、回测有收益、允许 paper 和允许 production 是四个不同结论；当前状态仍是 fail-closed，不能把已生成 review artifacts 误写成实盘准入完成。
+
+详细证据、固定账本、数据 release、forward gate 和下一步顺序见 [CURRENT_STATE.md](docs/operations/CURRENT_STATE.md)。
 
 文档权威顺序：实际完成度以 [CURRENT_STATE.md](docs/operations/CURRENT_STATE.md) 为准；字段语义以 `schema/` 为准；[TECHNICAL_DESIGN.md](docs/architecture/TECHNICAL_DESIGN.md) 和 [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) 描述目标状态；[MIGRATION_PLAN.md](docs/archive/MIGRATION_PLAN.md) 与 [LEGACY_BASELINE.md](docs/archive/LEGACY_BASELINE.md) 保留历史迁移依据。
 
@@ -471,7 +478,7 @@ beta timing / style timing / event beta
 
 ## 12. 标准终审输出
 
-正式输出不是固定“六张表”。当前 Schema 1.1 定义八类证据表加一张决策表，完整主键和共同字段见 [schema/review_outputs.schema.md](schema/review_outputs.schema.md)。
+正式输出不是固定“六张表”。当前 Schema 1.1 定义八类证据表加一张决策表，完整主键和共同字段见 [schema/review_outputs.schema.md](schema/review_outputs.schema.md)。当前运行产物以 run manifest 和 [docs/operations/CURRENT_STATE.md](docs/operations/CURRENT_STATE.md) 为准。
 
 ### 12.1 单策略终审表
 
@@ -704,14 +711,16 @@ execution/tradable_return_board.csv
 - LHB overlay；
 - 全部进入同一口径。
 
-产物：
+产物示例（当前 runner artifact 路径）：
 
 ```text
-review/single_strategy_board.csv
-review/overlap_risk_board.csv
-review/combo_marginal_board.csv
-review/decision_memo.md
+review_single_strategy_board.csv
+review_overlap_risk_board.csv
+review_combo_marginal.csv
+decision_table.csv
 ```
+
+若使用 `review/` 子目录组织这些表（例如 `review/single_strategy_board.csv`），应明确标注为目标结构，非当前 artifact 路径。
 
 ### Phase 4：Gate 评审
 
@@ -722,12 +731,15 @@ review/decision_memo.md
 - 资金修复 gate；
 - 市场风险 gate。
 
-产物：
+产物示例（当前 runner artifact 路径）：
 
 ```text
-gates/gate_review_board.csv
-gates/gate_decision_memo.md
+review_activation_gate_board.csv
+activation_plan.csv
+regime_snapshot.json
 ```
+
+若使用 `gates/` 子目录组织 gate 评审材料（例如 `gates/gate_review_board.csv`），应明确标注为目标结构，非当前 artifact 路径。
 
 ### Phase 5：上线纪律
 

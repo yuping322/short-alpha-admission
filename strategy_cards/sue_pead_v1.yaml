@@ -1,0 +1,82 @@
+schema_version: strategy_card/1.1
+strategy_id: sue_pead_v1
+version: v1
+display_name: SUE盈余惊喜漂移（PEAD，代理版）
+status: research
+hypothesis:
+  economic_logic: 盈余公告后漂移(PEAD)——超预期盈余的股票有持续上行漂移。SUE=标准化预期外盈余。与所有 batch1/2 量价/市值/事件策略机制不同，天然正交。
+  economic_logic_caveat: 真 SUE 需季度 EPS 水平历史算季节性随机游走期望+sigma，本项目 fina_indicator 只有 netprofit_yoy。故用 netprofit_yoy（同比增速，本身接近盈余惊喜）作代理，截面 z-score。这是代理版，defect_tags 已标注，真 SUE 待季度 EPS 数据。
+  expected_edge: PEAD 是学术界最经典独立 alpha 之一。本代理版无本项目独立回测；analysis_v2 纯量价报告指出组合真实 alpha "来自 champion 因子 + SUE"，建议把 SUE 纳入基本面类。
+  falsification: 统一口径下净收益不为正，或与已有基本面/质量暴露高度重合无增量。
+signal_definition:
+  beta: earnings_surprise_drift
+  alpha: zscore(netprofit_yoy_pit)
+  selection: daily top 50 csi1000
+  side: long
+  hold_days: 20
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 50
+regime:
+  expected:
+  - neutral_rotation
+  - risk_on_diffusion
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks:
+  - sue_proxy_not_true_sue
+  - quarterly_eps_level_history_unavailable
+evidence:
+  external_project: analysis_v2
+  external_evidence_id: sue_factor_events_py_concept_ref
+  external_code_revision: analysis_v2@factors/events.py SUEFactor (concept ref, proxy impl here)
+  experiment_family: earnings_surprise
+  final_experiment_id: sue_pead_v1
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- sue_proxy_netprofit_yoy_not_true_sue
+- quarterly_eps_level_history_unavailable
+- no_in_project_recompute
+- untested_new_signal
+risk_budget:
+  max_portfolio_weight: 0.10
+  max_single_name_weight: 0.03
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/sue_pead.py::build_sue_pead
+  notes: 'Batch3 Group B. Proxy SUE via netprofit_yoy z-score (true SUE needs
+    quarterly EPS levels this project lacks). Fail-closed on missing fundamental
+    data. Reuses quality_factors.merge_quality_into_panel (PIT-safe asof merge).'

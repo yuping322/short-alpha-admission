@@ -1,0 +1,82 @@
+schema_version: strategy_card/1.1
+strategy_id: industry_breadth_rotation_v1
+version: v1
+display_name: 行业宽度轮动（SW L2 站上MA20比例）
+status: research
+hypothesis:
+  economic_logic: 轮进内部宽度（行业成分股中站上 MA20 比例）最高的行业，买其中股票。"参与度扩散/改善"信号，与 industry_reversal_v1（买超跌行业）机制相反、互补。来源 webcli #92。
+  expected_edge: webcli 列为"独特行业轮动 alpha 源"，与已有 ETF/行业策略互补，但未做 OOS。本策略为探索性，admission run 是首个证据。
+  falsification: 统一口径下净收益不为正，或与 industry_reversal_v1 高度负相关但两者都不赚（说明行业维度本身无 alpha）。
+signal_definition:
+  beta: industry_breadth
+  alpha: industry_l2_pct_above_ma20
+  selection: daily top 60 csi1000 by industry breadth
+  side: long
+  hold_days: 15
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 60
+  breadth_window: 20
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: industry_pit
+    known_at: T_close
+  point_in_time_risks:
+  - sw_l2_membership_only_no_l1
+evidence:
+  external_project: webcli
+  external_evidence_id: industry_breadth_92_merged_master_table
+  external_code_revision: webcli@jqtest/.api-harvest/merged_master_table.md (industry breadth #92, not OOS-tested)
+  experiment_family: industry_breadth
+  final_experiment_id: industry_breadth_rotation_v1
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- sw_l2_not_l1
+- breadth_not_oos_tested
+- no_trial_census
+- untested_new_signal
+- momentum_direction_bet
+risk_budget:
+  max_portfolio_weight: 0.08
+  max_single_name_weight: 0.03
+  max_industry_weight: 0.50
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-21 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/industry_breadth_rotation.py::build_industry_breadth_rotation
+  notes: 'Batch3 Group D. Complement/opposite of industry_reversal_v1 (one buys
+    beaten-down industries, this buys broadening ones) -- run both and compare.
+    Reuses industry_signals.py. Exploratory: not OOS-tested in webcli.'

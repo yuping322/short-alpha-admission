@@ -36,7 +36,7 @@ def main() -> int:
     parser.add_argument("--check-only", action="store_true", help="validate current-day source freshness without writing a paper session")
     parser.add_argument("--history-start", default="2021-01-01")
     parser.add_argument("--output-root", default=str(paper_root(PROJECT)))
-    parser.add_argument("--profile", default=str(PROJECT / "config" / "strategy_profiles" / "forward_paper_daily_v6.yaml"))
+    parser.add_argument("--profile", default=str(PROJECT / "config" / "strategy_profiles" / "forward_paper_daily_v7.yaml"))
     parser.add_argument("--book-kind", choices=["REHEARSAL", "FORWARD"], default="REHEARSAL")
     parser.add_argument("--paper-init", action="store_true", help="freeze a book before its first forward signal")
     parser.add_argument("--first-eligible-trade-date")
@@ -45,6 +45,7 @@ def main() -> int:
     parser.add_argument("--refresh-release", action="store_true", help="refresh core data and publish a release")
     parser.add_argument("--gen-html", default=True, action=argparse.BooleanOptionalAction, help="generate HTML report after paper session")
     parser.add_argument("--strategies-from-config", action="store_true", help="use all ACTIVE and SHADOW strategies from paper_roster_v1.yaml")
+    parser.add_argument("--inventory-from-config", action="store_true", help="freeze the complete configured inventory, including non-runnable rows")
     args = parser.parse_args()
 
     if args.refresh_release:
@@ -61,24 +62,27 @@ def main() -> int:
     # -- Parse strategies --
     ids = [item.strip() for item in args.strategies.split(",") if item.strip()] if args.strategies else []
 
-    if args.strategies_from_config:
+    if args.strategies_from_config or args.inventory_from_config:
         from short_alpha_admission.config import load_config
         from short_alpha_admission.registry import build_registry
         from short_alpha_admission.cards import load_card
         config = load_config(Path(args.profile))
         registry = build_registry(PROJECT)
-        config_ids = [a.strategy_id for a in config.allocations if a.is_runnable]
+        config_ids = [a.strategy_id for a in config.allocations if a.enabled and (args.inventory_from_config or a.is_runnable)]
         from_config = [sid for sid in config_ids if sid in registry]
         skipped = [sid for sid in config_ids if sid not in registry]
         if skipped:
             print(f"[run_paper] Skipping strategies not in registry: {', '.join(skipped)}")
-        # Also skip strategies with max_portfolio_weight <= 0 in their card
+        # Also skip strategies with max_portfolio_weight <= 0 in their card.
+        # Inventory-only states are retained when --inventory-from-config is
+        # used; the daily runner records them without building signals.
         card_filtered = []
         for sid in from_config:
             try:
                 spec = registry[sid]
                 card = load_card(spec.card_path)
-                if card.max_portfolio_weight is not None and card.max_portfolio_weight <= 1e-9:
+                if (not args.inventory_from_config and card.max_portfolio_weight is not None
+                        and card.max_portfolio_weight <= 1e-9):
                     print(f"[run_paper] Skipping {sid}: max_portfolio_weight={card.max_portfolio_weight}")
                     continue
                 card_filtered.append(sid)

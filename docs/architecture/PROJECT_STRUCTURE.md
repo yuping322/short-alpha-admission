@@ -245,7 +245,93 @@ tests/short_alpha_admission/
 
 ## 4. 运行产物结构
 
-目标运行结果固定到。当前 generic runner 只生成其中的信号、执行、持仓、日度 PnL、基础汇总和 manifest；其余 review boards 仍待补：
+运行产物分为“当前真实输出”和“目标/规范命名”两层描述：
+
+- **当前真实输出**：以 `src/short_alpha_admission/runner.py` 中实际 `to_csv(...)`、`to_parquet(...)` 写出的文件名为准，用于对齐当前 runner 的落盘结果。
+- **目标/规范命名**：描述架构希望长期稳定的产物语义。若保留 `schema/*.schema.md` 中的 schema 目标文件名，它们表示 schema 名称或规范概念，不保证与当前 artifact 文件名一一相同。
+
+### 4.1 当前真实输出
+
+当前 runner 会在 `var/short_alpha_review/latest/` 与 `var/short_alpha_review/runs/<run_id>/` 对应 staging 目录下写出表格产物。下列文件名来自 runner 中的 `to_csv(...)`、`to_parquet(...)` 调用：
+
+```text
+var/short_alpha_review/
+  latest/
+    data_declared_health_board.csv
+    standalone_strategy_daily_pnl.parquet
+    standalone_execution_board.parquet
+    standalone_holdings.parquet
+    portfolio_daily_pnl.parquet
+    portfolio_holdings.parquet
+    all_strategy_daily_pnl.parquet
+    all_execution_board.parquet
+
+    review_single_strategy_board.csv
+    review_period_board.csv
+    review_yearly_board.csv
+    review_execution_board.csv
+    review_capacity_board.csv
+    review_overlap_risk_board.csv
+    review_portfolio_contribution_board.csv
+    review_style_attribution.csv
+    review_combo_marginal.csv
+    review_health_check_board.csv
+    review_lhb_diagnosis.csv
+    review_activation_gate_board.csv
+
+    engineering_status.csv
+    trial_census_board.csv
+    trial_census_signal_detail.csv
+    trial_census_signal_outcomes.csv
+    decision_table.csv
+    allocation_ledger.csv
+    data_read_audit.csv
+    data_health_board.csv
+    data_coverage_board.csv
+    activation_plan.csv
+    activation_plan_daily.csv
+    pit_publish_time_assumptions.csv
+    coordination_warnings.csv
+
+    strategies/
+      <strategy_id>/
+        signal_rejections.parquet
+        signal_observations.parquet
+        migration_diff.csv
+        scenarios/
+          <scenario_id>/
+            signal_board.parquet
+            execution_board.parquet
+            holdings.parquet
+            daily_strategy_pnl.parquet
+        standalone/
+          signal_board.parquet
+          execution_board.parquet
+          holdings.parquet
+          daily_strategy_pnl.parquet
+      e5c/
+        <legacy-e5c-artifact>.parquet
+
+  runs/
+    <run_id>/
+      ... same table artifact layout as latest/
+```
+
+说明：`manifest.json`、`run_status.json`、`strategy_cards.jsonl`、`runtime_specs.json` 等 JSON/JSONL 产物也由 runner 写出，但不属于本小节按 `to_csv(...)` / `to_parquet(...)` 盘点的表格 artifact 清单。
+
+当前与目标之间的具体命名缺口：
+
+- schema/架构中的 `single_strategy_board.csv`、`period_board.csv`、`execution_cost_board.csv`、`style_attribution_board.csv`、`combo_marginal_board.csv` 当前分别以 `review_single_strategy_board.csv`、`review_period_board.csv`、`review_execution_board.csv`、`review_style_attribution.csv`、`review_combo_marginal.csv` 输出。
+- schema/架构中的 `trade_ledger.parquet`、`tranche_ledger.parquet` 当前拆分或近似体现为 `execution_board.parquet`、`holdings.parquet`、`all_execution_board.parquet`、`portfolio_holdings.parquet` 等执行/持仓表。
+- schema/架构中的 `tradability_board.csv`、`gate_review_board.csv` 当前没有同名 artifact；相关能力分别落在 `review_capacity_board.csv`、`review_activation_gate_board.csv`、`data_health_board.csv`、`activation_plan*.csv` 等更具体的表中。
+
+`latest/` 用来快速阅读。
+
+`runs/` 用来保留每次终审的可追溯快照。
+
+### 4.2 目标/规范命名
+
+目标运行结果的规范语义固定如下；这里的名称对应文档和 schema 层面的长期概念，不一定等于当前 runner 的 artifact 文件名：
 
 ```text
 var/short_alpha_review/
@@ -269,13 +355,9 @@ var/short_alpha_review/
     decision_memo.md
 
   runs/
-    2026-07-11_1730/
+    <run_id>/
       ...
 ```
-
-`latest/` 用来快速阅读。
-
-`runs/` 用来保留每次终审的可追溯快照。
 
 ## 5. 策略登记文件
 

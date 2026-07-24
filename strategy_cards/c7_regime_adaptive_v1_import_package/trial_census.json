@@ -1,0 +1,22 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "c7_regime_adaptive_v1",
+  "source": "analysis_v2 strategies/production/c7.py; docs/strategy_fusion_plan.md (F1-F3, R1-R2 fusion research)",
+  "generated_at": "2026-07-20T00:00:00+08:00",
+  "total_versions_explored": "at_least_3_fusion_schemes_documented_upstream",
+  "experiment_family": "c7_regime_adaptive",
+  "final_experiment_id": "c7_regime_adaptive_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "analysis_v2's strategy_fusion_plan.md documents an F1 (P6+P11) vs F2 (P6+C7+P7) vs F3 (ML stacking) comparison where F2 won, plus R1/R2 refinements on top of F2. This project did not reproduce that comparison -- it imports only the standalone C7 factor-family design with four documented substitutions (see evidence_summary.md), not the P6/P7 fusion layer or the R1/R2 refinements. DSR/PBO/FDR must not be computed against analysis_v2's upstream search as if it were this project's own trial history.",
+  "upstream_reference_points": [
+    {"name": "P6_baseline", "annual_return_pct": 41.70, "sharpe": 1.186, "mdd_pct": -42.8, "note": "not imported here -- separate low-vol/stability strategy"},
+    {"name": "F1_P6_P11", "annual_return_pct_range": "12.16 to 13.19", "sharpe_range": "0.451 to 0.495", "note": "P11 corr with P6 higher than expected (0.25); F1 abandoned upstream"},
+    {"name": "F2_P6_C7_P7", "annual_return_pct": 72.31, "sharpe": 1.856, "mdd_pct": -63.5, "note": "upstream-recommended fusion; this project imports only the C7 component, not P6/P7"},
+    {"name": "C7_Adaptive_standalone", "annual_return_pct": 78.40, "sharpe": 1.698, "mdd_pct": -80.1, "note": "closest reference point to this card, but pre-fusion (no P7 tail hedge)"}
+  ],
+  "key_insights": [
+    "C7 standalone's drawdown (-80.1%) is worse than the fused F2 (-63.5%) in analysis_v2's own numbers -- the fusion with P6/P7 does real work reducing tail risk that this project's standalone import does not get.",
+    "This project's substitutions (index, momentum factor, reversal factor, low_vol_stability formula) mean the imported strategy is a related-but-distinct construction, not the literal C7 that produced the +78.4%/-80.1% numbers above.",
+    "Given the drawdown profile, this candidate should not be evaluated purely on absolute return -- excess-return-over-benchmark and worst-regime drawdown are the metrics that matter per the ammunition plan's target reframing."
+  ]
+}

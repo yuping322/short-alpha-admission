@@ -1,0 +1,18 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "limit_up_continuation_v1",
+  "source": "none -- first implementation inside this project",
+  "generated_at": "2026-07-20T00:00:00+08:00",
+  "total_versions_explored": 1,
+  "experiment_family": "limit_up_ecology",
+  "final_experiment_id": "limit_up_continuation_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "Only one configuration (board height 1-2, D3 hold) was implemented; no parameter sweep was performed. Per STRATEGY_IMPORT_GUIDE.md, DSR/PBO/FDR must not be computed for a single untested configuration -- there is no search history to correct for, but there is also no confirmatory evidence that this specific configuration was chosen for a principled reason beyond the LHB tradeability findings cited in the strategy card's economic_logic.",
+  "versions": [
+    {"version_id": "limit_up_continuation_v1", "config": "board_height in [1,2], D3 hold, CSI1000", "is_final": true, "status": "first_and_only_configuration_tried"}
+  ],
+  "key_insights": [
+    "The board-height band [1,2] was chosen from this project's own existing LHB research finding (tradeability degrades sharply at higher board heights), not from an independent backtest of limit-up continuation itself.",
+    "No alternative band (e.g. [1,3] or [2,3]) was tested; if this v1 configuration fails, a natural next step is to test whether a narrower or different band performs better, but that would be a new, separately-registered version, not a silent parameter change to this card."
+  ]
+}

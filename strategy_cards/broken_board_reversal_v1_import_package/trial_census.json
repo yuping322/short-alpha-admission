@@ -1,0 +1,18 @@
+{
+  "schema_version": "trial_census/1.0",
+  "strategy_id": "broken_board_reversal_v1",
+  "source": "none -- first implementation inside this project",
+  "generated_at": "2026-07-20T00:00:00+08:00",
+  "total_versions_explored": 1,
+  "experiment_family": "limit_up_ecology",
+  "final_experiment_id": "broken_board_reversal_v1",
+  "census_completeness": "missing",
+  "census_completeness_note": "Only one configuration (board_height_as_of_yesterday in [1,2], not locked today, D3 hold) was implemented; no parameter sweep was performed.",
+  "versions": [
+    {"version_id": "broken_board_reversal_v1", "config": "board_height_as_of_yesterday in [1,2], not locked today, D3 hold, CSI1000", "is_final": true, "status": "first_and_only_configuration_tried"}
+  ],
+  "key_insights": [
+    "This was discovered as a mislabeled version of limit_up_continuation_v1's original v1 code during a wave-3 correction pass -- its selection logic was already implemented and tested before this strategy existed as its own registered entity.",
+    "No alternative board-height band was tested for the reversal mechanic specifically."
+  ]
+}

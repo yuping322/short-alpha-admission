@@ -354,8 +354,37 @@ class LocalTushareProvider:
         path = self.data_root / "tushare" / "trade_cal" / "all.parquet"
         if not path.exists():
             return self._empty("trade_calendar"), [], ["source_missing"]
-        frame = self._date_filter(pd.read_parquet(path), request)
-        return frame[[column for column in ["exchange", "trade_date", "is_open", "pretrade_date"] if column in frame.columns]], [path], []
+        frame = pd.read_parquet(path)
+        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+        frame = self._date_filter(frame, request)
+        columns = [column for column in ["exchange", "trade_date", "is_open", "pretrade_date"] if column in frame.columns]
+        frame = frame[columns].copy()
+        # Some legacy snapshots have a hole in trade_cal while benchmark and
+        # daily bars contain the sessions.  Repair the calendar in memory from
+        # the benchmark's observed dates; never invent a session from weekdays.
+        benchmark_path = self.data_root / "benchmark" / "benchmark_csi1000.parquet"
+        issues: list[str] = []
+        if benchmark_path.exists():
+            benchmark = pd.read_parquet(benchmark_path, columns=["trade_date"])
+            observed = pd.to_datetime(benchmark["trade_date"], errors="coerce").dropna().drop_duplicates()
+            if request.start:
+                observed = observed[observed >= pd.Timestamp(request.start)]
+            if request.end:
+                observed = observed[observed <= pd.Timestamp(request.end)]
+            existing = set(frame.loc[frame.get("is_open", 1).eq(1), "trade_date"])
+            missing = sorted(set(observed) - existing)
+            if missing:
+                prior = sorted(existing)
+                additions = pd.DataFrame({
+                    "exchange": "SSE",
+                    "trade_date": missing,
+                    "is_open": 1,
+                    "pretrade_date": [max((d for d in prior if d < day), default=pd.NaT) for day in missing],
+                })
+                frame = pd.concat([frame, additions[columns]], ignore_index=True)
+                frame = frame.drop_duplicates("trade_date", keep="last").sort_values("trade_date").reset_index(drop=True)
+                issues.append("calendar_repaired_from_benchmark")
+        return frame, [path] + ([benchmark_path] if issues else []), issues
 
     def _benchmark_csi1000(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         path = self.data_root / "benchmark" / "benchmark_csi1000.parquet"
@@ -635,6 +664,13 @@ class LocalTushareProvider:
                 piece["stock_code"] = normalize_stock_code(path.stem)
             else:
                 piece["stock_code"] = piece["stock_code"].map(normalize_stock_code)
+            # Legacy aggregates and refresh overlays may encode the same
+            # logical date respectively as string and Timestamp.  Normalize
+            # before forming replacement keys, otherwise an overlay cannot
+            # supersede its legacy row and the later contract check sees a
+            # false duplicate primary key.
+            if "trade_date" in piece.columns:
+                piece["trade_date"] = pd.to_datetime(piece["trade_date"], errors="coerce")
             if not piece.empty:
                 piece["_daily_refresh_overlay"] = path in overlays
                 frames.append(piece.dropna(axis=1, how="all"))

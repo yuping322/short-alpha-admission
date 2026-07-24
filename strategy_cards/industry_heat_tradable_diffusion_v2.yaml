@@ -1,5 +1,5 @@
 schema_version: strategy_card/1.1
-strategy_id: industry_heat
+strategy_id: industry_heat_v2
 version: tradable_diffusion_v2
 display_name: 行业热度扩散窗口 v2 — 动态IC权重 + 资金流 + 残差动量（修正回测后证伪）
 status: rejected

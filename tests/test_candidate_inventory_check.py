@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from ops.candidate_inventory_check import check_candidate_inventory
+from short_alpha_admission.config import load_config
+
+
+PROJECT = Path(__file__).resolve().parents[1]
+PROFILE = PROJECT / "config" / "strategy_profiles" / "forward_paper_candidates_v2.yaml"
+
+
+def _write_sessions(root: Path, trade_date: str) -> None:
+    for allocation in load_config(PROFILE).allocations:
+        session = root / f"candidate_{allocation.strategy_id}" / "sessions" / f"trade_date={trade_date}"
+        session.mkdir(parents=True)
+        (session / "manifest.json").write_text(json.dumps({"status": "COMPLETE"}), encoding="utf-8")
+        status = "NOT_RUN" if allocation.run_state not in {"ACTIVE", "SHADOW"} else "READY"
+        pd.DataFrame([{
+            "strategy_id": allocation.strategy_id,
+            "run_state": allocation.run_state,
+            "status": status,
+            "reason": "",
+        }]).to_csv(session / "strategy_status.csv", index=False)
+
+
+def test_candidate_inventory_check_requires_all_104_books(tmp_path: Path) -> None:
+    trade_date = "2026-07-22"
+    _write_sessions(tmp_path, trade_date)
+    result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
+    assert result["status"] == "PASS"
+    assert result["expected_strategy_count"] == 104
+    assert result["observed_strategy_count"] == 104
+    assert result["status_counts"] == {"READY": 102, "NOT_RUN": 2}
+
+
+def test_candidate_inventory_check_rejects_failed_strategy(tmp_path: Path) -> None:
+    trade_date = "2026-07-22"
+    _write_sessions(tmp_path, trade_date)
+    failed = tmp_path / "candidate_e5c" / "sessions" / f"trade_date={trade_date}" / "strategy_status.csv"
+    frame = pd.read_csv(failed)
+    frame.loc[:, "status"] = "FAILED"
+    frame.to_csv(failed, index=False)
+    result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
+    assert result["status"] == "FAIL"
+    assert any(error.startswith("strategy_failures:e5c:FAILED") for error in result["errors"])

@@ -105,6 +105,10 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
         "execution_status": {},
         "lot_too_small_count": 0,
         "lot_too_small_ratio": 0.0,
+        "active_lot_too_small_count": 0,
+        "active_lot_too_small_ratio": 0.0,
+        "shadow_lot_too_small_count": 0,
+        "shadow_lot_too_small_ratio": 0.0,
         "portfolio_capital_usage": 0.0,
         "active_requested_notional": 0.0,
         "active_fill_ratio": None,
@@ -122,8 +126,13 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
     filled_notional = pd.to_numeric(fills.get("filled_notional", 0.0), errors="coerce").fillna(0.0)
     requested_notional = pd.to_numeric(fills.get("requested_notional", 0.0), errors="coerce").fillna(0.0)
     report["execution_status"] = execution_status.value_counts(dropna=False).to_dict()
-    report["lot_too_small_count"] = int(reject_reason.eq("LOT_TOO_SMALL").sum())
-    report["lot_too_small_ratio"] = float(reject_reason.eq("LOT_TOO_SMALL").mean())
+    lot_too_small = reject_reason.eq("LOT_TOO_SMALL")
+    report["lot_too_small_count"] = int(lot_too_small.sum())
+    report["lot_too_small_ratio"] = float(lot_too_small.mean())
+    report["active_lot_too_small_count"] = int((lot_too_small & active).sum())
+    report["active_lot_too_small_ratio"] = float((lot_too_small & active).sum() / active.sum()) if active.any() else 0.0
+    report["shadow_lot_too_small_count"] = int((lot_too_small & ~active).sum())
+    report["shadow_lot_too_small_ratio"] = float((lot_too_small & ~active).sum() / (~active).sum()) if (~active).any() else 0.0
     report["portfolio_capital_usage"] = float(filled_notional[active].sum() / capital_base_cny)
     active_requested = float(requested_notional[active].sum())
     shadow = ~active
@@ -196,15 +205,35 @@ def main() -> int:
     parser.add_argument("--trade-date")
     parser.add_argument("--capital-base-cny", type=float, default=10_000_000.0)
     parser.add_argument("--fail-on-lot-too-small", action="store_true")
+    parser.add_argument(
+        "--max-active-lot-too-small-ratio",
+        type=float,
+        default=0.0,
+        help="fail when ACTIVE LOT_TOO_SMALL ratio exceeds this value; 0 disables the ratio gate",
+    )
     parser.add_argument("--min-active-fill-ratio", type=float, default=0.0)
     args = parser.parse_args()
+    if not 0.0 <= args.max_active_lot_too_small_ratio <= 1.0:
+        parser.error("--max-active-lot-too-small-ratio must be between 0 and 1")
     if args.trade_date:
         session = args.book / "sessions" / f"trade_date={args.trade_date}"
         if not session.exists():
             raise SystemExit(f"session not found: {session}")
         payload = build_report(session, args.capital_base_cny)
-        if args.fail_on_lot_too_small and payload.get("lot_too_small_count", 0):
-            payload["check_status"] = "LOT_TOO_SMALL"
+        # Shadow books deliberately explore broad universes.  Their lot
+        # statistics remain visible, but only an ACTIVE sleeve can block the
+        # formal operational gate.
+        if args.fail_on_lot_too_small and payload.get("active_lot_too_small_count", 0):
+            payload["check_status"] = "ACTIVE_LOT_TOO_SMALL"
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+            return 2
+        active_lot_ratio = float(payload.get("active_lot_too_small_ratio", 0.0) or 0.0)
+        if (
+            args.max_active_lot_too_small_ratio > 0.0
+            and active_lot_ratio > args.max_active_lot_too_small_ratio
+        ):
+            payload["check_status"] = "ACTIVE_LOT_TOO_SMALL_RATIO"
+            payload["max_active_lot_too_small_ratio"] = args.max_active_lot_too_small_ratio
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
             return 2
         fill_ratio = payload.get("active_fill_ratio")

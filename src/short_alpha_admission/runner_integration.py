@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from .review_artifacts import review_artifact_filename
+
 
 
 
@@ -61,16 +63,16 @@ def validate_manifest(manifest: dict) -> list[str]:
 def add_evidence_status_to_boards(staging: Path) -> None:
     """Add evidence_status column to all review board CSVs in staging."""
     board_patterns = [
-        "review_single_strategy_board.csv",
-        "review_cost_board.csv",
-        "review_period_board.csv",
-        "review_overlap_risk_board.csv",
-        "review_combo_marginal.csv",
-        "review_holding_overlap.csv",
-        "review_execution_board.csv",
-        "review_style_attribution.csv",
-        "review_tradability_board.csv",
-        "review_gate_board.csv",
+        review_artifact_filename("single_strategy_board"),
+        review_artifact_filename("execution_cost_board"),
+        review_artifact_filename("period_board"),
+        review_artifact_filename("overlap_risk_board"),
+        review_artifact_filename("combo_marginal_board"),
+        review_artifact_filename("holding_overlap_board"),
+        review_artifact_filename("execution_cost_board"),
+        review_artifact_filename("style_attribution_board"),
+        review_artifact_filename("tradability_board"),
+        review_artifact_filename("gate_review_board"),
     ]
     for pattern in board_patterns:
         board_path = staging / pattern
@@ -122,7 +124,6 @@ def add_regime_history_to_staging(staging: Path, provider, start: str, end: str)
 def add_risk_budget_violations(staging: Path, holdings: pd.DataFrame, specs: list) -> None:
     """Write risk_budget_violations.json from holdings and RuntimeSpecs."""
     from .risk import validate_risk_budget, write_risk_budget_violations
-    import pandas as pd
 
     if holdings.empty or not specs:
         return
@@ -144,7 +145,7 @@ def add_gate_review_board(staging: Path, daily: pd.DataFrame, periods: list[dict
     try:
         gate = gate_board(daily, periods=period_list)
         if not gate.empty:
-            gate.to_csv(staging / "review_gate_board.csv", index=False)
+            gate.to_csv(staging / review_artifact_filename("gate_review_board"), index=False)
     except Exception:
         pass
 

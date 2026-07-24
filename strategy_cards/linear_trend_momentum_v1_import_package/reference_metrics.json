@@ -1,0 +1,14 @@
+{
+  "schema_version": "reference_metrics/1.0",
+  "strategy_id": "linear_trend_momentum_v1",
+  "source": "jk2bt-main/strategies/15 2020年 267%年化 13%回撤 上涨趋势策略修改版.txt (苦咖啡) -- filename/title claim only",
+  "verification_status": "self_reported_not_independently_verified",
+  "verification_note": "This number comes from the source file's own title, not a methodology section this project could review (universe, cost model, exact backtest period, and whether it reflects this exact frozen configuration are all unknown). Per this project's standing rule (terminal strategy audit red-card section: '所有\"年化X倍\"标题...一律以本框架复测数字为准'), this figure MUST NOT be treated as evidence of expected performance -- it is recorded here only so a future reader knows what the source claimed and why it is not trusted.",
+  "metrics": {
+    "annualized_return_pct": 267.0,
+    "max_drawdown_pct": 13.0,
+    "period": "reported as '2020年' (2020) in the title, exact date range and universe unknown",
+    "cost_model": "unknown"
+  },
+  "this_project_recompute_status": "not_yet_run -- no real data available in this environment"
+}

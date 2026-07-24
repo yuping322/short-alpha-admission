@@ -1,0 +1,37 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "c7_regime_adaptive_v1",
+  "version": "v1",
+  "import_date": "2026-07-20",
+  "source_repo": "yuping322/analysis_v2",
+  "source_path": "analysis_v2/strategies/production/c7.py; docs/strategy_fusion_plan.md",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "complete",
+  "trial_census_status": "missing",
+  "files": {
+    "strategy_builder": "strategies/c7_regime_adaptive.py::build_c7_regime_adaptive",
+    "strategy_card": "strategy_cards/c7_regime_adaptive_v1.yaml",
+    "registry_entry": "registry.py::build_registry() (c7_regime_adaptive_v1)",
+    "evidence_summary": "strategy_cards/c7_regime_adaptive_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/c7_regime_adaptive_v1_import_package/trial_census.json",
+    "reference_metrics": "strategy_cards/c7_regime_adaptive_v1_import_package/reference_metrics.json",
+    "import_manifest": "strategy_cards/c7_regime_adaptive_v1_import_package/import_manifest.json"
+  },
+  "next_steps": [
+    "Run admission for c7_regime_adaptive_v1 under forward_paper_batch2_v1.yaml with a small weight cap",
+    "Verify the regime classifier's four-state distribution (HIGH_VOL/BEAR/QUIET_UP/QUIET_NORMAL) against this project's canonical regime.py output for the same dates -- expect disagreement since they use different taxonomies and different indices (CSI1000 here vs the project's own logic), but the split should still be economically sensible",
+    "Produce a per-factor-family marginal IC table so no single substituted factor (momentum, reversal, low_vol_stability) is silently propping up or dragging the composite",
+    "If evidence is favorable, evaluate this as a small (<=5%) sleeve only, given the source's -63.5% to -80.1% drawdown range"
+  ],
+  "known_issues": [
+    "Four documented data-availability substitutions vs. the analysis_v2 original: CSI1000 not CSI800; plain 20d momentum not cross-asset QVIX-correlated momentum; 5d reversal not Baker-Wurgler sentiment; a literal close-amount correlation for low_vol_stability, not a verified reproduction of the original formula.",
+    "Hold period (10 days) was not available for direct verification against the original and is an assumption matching this project's other mid-frequency Window strategies.",
+    "AlphaForge-style dynamic weighting (70% trailing IC + 30% regime prior) reuses this project's existing rolling_ic_fusion.py IC-weighting helpers rather than a verified reproduction of analysis_v2's own weighting code.",
+    "Source drawdown (-63.5% fused, -80.1% standalone) is far outside what this project's other strategies have shown; no cost/execution recompute has been done yet to know whether this project's stricter cost model changes that picture."
+  ],
+  "notes": "Representative of AMMUNITION_SOURCING_PLAN_20260720.md Tier 2 #1 -- explicitly a small-weight sleeve candidate specifically because of its source drawdown, not a core allocation candidate."
+}

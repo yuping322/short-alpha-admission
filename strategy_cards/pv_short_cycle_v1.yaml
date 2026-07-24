@@ -1,0 +1,84 @@
+schema_version: strategy_card/1.1
+strategy_id: pv_short_cycle_v1
+version: v1
+display_name: 短周期量价截面复合（QuantGPT+TeamCoin）
+status: research
+hypothesis:
+  economic_logic: 四个独立验证的日线量价截面因子等权融合：QuantGPT walk-forward验证的量价相关性反转、短期反转、成交量相对变化三因子，加上 jk2bt TeamCoin 条件化日内动量因子。四者机制不同（相关性结构、价格反转、量能变化、波动条件化动量），预期部分分散。
+  expected_edge: QuantGPT 7窗口 walk-forward（CSI1000/5d, direction_consistency=1.0）：corr_close_vol OOS Sharpe 2.45、short_term_rev OOS Sharpe 1.32、vol_rel_mean OOS Sharpe 1.70；TeamCoin IC_IR=+1.34（jk2bt digest）。均为因子级证据，非组合级回测；且 QuantGPT 挖矿搜索规模巨大，须在 trial census 中如实降级。
+  falsification: 与 rolling_ic_fusion_v5_clean 的日 PnL 相关系数 >0.7（同源双计，应二选一），或统一口径 lockbox 净收益不为正。
+signal_definition:
+  beta: price_volume_short_cycle
+  alpha: mean(corr_close_vol, short_term_rev, vol_rel_mean, team_coin_cond_mom)
+  selection: daily top 50 csi1000
+  side: long
+  hold_days: 5
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 50
+  hold_days: 5
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - risk_on_concentrated
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: industry_pit
+    known_at: T_close
+  point_in_time_risks:
+  - industry_pit_coverage_gaps_fallback_to_market_wide_demean
+evidence:
+  external_project: quantgpt+analysis_v2
+  external_evidence_id: quantgpt_oos_validation_v3+jk2bt_team_coin
+  external_code_revision: quantgpt@docs/knowledge/oos_validation_v3_results.json;analysis_v2@jk2bt_factors_design.md
+  experiment_family: pv_short_cycle
+  final_experiment_id: pv_short_cycle_v1
+  trial_census_status: incomplete
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- mining_derived_factors
+- large_search_space_not_fully_censused
+- correlation_with_rolling_ic_pending
+- no_strategy_level_backtest_yet
+risk_budget:
+  max_portfolio_weight: 0.08
+  max_single_name_weight: 0.04
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/pv_short_cycle.py::build_pv_short_cycle
+  notes: 'Batch2 onboarding wave 1 candidate. QuantGPT trial census is
+    explicitly incomplete -- the underlying mining engine explores a
+    very large expression space; DSR/PBO/FDR must not be reported as
+    precisely corrected against that search history. Compare against
+    rolling_ic_fusion_v5_clean per DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2.'

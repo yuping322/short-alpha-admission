@@ -504,6 +504,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--without-top10", action="store_true", help="do not download or attach top-10 holders")
     parser.add_argument("--max-stocks", type=int, default=None, help="debug-only stock limit")
     parser.add_argument("--sleep", type=float, default=RATE_LIMIT_SLEEP)
+    parser.add_argument("--through-date", help="cap the rebuilt panel at this trade date")
     return parser.parse_args()
 
 
@@ -545,11 +546,18 @@ def main() -> int:
             sleep_seconds=args.sleep,
         )
 
+    trade_dates = _load_trade_dates(data_root)
+    if args.through_date:
+        through_date = pd.Timestamp(args.through_date).normalize()
+        trade_dates = trade_dates.loc[trade_dates["trade_date"].le(through_date)].copy()
+        if trade_dates.empty or trade_dates["trade_date"].max() < through_date:
+            raise RuntimeError(f"trade calendar does not contain requested date: {through_date.date()}")
+
     import tempfile
     chunk_dir = Path(tempfile.mkdtemp(prefix="gdhs_pit_chunks_"))
     print("Building announcement-date PIT daily panel (chunked)...", flush=True)
     try:
-        daily = rebuild(raw, _load_trade_dates(data_root), top10_raw, chunk_dir=chunk_dir)
+        daily = rebuild(raw, trade_dates, top10_raw, chunk_dir=chunk_dir)
     except BaseException:
         import shutil
         shutil.rmtree(chunk_dir, ignore_errors=True)

@@ -29,6 +29,7 @@ from .review_overlap import overlap_risk_board
 from .review_periods import period_board, yearly_board
 from .review_style import style_attribution
 from .review_gate import activation_gate_board
+from .review_artifacts import review_artifact_filename
 from .schema import validate_signals
 from .trial_census import produce_trial_census_report
 from .spec import build_runtime_spec, validate_runtime_spec
@@ -819,14 +820,29 @@ def run_registered(
             pd.concat(standalone_holdings_frames, ignore_index=True).to_parquet(
                 staging / "standalone_holdings.parquet", index=False
             )
-        if not daily_frames:
-            raise RuntimeError("no ACTIVE strategy produced an executable daily ledger")
-        all_daily = pd.concat(daily_frames, ignore_index=True)
-        primary_daily = all_daily[all_daily.scenario_id.eq(config.primary_scenario)].copy()
+        shadow_only = not daily_frames
+        if shadow_only:
+            if standalone_primary_daily.empty:
+                raise RuntimeError("no runnable strategy produced an executable standalone daily ledger")
+            # A shadow-only admission book is valid evidence, but it must not
+            # manufacture an ACTIVE portfolio. Keep the standalone streams as
+            # the primary evidence and emit a zero-exposure cash baseline.
+            all_daily = standalone_all_daily.copy()
+            primary_daily = standalone_primary_daily.copy()
+        else:
+            all_daily = pd.concat(daily_frames, ignore_index=True)
+            primary_daily = all_daily[all_daily.scenario_id.eq(config.primary_scenario)].copy()
         # Base allocation from config
         primary_daily["portfolio_allocation"] = (
             primary_daily["strategy_id"].map(allocations).fillna(0.0)
         )
+        if shadow_only:
+            for column in (
+                "active_positions", "active_tranches", "requested_notional",
+                "filled_notional", "capital_usage",
+            ):
+                if column in primary_daily.columns:
+                    primary_daily[column] = 0.0
         portfolio = primary_daily.groupby("trade_date", as_index=False).agg(
             gross_return=("gross_return", lambda s: float((s * primary_daily.loc[s.index, "portfolio_allocation"]).sum())),
             entry_cost_return=("entry_cost_return", lambda s: float((s * primary_daily.loc[s.index, "portfolio_allocation"]).sum())),
@@ -852,7 +868,10 @@ def run_registered(
             all_holdings = pd.concat(primary_holdings_frames, ignore_index=True)
             all_holdings.to_parquet(staging / "portfolio_holdings.parquet", index=False)
         all_daily.to_parquet(staging / "all_strategy_daily_pnl.parquet", index=False)
-        all_executions = pd.concat(execution_frames, ignore_index=True)
+        all_executions = pd.concat(
+            execution_frames if execution_frames else standalone_execution_frames,
+            ignore_index=True,
+        )
         all_executions.to_parquet(staging / "all_execution_board.parquet", index=False)
         strategy_frame = pd.concat([
             strategy_board_extended(group) for _, group in standalone_primary_daily.groupby(["strategy_id", "strategy_version"], dropna=False)
@@ -860,16 +879,16 @@ def run_registered(
         if not strategy_frame.empty:
             strategy_frame["run_state"] = strategy_frame["strategy_id"].map(run_states).fillna("ACTIVE")
             strategy_frame["family_id"] = strategy_frame["strategy_id"].map(family_ids).fillna("unclassified")
-        add_evidence_status(strategy_frame).to_csv(staging / "review_single_strategy_board.csv", index=False)
+        add_evidence_status(strategy_frame).to_csv(staging / review_artifact_filename("single_strategy_board"), index=False)
         periods = period_board(standalone_all_daily, config.periods)
-        add_evidence_status(periods).to_csv(staging / "review_period_board.csv", index=False)
-        add_evidence_status(yearly_board(standalone_primary_daily)).to_csv(staging / "review_yearly_board.csv", index=False)
+        add_evidence_status(periods).to_csv(staging / review_artifact_filename("period_board"), index=False)
+        add_evidence_status(yearly_board(standalone_primary_daily)).to_csv(staging / review_artifact_filename("yearly_board"), index=False)
         standalone_executions = pd.concat(standalone_execution_frames, ignore_index=True)
-        add_evidence_status(execution_board(standalone_executions, standalone_all_daily, config.periods)).to_csv(staging / "review_execution_board.csv", index=False)
+        add_evidence_status(execution_board(standalone_executions, standalone_all_daily, config.periods)).to_csv(staging / review_artifact_filename("execution_cost_board"), index=False)
         capacity = add_evidence_status(capacity_board(standalone_executions, standalone_all_daily, config.periods))
-        capacity.to_csv(staging / "review_capacity_board.csv", index=False)
+        capacity.to_csv(staging / review_artifact_filename("capacity_board"), index=False)
         standalone_holdings = pd.concat(standalone_holdings_frames, ignore_index=True) if standalone_holdings_frames else pd.DataFrame()
-        add_evidence_status(overlap_risk_board(standalone_primary_daily, holdings=standalone_holdings, cards=cards)).to_csv(staging / "review_overlap_risk_board.csv", index=False)
+        add_evidence_status(overlap_risk_board(standalone_primary_daily, holdings=standalone_holdings, cards=cards)).to_csv(staging / review_artifact_filename("overlap_risk_board"), index=False)
         contribution_daily = primary_daily.copy()
         contribution_daily["portfolio_contribution"] = contribution_daily["net_return"] * contribution_daily["portfolio_allocation"]
         contribution = pd.concat([
@@ -877,9 +896,11 @@ def run_registered(
             for _, group in contribution_daily.drop(columns=["net_return"]).groupby(["strategy_id", "strategy_version"], dropna=False)
         ], ignore_index=True) if not contribution_daily.empty else pd.DataFrame()
         if not contribution.empty:
-            contribution["run_state"] = "ACTIVE"
-            contribution["measurement_scope"] = "portfolio_contribution"
-        contribution.to_csv(staging / "review_portfolio_contribution_board.csv", index=False)
+            contribution["run_state"] = "SHADOW" if shadow_only else "ACTIVE"
+            contribution["measurement_scope"] = (
+                "standalone_shadow_zero_portfolio" if shadow_only else "portfolio_contribution"
+            )
+        contribution.to_csv(staging / review_artifact_filename("portfolio_contribution_board"), index=False)
         style = pd.DataFrame()
         if primary_holdings_frames:
             all_holdings = pd.concat(primary_holdings_frames, ignore_index=True)
@@ -907,11 +928,23 @@ def run_registered(
                 if style_prices else pd.DataFrame()
             )
             style = add_evidence_status(style_attribution(all_holdings, style_panel))
-            style.to_csv(staging / "review_style_attribution.csv", index=False)
+            style.to_csv(staging / review_artifact_filename("style_attribution_board"), index=False)
+        else:
+            # Shadow-only books intentionally have no portfolio holdings from
+            # which to estimate style exposures.  Persist an explicit,
+            # strategy-level observation status rather than omitting the board
+            # and making the evidence look accidentally missing.
+            style = pd.DataFrame({
+                "strategy_id": sorted(strategy_frame["strategy_id"].dropna().unique())
+                if not strategy_frame.empty else [],
+                "exposure_status": "NOT_APPLICABLE_OBSERVATION_ONLY",
+                "evidence_status": "not_applicable_observation_only",
+            })
+            style.to_csv(staging / review_artifact_filename("style_attribution_board"), index=False)
         weights = allocations
         candidate_grid = config.extra.get("evaluation", {}).get("combo_candidate_weights", {})
         combo = combination_board(primary_daily, weights, candidate_weights=candidate_grid)
-        add_evidence_status(combo).to_csv(staging / "review_combo_marginal.csv", index=False)
+        add_evidence_status(combo).to_csv(staging / review_artifact_filename("combo_marginal_board"), index=False)
         runtime_records = provider.snapshot()["reads"]
         for row in strategy_rows:
             if row.get("engineering_status") not in ("PASS", "OVERLAY_SKIPPED"):
@@ -1004,9 +1037,10 @@ def run_registered(
             strategy_frame, periods, engineering, primary_scenario=config.primary_scenario,
             combo_marginal=combo, capacity=capacity, style_attribution=style,
             forward_evidence=pd.DataFrame(), risk_violations=risk_violation_frame,
-            overlap_risk=pd.read_csv(staging / "review_overlap_risk_board.csv"),
+            overlap_risk=pd.read_csv(staging / review_artifact_filename("overlap_risk_board")),
+            defer_return_gate=bool(config.extra.get("admission", {}).get("defer_return_gate", False)),
         )
-        decisions.to_csv(staging / "decision_table.csv", index=False)
+        decisions.to_csv(staging / review_artifact_filename("decision_table"), index=False)
         allocation_ledger(base_allocation).to_csv(staging / "allocation_ledger.csv", index=False)
         regime_prices = provider.read("benchmark_csi1000", DataRequest.build(start=config.start, end=config.end)).copy()
         regime_prices["stock_code"] = "CSI1000"
@@ -1057,7 +1091,7 @@ def run_registered(
             periods=config.periods,
         )
         if not health.empty:
-            health.to_csv(staging / "review_health_check_board.csv", index=False)
+            health.to_csv(staging / review_artifact_filename("health_check_board"), index=False)
         from .review_lhb import lhb_diagnosis_board
         lhb_board = lhb_diagnosis_board(
             all_executions[all_executions.scenario_id.eq(config.primary_scenario)]
@@ -1065,13 +1099,13 @@ def run_registered(
             primary_daily,
         )
         if not lhb_board.empty:
-            lhb_board.to_csv(staging / "review_lhb_diagnosis.csv", index=False)
+            lhb_board.to_csv(staging / review_artifact_filename("lhb_diagnosis_board"), index=False)
         # ``periods`` above is the rendered period-board DataFrame.  Gate
         # review needs the immutable PeriodSpec from config, otherwise a
         # complete run can fail while writing its final evidence artifacts.
         activation_gate = activation_gate_board(primary_daily, daily_activation, periods=config.periods)
         if not activation_gate.empty:
-            activation_gate.to_csv(staging / "review_activation_gate_board.csv", index=False)
+            activation_gate.to_csv(staging / review_artifact_filename("activation_gate_board"), index=False)
         manifest = {
             "schema_version": "admission_manifest/1.1", "run_id": config.run_id, "mode": config.mode,
             "start": config.start, "end": config.end, "sleeve_mode": config.sleeve_mode,
@@ -1079,6 +1113,7 @@ def run_registered(
             "scenarios": [scenario.__dict__ for scenario in scenario_list],
             "periods": config.periods.__dict__, "benchmark_id": config.benchmark_id,
             "pit_contract": {"future_returns_in_signal_layer": False, "signal_schema": "signal_board/1.1"},
+            "measurement_scope": "standalone_shadow_zero_portfolio" if shadow_only else "portfolio",
             "market_data": {"provider_id": provider.provider_id, "api_version": provider.api_version,
                             "snapshot_sha256": provider_snapshot["snapshot_sha256"],
                             "strict": config.data.strict},

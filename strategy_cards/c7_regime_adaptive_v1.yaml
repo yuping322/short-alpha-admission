@@ -1,0 +1,100 @@
+schema_version: strategy_card/1.1
+strategy_id: c7_regime_adaptive_v1
+version: v1
+display_name: C7区制自适应多因子（RAMA移植）
+status: research
+hypothesis:
+  economic_logic: 移植 analysis_v2 C7/RAMA：按自有区制分类（高波动/牛/熊/正常）动态混合五个因子族（低波稳定/质量/价值/动量/反转），权重=70%滚动60日IC + 30%区制先验。本项目数据契约缺CSI800、跨资产动量和情绪数据，动量/反转/低波稳定三个因子族均为替代实现，详见代码文档。
+  economic_logic_caveat: 四处必要替代——CSI1000替代CSI800；20日价格动量替代跨资产QVIX动量；5日反转替代Baker-Wurgler情绪；close-amount 10日相关性替代未验证的corr_c10_amt20原始公式。质量（roe_waa+netprofit_yoy+ocf_to_profit）和价值（-pb）与原版较接近。
+  expected_edge: analysis_v2来源 F2融合方案(P6+C7+P7,2018-2025全A)年化+72.3%/Sharpe 1.856/MDD -63.5%；C7单项+78.4%/1.698/MDD -80.1%。由于MDD远超实盘可承受范围，本策略定位为小权重sleeve，不是核心仓位。
+  falsification: 统一口径下lockbox净收益不为正，或MDD显著超过卡内风险预算且无法被activation gate吸收。
+signal_definition:
+  beta: regime_adaptive_multi_family
+  alpha: blend(ic_weighted_60d, regime_prior) * [low_vol_stability, quality, value, momentum, reversal]
+  selection: daily top 50 csi1000
+  side: long
+  hold_days: 10
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 50
+  vol_window: 60
+  trend_window: 20
+  high_vol_percentile: 0.80
+  trend_efficiency_threshold: 0.30
+regime:
+  expected:
+  - risk_on_diffusion
+  - risk_on_concentrated
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  point_in_time_risks:
+  - csi1000_not_csi800_regime_domain_mismatch
+  - momentum_and_reversal_factors_are_substitutions_not_verified_matches
+  - low_vol_stability_formula_is_a_literal_name_reading_not_a_verified_reproduction
+  - high_source_drawdown_not_yet_bounded_by_this_projects_execution_model
+evidence:
+  external_project: analysis_v2
+  external_evidence_id: c7_rama_production_strategy
+  external_code_revision: analysis_v2@analysis_v2/strategies/production/c7.py;docs/strategy_fusion_plan.md
+  experiment_family: c7_regime_adaptive
+  final_experiment_id: c7_regime_adaptive_v1
+  trial_census_status: missing
+  research_period:
+  - 2021-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-07-10
+expected_defects:
+- csi1000_not_csi800
+- momentum_and_sentiment_factors_substituted
+- high_drawdown_in_source
+- low_vol_stability_formula_unverified
+- no_trial_census
+- self_contained_regime_classifier_not_the_projects_canonical_regime_py
+risk_budget:
+  max_portfolio_weight: 0.05
+  max_single_name_weight: 0.03
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-07-20 00:00:00+08:00
+  code_entrypoint: src/short_alpha_admission/strategies/c7_regime_adaptive.py::build_c7_regime_adaptive
+  notes: 'Batch2 wave-2 candidate (Tier 2 #1 in AMMUNITION_SOURCING_PLAN_20260720.md).
+    Given the source''s -63.5% to -80.1% drawdown range, this card''s max_portfolio_weight
+    is set low (5%) and activation gate constraints are expected to matter more
+    for this strategy than for any other in the registry. The self-contained
+    regime classifier in this module does not feed or read the project''s
+    canonical regime.py state machine -- it is scoped entirely to this
+    strategy''s own factor weighting, matching the existing precedent set by
+    rolling_ic_fusion.py''s independent volatility risk control.'

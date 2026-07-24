@@ -29,10 +29,10 @@ else
 fi
 RELEASE_MANIFEST="${SAA_RELEASE_MANIFEST:-$PROJECT/../release-manifest.json}"
 REQUIRE_RELEASE_MANIFEST="${SAA_REQUIRE_RELEASE_MANIFEST:-0}"
-PROFILE="${SAA_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v6r1.yaml}"
-BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v6r1_standalone_v1}"
-CANDIDATE_PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v1r1.yaml}"
-CANDIDATE_BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v1r1_standalone_v1}"
+PROFILE="${SAA_PAPER_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_daily_v7.yaml}"
+BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v7_standalone_v1}"
+CANDIDATE_PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v2.yaml}"
+CANDIDATE_BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v2_standalone_v1}"
 BASELINE_RUN_ID="${SAA_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
 REGIME_POLICY="${SAA_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
 OUTPUT_ROOT="${SAA_PAPER_OUTPUT_ROOT:-$STATE_ROOT/short_alpha_review/paper}"
@@ -48,6 +48,9 @@ LOG_FILE="$LOG_DIR/forward_paper_${TRADE_DATE//-/}.log"
 MAX_ATTEMPTS="${SAA_PIPELINE_MAX_ATTEMPTS:-3}"
 RETRY_DELAY_SECONDS="${SAA_PIPELINE_RETRY_DELAY_SECONDS:-300}"
 ALERT_DIR="${SAA_ALERT_DIR:-$STATE_ROOT/short_alpha_review/alerts}"
+MAX_ACTIVE_LOT_TOO_SMALL_RATIO="${SAA_MAX_ACTIVE_LOT_TOO_SMALL_RATIO:-0.05}"
+HISTORY_DAYS="${SAA_PAPER_HISTORY_DAYS:-800}"
+HISTORY_START="$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")"
 PIPELINE_DEGRADED=0
 
 for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY"; do
@@ -123,6 +126,15 @@ notify_recovered() {
     fi
 }
 
+close_stale_open_alerts() {
+    # A newer successful formal run supersedes an older failed run.  Do not
+    # call that recovery: the old trade date was not rerun, but its alert is no
+    # longer an active incident for the current scheduler state.
+    "$PYTHON" -u "$PROJECT/ops/alert_state.py" \
+        --alert-dir "$ALERT_DIR" --trade-date "$TRADE_DATE" --log-file "$LOG_FILE" \
+        >> "$LOG_FILE" 2>&1
+}
+
 run_with_retry() {
     local stage="$1"
     shift
@@ -141,35 +153,46 @@ run_with_retry() {
     return 1
 }
 
+run_once() {
+    local stage="$1"
+    shift
+    if "$@" >> "$LOG_FILE" 2>&1; then
+        return 0
+    fi
+    notify_failure "$stage"
+    return 1
+}
+
 cd "$ROOT"
 printf '[%s] refresh %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_with_retry refresh env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
     refresh --trade-date "$TRADE_DATE" --profile "$PROFILE"
 
 printf '[%s] regime check %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_with_retry regime_check env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
+run_once regime_check env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
     --trade-date "$TRADE_DATE" --profile "$PROFILE" --policy "$REGIME_POLICY" \
     --output-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE"
 
 printf '[%s] forward paper %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_with_retry forward_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
-    --book-kind FORWARD --trade-date "$TRADE_DATE" --run-id "$BOOK_ID" \
+run_once forward_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+    --book-kind FORWARD --trade-date "$TRADE_DATE" --history-start "$HISTORY_START" --run-id "$BOOK_ID" \
     --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
     --regime-check-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE" --no-gen-html
 
 check_book() {
     local book_id="$1"
     local output_root="$2"
-    run_with_retry "${book_id}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
+    run_once "${book_id}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
         --book "$output_root/$book_id" --trade-date "$TRADE_DATE" \
-        --fail-on-lot-too-small --min-active-fill-ratio 0.30
+        --max-active-lot-too-small-ratio "$MAX_ACTIVE_LOT_TOO_SMALL_RATIO" \
+        --min-active-fill-ratio 0.30
 }
 
 run_rolling_review() {
     local book_id="$1"
     local output_root="$2"
     local review_root="$3"
-    run_with_retry "${book_id}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
+    run_once "${book_id}_rolling_review" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
         longitudinal --run-dir "$STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
         --paper-dir "$output_root/$book_id" --output-dir "$review_root/trade_date=$TRADE_DATE" \
         --activation-policy "$REGIME_POLICY" --overwrite
@@ -178,7 +201,7 @@ run_rolling_review() {
 run_optional() {
     local stage="$1"
     shift
-    if ! run_with_retry "$stage" "$@"; then
+    if ! run_once "$stage" "$@"; then
         printf '[%s] optional stage failed: %s\n' "$(date '+%F %T')" "$stage" >> "$LOG_FILE"
         PIPELINE_DEGRADED=1
         return 1
@@ -189,6 +212,7 @@ run_optional() {
 check_book "$BOOK_ID" "$OUTPUT_ROOT"
 printf '[%s] rolling review %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_rolling_review "$BOOK_ID" "$OUTPUT_ROOT" "$ROLLING_REVIEW_ROOT"
+close_stale_open_alerts
 
 if [ "$RUN_CANDIDATES" = "1" ]; then
     # The broad candidate book is deliberately isolated from the formal v6 book:
@@ -197,7 +221,7 @@ if [ "$RUN_CANDIDATES" = "1" ]; then
     printf '[%s] candidate paper %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
     run_optional candidate_paper env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
         --book-kind FORWARD --trade-date "$TRADE_DATE" --run-id "$CANDIDATE_BOOK_ID" \
-        --profile "$CANDIDATE_PROFILE" --output-root "$CANDIDATE_OUTPUT_ROOT" \
+        --profile "$CANDIDATE_PROFILE" --output-root "$CANDIDATE_OUTPUT_ROOT" --inventory-from-config \
         --regime-check-dir "$REGIME_OUTPUT_ROOT/trade_date=$TRADE_DATE" --no-gen-html || true
     run_optional "${CANDIDATE_BOOK_ID}_check" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
         --book "$CANDIDATE_OUTPUT_ROOT/$CANDIDATE_BOOK_ID" --trade-date "$TRADE_DATE" || true

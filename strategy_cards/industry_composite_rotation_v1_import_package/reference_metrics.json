@@ -1,0 +1,14 @@
+{
+  "schema_version": "reference_metrics/1.0",
+  "strategy_id": "industry_composite_rotation_v1",
+  "source": "analysis_v2 industry_rotation_outcome.md, NOT recomputed here",
+  "scenario": "SW L1 industry rotation + stock layer, 2020-2026 6.5y, 0.20%/side cost, ADV top-30% filter",
+  "metrics": {
+    "annual_return_pct": 15.64,
+    "sharpe": 0.691,
+    "max_dd_pct": -29.68,
+    "is_sharpe": 0.495,
+    "oos_sharpe": 1.539
+  },
+  "caveat": "Source ran SW L1 full-A with 0.20%/side; this project runs SW L2 CSI1000 with its own cost model and a netprofit_yoy EPS proxy. Directional context only."
+}
