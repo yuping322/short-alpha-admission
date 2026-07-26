@@ -157,12 +157,21 @@ present.
 - The first session on 2026-07-20 is signal generation only; it has no prior
   orders to settle. On 2026-07-21, inspect fills, `LOT_TOO_SMALL`, capital use
   and first PnL with `ops/forward_paper_check.py`.
-- The scheduler retries each stage three times, persists an `OPEN` alert after
-  final failure, and marks it `RECOVERED` after a later same-date successful
-  run. A newer successful formal run marks older unresolved alerts
+- The scheduler retries refresh stages three times with a 15-minute bound per
+  attempt. The outer job guard records `RUNNING`, `COMPLETE`, `FAILED`,
+  `TIMEOUT`, or `INTERRUPTED`, and persists an `OPEN` alert for every terminal
+  failure. A later same-date success marks it `RECOVERED`. A newer successful formal run marks older unresolved alerts
   `SUPERSEDED`; this closes stale incidents without claiming the old date was
   rerun. ACTIVE board-lot rejections remain visible and only block the formal
   check when their ratio exceeds the configured threshold (5% by default).
+- `tools/run_formal_cron.sh` and `tools/run_candidate_cron.sh` discover missing
+  open sessions and run them oldest-first. A direct forward-paper invocation
+  also refuses to skip an exchange session, preventing silent loss of T+1
+  settlement. Candidate strategy failures are isolated: remaining books still
+  run, while the aggregate job exits failed and alerts.
+- Historical candidate catch-up never backdates PIT evidence. It requires the
+  same-day receipt preserved under `data/pit_receipts/`; without that evidence
+  the retry fails closed and requires operator recovery.
 - The first reliable evaluation window begins only after continuous forward
   sessions. Treat the first 20 trading days as operational validation; use at
   least 60 trading days, and enough sparse LHB events, before discussing a

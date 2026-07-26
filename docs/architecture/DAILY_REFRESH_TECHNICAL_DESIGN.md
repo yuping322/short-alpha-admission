@@ -90,13 +90,14 @@ env PYTHONPATH=src .venv/bin/python \
 It invokes the unified staged refresh with PCR and E5c, then publishes the
 profile-aware release.  A non-`DATA_READY` refresh exits before paper can run.
 
-`daily_paper_pipeline.sh [YYYY-MM-DD]` is the stable wrapper for a scheduler:
-it takes the lock, runs the command above once, performs the read-only
-`regime_check`, and appends sessions to both `forward_paper_daily_v6` and
-`forward_paper_candidates_v1`. It retries each stage three times before
-emitting a persistent alert and macOS notification. Candidate failures do not
-invalidate the formal book. It reads `TUSHARE_TOKEN` from the environment or
-the workspace `.env`; credentials are never written to artifacts or logs.
+`tools/run_formal_cron.sh [YYYY-MM-DD]` is the stable scheduler entrypoint. Its
+job guard bounds total runtime, persists terminal state, detects a previous
+reboot/interruption, and invokes `ops/formal_schedule.py` to backfill missing
+open sessions oldest-first. Each `daily_paper_pipeline.sh` child takes the
+book lock, bounds refresh attempts, performs the read-only `regime_check`, and
+appends one formal session. Candidate books use the separate guarded
+`tools/run_candidate_cron.sh`; one strategy failure does not prevent remaining
+books from running. Credentials are never written to artifacts or logs.
 
 After the paper session, the wrapper creates a dated rolling review directory.
 This is separate from the fixed baseline directory and contains the current
@@ -116,14 +117,15 @@ v5/v18 books remain read-only and cannot be appended to.
 
 - Any required source fails validation: no source batch from that run is
   published and no paper session is created.
-- A process interruption writes `RUNNING`/`PUBLISHING` progress; rerunning the
-  same date is idempotent.
+- A process interruption leaves `RUNNING`/`PUBLISHING` progress. The next
+  guarded run records an `INTERRUPTED` alert, archives the stale refresh
+  attempt, and reruns the same date idempotently before advancing.
 - A `DATA_BLOCKED` formal release may be superseded by a later same-day
   `DATA_READY` retry; the blocked receipt is preserved under the release
   archive for audit.
 - Empty LHB on T is a warning, not a failed release.
-- A non-trading date or unavailable vendor response is `DATA_BLOCKED`; the
-  wrapper leaves the existing forward book untouched.
+- A known non-trading date is a successful no-op. An unknown calendar or
+  unavailable vendor response remains fail-closed and leaves the book intact.
 - A profile change requires a new frozen forward book.  It must never be
   applied to an existing book retroactively.
 

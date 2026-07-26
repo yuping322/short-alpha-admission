@@ -398,7 +398,7 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
             carry_forward = {
                 "industry_pit", "industry_pit.sw2021_membership_daily",
                 "universe_csi1000_pit", "universe.csi1000_pit", "st_flags_pit",
-                "fina_indicator",
+                "fina_indicator", "fina.indicator",
                 "lhb_detail_summary",
             }
             status = "WARN" if name in carry_forward else "BLOCK"

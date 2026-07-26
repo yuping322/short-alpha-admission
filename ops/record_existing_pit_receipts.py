@@ -92,15 +92,53 @@ def record_receipts(data_root: Path, trade_date: str, *, now: datetime | None = 
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+    dated_receipt = data_root / "pit_receipts" / f"trade_date={trade_date}.json"
+    dated_receipt.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{dated_receipt.name}.", dir=dated_receipt.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(payload["_existing_pit_evidence"], stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write("\n")
+        os.replace(temporary, dated_receipt)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     return payload["_existing_pit_evidence"]
+
+
+def verify_recorded_receipt(data_root: Path, trade_date: str) -> dict[str, object]:
+    """Verify same-day PIT evidence before a later catch-up run."""
+    path = data_root / "pit_receipts" / f"trade_date={trade_date}.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"historical PIT receipt is missing or invalid: {path}") from exc
+    if payload.get("trade_date") != trade_date or set(payload.get("datasets", {})) != set(RECEIPT_DATASETS):
+        raise RuntimeError(f"historical PIT receipt is incomplete: {path}")
+    observed = pd.Timestamp(payload.get("observed_at"))
+    if pd.isna(observed) or observed.tzinfo is None or observed.tz_convert(SHANGHAI).date() != pd.Timestamp(trade_date).date():
+        raise RuntimeError(f"historical PIT receipt has the wrong observation date: {path}")
+    # Revalidate that the current local artifacts can still reproduce T. The
+    # dated receipt proves they were also observed after close on T.
+    validate_existing_pit_sources(data_root, trade_date)
+    return payload
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Record after-close observation receipts for validated local PIT sources")
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--trade-date", required=True)
+    parser.add_argument(
+        "--allow-existing", action="store_true",
+        help="for a historical catch-up, require a preserved same-day receipt instead of backdating one",
+    )
     args = parser.parse_args()
-    evidence = record_receipts(args.data_root.expanduser().resolve(), args.trade_date)
+    data_root = args.data_root.expanduser().resolve()
+    now = datetime.now(SHANGHAI)
+    if args.allow_existing and now.date() != pd.Timestamp(args.trade_date).date():
+        evidence = verify_recorded_receipt(data_root, args.trade_date)
+    else:
+        evidence = record_receipts(data_root, args.trade_date, now=now)
     print(json.dumps(evidence, ensure_ascii=False, indent=2))
     return 0
 

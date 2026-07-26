@@ -52,7 +52,10 @@ def main() -> int:
     if not token:
         parser.error("TUSHARE_TOKEN is required in the environment or project .env")
     import tushare as ts
-    tushare = TushareDailySource(ts.pro_api(token))
+    # Tushare's default client timeout is effectively unbounded in some SDK
+    # versions. Keep the source call bounded even before the scheduler's
+    # process-level timeout is reached.
+    tushare = TushareDailySource(ts.pro_api(token, timeout=60))
     routes = {dataset: tushare for dataset in CORE_DATASETS}
     if "industry_pit" in selected:
         routes["industry_pit"] = tushare

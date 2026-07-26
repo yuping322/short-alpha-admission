@@ -1,6 +1,6 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-07-23`。
+盘点日期：`2026-07-26`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper、允许 production 是四个不同的结论；本文只报告有代码或产物证据支持的事实。
 
@@ -8,7 +8,7 @@
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
 
-发布链路：v0.1.9 是仅完成版本标记的中间标签；全量候选清单、PIT 数据闸门和候选进程隔离完成后的当前可部署版本为 v0.1.12。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验后，才能切换线上 cron。
+发布链路：v0.1.13 在 v0.1.12 全量候选清单基础上增加有界超时、scheduler 状态与告警、正式/候选断档补跑、PIT 财务别名修复和 pandas 3 时间精度兼容。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验后，才能切换线上 cron。
 
 ## 正式运行边界
 
@@ -37,11 +37,11 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 ## 数据与 Forward Paper
 
-本地读取验证至 `2026-07-22`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。2026-07-22 真实数据演练中，正式盘 4/4 ACTIVE 为 `READY`；候选盘 104/104 有状态，其中 102 个可运行策略为 `READY`，1 个 ERROR_BLOCKED 和 1 个 REJECTED 为预期 `NOT_RUN`，无 `FAILED` 或 `DATA_BLOCKED`。LHB 当日没有事件为预期的 `WARN`，不是数据阻断。
+本地读取验证至 `2026-07-24`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。v0.1.12 正式账本的 7 月 24 日中断已用原冻结 runtime 补跑：4/4 ACTIVE 为 `READY`，60 笔订单全部产生终态，ACTIVE fill ratio 为 85.32%，`LOT_TOO_SMALL=0`。候选 v0.1.12 因旧 PIT 别名门槛未产生有效 session；v0.1.13 使用新账本从 7 月 27 日开始累计证据。
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-旧 v0.1.8/v0.1.10/v0.1.11 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。新 v0.1.12 runtime 使用 `forward_paper_daily_v7_0_1_12` 与 `forward_paper_candidates_v2_0_1_12` 作为新账本标识；首次运行前必须按新 profile 冻结新 book。
+旧 v0.1.8/v0.1.10/v0.1.11 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。v0.1.12 正式账本保留 7 月 23–24 日恢复后的完整证据。v0.1.13 runtime 使用 `forward_paper_daily_v7_0_1_13` 与 `forward_paper_candidates_v2_0_1_13` 作为新账本标识，首个 eligible trade date 为 2026-07-27。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 

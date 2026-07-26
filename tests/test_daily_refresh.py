@@ -87,6 +87,24 @@ def test_refresh_publishes_a_complete_core_release(tmp_path: Path) -> None:
     assert first.loc[0, "trade_date"] == pd.Timestamp("2026-07-17")
 
 
+def test_refresh_archives_an_interrupted_attempt_before_retry(tmp_path: Path) -> None:
+    output = tmp_path / "runs" / "trade_date=2026-07-17"
+    output.mkdir(parents=True)
+    (output / "manifest.json").write_text(json.dumps({
+        "schema_version": "daily_refresh/1.1",
+        "trade_date": "2026-07-17",
+        "status": "RUNNING",
+        "created_at": "2026-07-17T10:00:00+00:00",
+    }), encoding="utf-8")
+
+    result = DailyRefresh(tmp_path, FakeTushare(), output_root=tmp_path / "runs").run("2026-07-17")
+
+    assert result.status == "DATA_READY"
+    attempts = list((output / "attempts").glob("interrupted_*.json"))
+    assert len(attempts) == 1
+    assert json.loads(attempts[0].read_text(encoding="utf-8"))["status"] == "INTERRUPTED"
+
+
 def test_refresh_blocks_and_does_not_publish_if_one_source_is_bad(tmp_path: Path) -> None:
     class Broken(FakeTushare):
         def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:

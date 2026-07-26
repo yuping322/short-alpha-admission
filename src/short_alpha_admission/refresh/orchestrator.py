@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,6 +54,23 @@ class DailyRefresh:
         stage = self.data_root / ".staging" / "daily_refresh" / f"trade_date={date}"
         out.mkdir(parents=True, exist_ok=True)
         stage.mkdir(parents=True, exist_ok=True)
+        prior_manifest = out / "manifest.json"
+        if prior_manifest.exists():
+            try:
+                prior = json.loads(prior_manifest.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                prior = {}
+            if prior.get("status") in {"RUNNING", "PUBLISHING", "PREPARING", "COMMITTING"}:
+                interrupted_at = datetime.now(timezone.utc).isoformat()
+                prior.update({"status": "INTERRUPTED", "interrupted_at": interrupted_at})
+                attempts = out / "attempts"
+                attempts.mkdir(parents=True, exist_ok=True)
+                stamp = interrupted_at.replace(":", "").replace("-", "").replace("+", "_")
+                archived = attempts / f"interrupted_{stamp}.json"
+                self._write_json_atomic(archived, prior)
+                progress = out / "publish_progress.json"
+                if progress.exists():
+                    shutil.copy2(progress, attempts / f"publish_progress_{stamp}.json")
         self._write_json_atomic(out / "manifest.json", {
             "schema_version": "daily_refresh/1.1", "trade_date": date,
             "status": "RUNNING", "source_id": self.source.source_id,

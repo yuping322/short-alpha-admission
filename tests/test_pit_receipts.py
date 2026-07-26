@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
-from ops.record_existing_pit_receipts import record_receipts
+from ops.record_existing_pit_receipts import record_receipts, verify_recorded_receipt
 
 
 def _sources(root: Path) -> None:
@@ -36,6 +36,10 @@ def test_record_receipts_validates_and_records_same_day_after_close(tmp_path: Pa
     assert set(evidence["datasets"]) == {"gdhs_daily", "fina_indicator", "universe_csi1000_pit"}
     payload = pd.read_json(tmp_path / "source_publish_times.json", typ="series")
     assert payload["gdhs_daily"] == "2026-07-23T19:30:00+08:00"
+    assert (tmp_path / "pit_receipts" / "trade_date=2026-07-23.json").is_file()
+
+    recovered = verify_recorded_receipt(tmp_path, "2026-07-23")
+    assert recovered["observed_at"] == "2026-07-23T19:30:00+08:00"
 
 
 def test_record_receipts_refuses_backdating(tmp_path: Path) -> None:
@@ -43,3 +47,9 @@ def test_record_receipts_refuses_backdating(tmp_path: Path) -> None:
     now = datetime(2026, 7, 24, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
     with pytest.raises(RuntimeError, match="same trade date"):
         record_receipts(tmp_path, "2026-07-23", now=now)
+
+
+def test_historical_catchup_requires_a_preserved_same_day_receipt(tmp_path: Path) -> None:
+    _sources(tmp_path)
+    with pytest.raises(RuntimeError, match="historical PIT receipt"):
+        verify_recorded_receipt(tmp_path, "2026-07-23")

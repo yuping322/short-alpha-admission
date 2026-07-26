@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from short_alpha_admission.data_catalog import snapshot_sources
 from short_alpha_admission.paper import _source_health
 
 
@@ -57,3 +58,21 @@ def test_universe_pit_source_uses_latest_snapshot_date_without_trade_date():
     row = health.iloc[0]
     assert row["status"] == "PASS"
     assert row["reason"] == "pit_asof_coverage:1.000"
+
+
+def test_financial_indicator_alias_is_a_carry_forward_pit_snapshot(tmp_path):
+    path = tmp_path / "data" / "tushare" / "fina_indicator" / "sample.parquet"
+    path.parent.mkdir(parents=True)
+    pd.DataFrame({
+        "stock_code": ["sh.600000"],
+        "pub_date": [pd.Timestamp("2026-06-30")],
+        "stat_date": [pd.Timestamp("2026-03-31")],
+    }).to_parquet(path, index=False)
+
+    class AliasCard:
+        data_sources = [{"logical_name": "fina.indicator"}]
+
+    snapshot = snapshot_sources(tmp_path, [AliasCard()], "2026-07-23", "2026-07-23")[0]
+
+    assert snapshot.status == "WARN"
+    assert "source_ends_before_run" in snapshot.issues

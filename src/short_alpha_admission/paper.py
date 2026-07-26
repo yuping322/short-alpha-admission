@@ -240,6 +240,26 @@ def _pending_orders_for_date(book: Path, date: str) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+def _missing_open_sessions(provider, previous_date: str, current_date: str) -> list[str]:
+    """Return exchange sessions skipped between two forward-paper dates."""
+    previous = pd.Timestamp(previous_date).normalize()
+    current = pd.Timestamp(current_date).normalize()
+    if current <= previous:
+        return []
+    calendar = provider.read(
+        "trade_calendar",
+        DataRequest.build(start=previous.strftime("%Y-%m-%d"), end=current.strftime("%Y-%m-%d")),
+    )
+    if calendar.empty or not {"trade_date", "is_open"}.issubset(calendar.columns):
+        raise RuntimeError("paper continuity requires an exchange trade calendar")
+    dates = pd.to_datetime(calendar["trade_date"], errors="coerce").dt.normalize()
+    opens = dates.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1)]
+    return [
+        value.strftime("%Y-%m-%d")
+        for value in sorted(opens.loc[opens.gt(previous) & opens.lt(current)].dropna().drop_duplicates())
+    ]
+
+
 def _paper_execution_config(
     config,
     *,
@@ -577,9 +597,15 @@ def run_paper_daily(
     root_out.mkdir(parents=True, exist_ok=True)
     state = root_out / "state.json"
     if state.exists():
-        previous_date = pd.Timestamp(json.loads(state.read_text(encoding="utf-8")).get("last_trade_date"))
+        previous_date_text = json.loads(state.read_text(encoding="utf-8")).get("last_trade_date")
+        previous_date = pd.Timestamp(previous_date_text)
         if previous_date > pd.Timestamp(date):
             raise ValueError(f"paper trade_date moves backwards: {date} < {previous_date.date()}")
+        missing_sessions = _missing_open_sessions(provider, str(previous_date_text), date)
+        if missing_sessions:
+            raise ValueError(
+                "paper trade_date skips required exchange sessions: " + ",".join(missing_sessions)
+            )
     release_hash, release = release_manifest(
         data_release_root(project_root), date, file_sha256(resolved_profile),
     )
