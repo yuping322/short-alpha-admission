@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Any, Protocol
 
 import pandas as pd
 import yaml
+
+if TYPE_CHECKING:
+    from .market_data.provider import MarketDataProvider
 
 from .strategies import (
     build_e5c,
@@ -83,137 +86,35 @@ from .strategies.f7_f15_resonance import (
 )
 
 
-
-
-
-def _build_pure_small_mv(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_pure_small_mv(root, start, end, data_provider=data_provider)
-
-
-def _build_small_cap_enhanced(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_small_cap_enhanced(root, start, end, data_provider=data_provider)
-
-
-def _build_small_cap_div_lowvol(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_small_cap_div_lowvol(root, start, end, data_provider=data_provider)
-
-def _build_small_cap_momentum(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_small_cap_momentum(root, start, end, data_provider=data_provider)
-
-
-def _build_gdhs_quality_fusion(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_gdhs_quality_fusion(root, start, end, data_provider=data_provider)
-
-def _build_rolling_ic_fusion(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_rolling_ic_fusion(root, start, end, data_provider=data_provider)
-
-
-def _build_cgo_disposition_v1(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_cgo_disposition(root, start, end, hold_days=5, data_provider=data_provider)
-
-
-def _build_cgo_disposition_v1_d10(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_cgo_disposition(root, start, end, hold_days=10, data_provider=data_provider)
-
-
-def _build_pv_short_cycle(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_pv_short_cycle(root, start, end, data_provider=data_provider)
-
-
-def _build_micro_cap_core(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_micro_cap_core(root, start, end, data_provider=data_provider)
-
-
-def _build_s5_top2pct(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_s5_top2pct(root, start, end, data_provider=data_provider)
-
-
-def _build_limit_up_continuation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_limit_up_continuation(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_cross_sectional(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_cross_sectional(root, start, end, data_provider=data_provider)
-
-
-def _build_c7_regime_adaptive(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_c7_regime_adaptive(root, start, end, data_provider=data_provider)
-
-
-def _build_micro_cap_core_v2(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_micro_cap_core_v2(root, start, end, data_provider=data_provider)
-
-
-def _build_broken_board_reversal(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_broken_board_reversal(root, start, end, data_provider=data_provider)
-
-
-def _build_cascade_sleeve(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_cascade_sleeve(root, start, end, data_provider=data_provider)
-
-
-def _build_panic_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_panic_rebound(root, start, end, data_provider=data_provider)
-
-
-def _build_oversold_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_oversold_rebound(root, start, end, data_provider=data_provider)
-
-
-def _build_ma_consolidation_breakout(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_ma_consolidation_breakout(root, start, end, data_provider=data_provider)
-
-
-def _build_linear_trend_momentum(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_linear_trend_momentum(root, start, end, data_provider=data_provider)
-
-
-def _build_first_board_low_open(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_first_board_low_open(root, start, end, data_provider=data_provider)
-
-
-def _build_limit_up_leader(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_limit_up_leader(root, start, end, data_provider=data_provider, require_market_gate=False)
-
-
-def _build_limit_up_leader_gated(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_limit_up_leader(root, start, end, data_provider=data_provider, require_market_gate=True)
-
-
-def _build_board_reject_rebound(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_board_reject_rebound(root, start, end, data_provider=data_provider)
-
-
-def _build_pead_profit_gap(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_pead_profit_gap(root, start, end, data_provider=data_provider)
-
-
-def _build_max_lottery_demand(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_max_lottery_demand(root, start, end, data_provider=data_provider)
-def _build_industry_reversal(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_industry_reversal(root, start, end, data_provider=data_provider)
-
-
-def _build_industry_composite_rotation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_industry_composite_rotation(root, start, end, data_provider=data_provider)
-
-
-def _build_sue_pead(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_sue_pead(root, start, end, data_provider=data_provider)
-
-
-def _build_regime_timing_sleeve(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_regime_timing_sleeve(root, start, end, data_provider=data_provider)
-
-
-def _build_industry_breadth_rotation(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_industry_breadth_rotation(root, start, end, data_provider=data_provider)
-
-
-
-
-
-Builder = Callable[[Path, str, Optional[str]], tuple[pd.DataFrame, pd.DataFrame]]
+class Builder(Protocol):
+    def __call__(
+        self,
+        root: Path,
+        start: str,
+        end: str | None,
+        *,
+        data_provider: MarketDataProvider,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]: ...
+
+
+def _adapt(fn: Builder, **fixed_kwargs: Any) -> Builder:
+    """Adapt a strategies.build_xxx function to the registry Builder protocol.
+
+    Fixed kwargs (e.g. variant="multi_vote_any_two") are bound at adaptation
+    time; kwargs passed by the caller later override the fixed values.
+    """
+    def _builder(
+        root: Path,
+        start: str,
+        end: str | None,
+        *,
+        data_provider,
+        **kwargs,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        merged = {**fixed_kwargs, **kwargs}
+        return fn(root, start, end, data_provider=data_provider, **merged)
+    _builder.__name__ = f"_adapt_{getattr(fn, '__name__', 'unknown')}"
+    return _builder
 
 
 @dataclass(frozen=True)
@@ -230,71 +131,6 @@ class StrategySpec:
     hold_days: int
     metadata: dict[str, object] = field(default_factory=dict)
     uses_market_data_provider: bool = False
-
-
-def _build_lhb(root: Path, start: str, end: str | None) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_overlay(root, start, end, variant="multi_vote_any_two")
-
-
-def _build_lhb_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_overlay(root, start, end, variant="multi_vote_any_two", data_provider=data_provider)
-
-def _build_lhb_enhancement_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_enhancement(root, start, end, variant="s_grade", data_provider=data_provider)
-
-def _build_lhb_overlay_variants_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_overlay_variants(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_enhancement_variants_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_enhancement_variants(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_inst_buy_top30_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_inst_buy_top30(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_inst_buy_neglect_hi_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_inst_buy_neglect_hi(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_inst_buy_neglect_hi_variants_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_inst_buy_neglect_hi_variants(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_best_reasons_neglect_hi_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_best_reasons_neglect_hi(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_s_grade_neglect_hi_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_s_grade_neglect_hi(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_union_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_union(root, start, end, data_provider=data_provider)
-
-
-
-
-def _build_lhb_s_grade_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_s_grade(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_net_buy_pos_neglect_hi_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_net_buy_pos_neglect_hi(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_gap_controlled_5pct_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_gap_controlled_5pct(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_inst_buy_pos_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_inst_buy_pos(root, start, end, data_provider=data_provider)
-
-
-def _build_lhb_net_buy_ratio_10_provider(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_lhb_net_buy_ratio_10(root, start, end, data_provider=data_provider)
-
 
 
 def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -317,10 +153,6 @@ def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwar
         obs = obs.copy()
         obs["strategy_version"] = "d10_v2_top30"
     return signals, obs
-
-
-def _build_industry_heat(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_industry_heat_regime(root, start, end, data_provider=data_provider)
 
 
 def _build_industry_heat_v2(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -358,35 +190,6 @@ def _build_industry_heat_v4(root: Path, start: str, end: str | None, *, data_pro
     return signals, obs
 
 
-def _build_moneyflow(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_moneyflow_repair(root, start, end, data_provider=data_provider)
-
-def _build_structure(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_structure_repair(root, start, end, data_provider=data_provider)
-
-def _build_mf_confirm(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_moneyflow_confirm(root, start, end, data_provider=data_provider)
-
-def _build_flow_netmf(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_flow_netmf_tech(root, start, end, data_provider=data_provider)
-
-def _build_flow_calm(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_flow_calm_flow_turn(root, start, end, data_provider=data_provider)
-
-def _build_zhihu_gdhs_small_cap(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_zhihu_gdhs_small_cap(root, start, end, data_provider=data_provider)
-
-def _build_zhihu_momentum_fusion(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_zhihu_momentum_fusion(root, start, end, data_provider=data_provider)
-
-def _build_small_cap_fusion(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_small_cap_fusion(root, start, end, data_provider=data_provider)
-
-
-def _build_small_cap_quality_flow_fusion(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    return build_small_cap_quality_flow_fusion(root, start, end, data_provider=data_provider)
-
-
 def _make_e5c_variant_builder(variant: str):
     """Create a builder for a specific E5c variant."""
     def _builder(
@@ -420,7 +223,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         ),
         "industry_heat": StrategySpec(
             strategy_id="industry_heat", version="tradable_diffusion_v1",
-            builder=_build_industry_heat,
+            builder=_adapt(build_industry_heat_regime),
             card_path=cards / "industry_heat_tradable_diffusion.yaml", role="Window",
             default_weight=0.25, entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "industry_heat", "known_at_policy": "T_after_close"},
@@ -453,14 +256,14 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "lhb_overlay": StrategySpec(
-            strategy_id="lhb_overlay", version="vendor_event_v1", builder=_build_lhb_provider,
+            strategy_id="lhb_overlay", version="vendor_event_v1", builder=_adapt(build_lhb_overlay, variant="multi_vote_any_two"),
             card_path=cards / "lhb_overlay.yaml", role="Overlay", default_weight=0.10,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_overlay", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_enhancement": StrategySpec(
-            strategy_id="lhb_enhancement", version="vendor_event_v1", builder=_build_lhb_enhancement_provider,
+            strategy_id="lhb_enhancement", version="vendor_event_v1", builder=_adapt(build_lhb_enhancement, variant="s_grade"),
             card_path=cards / "lhb_enhancement.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_enhancement", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp", "overlay_semantics": "multiplicative"},
@@ -468,91 +271,91 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         ),
 
         "lhb_overlay_variants": StrategySpec(
-            strategy_id="lhb_overlay_variants", version="vendor_event_v2", builder=_build_lhb_overlay_variants_provider,
+            strategy_id="lhb_overlay_variants", version="vendor_event_v2", builder=_adapt(build_lhb_overlay_variants),
             card_path=cards / "lhb_overlay_variants.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_overlay", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_union": StrategySpec(
-            strategy_id="lhb_union", version="vendor_event_v2", builder=_build_lhb_union_provider,
+            strategy_id="lhb_union", version="vendor_event_v2", builder=_adapt(build_lhb_union),
             card_path=cards / "lhb_union.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_overlay", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_enhancement_variants": StrategySpec(
-            strategy_id="lhb_enhancement_variants", version="vendor_event_v2", builder=_build_lhb_enhancement_variants_provider,
+            strategy_id="lhb_enhancement_variants", version="vendor_event_v2", builder=_adapt(build_lhb_enhancement_variants),
             card_path=cards / "lhb_enhancement_variants.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_enhancement", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp", "overlay_semantics": "multiplicative"},
             uses_market_data_provider=True,
         ),
         "lhb_inst_buy_top30": StrategySpec(
-            strategy_id="lhb_inst_buy_top30", version="vendor_event_v1", builder=_build_lhb_inst_buy_top30_provider,
+            strategy_id="lhb_inst_buy_top30", version="vendor_event_v1", builder=_adapt(build_lhb_inst_buy_top30),
             card_path=cards / "lhb_inst_buy_top30.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_inst_buy_neglect_hi": StrategySpec(
-            strategy_id="lhb_inst_buy_neglect_hi", version="vendor_event_v1", builder=_build_lhb_inst_buy_neglect_hi_provider,
+            strategy_id="lhb_inst_buy_neglect_hi", version="vendor_event_v1", builder=_adapt(build_lhb_inst_buy_neglect_hi),
             card_path=cards / "lhb_inst_buy_neglect_hi.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_inst_buy_neglect_hi_variants": StrategySpec(
-            strategy_id="lhb_inst_buy_neglect_hi_variants", version="vendor_event_v2", builder=_build_lhb_inst_buy_neglect_hi_variants_provider,
+            strategy_id="lhb_inst_buy_neglect_hi_variants", version="vendor_event_v2", builder=_adapt(build_lhb_inst_buy_neglect_hi_variants),
             card_path=cards / "lhb_inst_buy_neglect_hi_variants.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_best_reasons_neglect_hi": StrategySpec(
-            strategy_id="lhb_best_reasons_neglect_hi", version="vendor_event_v1", builder=_build_lhb_best_reasons_neglect_hi_provider,
+            strategy_id="lhb_best_reasons_neglect_hi", version="vendor_event_v1", builder=_adapt(build_lhb_best_reasons_neglect_hi),
             card_path=cards / "lhb_best_reasons_neglect_hi.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_s_grade_neglect_hi": StrategySpec(
-            strategy_id="lhb_s_grade_neglect_hi", version="vendor_event_v1", builder=_build_lhb_s_grade_neglect_hi_provider,
+            strategy_id="lhb_s_grade_neglect_hi", version="vendor_event_v1", builder=_adapt(build_lhb_s_grade_neglect_hi),
             card_path=cards / "lhb_s_grade_neglect_hi.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_s_grade": StrategySpec(
-            strategy_id="lhb_s_grade", version="vendor_event_v1", builder=_build_lhb_s_grade_provider,
+            strategy_id="lhb_s_grade", version="vendor_event_v1", builder=_adapt(build_lhb_s_grade),
             card_path=cards / "lhb_s_grade.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_enhancement", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp", "overlay_semantics": "multiplicative"},
             uses_market_data_provider=True,
         ),
         "lhb_net_buy_pos_neglect_hi": StrategySpec(
-            strategy_id="lhb_net_buy_pos_neglect_hi", version="vendor_event_v1", builder=_build_lhb_net_buy_pos_neglect_hi_provider,
+            strategy_id="lhb_net_buy_pos_neglect_hi", version="vendor_event_v1", builder=_adapt(build_lhb_net_buy_pos_neglect_hi),
             card_path=cards / "lhb_net_buy_pos_neglect_hi.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_gap_controlled_5pct": StrategySpec(
-            strategy_id="lhb_gap_controlled_5pct", version="vendor_event_v1", builder=_build_lhb_gap_controlled_5pct_provider,
+            strategy_id="lhb_gap_controlled_5pct", version="vendor_event_v1", builder=_adapt(build_lhb_gap_controlled_5pct),
             card_path=cards / "lhb_gap_controlled_5pct.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_inst_buy_pos": StrategySpec(
-            strategy_id="lhb_inst_buy_pos", version="vendor_event_v1", builder=_build_lhb_inst_buy_pos_provider,
+            strategy_id="lhb_inst_buy_pos", version="vendor_event_v1", builder=_adapt(build_lhb_inst_buy_pos),
             card_path=cards / "lhb_inst_buy_pos.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
         ),
         "lhb_net_buy_ratio_10": StrategySpec(
-            strategy_id="lhb_net_buy_ratio_10", version="vendor_event_v1", builder=_build_lhb_net_buy_ratio_10_provider,
+            strategy_id="lhb_net_buy_ratio_10", version="vendor_event_v1", builder=_adapt(build_lhb_net_buy_ratio_10),
             card_path=cards / "lhb_net_buy_ratio_10.yaml", role="Overlay", default_weight=0.0,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_inst_buy", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
@@ -560,14 +363,14 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         ),
 
         "moneyflow_repair": StrategySpec(
-            strategy_id="moneyflow_repair", version=MONEYFLOW_VERSION, builder=_build_moneyflow,
+            strategy_id="moneyflow_repair", version=MONEYFLOW_VERSION, builder=_adapt(build_moneyflow_repair),
             card_path=cards / "moneyflow_repair.yaml", role="Window", default_weight=0.0,
             entry_model="next_vwap", hold_days=5,
             metadata={"source_quality": "local_contract_v1", "family": "moneyflow_repair", "known_at_policy": "T_after_close"},
             uses_market_data_provider=True,
         ),
         "structure_repair": StrategySpec(
-            strategy_id="structure_repair", version=STRUCTURE_VERSION, builder=_build_structure,
+            strategy_id="structure_repair", version=STRUCTURE_VERSION, builder=_adapt(build_structure_repair),
             card_path=cards / "structure_repair.yaml", role="Core", default_weight=0.18,
             entry_model="next_vwap", hold_days=5,
             metadata={
@@ -578,7 +381,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "moneyflow_confirm": StrategySpec(
-            strategy_id="moneyflow_confirm", version=MONEYFLOW_CONFIRM_VERSION, builder=_build_mf_confirm,
+            strategy_id="moneyflow_confirm", version=MONEYFLOW_CONFIRM_VERSION, builder=_adapt(build_moneyflow_confirm),
             card_path=cards / "moneyflow_confirm.yaml", role="Overlay", default_weight=0.03,
             entry_model="next_vwap", hold_days=5,
             metadata={
@@ -589,7 +392,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "flow_netmf_tech": StrategySpec(
-            strategy_id="flow_netmf_tech", version=FLOW_NETMF_TECH_VERSION, builder=_build_flow_netmf,
+            strategy_id="flow_netmf_tech", version=FLOW_NETMF_TECH_VERSION, builder=_adapt(build_flow_netmf_tech),
             card_path=cards / "flow_netmf_tech.yaml", role="Window", default_weight=0.04,
             entry_model="next_vwap", hold_days=5,
             metadata={
@@ -600,7 +403,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
        "flow_calm_flow_turn": StrategySpec(
-           strategy_id="flow_calm_flow_turn", version=FLOW_CALM_FLOW_TURN_VERSION, builder=_build_flow_calm,
+           strategy_id="flow_calm_flow_turn", version=FLOW_CALM_FLOW_TURN_VERSION, builder=_adapt(build_flow_calm_flow_turn),
             card_path=cards / "flow_calm_flow_turn.yaml", role="Window", default_weight=0.05,
            entry_model="next_vwap", hold_days=5,
            metadata={
@@ -635,7 +438,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         ),
 
     "zhihu_gdhs_small_cap": StrategySpec(
-        strategy_id="zhihu_gdhs_small_cap", version="v1", builder=_build_zhihu_gdhs_small_cap,
+        strategy_id="zhihu_gdhs_small_cap", version="v1", builder=_adapt(build_zhihu_gdhs_small_cap),
         card_path=cards / "zhihu_gdhs_small_cap.yaml", role="Window", default_weight=0.03,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -646,7 +449,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "zhihu_momentum_fusion": StrategySpec(
-        strategy_id="zhihu_momentum_fusion", version="v1", builder=_build_zhihu_momentum_fusion,
+        strategy_id="zhihu_momentum_fusion", version="v1", builder=_adapt(build_zhihu_momentum_fusion),
         card_path=cards / "zhihu_momentum_fusion.yaml", role="Window", default_weight=0.03,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -657,7 +460,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "pure_small_mv": StrategySpec(
-        strategy_id="pure_small_mv", version="v1", builder=_build_pure_small_mv,
+        strategy_id="pure_small_mv", version="v1", builder=_adapt(build_pure_small_mv),
         card_path=cards / "pure_small_mv.yaml", role="Window", default_weight=0.03,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -668,7 +471,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "small_cap_enhanced": StrategySpec(
-        strategy_id="small_cap_enhanced", version="v1", builder=_build_small_cap_enhanced,
+        strategy_id="small_cap_enhanced", version="v1", builder=_adapt(build_small_cap_enhanced),
         card_path=cards / "small_cap_enhanced.yaml", role="Window", default_weight=0.03,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -679,7 +482,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "small_cap_div_lowvol": StrategySpec(
-        strategy_id="small_cap_div_lowvol", version="v1", builder=_build_small_cap_div_lowvol,
+        strategy_id="small_cap_div_lowvol", version="v1", builder=_adapt(build_small_cap_div_lowvol),
         card_path=cards / "small_cap_div_lowvol.yaml", role="Window", default_weight=0.03,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -690,7 +493,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "small_cap_momentum": StrategySpec(
-        strategy_id="small_cap_momentum", version="v1", builder=_build_small_cap_momentum,
+        strategy_id="small_cap_momentum", version="v1", builder=_adapt(build_small_cap_momentum),
         card_path=cards / "small_cap_momentum.yaml", role="Window", default_weight=0.02,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -701,7 +504,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "gdhs_quality_fusion": StrategySpec(
-        strategy_id="gdhs_quality_fusion", version="v1", builder=_build_gdhs_quality_fusion,
+        strategy_id="gdhs_quality_fusion", version="v1", builder=_adapt(build_gdhs_quality_fusion),
         card_path=cards / "gdhs_quality_fusion.yaml", role="Window", default_weight=0.02,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -712,7 +515,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "rolling_ic_fusion_v5_clean": StrategySpec(
-        strategy_id="rolling_ic_fusion_v5_clean", version="v5_clean_v1", builder=_build_rolling_ic_fusion,
+        strategy_id="rolling_ic_fusion_v5_clean", version="v5_clean_v1", builder=_adapt(build_rolling_ic_fusion),
         card_path=cards / "rolling_ic_fusion_v5_clean.yaml", role="Window", default_weight=0.02,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -723,7 +526,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "small_cap_fusion": StrategySpec(
-        strategy_id="small_cap_fusion", version="v1", builder=_build_small_cap_fusion,
+        strategy_id="small_cap_fusion", version="v1", builder=_adapt(build_small_cap_fusion),
         card_path=cards / "small_cap_fusion.yaml", role="Window", default_weight=0.02,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -734,7 +537,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "small_cap_quality_flow_fusion": StrategySpec(
-        strategy_id="small_cap_quality_flow_fusion", version="v1", builder=_build_small_cap_quality_flow_fusion,
+        strategy_id="small_cap_quality_flow_fusion", version="v1", builder=_adapt(build_small_cap_quality_flow_fusion),
         card_path=cards / "small_cap_quality_flow_fusion.yaml", role="Window", default_weight=0.03,
         entry_model="next_vwap", hold_days=5,
         metadata={"source_quality": "local_contract_v1", "family": "small_cap_quality_flow_value",
@@ -742,7 +545,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "cgo_disposition_v1": StrategySpec(
-        strategy_id="cgo_disposition_v1", version="v1", builder=_build_cgo_disposition_v1,
+        strategy_id="cgo_disposition_v1", version="v1", builder=_adapt(build_cgo_disposition, hold_days=5),
         card_path=cards / "cgo_disposition_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -753,7 +556,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "cgo_disposition_v1_d10": StrategySpec(
-        strategy_id="cgo_disposition_v1_d10", version="v1", builder=_build_cgo_disposition_v1_d10,
+        strategy_id="cgo_disposition_v1_d10", version="v1", builder=_adapt(build_cgo_disposition, hold_days=10),
         card_path=cards / "cgo_disposition_v1_d10.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=10,
         metadata={
@@ -764,7 +567,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "pv_short_cycle_v1": StrategySpec(
-        strategy_id="pv_short_cycle_v1", version="v1", builder=_build_pv_short_cycle,
+        strategy_id="pv_short_cycle_v1", version="v1", builder=_adapt(build_pv_short_cycle),
         card_path=cards / "pv_short_cycle_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -775,7 +578,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "micro_cap_core_v1": StrategySpec(
-        strategy_id="micro_cap_core_v1", version="v1", builder=_build_micro_cap_core,
+        strategy_id="micro_cap_core_v1", version="v1", builder=_adapt(build_micro_cap_core),
         card_path=cards / "micro_cap_core_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -786,7 +589,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "s5_top2pct_v1": StrategySpec(
-        strategy_id="s5_top2pct_v1", version="v1", builder=_build_s5_top2pct,
+        strategy_id="s5_top2pct_v1", version="v1", builder=_adapt(build_s5_top2pct),
         card_path=cards / "s5_top2pct_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -797,7 +600,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "limit_up_continuation_v1": StrategySpec(
-        strategy_id="limit_up_continuation_v1", version="v1", builder=_build_limit_up_continuation,
+        strategy_id="limit_up_continuation_v1", version="v1", builder=_adapt(build_limit_up_continuation),
         card_path=cards / "limit_up_continuation_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=3,
         metadata={
@@ -808,7 +611,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "lhb_cross_sectional_v1": StrategySpec(
-        strategy_id="lhb_cross_sectional_v1", version="v1", builder=_build_lhb_cross_sectional,
+        strategy_id="lhb_cross_sectional_v1", version="v1", builder=_adapt(build_lhb_cross_sectional),
         card_path=cards / "lhb_cross_sectional_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -819,7 +622,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "c7_regime_adaptive_v1": StrategySpec(
-        strategy_id="c7_regime_adaptive_v1", version="v1", builder=_build_c7_regime_adaptive,
+        strategy_id="c7_regime_adaptive_v1", version="v1", builder=_adapt(build_c7_regime_adaptive),
         card_path=cards / "c7_regime_adaptive_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=10,
         metadata={
@@ -830,7 +633,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "micro_cap_core_v2": StrategySpec(
-        strategy_id="micro_cap_core_v2", version="v2", builder=_build_micro_cap_core_v2,
+        strategy_id="micro_cap_core_v2", version="v2", builder=_adapt(build_micro_cap_core_v2),
         card_path=cards / "micro_cap_core_v2.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -841,7 +644,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "broken_board_reversal_v1": StrategySpec(
-        strategy_id="broken_board_reversal_v1", version="v1", builder=_build_broken_board_reversal,
+        strategy_id="broken_board_reversal_v1", version="v1", builder=_adapt(build_broken_board_reversal),
         card_path=cards / "broken_board_reversal_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=3,
         metadata={
@@ -852,7 +655,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "cascade_regime_v1": StrategySpec(
-        strategy_id="cascade_regime_v1", version="v1", builder=_build_cascade_sleeve,
+        strategy_id="cascade_regime_v1", version="v1", builder=_adapt(build_cascade_sleeve),
         card_path=cards / "cascade_regime_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=10,
         metadata={
@@ -863,7 +666,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "panic_rebound_v1": StrategySpec(
-        strategy_id="panic_rebound_v1", version="v1", builder=_build_panic_rebound,
+        strategy_id="panic_rebound_v1", version="v1", builder=_adapt(build_panic_rebound),
         card_path=cards / "panic_rebound_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -874,7 +677,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "oversold_rebound_v1": StrategySpec(
-        strategy_id="oversold_rebound_v1", version="v1", builder=_build_oversold_rebound,
+        strategy_id="oversold_rebound_v1", version="v1", builder=_adapt(build_oversold_rebound),
         card_path=cards / "oversold_rebound_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -885,7 +688,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "ma_consolidation_breakout_v1": StrategySpec(
-        strategy_id="ma_consolidation_breakout_v1", version="v1", builder=_build_ma_consolidation_breakout,
+        strategy_id="ma_consolidation_breakout_v1", version="v1", builder=_adapt(build_ma_consolidation_breakout),
         card_path=cards / "ma_consolidation_breakout_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=10,
         metadata={
@@ -896,7 +699,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "linear_trend_momentum_v1": StrategySpec(
-        strategy_id="linear_trend_momentum_v1", version="v1", builder=_build_linear_trend_momentum,
+        strategy_id="linear_trend_momentum_v1", version="v1", builder=_adapt(build_linear_trend_momentum),
         card_path=cards / "linear_trend_momentum_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -907,7 +710,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "first_board_low_open_v1": StrategySpec(
-        strategy_id="first_board_low_open_v1", version="v1", builder=_build_first_board_low_open,
+        strategy_id="first_board_low_open_v1", version="v1", builder=_adapt(build_first_board_low_open),
         card_path=cards / "first_board_low_open_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=1,
         metadata={
@@ -918,7 +721,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "limit_up_leader_v1": StrategySpec(
-        strategy_id="limit_up_leader_v1", version="v1", builder=_build_limit_up_leader,
+        strategy_id="limit_up_leader_v1", version="v1", builder=_adapt(build_limit_up_leader, require_market_gate=False),
         card_path=cards / "limit_up_leader_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=3,
         metadata={
@@ -929,7 +732,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "limit_up_leader_gated_v1": StrategySpec(
-        strategy_id="limit_up_leader_gated_v1", version="v1", builder=_build_limit_up_leader_gated,
+        strategy_id="limit_up_leader_gated_v1", version="v1", builder=_adapt(build_limit_up_leader, require_market_gate=True),
         card_path=cards / "limit_up_leader_gated_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=3,
         metadata={
@@ -940,7 +743,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "board_reject_rebound_v1": StrategySpec(
-        strategy_id="board_reject_rebound_v1", version="v1", builder=_build_board_reject_rebound,
+        strategy_id="board_reject_rebound_v1", version="v1", builder=_adapt(build_board_reject_rebound),
         card_path=cards / "board_reject_rebound_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=3,
         metadata={
@@ -951,7 +754,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "pead_profit_gap_v1": StrategySpec(
-        strategy_id="pead_profit_gap_v1", version="v1", builder=_build_pead_profit_gap,
+        strategy_id="pead_profit_gap_v1", version="v1", builder=_adapt(build_pead_profit_gap),
         card_path=cards / "pead_profit_gap_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=30,
         metadata={
@@ -963,7 +766,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "max_lottery_demand_v1": StrategySpec(
-        strategy_id="max_lottery_demand_v1", version="v1", builder=_build_max_lottery_demand,
+        strategy_id="max_lottery_demand_v1", version="v1", builder=_adapt(build_max_lottery_demand),
         card_path=cards / "max_lottery_demand_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=5,
         metadata={
@@ -974,7 +777,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "industry_reversal_v1": StrategySpec(
-        strategy_id="industry_reversal_v1", version="v1", builder=_build_industry_reversal,
+        strategy_id="industry_reversal_v1", version="v1", builder=_adapt(build_industry_reversal),
         card_path=cards / "industry_reversal_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=20,
         metadata={
@@ -985,7 +788,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "industry_composite_rotation_v1": StrategySpec(
-        strategy_id="industry_composite_rotation_v1", version="v1", builder=_build_industry_composite_rotation,
+        strategy_id="industry_composite_rotation_v1", version="v1", builder=_adapt(build_industry_composite_rotation),
         card_path=cards / "industry_composite_rotation_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=20,
         metadata={
@@ -996,7 +799,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "sue_pead_v1": StrategySpec(
-        strategy_id="sue_pead_v1", version="v1", builder=_build_sue_pead,
+        strategy_id="sue_pead_v1", version="v1", builder=_adapt(build_sue_pead),
         card_path=cards / "sue_pead_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=20,
         metadata={
@@ -1007,7 +810,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "regime_timing_sleeve_v1": StrategySpec(
-        strategy_id="regime_timing_sleeve_v1", version="v1", builder=_build_regime_timing_sleeve,
+        strategy_id="regime_timing_sleeve_v1", version="v1", builder=_adapt(build_regime_timing_sleeve),
         card_path=cards / "regime_timing_sleeve_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=10,
         metadata={
@@ -1018,7 +821,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         uses_market_data_provider=True,
     ),
     "industry_breadth_rotation_v1": StrategySpec(
-        strategy_id="industry_breadth_rotation_v1", version="v1", builder=_build_industry_breadth_rotation,
+        strategy_id="industry_breadth_rotation_v1", version="v1", builder=_adapt(build_industry_breadth_rotation),
         card_path=cards / "industry_breadth_rotation_v1.yaml", role="Window", default_weight=0.0,
         entry_model="next_vwap", hold_days=15,
         metadata={
@@ -1067,7 +870,6 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         )
     return registry
-
 
 
 def _validate_card(spec: StrategySpec, card: dict[str, object]) -> None:

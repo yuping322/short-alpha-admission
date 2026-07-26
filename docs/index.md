@@ -33,6 +33,7 @@
 - [当前状态](operations/CURRENT_STATE.md)
 - [Forward Paper Trading](operations/FORWARD_PAPER_TRADING.md)
 - [基线与健康检查](operations/BASELINE_AND_HEALTH_CHECKS.md)
+- [版本与规范不一致盘点](operations/VERSION_INCONSISTENCY_AUDIT.md)
 
 ### 决策与研究
 
