@@ -166,7 +166,7 @@ PY
         --book-kind FORWARD --trade-date "$TRADE_DATE" --history-start "$HISTORY_START" \
         --run-id "$STRATEGY_BOOK_ID" --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
         --strategies "$STRATEGY_ID" --activation-policy "$POLICY" \
-        --regime-check-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" --no-gen-html \
+        --regime-check-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" --gen-html \
         >> "$LOG_FILE" 2>&1; then
         printf '[%s] candidate strategy failed: %s stage=paper\n' "$(date '+%F %T')" "$STRATEGY_ID" >> "$LOG_FILE"
         FAILURE_COUNT=$((FAILURE_COUNT + 1))
@@ -193,6 +193,12 @@ if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON"
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate inventory check failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
+    FAILURE_COUNT=$((FAILURE_COUNT + 1))
+fi
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_index.py" \
+    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
+    --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
+    printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
 

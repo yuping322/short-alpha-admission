@@ -121,6 +121,19 @@ strategies. `ops/candidate_inventory_check.py` then requires exactly 104
 distinct status rows, complete book manifests, and no runnable `FAILED` or
 `DATA_BLOCKED` result. Candidate NAV never changes the formal v7 readout.
 
+At the end of each candidate run, `ops/candidate_index.py` writes a read-only
+daily rollup with one row per strategy and links to the session HTML reports:
+
+```text
+~/.short-alpha-admission/candidate-state/candidate-index/
+  latest.html
+  trade_date=YYYY-MM-DD/index.html
+```
+
+The daily page includes session/run state, fill counts, `LOT_TOO_SMALL` counts
+(including an ACTIVE-only count), active fill ratio, and the available net
+return. `candidate-index/index.html` lists all generated dates.
+
 ## What To Review
 
 Daily: source blocks, generated signals, planned T+1 entries, fills/rejections,
