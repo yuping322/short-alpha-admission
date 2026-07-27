@@ -66,6 +66,7 @@ for allocation in load_config(Path(sys.argv[1])).allocations:
         print(allocation.strategy_id)
 PY
 )"
+STRATEGY_COUNT="$(printf '%s\n' "$STRATEGY_IDS" | awk 'NF {count += 1} END {print count + 0}')"
 if git -C "$PROJECT" symbolic-ref -q HEAD >/dev/null; then
     echo "candidate worktree must use a detached, frozen commit" >&2
     exit 2
@@ -203,18 +204,23 @@ if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
 
-"$PYTHON" - "$STATE_ROOT/candidate-manifest-${TRADE_DATE}.json" "$COMMIT" "$TRADE_DATE" "$BOOK_ID" "$HISTORY_DAYS" "$PROFILE" "$RUN_REVIEWS" "$FAILURE_COUNT" <<'PY'
+"$PYTHON" - "$STATE_ROOT/candidate-manifest-${TRADE_DATE}.json" "$COMMIT" "$TRADE_DATE" "$BOOK_ID" "$STRATEGY_COUNT" "$HISTORY_DAYS" "$PROFILE" "$RUN_REVIEWS" "$FAILURE_COUNT" "$CONTROL_PROJECT/../release-manifest.json" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-path, commit, trade_date, book_prefix, history_days, profile, run_reviews, failure_count = sys.argv[1:]
+path, commit, trade_date, book_prefix, strategy_count, history_days, profile, run_reviews, failure_count, control_manifest = sys.argv[1:]
+controller = None
+try:
+    controller = json.loads(Path(control_manifest).read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError):
+    pass
 payload = {
     "source": "pinned-worktree", "git_commit": commit, "trade_date": trade_date,
-    "book_prefix": book_prefix, "strategy_count": 104,
+    "book_prefix": book_prefix, "strategy_count": int(strategy_count),
     "isolation": "one-process-per-strategy", "history_days": int(history_days),
     "profile": profile, "reviews_run": run_reviews == "1",
-    "failure_count": int(failure_count),
+    "failure_count": int(failure_count), "controller_release": controller,
 }
 Path(path).write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
 PY

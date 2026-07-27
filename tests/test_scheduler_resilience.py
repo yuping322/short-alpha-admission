@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -49,6 +50,30 @@ def test_job_guard_surfaces_a_previous_interrupted_run(tmp_path: Path) -> None:
     alert = json.loads((tmp_path / "alerts" / "scheduler_formal_20260724.json").read_text(encoding="utf-8"))
     assert alert["status"] == "OPEN"
     assert alert["stage"] == "INTERRUPTED"
+
+
+def test_job_guard_does_not_replace_a_live_running_job(tmp_path: Path) -> None:
+    state = tmp_path / "scheduler" / "candidate.json"
+    state.parent.mkdir(parents=True)
+    original = {
+        "status": "RUNNING", "trade_date": "2026-07-27", "pid": os.getpid(),
+        "log": "/tmp/active.log",
+    }
+    state.write_text(json.dumps(original), encoding="utf-8")
+
+    result = run_guarded_job(
+        [sys.executable, "-c", "raise SystemExit(99)"],
+        job="candidate",
+        trade_date="2026-07-27",
+        state_file=state,
+        alert_dir=tmp_path / "alerts",
+        log_file="/tmp/new.log",
+        timeout_seconds=5,
+    )
+
+    assert result == 0
+    assert json.loads(state.read_text(encoding="utf-8")) == original
+    assert not (tmp_path / "alerts").exists()
 
 
 def test_job_guard_persists_timeout_alert(tmp_path: Path) -> None:

@@ -31,6 +31,19 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _pid_alive(value: Any) -> bool:
+    try:
+        pid = int(value)
+        if pid <= 0:
+            return False
+        os.kill(pid, 0)
+    except (TypeError, ValueError, ProcessLookupError):
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _alert_path(alert_dir: Path, job: str, trade_date: str) -> Path:
     return alert_dir / f"scheduler_{job}_{trade_date.replace('-', '')}.json"
 
@@ -69,6 +82,13 @@ def run_guarded_job(
 ) -> int:
     previous = _read_json(state_file)
     if previous.get("status") == "RUNNING":
+        if _pid_alive(previous.get("pid")):
+            print(
+                f"{job} scheduler job already running "
+                f"(pid={previous.get('pid')}, trade_date={previous.get('trade_date')})",
+                flush=True,
+            )
+            return 0
         previous_date = str(previous.get("trade_date") or trade_date)
         _write_alert(
             alert_dir,
