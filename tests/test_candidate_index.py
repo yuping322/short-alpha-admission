@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ def _make_book(root: Path, prefix: str, strategy: str, date: str, run_state: str
     pd.DataFrame([{"strategy_id": strategy, "run_state": run_state, "status": "READY", "reason": ""}]).to_csv(
         session / "strategy_status.csv", index=False
     )
-    pd.DataFrame([{"status": "COMPLETE"}]).to_json(session / "manifest.json")
+    (session / "manifest.json").write_text(json.dumps({"status": "COMPLETE"}), encoding="utf-8")
     fill = {
         "execution_status": "REJECTED" if lot else "FILLED",
         "reject_reason": "LOT_TOO_SMALL" if lot else "",
@@ -41,9 +42,49 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     daily = tmp_path / "candidate-index" / "trade_date=2026-07-24"
     assert payload["summary"]["strategy_count"] == 2
     assert payload["summary"]["active_lot_too_small"] == 0
+    assert payload["summary"]["error_count"] == 0
     assert (daily / "index.html").exists()
     assert (daily / "index.json").exists()
     text = (daily / "index.html").read_text(encoding="utf-8")
     assert "alpha" in text and "beta" in text
     assert "paper_report.html" in text
+    alpha = next(row for row in payload["rows"] if row["strategy_id"] == "alpha")
+    assert (daily / alpha["report_link"]).resolve() == (
+        output / "book_alpha" / "sessions" / "trade_date=2026-07-24" / "paper_report.html"
+    ).resolve()
     assert (tmp_path / "candidate-index" / "latest.html").exists()
+
+    candidate_index.build_index(output, "book", "2026-07-23", profile)
+    latest = (tmp_path / "candidate-index" / "latest.html").read_text(encoding="utf-8")
+    assert "trade_date=2026-07-24" in latest
+
+
+def test_build_index_regenerates_missing_report_and_surfaces_corrupt_fills(tmp_path: Path, monkeypatch) -> None:
+    output = tmp_path / "custom-output"
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("unused", encoding="utf-8")
+    monkeypatch.setattr(
+        candidate_index,
+        "load_config",
+        lambda _: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)),
+    )
+    _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
+    session = output / "book_alpha" / "sessions" / "trade_date=2026-07-24"
+    (session / "paper_report.html").unlink()
+    monkeypatch.setattr(
+        candidate_index,
+        "generate_paper_session_report",
+        lambda session_dir, run_id: (session_dir / "paper_report.html").write_text("report", encoding="utf-8"),
+    )
+
+    payload = candidate_index.build_index(output, "book", "2026-07-24", profile)
+    assert payload["summary"]["reports"] == 1
+    assert payload["summary"]["error_count"] == 0
+    report_link = payload["rows"][0]["report_link"]
+    daily = tmp_path / "candidate-index" / "trade_date=2026-07-24"
+    assert (daily / report_link).resolve() == (session / "paper_report.html").resolve()
+
+    (session / "fills.parquet").write_text("not parquet", encoding="utf-8")
+    payload = candidate_index.build_index(output, "book", "2026-07-24", profile)
+    assert payload["summary"]["error_count"] == 1
+    assert payload["rows"][0]["errors"][0].startswith("invalid_fills:")

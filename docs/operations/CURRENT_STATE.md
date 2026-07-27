@@ -1,6 +1,6 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-07-26`。
+盘点日期：`2026-07-27`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper、允许 production 是四个不同的结论；本文只报告有代码或产物证据支持的事实。
 
@@ -8,7 +8,7 @@
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
 
-发布链路：v0.1.14 在 v0.1.13 基础上为候选盘增加每日总索引和逐策略 HTML 报告生成；前述版本已包含有界超时、scheduler 状态与告警、正式/候选断档补跑、PIT 财务别名修复和 pandas 3 时间精度兼容。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验后，才能切换线上 cron。
+发布链路：v0.1.15 在 v0.1.13 冻结计算 runtime 外增加候选盘调度控制层、每日总索引和逐策略 HTML 报告生成。正式盘与候选盘账本仍必须使用其冻结时的 v0.1.13 源码和 Python；控制层与报告层可以升级，但不得把新源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
 
 ## 正式运行边界
 
@@ -37,11 +37,11 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 ## 数据与 Forward Paper
 
-本地读取验证至 `2026-07-24`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。v0.1.12 正式账本的 7 月 24 日中断已用原冻结 runtime 补跑：4/4 ACTIVE 为 `READY`，60 笔订单全部产生终态，ACTIVE fill ratio 为 85.32%，`LOT_TOO_SMALL=0`。候选 v0.1.12 的 7 月 23、24 日补跑均为 104/104 `COMPLETE`，每日总索引已生成于 `~/.short-alpha-admission/candidate-state/candidate-index/`；v0.1.14 使用新账本从 7 月 27 日开始累计证据。
+本地读取验证至 `2026-07-27`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。v0.1.12 正式账本的 7 月 24 日中断已用原冻结 runtime 补跑：4/4 ACTIVE 为 `READY`，60 笔订单全部产生终态，ACTIVE fill ratio 为 85.32%，`LOT_TOO_SMALL=0`。候选 v0.1.12 的 7 月 23、24 日补跑均为 104/104 `COMPLETE`，每日总索引已生成于 `~/.short-alpha-admission/candidate-state/candidate-index/`；v0.1.13 账本从 7 月 27 日开始累计正式 forward 证据。
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-旧 v0.1.8/v0.1.10/v0.1.11 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。v0.1.12 正式账本保留 7 月 23–24 日恢复后的完整证据。v0.1.13 runtime 使用 `forward_paper_daily_v7_0_1_13` 与 `forward_paper_candidates_v2_0_1_13` 作为新账本标识，首个 eligible trade date 为 2026-07-27；v0.1.14 仅扩展候选报告产物，不改变策略计算或账本标识。
+旧 v0.1.8/v0.1.10/v0.1.11 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。v0.1.12 正式账本保留 7 月 23–24 日恢复后的完整证据。v0.1.13 runtime 使用 `forward_paper_daily_v7_0_1_13` 与 `forward_paper_candidates_v2_0_1_13` 作为新账本标识，首个 eligible trade date 为 2026-07-27；v0.1.15 只负责候选调度与报告，不进入冻结账本的策略计算路径。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 

@@ -132,7 +132,16 @@ daily rollup with one row per strategy and links to the session HTML reports:
 
 The daily page includes session/run state, fill counts, `LOT_TOO_SMALL` counts
 (including an ACTIVE-only count), active fill ratio, and the available net
-return. `candidate-index/index.html` lists all generated dates.
+return. It also reports unreadable/missing artifacts as errors and regenerates
+a missing session report from the immutable session files. The stable
+`latest.html` always points to the greatest generated trade date, even after an
+older backfill is rerun. `candidate-index/index.html` lists all generated dates.
+
+The scheduler/reporting code and the frozen computation worktree are separate
+on purpose. `SAA_CANDIDATE_PROJECT` must remain at the commit recorded by the
+candidate books, while `tools/run_candidate_cron.sh` and
+`tools/run_candidate_main.sh` come from the current control release. Updating
+the control release must never move the frozen computation worktree.
 
 ## What To Review
 

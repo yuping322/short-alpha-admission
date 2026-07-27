@@ -13,7 +13,8 @@ if [ -n "${SAA_ENV_FILE:-}" ]; then
     set +a
 fi
 
-PROJECT="${SAA_CANDIDATE_PROJECT:?SAA_CANDIDATE_PROJECT must point to the isolated main worktree}"
+CONTROL_PROJECT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT="${SAA_CANDIDATE_PROJECT:?SAA_CANDIDATE_PROJECT must point to the isolated frozen worktree}"
 STATE_ROOT="${SAA_CANDIDATE_STATE_ROOT:-$HOME/.short-alpha-admission/candidate-state}"
 FORMAL_STATE_ROOT="${SAA_FORMAL_STATE_ROOT:-$HOME/.short-alpha-admission/formal-state}"
 # Lower-level path helpers use SAA_STATE_ROOT; keep every candidate artifact
@@ -36,7 +37,7 @@ RUN_REVIEWS="${SAA_CANDIDATE_RUN_REVIEWS:-0}"
 SOURCE_TIMEOUT_SECONDS="${SAA_CANDIDATE_SOURCE_TIMEOUT_SECONDS:-1800}"
 STRATEGY_TIMEOUT_SECONDS="${SAA_CANDIDATE_STRATEGY_TIMEOUT_SECONDS:-1800}"
 
-for required_path in "$PROJECT/.git" "$PYTHON" "$PROFILE" "$POLICY"; do
+for required_path in "$PROJECT/.git" "$PYTHON" "$PROFILE" "$POLICY" "$CONTROL_PROJECT/ops/candidate_index.py"; do
     if [ ! -e "$required_path" ]; then
         echo "required candidate input is missing: $required_path" >&2
         exit 2
@@ -195,7 +196,7 @@ if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON"
     printf '[%s] candidate inventory check failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_index.py" \
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_index.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
