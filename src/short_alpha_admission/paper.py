@@ -5,6 +5,7 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -20,6 +21,7 @@ from .market_data.contracts import canonical_dataset_id
 from .registry import resolve_registry
 from .paths import data_release_root
 from .paper_book import release_manifest, require_book, file_sha256
+from .paper_evidence import evidence_class_for_timestamp
 from .artifacts import source_tree_hash
 from .schema import validate_signals
 from .paper_report import generate_paper_session_report, generate_paper_book_report
@@ -799,12 +801,14 @@ def run_paper_daily(
     session_status = "PARTIAL" if active_errors else "COMPLETE"
     if has_runnable and not ready:
         session_status = "FAILED"
+    created_at = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
     write_json(session / "manifest.json", {
         "schema_version": "paper_session/1.1", "run_id": run_id, "mode": "paper_daily",
         "trade_date": date, "history_start": history_start, "config_sha256": config_hash,
         "book_kind": book_kind.upper(), "data_release_id": release_hash,
         "previous_session": json.loads(state.read_text(encoding="utf-8")).get("last_session") if state.exists() else None,
-        "live_order_routing": False, "created_at": datetime.now().isoformat(),
+        "live_order_routing": False, "created_at": created_at,
+        "evidence_class": evidence_class_for_timestamp(date, created_at, book_kind=book_kind),
         "accounting_schema_version": "chronological_capital_v2",
         "execution_contract": {"slippage_mode": "fixed", "fixed_one_way_slippage_bps": paper_slippage_bps},
         "regime_check": {

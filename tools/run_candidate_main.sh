@@ -23,6 +23,7 @@ export SAA_STATE_ROOT="$STATE_ROOT"
 PYTHON="${SAA_CANDIDATE_PYTHON:-$PROJECT/.venv/bin/python}"
 PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v2.yaml}"
 BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v2_main}"
+PREVIOUS_BOOK_ID="${SAA_CANDIDATE_SUPERSEDES_BOOK_ID:-}"
 POLICY="${SAA_CANDIDATE_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
 BASELINE_RUN_ID="${SAA_CANDIDATE_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
 OUTPUT_ROOT="${SAA_CANDIDATE_OUTPUT_ROOT:-$STATE_ROOT/paper}"
@@ -107,11 +108,16 @@ cd "$PROJECT"
 while IFS= read -r STRATEGY_ID; do
     STRATEGY_BOOK_ID="${BOOK_ID}_${STRATEGY_ID}"
     if [ ! -f "$OUTPUT_ROOT/$STRATEGY_BOOK_ID/book_config.json" ]; then
+        SUPERSEDES_ARGS=()
+        if [ -n "$PREVIOUS_BOOK_ID" ] && [ -f "$OUTPUT_ROOT/${PREVIOUS_BOOK_ID}_${STRATEGY_ID}/book_config.json" ]; then
+            SUPERSEDES_ARGS=(--supersedes-book "$OUTPUT_ROOT/${PREVIOUS_BOOK_ID}_${STRATEGY_ID}")
+        fi
         run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
             --paper-init --book-kind FORWARD --run-id "$STRATEGY_BOOK_ID" \
             --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
             --strategies "$STRATEGY_ID" --activation-policy "$POLICY" \
             --first-eligible-trade-date "$TRADE_DATE" \
+            "${SUPERSEDES_ARGS[@]}" \
             >> "$LOG_FILE" 2>&1
     fi
 done <<< "$STRATEGY_IDS"

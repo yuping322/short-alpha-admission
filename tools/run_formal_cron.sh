@@ -11,21 +11,37 @@ if [ -n "${SAA_ENV_FILE:-}" ]; then
     set +a
 fi
 
-PROJECT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# Never let an inherited developer path override the frozen computation package.
+unset PYTHONPATH
+
+CONTROL_PROJECT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT="${SAA_FORMAL_PROJECT:?SAA_FORMAL_PROJECT must point to the frozen computation release}"
 STATE_ROOT="${SAA_STATE_ROOT:?SAA_STATE_ROOT is required}"
 DATA_ROOT="${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}"
 BOOK_ID="${SAA_PAPER_BOOK_ID:?SAA_PAPER_BOOK_ID is required}"
-PYTHON="${SAA_PYTHON:-$PROJECT/../venv/bin/python}"
+PYTHON="${SAA_FORMAL_PYTHON:?SAA_FORMAL_PYTHON must point to the frozen computation Python}"
+export SAA_PYTHON="$PYTHON"
 TRADE_DATE="${1:-$(date +%F)}"
 LOG_FILE="$STATE_ROOT/logs/forward_paper_${TRADE_DATE//-/}.log"
+
+for required_path in "$PROJECT/daily_paper_pipeline.sh" "$PYTHON" "$CONTROL_PROJECT/ops/job_guard.py" "$CONTROL_PROJECT/ops/formal_schedule.py"; do
+    if [ ! -e "$required_path" ]; then
+        echo "required formal input is missing: $required_path" >&2
+        exit 2
+    fi
+done
+if [ ! -x "$PYTHON" ]; then
+    echo "formal Python is not executable: $PYTHON" >&2
+    exit 2
+fi
 mkdir -p "$STATE_ROOT/logs" "$STATE_ROOT/short_alpha_review/alerts" "$STATE_ROOT/scheduler"
 
-exec "$PYTHON" -u "$PROJECT/ops/job_guard.py" \
+exec "$PYTHON" -u "$CONTROL_PROJECT/ops/job_guard.py" \
     --job formal --trade-date "$TRADE_DATE" \
     --state-file "$STATE_ROOT/scheduler/formal.json" \
     --alert-dir "$STATE_ROOT/short_alpha_review/alerts" \
     --log-file "$LOG_FILE" --timeout "${SAA_FORMAL_JOB_TIMEOUT_SECONDS:-5400}" -- \
-    "$PYTHON" -u "$PROJECT/ops/formal_schedule.py" \
+    "$PYTHON" -u "$CONTROL_PROJECT/ops/formal_schedule.py" \
     --book "$STATE_ROOT/short_alpha_review/paper/$BOOK_ID" \
     --calendar "$DATA_ROOT/tushare/trade_cal/all.parquet" \
     --pipeline "$PROJECT/daily_paper_pipeline.sh" --trade-date "$TRADE_DATE"

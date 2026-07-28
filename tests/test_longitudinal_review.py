@@ -150,6 +150,10 @@ def test_forward_gate_board_reads_immutable_session_plans(tmp_path):
         "enabled": [True], "gate_mode": ["forward_holdout_candidate"],
         "policy_version": ["p1"],
     }).to_csv(book / "activation_candidate_plan.csv", index=False)
+    (book / "manifest.json").write_text(json.dumps({
+        "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-20",
+        "created_at": "2026-07-20T18:00:00+08:00",
+    }), encoding="utf-8")
     paper = pd.DataFrame({"strategy_id": ["s"], "trade_date": pd.to_datetime(["2026-07-20"]), "net_return": [-0.1]})
     board = forward_gate_board(paper, book.parent.parent)
     assert board.period_label.tolist() == ["forward_paper"]
@@ -164,6 +168,10 @@ def test_forward_gate_evidence_requires_frozen_candidate_and_observation_window(
         "trade_date": ["2026-07-20"], "strategy_id": ["s"],
         "gate_mode": ["forward_holdout_candidate"], "policy_version": ["p1"],
     }).to_csv(session / "activation_candidate_plan.csv", index=False)
+    (session / "manifest.json").write_text(json.dumps({
+        "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-20",
+        "created_at": "2026-07-20T18:00:00+08:00",
+    }), encoding="utf-8")
 
     short = forward_gate_evidence_status_board(
         tmp_path / "book", policy_frozen_before="2026-07-18", forward_paper_days=10,
@@ -184,9 +192,15 @@ def test_forward_session_days_count_complete_sessions_without_pnl(tmp_path):
     second = sessions / "trade_date=2026-07-21"
     first.mkdir(parents=True)
     second.mkdir(parents=True)
-    (first / "manifest.json").write_text(json.dumps({"book_kind": "FORWARD", "status": "COMPLETE"}), encoding="utf-8")
-    (second / "manifest.json").write_text(json.dumps({"book_kind": "FORWARD", "status": "COMPLETE"}), encoding="utf-8")
-    assert _complete_forward_session_days(tmp_path / "book") == 2
+    (first / "manifest.json").write_text(json.dumps({
+        "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-20",
+        "created_at": "2026-07-20T18:00:00+08:00",
+    }), encoding="utf-8")
+    (second / "manifest.json").write_text(json.dumps({
+        "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-21",
+        "created_at": "2026-07-27T18:00:00+08:00",
+    }), encoding="utf-8")
+    assert _complete_forward_session_days(tmp_path / "book") == 1
 
 
 def test_longitudinal_review_does_not_overwrite_existing_packet(tmp_path):

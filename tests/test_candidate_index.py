@@ -13,7 +13,10 @@ def _make_book(root: Path, prefix: str, strategy: str, date: str, run_state: str
     pd.DataFrame([{"strategy_id": strategy, "run_state": run_state, "status": "READY", "reason": ""}]).to_csv(
         session / "strategy_status.csv", index=False
     )
-    (session / "manifest.json").write_text(json.dumps({"status": "COMPLETE", "previous_session": None}), encoding="utf-8")
+    (session / "manifest.json").write_text(json.dumps({
+        "status": "COMPLETE", "book_kind": "FORWARD", "trade_date": date,
+        "created_at": f"{date}T19:30:00+08:00", "previous_session": None,
+    }), encoding="utf-8")
     pd.DataFrame([{"strategy_id": strategy, "stock_code": "000001", "score": 1.0}]).to_parquet(
         session / "signals.parquet", index=False
     )
@@ -50,6 +53,7 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     assert payload["summary"]["active_lot_too_small"] == 0
     assert payload["summary"]["signals"] == 2
     assert payload["summary"]["planned_orders"] == 2
+    assert payload["summary"]["evidence_class_counts"] == {"same_day_forward": 2}
     assert payload["summary"]["error_count"] == 0
     assert (daily / "index.html").exists()
     assert (daily / "index.json").exists()

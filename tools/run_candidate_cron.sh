@@ -11,6 +11,10 @@ if [ -n "${SAA_ENV_FILE:-}" ]; then
     set +a
 fi
 
+
+# Candidate computation and reporting set their source roots explicitly.
+unset PYTHONPATH
+
 CONTROL_PROJECT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="${SAA_CANDIDATE_PROJECT:?SAA_CANDIDATE_PROJECT is required}"
 STATE_ROOT="${SAA_CANDIDATE_STATE_ROOT:?SAA_CANDIDATE_STATE_ROOT is required}"

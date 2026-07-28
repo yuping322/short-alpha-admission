@@ -18,6 +18,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
 
 from short_alpha_admission.config import load_config
+from short_alpha_admission.paper_evidence import session_evidence_class
 from short_alpha_admission.paper_report import generate_paper_session_report
 
 
@@ -152,6 +153,7 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
         "status": status,
         "reason": state["reason"],
         "session_status": _text(state["manifest"].get("status"), "MISSING"),
+        "evidence_class": session_evidence_class(session),
         "signals": int(len(signals)),
         "planned_orders": int(len(planned_orders)),
         "fills": int(len(fills)),
@@ -197,6 +199,7 @@ def build_index(
     summary = {
         "strategy_count": len(rows),
         "session_status_counts": dict(Counter(row["session_status"] for row in rows)),
+        "evidence_class_counts": dict(Counter(row["evidence_class"] for row in rows)),
         "run_state_counts": dict(Counter(row["run_state"] for row in rows)),
         "status_counts": dict(Counter(row["status"] for row in rows)),
         "signals": sum(row["signals"] for row in rows),
@@ -208,7 +211,7 @@ def build_index(
         "reports": sum(bool(row["report_link"]) for row in rows),
         "error_count": sum(bool(row["errors"]) for row in rows),
     }
-    payload = {"schema_version": "candidate_index/1.1", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
+    payload = {"schema_version": "candidate_index/1.2", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
     daily_dir = index_root / f"trade_date={trade_date}"
     _write(daily_dir / "index.json", json.dumps(payload, ensure_ascii=False, indent=2, default=_clean) + "\n")
     if refresh_reports:
@@ -234,6 +237,7 @@ def build_index(
                 f'<td><span class="badge">{html.escape(row["run_state"])}</span></td>',
                 f'<td>{html.escape(row["status"])}</td>',
                 f'<td>{html.escape(row["session_status"])}</td>',
+                f'<td>{html.escape(row["evidence_class"])}</td>',
                 f'<td>{row["signals"]:,}</td>', f'<td>{row["planned_orders"]:,}</td>',
                 f'<td>{row["fills"]:,}</td>', f'<td>{row["lot_too_small"]:,}</td>',
                 f'<td>{row["active_lot_too_small"]:,}</td>', f'<td>{_percent(row["active_fill_ratio"])}</td>',
@@ -243,13 +247,15 @@ def build_index(
         )
     cards = " ".join(f'<span><b>{html.escape(str(label))}</b> {html.escape(str(value))}</span>' for label, value in [
         ("策略", summary["strategy_count"]), ("完成", summary["session_status_counts"].get("COMPLETE", 0)),
+        ("同日 forward", summary["evidence_class_counts"].get("same_day_forward", 0)),
+        ("历史补跑", summary["evidence_class_counts"].get("historical_catchup", 0)),
         ("signals", f'{summary["signals"]:,}'), ("planned T+1", f'{summary["planned_orders"]:,}'),
         ("fills", f'{summary["fills"]:,}'), ("LOT_TOO_SMALL", f'{summary["lot_too_small"]:,}'),
         ("ACTIVE LOT_TOO_SMALL", f'{summary["active_lot_too_small"]:,}'), ("HTML", f'{summary["reports"]}/{summary["strategy_count"]}'),
         ("错误策略", summary["error_count"]),
     ])
     first_session_note = f'本批 {summary["strategy_count"]} 个账本均为首个 session：本日生成的计划单在下一交易日结算，因此当日 fills / PnL 为 0 是预期结果。' if summary["first_sessions"] == summary["strategy_count"] and summary["fills"] == 0 else "fills 只结算上一 session 的计划单；当日 signals / planned T+1 才是本日新产出。"
-    document = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>候选盘总索引 {html.escape(trade_date)}</title><style>body{{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17242b;background:#f5f7f8;margin:0}}main{{max-width:1600px;margin:auto;padding:24px}}h1{{margin:0 0 4px}}.note{{color:#63737b;margin-bottom:8px}}.notice{{background:#edf6f8;border:1px solid #bdd8df;border-left:4px solid #176b87;padding:10px 12px;margin:12px 0}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}}.cards span{{background:#fff;border:1px solid #d8e1e4;border-radius:6px;padding:8px 12px}}.table{{overflow:auto;max-height:78vh;background:#fff;border:1px solid #d8e1e4}}table{{border-collapse:collapse;width:100%;font-size:12px}}th{{position:sticky;top:0;background:#eef3f4;color:#52656c;text-align:left}}th,td{{padding:7px 9px;border-bottom:1px solid #e8eeee;white-space:nowrap}}tbody tr:hover{{background:#f0f8f8}}.badge{{font-weight:600;color:#176b58}}</style></head><body><main><h1>候选盘总索引 · {html.escape(trade_date)}</h1><div class="note">只读汇总：本日信号、T+1 计划单、成交统计、硬门槛告警和每个策略的 HTML 报告。</div><div class="notice">{html.escape(first_session_note)}</div><div class="cards">{cards}</div><div class="table"><table><thead><tr><th>策略</th><th>run_state</th><th>status</th><th>session</th><th>signals</th><th>planned T+1</th><th>fills</th><th>LOT_TOO_SMALL</th><th>ACTIVE LOT_TOO_SMALL</th><th>ACTIVE fill ratio</th><th>net return</th><th>报告</th><th>错误</th></tr></thead><tbody>{''.join(table_rows)}</tbody></table></div></main></body></html>'''
+    document = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>候选盘总索引 {html.escape(trade_date)}</title><style>body{{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17242b;background:#f5f7f8;margin:0}}main{{max-width:1600px;margin:auto;padding:24px}}h1{{margin:0 0 4px}}.note{{color:#63737b;margin-bottom:8px}}.notice{{background:#edf6f8;border:1px solid #bdd8df;border-left:4px solid #176b87;padding:10px 12px;margin:12px 0}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}}.cards span{{background:#fff;border:1px solid #d8e1e4;border-radius:6px;padding:8px 12px}}.table{{overflow:auto;max-height:78vh;background:#fff;border:1px solid #d8e1e4}}table{{border-collapse:collapse;width:100%;font-size:12px}}th{{position:sticky;top:0;background:#eef3f4;color:#52656c;text-align:left}}th,td{{padding:7px 9px;border-bottom:1px solid #e8eeee;white-space:nowrap}}tbody tr:hover{{background:#f0f8f8}}.badge{{font-weight:600;color:#176b58}}</style></head><body><main><h1>候选盘总索引 · {html.escape(trade_date)}</h1><div class="note">只读汇总：本日信号、T+1 计划单、成交统计、证据类别、硬门槛告警和每个策略的 HTML 报告。</div><div class="notice">{html.escape(first_session_note)}</div><div class="cards">{cards}</div><div class="table"><table><thead><tr><th>策略</th><th>run_state</th><th>status</th><th>session</th><th>证据类别</th><th>signals</th><th>planned T+1</th><th>fills</th><th>LOT_TOO_SMALL</th><th>ACTIVE LOT_TOO_SMALL</th><th>ACTIVE fill ratio</th><th>net return</th><th>报告</th><th>错误</th></tr></thead><tbody>{''.join(table_rows)}</tbody></table></div></main></body></html>'''
     _write(daily_dir / "index.html", document)
 
     # Keep a small root index and a stable latest path for operators.

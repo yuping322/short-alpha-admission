@@ -4,7 +4,7 @@
 
 The formal book records forward observations for the new profile
 `config/strategy_profiles/forward_paper_daily_v7.yaml` and book
-`forward_paper_daily_v7_standalone_v1`. A separate
+`forward_paper_daily_v7_0_1_13`. A separate
 `forward_paper_candidates_v2` inventory records all 104 unique registry entries:
 five candidate ACTIVE sleeves, 97 SHADOW sleeves, one ERROR_BLOCKED row, and
 one REJECTED row. Neither book routes live orders.
@@ -42,8 +42,9 @@ Create a new book only after all of the following are true:
 4. The command is run after data is genuinely available, not after a later
    backfill has revealed the day.
 
-Historical catch-up sessions are useful rehearsals but must be labelled
-`BACKFILL`; they are not forward-paper observations.
+Historical catch-up sessions are useful operational evidence but are labelled
+`historical_catchup`; only `same_day_forward` sessions count as forward-paper
+observations.
 
 ## Daily Operation
 
@@ -55,7 +56,7 @@ After the market closes and data updates complete, run the freshness gate:
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v7_0_1_12 --book-kind FORWARD --check-only
+  --run-id forward_paper_daily_v7_0_1_13 --book-kind FORWARD --check-only
 ```
 
 `BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
@@ -68,7 +69,7 @@ When the preflight passes, create the session:
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_12 --book-kind FORWARD
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_13 --book-kind FORWARD
 ```
 
 The command is idempotent for the same date and frozen configuration.  It
@@ -78,7 +79,7 @@ configuration.
 ## Book Layout
 
 ```text
-var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12/
+var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13/
   state.json
   manifest.json
   sessions/trade_date=YYYY-MM-DD/
@@ -97,6 +98,8 @@ var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12/
   paper_daily_pnl.parquet
   paper_data_health.parquet
   paper_rollup_summary.csv
+  book_closure.json                 # only after a version cutover
+  cancelled_at_cutover.csv          # pending T+1 orders not carried forward
 ```
 
 Files below `sessions/` are immutable daily evidence. The T+1 fill is computed
@@ -109,6 +112,9 @@ activation-policy hashes. Any change requires a new book ID; an existing
 forward book is never silently continued with altered logic.
 `ops/forward_paper_check.py` reports `INVALID_RUNTIME`, `INVALID_CARDS` or
 `INVALID_POLICY` when the corresponding contract drifts.
+After a runtime cutover, the predecessor receives an append-only closure
+receipt and cannot resume. Its pending orders are recorded as
+`CANCELLED_AT_CUTOVER`; they are not silently migrated into the successor.
 
 ## Broad Candidate Evidence
 
@@ -139,23 +145,23 @@ all COMPLETE session reports from the immutable session files. The stable
 `latest.html` always points to the greatest generated trade date, even after an
 older backfill is rerun. `candidate-index/index.html` lists all generated dates.
 
-The scheduler/reporting code and the frozen computation worktree are separate
-on purpose. `SAA_CANDIDATE_PROJECT` must remain at the commit recorded by the
-candidate books, while `tools/run_candidate_cron.sh` and
-`tools/run_candidate_main.sh` come from the current control release. Updating
-the control release must never move the frozen computation worktree.
+The scheduler/reporting code and frozen computation runtime are separate on
+purpose for both formal and candidate jobs. `SAA_FORMAL_PROJECT` and
+`SAA_CANDIDATE_PROJECT` must remain at the release/commit recorded by their
+books, while the cron wrappers come from the current control release. Updating
+the control release must never move either frozen computation runtime.
 
 ## What To Review
 
 Daily: source blocks, generated signals, planned T+1 entries, fills/rejections,
 current holdings, capital usage, and whether a session completed.
 
-For the first settlement on `2026-07-21`:
+For the current book's first settlement on `2026-07-28`:
 
 ```bash
 .venv/bin/python ops/forward_paper_check.py \
-  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12 \
-  --trade-date 2026-07-21
+  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13 \
+  --trade-date 2026-07-28
 ```
 
 Weekly: per-strategy returns, drawdown, turnover, signal count, empty-signal
@@ -165,8 +171,8 @@ and 102 runnable candidate sleeves. Candidate results remain a separate table.
 Monthly: compare forward results with the frozen review expectation. Do not
 change parameters from a short run of losses. Record a hypothesis first, test
 it outside this project, then import an approved new strategy version. The
-60-session research threshold counts only sessions with manifest status
-`COMPLETE` whose core artifacts and artifact hashes pass
+60-session research threshold counts only `same_day_forward` sessions with
+manifest status `COMPLETE` whose core artifacts and artifact hashes pass
 `ops/forward_paper_check.py`; `PARTIAL` or failed sessions do not count. For a
 FORWARD book the regime snapshot and activation candidate plan must also be
 present.
