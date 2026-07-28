@@ -8,6 +8,8 @@ from typing import Any
 
 import pandas as pd
 
+from .paper_evidence import session_evidence_class
+
 
 def _esc(value: Any) -> str:
     if value is None:
@@ -61,7 +63,7 @@ def _table(headers: list[str], rows: list[list[Any]], classes: str = "") -> str:
     )
     return (
         f'<div class="table-scroll">'
-        f'<table class="{_esc(classes)}"><thead><tr>{head}</tr></thead>'
+        f'<table class="filterable {_esc(classes)}"><thead><tr>{head}</tr></thead>'
         f'<tbody>{body}</tbody></table></div>'
     )
 
@@ -72,6 +74,7 @@ def _build_html(
     trade_date: str | None,
     strategies: list[str],
     sections: list[str],
+    back_link: str | None = None,
 ) -> str:
     strat_links = "".join(
         f'<a href="#{_esc(s)}">{_esc(s)}</a>'
@@ -97,6 +100,10 @@ h2 {{ margin: 0 0 12px; font-size: 18px; }}
 .strat-nav {{ display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; }}
 .strat-nav a {{ color: var(--teal); text-decoration: none; padding: 5px 10px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; background: var(--panel); }}
 .strat-nav a:hover {{ background: #e2eef1; }}
+.report-tools {{ position: sticky; top: 0; z-index: 8; display: flex; gap: 10px; align-items: center; background: rgba(246,248,248,.96); backdrop-filter: blur(8px); padding: 10px 0; }}
+.report-tools input {{ flex: 1; max-width: 520px; border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; font: inherit; background: #fff; }}
+.report-tools a {{ color: var(--teal); text-decoration: none; font-weight: 700; }}
+.report-tools .count {{ color: var(--muted); font-size: 12px; }}
 .section {{ margin-top: 24px; }}
 .section-title {{ font-size: 15px; font-weight: 700; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }}
 .section-title .sub {{ font-weight: 400; color: var(--muted); font-size: 12px; }}
@@ -108,13 +115,18 @@ h2 {{ margin: 0 0 12px; font-size: 18px; }}
 .card .value.pos {{ color: var(--green); }}
 .badge {{ display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; }}
 .badge-pass, .badge-ok, .badge-ready {{ background: #dcecdf; color: var(--green); }}
+.badge-filled, .badge-complete, .badge-active {{ background: #dcecdf; color: var(--green); }}
+.badge-partial, .badge-shadow {{ background: #e3edf1; color: var(--teal); }}
+.badge-rejected, .badge-failed, .badge-error-blocked {{ background: #f3dddd; color: var(--red); }}
 .badge-warn {{ background: #f5e8c9; color: var(--yellow); }}
 .badge-block, .badge-data-blocked {{ background: #f3dddd; color: var(--red); }}
 .badge-no-signal {{ background: #e8edef; color: var(--muted); }}
-.table-scroll {{ overflow-x: auto; max-height: 480px; }}
+.table-scroll {{ overflow: auto; max-height: 620px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }}
 table {{ border-collapse: collapse; width: 100%; background: var(--panel); font-size: 12px; }}
 th {{ text-align: left; color: var(--muted); font-weight: 600; background: #f2f6f6; position: sticky; top: 0; }}
 th, td {{ border-bottom: 1px solid #e8eeee; padding: 7px 8px; white-space: nowrap; }}
+td.wrap {{ white-space: normal; min-width: 240px; overflow-wrap: anywhere; }}
+.wrap-text {{ display: inline-block; white-space: normal; overflow-wrap: anywhere; max-width: 640px; }}
 tbody tr:hover {{ background: #f7fbfb; }}
 .empty {{ color: var(--muted); padding: 20px; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }}
 .notice {{ background: #edf6f8; border: 1px solid #bdd8df; border-left: 4px solid var(--teal); border-radius: 6px; padding: 12px 14px; margin: 14px 0 18px; }}
@@ -124,6 +136,10 @@ tbody tr:hover {{ background: #f7fbfb; }}
 .three-col {{ display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }}
 .strat-section {{ scroll-margin-top: 60px; margin-top: 32px; padding-top: 12px; border-top: 2px solid var(--line); }}
 .strat-section h2 {{ color: var(--teal); }}
+.chart-card {{ background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; overflow-x: auto; }}
+.chart-card svg {{ width: 100%; min-width: 640px; height: auto; display: block; }}
+.legend-line {{ display: flex; gap: 18px; color: var(--muted); font-size: 12px; margin-top: 6px; }}
+.metric-note {{ color: var(--muted); font-size: 12px; margin-top: 6px; }}
 @media (max-width: 900px) {{ .two-col, .three-col {{ grid-template-columns: 1fr; }} .page {{ padding: 8px 14px 32px; }} .topbar {{ padding: 0 14px; }} }}
 </style>
 </head>
@@ -132,8 +148,29 @@ tbody tr:hover {{ background: #f7fbfb; }}
 <div class="page">
 <div class="page-heading"><div><div style="color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;">Paper Report</div><h1>{_esc(title)}</h1></div><div class="stamp">auto-generated</div></div>
 <div class="strat-nav">{strat_links}</div>
+<div class="report-tools">{f'<a href="{_esc(back_link)}">← 候选盘总页</a>' if back_link else ''}<input id="detail-search" type="search" placeholder="筛选所有明细表：股票、状态、原因、标签…" aria-label="筛选报告明细"><span class="count" id="detail-count"></span></div>
 {"".join(sections)}
-</div></body></html>"""
+</div>
+<script>
+(() => {{
+  const input = document.getElementById('detail-search');
+  const count = document.getElementById('detail-count');
+  const rows = [...document.querySelectorAll('table.filterable tbody tr')];
+  const apply = () => {{
+    const term = input.value.trim().toLowerCase();
+    let visible = 0;
+    rows.forEach(row => {{
+      const show = !term || row.textContent.toLowerCase().includes(term);
+      row.hidden = !show;
+      if (show) visible += 1;
+    }});
+    count.textContent = term ? `显示 ${{visible}} / ${{rows.length}} 行` : `共 ${{rows.length}} 行明细`;
+  }};
+  input.addEventListener('input', apply);
+  apply();
+}})();
+</script>
+</body></html>"""
 
 
 def _health_section(health: pd.DataFrame) -> str:
@@ -173,14 +210,96 @@ def _status_section(status_df: pd.DataFrame) -> str:
 {_table(["Strategy","Run State","Status","Reason"], rows)}</div>"""
 
 
+def _performance_metrics(history: pd.DataFrame) -> dict[str, Any]:
+    if history.empty or "net_return" not in history.columns:
+        return {
+            "observation_days": 0, "cumulative_return": None, "max_drawdown": None,
+            "positive_day_ratio": None, "latest_nav": None,
+        }
+    frame = history.copy()
+    if "trade_date" in frame.columns:
+        frame = frame.sort_values("trade_date")
+    returns = pd.to_numeric(frame["net_return"], errors="coerce").dropna()
+    if returns.empty:
+        return {
+            "observation_days": 0, "cumulative_return": None, "max_drawdown": None,
+            "positive_day_ratio": None, "latest_nav": None,
+        }
+    nav = (1.0 + returns).cumprod()
+    drawdown = nav / nav.cummax() - 1.0
+    return {
+        "observation_days": int(len(returns)),
+        "cumulative_return": float(nav.iloc[-1] - 1.0),
+        "max_drawdown": float(drawdown.min()),
+        "positive_day_ratio": float(returns.gt(0).mean()),
+        "latest_nav": float(nav.iloc[-1]),
+    }
+
+
+def _empty_section(title: str, note: str) -> str:
+    return f'<div class="section"><div class="section-title">{_esc(title)}</div><div class="empty">{_esc(note)}</div></div>'
+
+
+def _equity_chart(history: pd.DataFrame) -> str:
+    if history.empty or "net_return" not in history.columns:
+        return _empty_section("独立账本净值走势", "尚无日收益观测；首个可结算 session 后才会形成净值曲线。")
+    frame = history.copy()
+    if "trade_date" in frame.columns:
+        frame = frame.sort_values("trade_date")
+    returns = pd.to_numeric(frame["net_return"], errors="coerce")
+    valid = returns.notna()
+    frame = frame.loc[valid].reset_index(drop=True)
+    returns = returns.loc[valid].reset_index(drop=True)
+    if frame.empty:
+        return _empty_section("独立账本净值走势", "日收益列尚无有效数值，暂时无法绘制净值曲线。")
+    nav = (1.0 + returns).cumprod()
+    width, height = 1040.0, 260.0
+    left, right, top, bottom = 72.0, 18.0, 18.0, 42.0
+    inner_w, inner_h = width - left - right, height - top - bottom
+    low, high = float(nav.min()), float(nav.max())
+    if abs(high - low) < 1e-12:
+        low -= 0.002
+        high += 0.002
+    pad = max((high - low) * 0.12, 0.0005)
+    low -= pad
+    high += pad
+    points = []
+    for index, value in enumerate(nav):
+        x = left + (inner_w * index / max(len(nav) - 1, 1))
+        y = top + inner_h * (high - float(value)) / (high - low)
+        points.append((x, y))
+    path = " ".join(("M" if index == 0 else "L") + f" {x:.2f} {y:.2f}" for index, (x, y) in enumerate(points))
+    dots = "".join(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="3.4"><title>NAV {nav.iloc[index]:.6f}</title></circle>' for index, (x, y) in enumerate(points))
+    dates = frame.get("trade_date", pd.Series(range(len(frame)))).astype(str).str[:10]
+    zero_y = top + inner_h * (high - 1.0) / (high - low)
+    baseline = f'<line class="baseline" x1="{left}" x2="{width-right}" y1="{zero_y:.2f}" y2="{zero_y:.2f}" />' if top <= zero_y <= top + inner_h else ""
+    return f"""<div class="section"><div class="section-title">独立账本净值走势<span class="sub">按日净收益复利，仅代表本策略 standalone paper NAV</span></div>
+<div class="chart-card"><svg viewBox="0 0 {width:.0f} {height:.0f}" role="img" aria-label="策略独立账本净值走势"><style>.grid{{stroke:#dfe7e9;stroke-width:1}}.baseline{{stroke:#94a7ad;stroke-dasharray:5 4}}.equity{{fill:none;stroke:#176b87;stroke-width:3}}circle{{fill:#fff;stroke:#176b87;stroke-width:2}}text{{font:12px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;fill:#65747b}}</style>
+<line class="grid" x1="{left}" x2="{width-right}" y1="{top}" y2="{top}"/><line class="grid" x1="{left}" x2="{width-right}" y1="{top+inner_h}" y2="{top+inner_h}"/>{baseline}
+<text x="8" y="{top+4}">{high:.4f}</text><text x="8" y="{top+inner_h+4}">{low:.4f}</text>
+<path class="equity" d="{path}"/>{dots}<text x="{left}" y="{height-12}">{_esc(dates.iloc[0])}</text><text x="{width-right}" y="{height-12}" text-anchor="end">{_esc(dates.iloc[-1])}</text></svg></div></div>"""
+
+
 def _summary_cards(summary: dict[str, Any]) -> str:
     items = [
         ("Trade Date", summary.get("trade_date", "--")),
+        ("Run State", _esc(summary.get("run_state", "--"))),
+        ("Status", _esc(summary.get("strategy_status", "--"))),
         ("Strategies", _num(summary.get("strategy_count", 0), 0)),
         ("Signals", _num(summary.get("signal_count", 0), 0)),
         ("Planned T+1", _num(summary.get("planned_order_count", 0), 0)),
         ("Fills", _num(summary.get("fill_count", 0), 0)),
-        ("Fill Ratio", _pct(summary.get("fill_ratio", 0))),
+        ("Fill Ratio", _pct(summary.get("fill_ratio"))),
+        ("Today Net Return", _pct(summary.get("today_net_return"), 4)),
+        ("Cumulative Return", _pct(summary.get("cumulative_return"), 4)),
+        ("Max Drawdown", _pct(summary.get("max_drawdown"), 4)),
+        ("Standalone NAV", _num(summary.get("latest_nav"), 6)),
+        ("Observation Days", _num(summary.get("observation_days", 0), 0)),
+        ("Positive Days", _pct(summary.get("positive_day_ratio"), 1)),
+        ("Holdings", _num(summary.get("holding_count", 0), 0)),
+        ("Capital Usage", _pct(summary.get("capital_usage"), 2)),
+        ("Rejected", _num(summary.get("rejected_count", 0), 0)),
+        ("Data WARN", _num(summary.get("data_warn_count", 0), 0)),
     ]
     cards = "".join(
         f'<div class="card"><div class="label">{_esc(label)}</div><div class="value">{value}</div></div>'
@@ -190,9 +309,9 @@ def _summary_cards(summary: dict[str, Any]) -> str:
 <div class="summary-grid">{cards}</div></div>"""
 
 
-def _pnl_section(pnl: pd.DataFrame, strategy: str | None = None) -> str:
+def _pnl_section(pnl: pd.DataFrame, strategy: str | None = None, title: str = "PnL") -> str:
     if pnl.empty:
-        return ""
+        return _empty_section(title, "本交易日尚无可结算收益；可能是首个 session、零持仓或上一日没有计划单。")
     cols = [c for c in ["strategy_id", "trade_date", "net_return", "gross_return",
                          "capital_usage", "active_positions", "nav",
                          "entry_cost_return", "exit_cost_return", "turnover"]
@@ -213,114 +332,157 @@ def _pnl_section(pnl: pd.DataFrame, strategy: str | None = None) -> str:
             else:
                 row.append(_num(v) if isinstance(v, (int, float)) else _esc(str(v)))
         rows.append(row)
-    return f"""<div class="section"><div class="section-title">PnL</div>
+    return f"""<div class="section"><div class="section-title">{_esc(title)}</div>
 {_table(cols, rows)}</div>"""
 
 
-def _holdings_section(holdings: pd.DataFrame, limit: int = 50) -> str:
+def _holdings_section(holdings: pd.DataFrame, limit: int | None = None) -> str:
     if holdings.empty:
-        return ""
+        return _empty_section("持仓明细", "本交易日没有形成持仓。")
     cols = [c for c in ["strategy_id", "stock_code", "trade_date", "weight",
-                         "entry_date", "exit_date", "exit_status", "day_index",
-                         "net_contribution", "gross_contribution"]
+                         "allocated_weight", "entry_date", "exit_date", "exit_status", "day_index",
+                         "requested_notional", "filled_notional", "gross_contribution",
+                         "entry_cost", "exit_cost", "net_contribution",
+                         "capital_scale_factor", "capital_limit_reason", "run_state"]
             if c in holdings.columns]
     if not cols:
         cols = list(holdings.columns[:8])
     rows = []
-    for _, r in holdings.head(limit).iterrows():
+    shown = holdings if limit is None else holdings.head(limit)
+    for _, r in shown.iterrows():
         row = []
         for c in cols:
             v = r[c]
-            if c == "weight":
+            if c in ("weight", "allocated_weight", "entry_cost", "exit_cost"):
                 row.append(_pct(v))
             elif c in ("net_contribution", "gross_contribution"):
                 row.append(_pct(v, 4))
-            elif c == "day_index":
+            elif c in ("day_index",):
                 row.append(_num(v, 0))
+            elif c in ("requested_notional", "filled_notional"):
+                row.append(_num(v, 2))
             else:
                 row.append(_esc(str(v)))
         rows.append(row)
-    return f"""<div class="section"><div class="section-title">Holdings (top {limit})</div>
+    label = f"前 {limit}" if limit is not None else "全部"
+    return f"""<div class="section"><div class="section-title">持仓明细<span class="sub">{label} · {len(holdings):,} 行</span></div>
 {_table(cols, rows)}</div>"""
 
 
-def _fills_section(fills: pd.DataFrame, limit: int = 50) -> str:
+def _execution_summary_section(fills: pd.DataFrame) -> str:
     if fills.empty:
-        return ""
+        return _empty_section("成交执行汇总", "本交易日没有待结算成交记录；T+1 计划单将在下一交易日处理。")
+    execution = fills.get("execution_status", pd.Series("UNKNOWN", index=fills.index)).fillna("UNKNOWN").astype(str)
+    reasons = fills.get("reject_reason", pd.Series("", index=fills.index)).fillna("").astype(str)
+    requested = pd.to_numeric(fills.get("requested_notional", 0.0), errors="coerce").fillna(0.0)
+    filled = pd.to_numeric(fills.get("filled_notional", 0.0), errors="coerce").fillna(0.0)
+    cards = [
+        ("Requested Notional", _num(requested.sum(), 2)),
+        ("Filled Notional", _num(filled.sum(), 2)),
+        ("Notional Fill Ratio", _pct(float(filled.sum() / requested.sum()) if requested.sum() else None, 2)),
+        ("FILLED", _num(execution.eq("FILLED").sum(), 0)),
+        ("PARTIAL", _num(execution.eq("PARTIAL").sum(), 0)),
+        ("REJECTED", _num(execution.eq("REJECTED").sum(), 0)),
+    ]
+    card_html = "".join(f'<div class="card"><div class="label">{_esc(label)}</div><div class="value">{value}</div></div>' for label, value in cards)
+    reason_rows = [[_esc(reason or "--"), _num(count, 0), _pct(count / len(fills), 1)] for reason, count in reasons.value_counts().items()]
+    return f"""<div class="section"><div class="section-title">成交执行汇总</div><div class="summary-grid">{card_html}</div>
+{_table(["Reject Reason", "Count", "Share"], reason_rows)}</div>"""
+
+
+def _fills_section(fills: pd.DataFrame, limit: int | None = None) -> str:
+    if fills.empty:
+        return _empty_section("成交明细", "本交易日没有成交、部分成交或拒绝记录。")
     cols = [c for c in ["strategy_id", "stock_code", "signal_date", "entry_date",
-                         "entry_price", "paper_fill_price", "fill_ratio",
-                         "can_enter", "reject_reason", "paper_status",
-                         "filled_weight", "open_gap"]
+                         "execution_status", "can_enter", "reject_reason",
+                         "requested_notional", "filled_notional", "requested_shares", "filled_shares",
+                         "entry_open", "entry_vwap", "entry_close", "model_entry_price",
+                         "paper_fill_price", "paper_slippage_bps", "fill_ratio",
+                         "capacity_notional", "filled_weight", "open_gap", "run_state"]
             if c in fills.columns]
     if not cols:
         cols = list(fills.columns[:8])
     rows = []
-    for _, r in fills.head(limit).iterrows():
+    shown = fills if limit is None else fills.head(limit)
+    for _, r in shown.iterrows():
         row = []
         for c in cols:
             v = r[c]
             if c == "fill_ratio":
                 row.append(_pct(v))
-            elif c in ("entry_price", "paper_fill_price"):
+            elif c in ("entry_price", "entry_open", "entry_vwap", "entry_close", "model_entry_price", "paper_fill_price"):
                 row.append(_num(v, 3))
+            elif c in ("requested_notional", "filled_notional", "capacity_notional"):
+                row.append(_num(v, 2))
+            elif c in ("requested_shares", "filled_shares", "paper_slippage_bps"):
+                row.append(_num(v, 0))
             elif c in ("filled_weight", "open_gap"):
                 row.append(_pct(v, 4) if isinstance(v, (int, float)) else _esc(str(v)))
             elif c in ("can_enter",):
                 row.append(_status_badge("SIMULATED" if v else "REJECTED"))
-            elif c in ("paper_status",):
+            elif c in ("paper_status", "execution_status"):
                 row.append(_status_badge(str(v)))
             elif c == "reject_reason":
                 row.append(_esc(str(v)) if v else _status_badge("--"))
             else:
                 row.append(_esc(str(v)))
         rows.append(row)
-    return f"""<div class="section"><div class="section-title">Fills (top {limit})</div>
+    label = f"前 {limit}" if limit is not None else "全部"
+    return f"""<div class="section"><div class="section-title">成交明细<span class="sub">{label} · {len(fills):,} 行</span></div>
 {_table(cols, rows)}</div>"""
 
 
-def _signals_section(signals: pd.DataFrame, limit: int = 30) -> str:
+def _signals_section(signals: pd.DataFrame, limit: int | None = None) -> str:
     if signals.empty:
-        return ""
-    show_cols = ["stock_code", "strategy_id", "signal_date", "score", "rank_pct",
-                  "target_weight", "beta_tag", "alpha_tag", "industry_l2"]
+        return _empty_section("当日选股信号", "策略本交易日筛选结果为 0，没有选股信号。")
+    show_cols = ["stock_code", "strategy_id", "strategy_version", "signal_date", "score", "rank_pct",
+                  "target_weight", "hold_days", "entry_model", "known_at", "source_quality",
+                  "beta_tag", "alpha_tag", "capacity_tag", "pct_change", "turnover_rate_f_pct",
+                  "circ_mv_cny", "run_state", "paper_status", "planned_entry_date"]
     cols = [c for c in show_cols if c in signals.columns]
     if not cols:
         cols = list(signals.columns[:6])
     rows = []
     ordered = signals.sort_values("score", ascending=False) if "score" in signals else signals
-    for _, r in ordered.head(limit).iterrows():
+    shown = ordered if limit is None else ordered.head(limit)
+    for _, r in shown.iterrows():
         row = []
         for c in cols:
             v = r[c]
             if c in ("score",):
                 row.append(_num(v, 3))
-            elif c in ("rank_pct", "target_weight"):
+            elif c in ("rank_pct", "target_weight", "pct_change"):
                 row.append(_pct(v))
+            elif c in ("circ_mv_cny",):
+                row.append(_num(v, 0))
             else:
                 row.append(_esc(str(v)))
         rows.append(row)
-    return f"""<div class="section"><div class="section-title">Top Signals (top {limit})</div>
+    label = f"前 {limit}" if limit is not None else "全部"
+    return f"""<div class="section"><div class="section-title">当日选股信号<span class="sub">{label} · {len(signals):,} 行，按 score 降序</span></div>
 {_table(cols, rows)}</div>"""
 
 
-def _planned_orders_section(planned_orders: pd.DataFrame, limit: int = 30) -> str:
+def _planned_orders_section(planned_orders: pd.DataFrame, limit: int | None = None) -> str:
     if planned_orders.empty:
-        return ""
+        return _empty_section("T+1 计划单 / Planned T+1 Entries", "本交易日没有生成新的 T+1 计划单。")
     show_cols = [
         "stock_code", "strategy_id", "signal_date", "planned_entry_date",
         "paper_status", "run_state", "entry_model", "portfolio_weight",
-        "target_weight", "score",
+        "target_weight", "score", "rank_pct", "hold_days", "known_at",
+        "source_quality", "beta_tag", "alpha_tag", "capacity_tag",
     ]
     cols = [c for c in show_cols if c in planned_orders.columns]
     if not cols:
         cols = list(planned_orders.columns[:8])
     ordered = planned_orders.sort_values("score", ascending=False) if "score" in planned_orders else planned_orders
     rows = []
-    for _, r in ordered.head(limit).iterrows():
+    shown = ordered if limit is None else ordered.head(limit)
+    for _, r in shown.iterrows():
         row = []
         for c in cols:
             value = r[c]
-            if c in ("portfolio_weight", "target_weight"):
+            if c in ("portfolio_weight", "target_weight", "rank_pct"):
                 row.append(_pct(value, 4))
             elif c == "score":
                 row.append(_num(value, 3))
@@ -331,7 +493,8 @@ def _planned_orders_section(planned_orders: pd.DataFrame, limit: int = 30) -> st
             else:
                 row.append(_esc(str(value)))
         rows.append(row)
-    return f"""<div class="section"><div class="section-title">Planned T+1 Entries (top {limit})<span class="sub">{len(planned_orders):,} total</span></div>
+    label = f"前 {limit}" if limit is not None else "全部"
+    return f"""<div class="section"><div class="section-title">T+1 计划单 / Planned T+1 Entries<span class="sub">{label} · {len(planned_orders):,} 行</span></div>
 {_table(cols, rows)}</div>"""
 
 
@@ -361,6 +524,33 @@ def _session_notice(
     return ""
 
 
+def _manifest_section(manifest: dict[str, Any], evidence_class: str) -> str:
+    if not manifest:
+        return ""
+    execution = manifest.get("execution_contract") or {}
+    regime = manifest.get("regime_check") or {}
+    fields = [
+        ("Session Status", manifest.get("status")),
+        ("Book Kind", manifest.get("book_kind")),
+        ("Evidence Class", evidence_class),
+        ("Created At", manifest.get("created_at")),
+        ("Data Release SHA256", manifest.get("data_release_id")),
+        ("Config SHA256", manifest.get("config_sha256")),
+        ("Previous Session", manifest.get("previous_session")),
+        ("Accounting Schema", manifest.get("accounting_schema_version")),
+        ("Execution Contract", json.dumps(execution, ensure_ascii=False, sort_keys=True)),
+        ("Regime Application", regime.get("application")),
+        ("Regime Health", regime.get("health_status")),
+        ("Live Order Routing", manifest.get("live_order_routing")),
+    ]
+    rows = [[_esc(label), f'<span class="wrap-text">{_esc(value)}</span>'] for label, value in fields if value not in (None, "")]
+    artifacts = manifest.get("artifacts") or {}
+    artifact_rows = [[_esc(name), f'<span class="wrap-text">{_esc(digest)}</span>'] for name, digest in sorted(artifacts.items())]
+    artifact_section = _table(["Artifact", "SHA256"], artifact_rows) if artifact_rows else ""
+    return f"""<div class="section"><div class="section-title">运行契约与不可变证据<span class="sub">来源：session manifest</span></div>
+<div class="two-col"><div>{_table(["Field", "Value"], rows)}</div><div>{artifact_section}</div></div></div>"""
+
+
 def _strategy_detail_section(
     sid: str,
     pnl: pd.DataFrame,
@@ -376,23 +566,16 @@ def _strategy_detail_section(
         total_ret = float(s_pnl["net_return"].sum()) if "net_return" in s_pnl else 0.0
         cls = "pos" if total_ret > 0 else ("neg" if total_ret < 0 else "")
         parts.append(f'<div class="card" style="margin-bottom:12px;"><div class="label">Cumulative Net Return</div><div class="value {cls}">{_pct(total_ret, 4)}</div></div>')
-        parts.append(_pnl_section(s_pnl))
+    parts.append(_pnl_section(s_pnl))
     s_signals = signals[signals["strategy_id"].eq(sid)] if "strategy_id" in signals else signals
-    if not s_signals.empty:
-        parts.append(_signals_section(s_signals))
+    parts.append(_signals_section(s_signals))
     s_orders = planned_orders[planned_orders["strategy_id"].eq(sid)] if "strategy_id" in planned_orders else planned_orders
-    if not s_orders.empty:
-        parts.append(_planned_orders_section(s_orders))
+    parts.append(_planned_orders_section(s_orders))
     s_fills = fills[fills["strategy_id"].eq(sid)] if "strategy_id" in fills else fills
-    if not s_fills.empty:
-        parts.append(_fills_section(s_fills))
+    parts.append(_execution_summary_section(s_fills))
+    parts.append(_fills_section(s_fills))
     s_holdings = holdings[holdings["strategy_id"].eq(sid)] if "strategy_id" in holdings else holdings
-    if not s_holdings.empty:
-        parts.append(_holdings_section(s_holdings))
-    if not parts:
-        parts.append(
-            '<div class="empty">本交易日筛选结果为 0：没有信号、计划单、成交、持仓或 PnL。任务本身已完成。</div>'
-        )
+    parts.append(_holdings_section(s_holdings))
     return f"""<div id="{_esc(sid)}" class="strat-section">
 <h2>{_esc(sid)}</h2>
 {" ".join(parts)}</div>"""
@@ -434,9 +617,6 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     pp = session_dir / "daily_pnl.parquet"
     if pp.exists():
         pnl = pd.read_parquet(pp)
-    summary_row["signal_count"] = len(signals)
-    summary_row["planned_order_count"] = len(planned_orders)
-    summary_row["fill_count"] = len(fills)
     manifest: dict[str, Any] = {}
     mp = session_dir / "manifest.json"
     if mp.exists():
@@ -454,9 +634,54 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         list(signals["strategy_id"].unique() if "strategy_id" in signals else []) +
         list(planned_orders["strategy_id"].unique() if "strategy_id" in planned_orders else [])
     )) or ["unknown"]
+    book_dir = session_dir.parent.parent
+    portfolio_history = pd.DataFrame()
+    portfolio_path = book_dir / "paper_portfolio_daily_pnl.parquet"
+    if portfolio_path.exists():
+        portfolio_history = pd.read_parquet(portfolio_path)
+    strategy_history = pd.DataFrame()
+    history_path = book_dir / "paper_daily_pnl.parquet"
+    if history_path.exists():
+        strategy_history = pd.read_parquet(history_path)
+    history = portfolio_history if not portfolio_history.empty else strategy_history
+    if "trade_date" in history.columns:
+        history = history[pd.to_datetime(history["trade_date"], errors="coerce").le(pd.Timestamp(trade_date))]
+    performance = _performance_metrics(history)
+    current_performance = portfolio_history
+    if "trade_date" in current_performance.columns:
+        current_performance = current_performance[
+            pd.to_datetime(current_performance["trade_date"], errors="coerce").eq(pd.Timestamp(trade_date))
+        ]
+    if current_performance.empty:
+        current_performance = pnl
+    requested = pd.to_numeric(fills.get("requested_notional", pd.Series(dtype=float)), errors="coerce").fillna(0.0)
+    filled = pd.to_numeric(fills.get("filled_notional", pd.Series(dtype=float)), errors="coerce").fillna(0.0)
+    execution = fills.get("execution_status", pd.Series(dtype=str)).fillna("UNKNOWN").astype(str)
+    summary_row.update(performance)
+    summary_row.update({
+        "strategy_count": len([sid for sid in strategy_ids if sid != "unknown"]),
+        "signal_count": len(signals),
+        "planned_order_count": len(planned_orders),
+        "fill_count": len(fills),
+        "holding_count": len(holdings),
+        "fill_ratio": float(filled.sum() / requested.sum()) if requested.sum() else None,
+        "rejected_count": int(execution.eq("REJECTED").sum()),
+        "data_warn_count": int(health.get("status", pd.Series(dtype=str)).eq("WARN").sum()),
+        "run_state": ", ".join(sorted(status_df.get("run_state", pd.Series(dtype=str)).dropna().astype(str).unique())) or "--",
+        "strategy_status": ", ".join(sorted(status_df.get("status", pd.Series(dtype=str)).dropna().astype(str).unique())) or manifest.get("status", "--"),
+        "today_net_return": float(pd.to_numeric(current_performance["net_return"], errors="coerce").sum())
+        if not current_performance.empty and "net_return" in current_performance else None,
+        "capital_usage": float(pd.to_numeric(current_performance["capital_usage"], errors="coerce").sum())
+        if not current_performance.empty and "capital_usage" in current_performance else None,
+    })
+    evidence_class = session_evidence_class(session_dir)
     sections = []
     sections.append(_summary_cards(summary_row))
     sections.append(_session_notice(signals, planned_orders, fills, manifest))
+    sections.append(_equity_chart(history))
+    if not history.empty:
+        sections.append(_pnl_section(history, title="历史日收益与资金使用"))
+    sections.append(_manifest_section(manifest, evidence_class))
     sections.append(_health_section(health))
     sections.append(_status_section(status_df))
     sections.append('<div class="section-title" style="margin-top:28px;">Strategy Details</div>')
@@ -482,6 +707,8 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         trade_date=trade_date,
         strategies=strategy_ids,
         sections=sections,
+        back_link=(f"../../../../candidate-index/trade_date={trade_date}/index.html"
+                   if len(session_dir.parents) > 3 and session_dir.parents[3].name == "candidate-state" else None),
     )
     out = session_dir / "paper_report.html"
     out.write_text(html_content, encoding="utf-8")
@@ -495,6 +722,7 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
     ) if (book_dir / "sessions").exists() else []
     rollup_files = {
         "paper_signal_log.parquet": "signals",
+        "paper_order_log.parquet": "planned_orders",
         "paper_fill_log.parquet": "fills",
         "paper_holdings.parquet": "holdings",
         "paper_daily_pnl.parquet": "pnl",
@@ -533,6 +761,7 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
             sid,
             data.get("pnl", pd.DataFrame()),
             data.get("signals", pd.DataFrame()),
+            data.get("planned_orders", pd.DataFrame()),
             data.get("fills", pd.DataFrame()),
             data.get("holdings", pd.DataFrame()),
             data.get("health", pd.DataFrame()),

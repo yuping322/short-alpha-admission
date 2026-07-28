@@ -136,14 +136,19 @@ daily rollup with one row per strategy and links to the session HTML reports:
   trade_date=YYYY-MM-DD/index.html
 ```
 
-The daily page includes session/run state, same-day signal and planned T+1
-counts, fill counts, `LOT_TOO_SMALL` counts (including an ACTIVE-only count),
-active fill ratio, and the available net return. It explicitly labels a first
-session with pending T+1 orders so zero fills/PnL are not mistaken for a failed
-run. It also reports unreadable/missing artifacts as errors and regenerates
-all COMPLETE session reports from the immutable session files. The stable
-`latest.html` always points to the greatest generated trade date, even after an
-older backfill is rerun. `candidate-index/index.html` lists all generated dates.
+The daily page includes all candidate strategies in one searchable dashboard.
+Its filters, sortable table, and comparison chart cover run state, result
+status, signals, standalone daily/cumulative return, drawdown, execution and
+capital-use metrics. Missing return observations remain visible as `—`, rather
+than disappearing from the comparison. Clicking a strategy shows an inline
+summary and links to a detailed strategy HTML containing the return curve,
+complete signal/order/fill/holding tables, execution diagnostics, and manifest
+hashes. The page labels first-session T+1 timing and keeps standalone candidate
+returns separate from the formal portfolio return. It also reports unreadable
+or missing artifacts as errors and regenerates every COMPLETE report from the
+immutable session files. The stable `latest.html` always points to the greatest
+generated trade date, even after an older backfill is rerun.
+`candidate-index/index.html` lists all generated dates.
 
 The scheduler/reporting code and frozen computation runtime are separate on
 purpose for both formal and candidate jobs. `SAA_FORMAL_PROJECT` and

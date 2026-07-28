@@ -31,7 +31,15 @@ def _make_book(root: Path, prefix: str, strategy: str, date: str, run_state: str
         "filled_notional": 0.0 if lot else 100.0,
     }
     pd.DataFrame([fill]).to_parquet(session / "fills.parquet", index=False)
+    pd.DataFrame([{
+        "strategy_id": strategy, "stock_code": "000001", "trade_date": date,
+        "weight": 0.01, "run_state": run_state,
+    }]).to_parquet(session / "holdings.parquet", index=False)
     pd.DataFrame([{"trade_date": date, "net_return": 0.01}]).to_parquet(session / "daily_pnl.parquet", index=False)
+    pd.DataFrame([{
+        "strategy_id": strategy, "trade_date": date, "net_return": 0.01,
+        "capital_usage": 0.01, "nav": 1.01,
+    }]).to_parquet(session.parent.parent / "paper_daily_pnl.parquet", index=False)
     (session / "paper_report.html").write_text("<html>report</html>", encoding="utf-8")
 
 
@@ -54,12 +62,15 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     assert payload["summary"]["signals"] == 2
     assert payload["summary"]["planned_orders"] == 2
     assert payload["summary"]["evidence_class_counts"] == {"same_day_forward": 2}
+    assert payload["schema_version"] == "candidate_index/1.3"
+    assert payload["summary"]["strategies_with_signals"] == 2
     assert payload["summary"]["error_count"] == 0
     assert (daily / "index.html").exists()
     assert (daily / "index.json").exists()
     text = (daily / "index.html").read_text(encoding="utf-8")
     assert "alpha" in text and "beta" in text
-    assert "signals" in text and "planned T+1" in text
+    assert "全策略比较图" in text and "策略筛选与排名" in text
+    assert "chart-metric" in text and "data-sort" in text
     assert "paper_report.html" in text
     alpha = next(row for row in payload["rows"] if row["strategy_id"] == "alpha")
     assert (daily / alpha["report_link"]).resolve() == (
