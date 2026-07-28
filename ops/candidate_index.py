@@ -94,15 +94,21 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
     session = book / "sessions" / f"trade_date={trade_date}"
     strategy_id, run_state, status, state = _read_status(session, strategy_id)
     errors = list(state["errors"])
-    fills = pd.DataFrame()
-    fills_path = session / "fills.parquet"
-    if fills_path.exists():
-        try:
-            fills = pd.read_parquet(fills_path)
-        except Exception as exc:
-            errors.append(f"invalid_fills:{type(exc).__name__}")
-    else:
-        errors.append("missing_fills")
+    frames: dict[str, pd.DataFrame] = {}
+    for artifact in ("signals", "planned_orders", "fills"):
+        path = session / f"{artifact}.parquet"
+        if path.exists():
+            try:
+                frames[artifact] = pd.read_parquet(path)
+            except Exception as exc:
+                frames[artifact] = pd.DataFrame()
+                errors.append(f"invalid_{artifact}:{type(exc).__name__}")
+        else:
+            frames[artifact] = pd.DataFrame()
+            errors.append(f"missing_{artifact}")
+    signals = frames["signals"]
+    planned_orders = frames["planned_orders"]
+    fills = frames["fills"]
     execution = fills.get("execution_status", pd.Series(dtype=str)).fillna("UNKNOWN").astype(str)
     rejects = fills.get("reject_reason", pd.Series(dtype=str)).fillna("").astype(str)
     run_states = fills.get("run_state", pd.Series(dtype=str)).fillna(run_state).astype(str)
@@ -146,7 +152,10 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
         "status": status,
         "reason": state["reason"],
         "session_status": _text(state["manifest"].get("status"), "MISSING"),
+        "signals": int(len(signals)),
+        "planned_orders": int(len(planned_orders)),
         "fills": int(len(fills)),
+        "first_session": state["manifest"].get("previous_session") in (None, "", {}),
         "execution_status": dict(Counter(execution)),
         "lot_too_small": int(lot.sum()),
         "active_lot_too_small": int((lot & active).sum()),
@@ -167,7 +176,15 @@ def _write(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
-def build_index(output_root: Path, book_prefix: str, trade_date: str, profile: Path, index_root: Path | None = None) -> dict[str, Any]:
+def build_index(
+    output_root: Path,
+    book_prefix: str,
+    trade_date: str,
+    profile: Path,
+    index_root: Path | None = None,
+    *,
+    refresh_reports: bool = False,
+) -> dict[str, Any]:
     output_root = output_root.expanduser().resolve()
     profile = profile.expanduser().resolve()
     index_root = (index_root or output_root.parent / "candidate-index").expanduser().resolve()
@@ -182,15 +199,32 @@ def build_index(output_root: Path, book_prefix: str, trade_date: str, profile: P
         "session_status_counts": dict(Counter(row["session_status"] for row in rows)),
         "run_state_counts": dict(Counter(row["run_state"] for row in rows)),
         "status_counts": dict(Counter(row["status"] for row in rows)),
+        "signals": sum(row["signals"] for row in rows),
+        "planned_orders": sum(row["planned_orders"] for row in rows),
         "fills": sum(row["fills"] for row in rows),
+        "first_sessions": sum(row["first_session"] for row in rows),
         "lot_too_small": sum(row["lot_too_small"] for row in rows),
         "active_lot_too_small": sum(row["active_lot_too_small"] for row in rows),
         "reports": sum(bool(row["report_link"]) for row in rows),
         "error_count": sum(bool(row["errors"]) for row in rows),
     }
-    payload = {"schema_version": "candidate_index/1.0", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
+    payload = {"schema_version": "candidate_index/1.1", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
     daily_dir = index_root / f"trade_date={trade_date}"
     _write(daily_dir / "index.json", json.dumps(payload, ensure_ascii=False, indent=2, default=_clean) + "\n")
+    if refresh_reports:
+        for _, book in sorted(books.items()):
+            session = book / "sessions" / f"trade_date={trade_date}"
+            if _text(next((row["session_status"] for row in rows if row["book_id"] == book.name), "")) == "COMPLETE":
+                try:
+                    generate_paper_session_report(session, run_id=book.name)
+                except Exception as exc:
+                    for row in rows:
+                        if row["book_id"] == book.name:
+                            row["errors"] = sorted(set(row["errors"] + [f"report_generation_failed:{type(exc).__name__}"]))
+                            break
+        summary["error_count"] = sum(bool(row["errors"]) for row in rows)
+        _write(daily_dir / "index.json", json.dumps(payload, ensure_ascii=False, indent=2, default=_clean) + "\n")
+
     table_rows = []
     for row in rows:
         report = f'<a href="{html.escape(row["report_link"], quote=True)}">HTML</a>' if row["report_link"] else "—"
@@ -200,6 +234,7 @@ def build_index(output_root: Path, book_prefix: str, trade_date: str, profile: P
                 f'<td><span class="badge">{html.escape(row["run_state"])}</span></td>',
                 f'<td>{html.escape(row["status"])}</td>',
                 f'<td>{html.escape(row["session_status"])}</td>',
+                f'<td>{row["signals"]:,}</td>', f'<td>{row["planned_orders"]:,}</td>',
                 f'<td>{row["fills"]:,}</td>', f'<td>{row["lot_too_small"]:,}</td>',
                 f'<td>{row["active_lot_too_small"]:,}</td>', f'<td>{_percent(row["active_fill_ratio"])}</td>',
                 f'<td>{_percent(row["net_return"], 3)}</td>', f'<td>{report}</td>',
@@ -208,11 +243,13 @@ def build_index(output_root: Path, book_prefix: str, trade_date: str, profile: P
         )
     cards = " ".join(f'<span><b>{html.escape(str(label))}</b> {html.escape(str(value))}</span>' for label, value in [
         ("策略", summary["strategy_count"]), ("完成", summary["session_status_counts"].get("COMPLETE", 0)),
+        ("signals", f'{summary["signals"]:,}'), ("planned T+1", f'{summary["planned_orders"]:,}'),
         ("fills", f'{summary["fills"]:,}'), ("LOT_TOO_SMALL", f'{summary["lot_too_small"]:,}'),
         ("ACTIVE LOT_TOO_SMALL", f'{summary["active_lot_too_small"]:,}'), ("HTML", f'{summary["reports"]}/{summary["strategy_count"]}'),
         ("错误策略", summary["error_count"]),
     ])
-    document = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>候选盘总索引 {html.escape(trade_date)}</title><style>body{{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17242b;background:#f5f7f8;margin:0}}main{{max-width:1600px;margin:auto;padding:24px}}h1{{margin:0 0 4px}}.note{{color:#63737b;margin-bottom:16px}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}}.cards span{{background:#fff;border:1px solid #d8e1e4;border-radius:6px;padding:8px 12px}}.table{{overflow:auto;max-height:78vh;background:#fff;border:1px solid #d8e1e4}}table{{border-collapse:collapse;width:100%;font-size:12px}}th{{position:sticky;top:0;background:#eef3f4;color:#52656c;text-align:left}}th,td{{padding:7px 9px;border-bottom:1px solid #e8eeee;white-space:nowrap}}tbody tr:hover{{background:#f0f8f8}}.badge{{font-weight:600;color:#176b58}}</style></head><body><main><h1>候选盘总索引 · {html.escape(trade_date)}</h1><div class="note">只读汇总：书本状态、成交统计、硬门槛告警和每个策略的 HTML 报告。</div><div class="cards">{cards}</div><div class="table"><table><thead><tr><th>策略</th><th>run_state</th><th>status</th><th>session</th><th>fills</th><th>LOT_TOO_SMALL</th><th>ACTIVE LOT_TOO_SMALL</th><th>ACTIVE fill ratio</th><th>net return</th><th>报告</th><th>错误</th></tr></thead><tbody>{''.join(table_rows)}</tbody></table></div></main></body></html>'''
+    first_session_note = f'本批 {summary["strategy_count"]} 个账本均为首个 session：本日生成的计划单在下一交易日结算，因此当日 fills / PnL 为 0 是预期结果。' if summary["first_sessions"] == summary["strategy_count"] and summary["fills"] == 0 else "fills 只结算上一 session 的计划单；当日 signals / planned T+1 才是本日新产出。"
+    document = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>候选盘总索引 {html.escape(trade_date)}</title><style>body{{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17242b;background:#f5f7f8;margin:0}}main{{max-width:1600px;margin:auto;padding:24px}}h1{{margin:0 0 4px}}.note{{color:#63737b;margin-bottom:8px}}.notice{{background:#edf6f8;border:1px solid #bdd8df;border-left:4px solid #176b87;padding:10px 12px;margin:12px 0}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}}.cards span{{background:#fff;border:1px solid #d8e1e4;border-radius:6px;padding:8px 12px}}.table{{overflow:auto;max-height:78vh;background:#fff;border:1px solid #d8e1e4}}table{{border-collapse:collapse;width:100%;font-size:12px}}th{{position:sticky;top:0;background:#eef3f4;color:#52656c;text-align:left}}th,td{{padding:7px 9px;border-bottom:1px solid #e8eeee;white-space:nowrap}}tbody tr:hover{{background:#f0f8f8}}.badge{{font-weight:600;color:#176b58}}</style></head><body><main><h1>候选盘总索引 · {html.escape(trade_date)}</h1><div class="note">只读汇总：本日信号、T+1 计划单、成交统计、硬门槛告警和每个策略的 HTML 报告。</div><div class="notice">{html.escape(first_session_note)}</div><div class="cards">{cards}</div><div class="table"><table><thead><tr><th>策略</th><th>run_state</th><th>status</th><th>session</th><th>signals</th><th>planned T+1</th><th>fills</th><th>LOT_TOO_SMALL</th><th>ACTIVE LOT_TOO_SMALL</th><th>ACTIVE fill ratio</th><th>net return</th><th>报告</th><th>错误</th></tr></thead><tbody>{''.join(table_rows)}</tbody></table></div></main></body></html>'''
     _write(daily_dir / "index.html", document)
 
     # Keep a small root index and a stable latest path for operators.
@@ -232,8 +269,16 @@ def main() -> int:
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--trade-date", required=True)
     parser.add_argument("--index-root", type=Path)
+    parser.add_argument("--refresh-reports", action="store_true", help="Rebuild all COMPLETE session reports from immutable artifacts")
     args = parser.parse_args()
-    result = build_index(args.output_root, args.book_prefix, args.trade_date, args.profile, args.index_root)
+    result = build_index(
+        args.output_root,
+        args.book_prefix,
+        args.trade_date,
+        args.profile,
+        args.index_root,
+        refresh_reports=args.refresh_reports,
+    )
     print(json.dumps(result["summary"], ensure_ascii=False, indent=2))
     return 0 if result["summary"]["error_count"] == 0 else 2
 

@@ -199,7 +199,7 @@ if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON"
 fi
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_index.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
-    --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
+    --trade-date "$TRADE_DATE" --refresh-reports >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi

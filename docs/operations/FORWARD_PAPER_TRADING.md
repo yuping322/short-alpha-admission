@@ -130,10 +130,12 @@ daily rollup with one row per strategy and links to the session HTML reports:
   trade_date=YYYY-MM-DD/index.html
 ```
 
-The daily page includes session/run state, fill counts, `LOT_TOO_SMALL` counts
-(including an ACTIVE-only count), active fill ratio, and the available net
-return. It also reports unreadable/missing artifacts as errors and regenerates
-a missing session report from the immutable session files. The stable
+The daily page includes session/run state, same-day signal and planned T+1
+counts, fill counts, `LOT_TOO_SMALL` counts (including an ACTIVE-only count),
+active fill ratio, and the available net return. It explicitly labels a first
+session with pending T+1 orders so zero fills/PnL are not mistaken for a failed
+run. It also reports unreadable/missing artifacts as errors and regenerates
+all COMPLETE session reports from the immutable session files. The stable
 `latest.html` always points to the greatest generated trade date, even after an
 older backfill is rerun. `candidate-index/index.html` lists all generated dates.
 

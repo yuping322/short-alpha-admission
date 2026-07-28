@@ -10,7 +10,22 @@ import pandas as pd
 
 
 def _esc(value: Any) -> str:
-    return html.escape("" if value is None else str(value), quote=True)
+    if value is None:
+        return ""
+    try:
+        if bool(pd.isna(value)):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return html.escape(str(value), quote=True)
+
+
+def _date(value: Any) -> str:
+    try:
+        parsed = pd.to_datetime(value)
+        return "" if pd.isna(parsed) else parsed.date().isoformat()
+    except (TypeError, ValueError):
+        return _esc(value)
 
 
 def _pct(value: Any, digits: int = 2) -> str:
@@ -102,6 +117,9 @@ th {{ text-align: left; color: var(--muted); font-weight: 600; background: #f2f6
 th, td {{ border-bottom: 1px solid #e8eeee; padding: 7px 8px; white-space: nowrap; }}
 tbody tr:hover {{ background: #f7fbfb; }}
 .empty {{ color: var(--muted); padding: 20px; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }}
+.notice {{ background: #edf6f8; border: 1px solid #bdd8df; border-left: 4px solid var(--teal); border-radius: 6px; padding: 12px 14px; margin: 14px 0 18px; }}
+.notice.warn {{ background: #fbf5e8; border-color: #e2c98f; border-left-color: var(--orange); }}
+.notice strong {{ display: block; margin-bottom: 3px; }}
 .two-col {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }}
 .three-col {{ display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }}
 .strat-section {{ scroll-margin-top: 60px; margin-top: 32px; padding-top: 12px; border-top: 2px solid var(--line); }}
@@ -127,7 +145,7 @@ def _health_section(health: pd.DataFrame) -> str:
             _esc(str(r.get("strategy_id", ""))),
             _esc(str(r.get("dataset_id", ""))),
             _status_badge(str(r.get("status", "UNKNOWN"))),
-            _esc(str(r.get("reason", ""))),
+            _esc(r.get("reason", "")),
             _num(r.get("row_count", 0), 0),
         ])
     blocked = int(health.status.eq("BLOCK").sum()) if "status" in health else 0
@@ -144,14 +162,15 @@ def _status_section(status_df: pd.DataFrame) -> str:
         st = str(r.get("status", "UNKNOWN"))
         rows.append([
             _esc(str(r.get("strategy_id", ""))),
+            _status_badge(str(r.get("run_state", "UNKNOWN"))),
             _status_badge(st),
-            _esc(str(r.get("reason", ""))),
+            _esc(r.get("reason", "")),
         ])
     ready = int(status_df.status.eq("READY").sum()) if "status" in status_df else 0
     blocked = int(status_df.status.eq("DATA_BLOCKED").sum()) if "status" in status_df else 0
     nosig = int(status_df.status.eq("NO_SIGNAL").sum()) if "status" in status_df else 0
     return f"""<div class="section"><div class="section-title">Strategy Status<span class="sub">READY={ready} BLOCKED={blocked} NO_SIGNAL={nosig}</span></div>
-{_table(["Strategy","Status","Reason"], rows)}</div>"""
+{_table(["Strategy","Run State","Status","Reason"], rows)}</div>"""
 
 
 def _summary_cards(summary: dict[str, Any]) -> str:
@@ -159,7 +178,8 @@ def _summary_cards(summary: dict[str, Any]) -> str:
         ("Trade Date", summary.get("trade_date", "--")),
         ("Strategies", _num(summary.get("strategy_count", 0), 0)),
         ("Signals", _num(summary.get("signal_count", 0), 0)),
-        ("Sim. Orders", _num(summary.get("simulated_order_count", 0), 0)),
+        ("Planned T+1", _num(summary.get("planned_order_count", 0), 0)),
+        ("Fills", _num(summary.get("fill_count", 0), 0)),
         ("Fill Ratio", _pct(summary.get("fill_ratio", 0))),
     ]
     cards = "".join(
@@ -267,7 +287,8 @@ def _signals_section(signals: pd.DataFrame, limit: int = 30) -> str:
     if not cols:
         cols = list(signals.columns[:6])
     rows = []
-    for _, r in signals.sort_values("score", ascending=False).head(limit).iterrows():
+    ordered = signals.sort_values("score", ascending=False) if "score" in signals else signals
+    for _, r in ordered.head(limit).iterrows():
         row = []
         for c in cols:
             v = r[c]
@@ -282,10 +303,69 @@ def _signals_section(signals: pd.DataFrame, limit: int = 30) -> str:
 {_table(cols, rows)}</div>"""
 
 
+def _planned_orders_section(planned_orders: pd.DataFrame, limit: int = 30) -> str:
+    if planned_orders.empty:
+        return ""
+    show_cols = [
+        "stock_code", "strategy_id", "signal_date", "planned_entry_date",
+        "paper_status", "run_state", "entry_model", "portfolio_weight",
+        "target_weight", "score",
+    ]
+    cols = [c for c in show_cols if c in planned_orders.columns]
+    if not cols:
+        cols = list(planned_orders.columns[:8])
+    ordered = planned_orders.sort_values("score", ascending=False) if "score" in planned_orders else planned_orders
+    rows = []
+    for _, r in ordered.head(limit).iterrows():
+        row = []
+        for c in cols:
+            value = r[c]
+            if c in ("portfolio_weight", "target_weight"):
+                row.append(_pct(value, 4))
+            elif c == "score":
+                row.append(_num(value, 3))
+            elif c == "paper_status":
+                row.append(_status_badge(str(value)))
+            elif c in ("signal_date", "planned_entry_date"):
+                row.append(_date(value))
+            else:
+                row.append(_esc(str(value)))
+        rows.append(row)
+    return f"""<div class="section"><div class="section-title">Planned T+1 Entries (top {limit})<span class="sub">{len(planned_orders):,} total</span></div>
+{_table(cols, rows)}</div>"""
+
+
+def _session_notice(
+    signals: pd.DataFrame,
+    planned_orders: pd.DataFrame,
+    fills: pd.DataFrame,
+    manifest: dict[str, Any],
+) -> str:
+    if signals.empty and planned_orders.empty:
+        return (
+            '<div class="notice warn"><strong>本交易日没有生成信号</strong>'
+            '任务已完成，但策略筛选结果为 0；因此计划单、成交、持仓和收益为空是预期结果，不代表流水线失败。</div>'
+        )
+    if fills.empty and not planned_orders.empty:
+        entry_dates = []
+        if "planned_entry_date" in planned_orders:
+            entry_dates = sorted({_date(value) for value in planned_orders["planned_entry_date"].dropna().unique()})
+        entry_text = f'，计划结算日：{", ".join(entry_dates)}' if entry_dates else ""
+        first = manifest.get("previous_session") in (None, "", {})
+        prefix = "这是该账本的首个 session；" if first else "上一 session 没有可结算成交；"
+        return (
+            '<div class="notice"><strong>已有计划单，尚未到 T+1 成交日</strong>'
+            f'{prefix}本日 {len(planned_orders):,} 笔计划单状态为待结算{_esc(entry_text)}。'
+            '当前 fills、持仓和 PnL 为 0 是预期结果。</div>'
+        )
+    return ""
+
+
 def _strategy_detail_section(
     sid: str,
     pnl: pd.DataFrame,
     signals: pd.DataFrame,
+    planned_orders: pd.DataFrame,
     fills: pd.DataFrame,
     holdings: pd.DataFrame,
     data_health: pd.DataFrame,
@@ -300,12 +380,19 @@ def _strategy_detail_section(
     s_signals = signals[signals["strategy_id"].eq(sid)] if "strategy_id" in signals else signals
     if not s_signals.empty:
         parts.append(_signals_section(s_signals))
+    s_orders = planned_orders[planned_orders["strategy_id"].eq(sid)] if "strategy_id" in planned_orders else planned_orders
+    if not s_orders.empty:
+        parts.append(_planned_orders_section(s_orders))
     s_fills = fills[fills["strategy_id"].eq(sid)] if "strategy_id" in fills else fills
     if not s_fills.empty:
         parts.append(_fills_section(s_fills))
     s_holdings = holdings[holdings["strategy_id"].eq(sid)] if "strategy_id" in holdings else holdings
     if not s_holdings.empty:
         parts.append(_holdings_section(s_holdings))
+    if not parts:
+        parts.append(
+            '<div class="empty">本交易日筛选结果为 0：没有信号、计划单、成交、持仓或 PnL。任务本身已完成。</div>'
+        )
     return f"""<div id="{_esc(sid)}" class="strat-section">
 <h2>{_esc(sid)}</h2>
 {" ".join(parts)}</div>"""
@@ -317,6 +404,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     status_df = pd.DataFrame()
     summary_row: dict[str, Any] = {}
     signals = pd.DataFrame()
+    planned_orders = pd.DataFrame()
     fills = pd.DataFrame()
     holdings = pd.DataFrame()
     pnl = pd.DataFrame()
@@ -334,6 +422,9 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     sigp = session_dir / "signals.parquet"
     if sigp.exists():
         signals = pd.read_parquet(sigp)
+    pop = session_dir / "planned_orders.parquet"
+    if pop.exists():
+        planned_orders = pd.read_parquet(pop)
     fp = session_dir / "fills.parquet"
     if fp.exists():
         fills = pd.read_parquet(fp)
@@ -343,22 +434,36 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     pp = session_dir / "daily_pnl.parquet"
     if pp.exists():
         pnl = pd.read_parquet(pp)
+    summary_row["signal_count"] = len(signals)
+    summary_row["planned_order_count"] = len(planned_orders)
+    summary_row["fill_count"] = len(fills)
+    manifest: dict[str, Any] = {}
+    mp = session_dir / "manifest.json"
+    if mp.exists():
+        try:
+            candidate = json.loads(mp.read_text(encoding="utf-8"))
+            if isinstance(candidate, dict):
+                manifest = candidate
+        except (OSError, json.JSONDecodeError):
+            pass
     trade_date = summary_row.get("trade_date", session_dir.name.replace("trade_date=", ""))
     strategy_ids = sorted(set(
         list(health["strategy_id"].unique() if "strategy_id" in health else []) +
         list(status_df["strategy_id"].unique() if "strategy_id" in status_df else []) +
         list(pnl["strategy_id"].unique() if "strategy_id" in pnl else []) +
-        list(signals["strategy_id"].unique() if "strategy_id" in signals else [])
+        list(signals["strategy_id"].unique() if "strategy_id" in signals else []) +
+        list(planned_orders["strategy_id"].unique() if "strategy_id" in planned_orders else [])
     )) or ["unknown"]
     sections = []
     sections.append(_summary_cards(summary_row))
+    sections.append(_session_notice(signals, planned_orders, fills, manifest))
     sections.append(_health_section(health))
     sections.append(_status_section(status_df))
     sections.append('<div class="section-title" style="margin-top:28px;">Strategy Details</div>')
     for sid in strategy_ids:
         if sid == "unknown":
             continue
-        sections.append(_strategy_detail_section(sid, pnl, signals, fills, holdings, health))
+        sections.append(_strategy_detail_section(sid, pnl, signals, planned_orders, fills, holdings, health))
     # Per-strategy PnL summary
     if not pnl.empty and "strategy_id" in pnl.columns:
         strat_pnl = pnl.groupby("strategy_id").agg(net_return=("net_return", "sum")).reset_index()
