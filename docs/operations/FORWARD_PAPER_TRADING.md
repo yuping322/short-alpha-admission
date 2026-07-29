@@ -4,7 +4,7 @@
 
 The formal book records forward observations for the new profile
 `config/strategy_profiles/forward_paper_daily_v7.yaml` and book
-`forward_paper_daily_v7_standalone_v1`. A separate
+`forward_paper_daily_v7_0_1_13`. A separate
 `forward_paper_candidates_v2` inventory records all 104 unique registry entries:
 five candidate ACTIVE sleeves, 97 SHADOW sleeves, one ERROR_BLOCKED row, and
 one REJECTED row. Neither book routes live orders.
@@ -42,8 +42,9 @@ Create a new book only after all of the following are true:
 4. The command is run after data is genuinely available, not after a later
    backfill has revealed the day.
 
-Historical catch-up sessions are useful rehearsals but must be labelled
-`BACKFILL`; they are not forward-paper observations.
+Historical catch-up sessions are useful operational evidence but are labelled
+`historical_catchup`; only `same_day_forward` sessions count as forward-paper
+observations.
 
 ## Daily Operation
 
@@ -55,7 +56,7 @@ After the market closes and data updates complete, run the freshness gate:
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v7_0_1_12 --book-kind FORWARD --check-only
+  --run-id forward_paper_daily_v7_0_1_13 --book-kind FORWARD --check-only
 ```
 
 `BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
@@ -68,7 +69,7 @@ When the preflight passes, create the session:
 .venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_12 --book-kind FORWARD
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_13 --book-kind FORWARD
 ```
 
 The command is idempotent for the same date and frozen configuration.  It
@@ -78,7 +79,7 @@ configuration.
 ## Book Layout
 
 ```text
-var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12/
+var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13/
   state.json
   manifest.json
   sessions/trade_date=YYYY-MM-DD/
@@ -97,6 +98,8 @@ var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12/
   paper_daily_pnl.parquet
   paper_data_health.parquet
   paper_rollup_summary.csv
+  book_closure.json                 # only after a version cutover
+  cancelled_at_cutover.csv          # pending T+1 orders not carried forward
 ```
 
 Files below `sessions/` are immutable daily evidence. The T+1 fill is computed
@@ -109,6 +112,9 @@ activation-policy hashes. Any change requires a new book ID; an existing
 forward book is never silently continued with altered logic.
 `ops/forward_paper_check.py` reports `INVALID_RUNTIME`, `INVALID_CARDS` or
 `INVALID_POLICY` when the corresponding contract drifts.
+After a runtime cutover, the predecessor receives an append-only closure
+receipt and cannot resume. Its pending orders are recorded as
+`CANCELLED_AT_CUTOVER`; they are not silently migrated into the successor.
 
 ## Broad Candidate Evidence
 
@@ -121,17 +127,46 @@ strategies. `ops/candidate_inventory_check.py` then requires exactly 104
 distinct status rows, complete book manifests, and no runnable `FAILED` or
 `DATA_BLOCKED` result. Candidate NAV never changes the formal v7 readout.
 
+At the end of each candidate run, `ops/candidate_index.py` writes a read-only
+daily rollup with one row per strategy and links to the session HTML reports:
+
+```text
+~/.short-alpha-admission/candidate-state/candidate-index/
+  latest.html
+  trade_date=YYYY-MM-DD/index.html
+```
+
+The daily page includes all candidate strategies in one searchable dashboard.
+Its filters, sortable table, and comparison chart cover run state, result
+status, signals, standalone daily/cumulative return, drawdown, execution and
+capital-use metrics. Missing return observations remain visible as `—`, rather
+than disappearing from the comparison. Clicking a strategy shows an inline
+summary and links to a detailed strategy HTML containing the return curve,
+complete signal/order/fill/holding tables, execution diagnostics, and manifest
+hashes. The page labels first-session T+1 timing and keeps standalone candidate
+returns separate from the formal portfolio return. It also reports unreadable
+or missing artifacts as errors and regenerates every COMPLETE report from the
+immutable session files. The stable `latest.html` always points to the greatest
+generated trade date, even after an older backfill is rerun.
+`candidate-index/index.html` lists all generated dates.
+
+The scheduler/reporting code and frozen computation runtime are separate on
+purpose for both formal and candidate jobs. `SAA_FORMAL_PROJECT` and
+`SAA_CANDIDATE_PROJECT` must remain at the release/commit recorded by their
+books, while the cron wrappers come from the current control release. Updating
+the control release must never move either frozen computation runtime.
+
 ## What To Review
 
 Daily: source blocks, generated signals, planned T+1 entries, fills/rejections,
 current holdings, capital usage, and whether a session completed.
 
-For the first settlement on `2026-07-21`:
+For the current book's first settlement on `2026-07-28`:
 
 ```bash
 .venv/bin/python ops/forward_paper_check.py \
-  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12 \
-  --trade-date 2026-07-21
+  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13 \
+  --trade-date 2026-07-28
 ```
 
 Weekly: per-strategy returns, drawdown, turnover, signal count, empty-signal
@@ -141,8 +176,8 @@ and 102 runnable candidate sleeves. Candidate results remain a separate table.
 Monthly: compare forward results with the frozen review expectation. Do not
 change parameters from a short run of losses. Record a hypothesis first, test
 it outside this project, then import an approved new strategy version. The
-60-session research threshold counts only sessions with manifest status
-`COMPLETE` whose core artifacts and artifact hashes pass
+60-session research threshold counts only `same_day_forward` sessions with
+manifest status `COMPLETE` whose core artifacts and artifact hashes pass
 `ops/forward_paper_check.py`; `PARTIAL` or failed sessions do not count. For a
 FORWARD book the regime snapshot and activation candidate plan must also be
 present.
@@ -157,12 +192,21 @@ present.
 - The first session on 2026-07-20 is signal generation only; it has no prior
   orders to settle. On 2026-07-21, inspect fills, `LOT_TOO_SMALL`, capital use
   and first PnL with `ops/forward_paper_check.py`.
-- The scheduler retries each stage three times, persists an `OPEN` alert after
-  final failure, and marks it `RECOVERED` after a later same-date successful
-  run. A newer successful formal run marks older unresolved alerts
+- The scheduler retries refresh stages three times with a 15-minute bound per
+  attempt. The outer job guard records `RUNNING`, `COMPLETE`, `FAILED`,
+  `TIMEOUT`, or `INTERRUPTED`, and persists an `OPEN` alert for every terminal
+  failure. A later same-date success marks it `RECOVERED`. A newer successful formal run marks older unresolved alerts
   `SUPERSEDED`; this closes stale incidents without claiming the old date was
   rerun. ACTIVE board-lot rejections remain visible and only block the formal
   check when their ratio exceeds the configured threshold (5% by default).
+- `tools/run_formal_cron.sh` and `tools/run_candidate_cron.sh` discover missing
+  open sessions and run them oldest-first. A direct forward-paper invocation
+  also refuses to skip an exchange session, preventing silent loss of T+1
+  settlement. Candidate strategy failures are isolated: remaining books still
+  run, while the aggregate job exits failed and alerts.
+- Historical candidate catch-up never backdates PIT evidence. It requires the
+  same-day receipt preserved under `data/pit_receipts/`; without that evidence
+  the retry fails closed and requires operator recovery.
 - The first reliable evaluation window begins only after continuous forward
   sessions. Treat the first 20 trading days as operational validation; use at
   least 60 trading days, and enough sparse LHB events, before discussing a

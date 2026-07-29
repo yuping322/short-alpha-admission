@@ -7,6 +7,7 @@ import pandas as pd
 import yaml
 
 from .review import metrics
+from .paper_evidence import is_qualifying_forward_session
 
 
 def gate_board(
@@ -340,6 +341,8 @@ def forward_gate_board(paper_daily: pd.DataFrame, book_dir) -> pd.DataFrame:
         return pd.DataFrame()
     parts = []
     for session in sorted(sessions_dir.glob("trade_date=*")):
+        if not is_qualifying_forward_session(session):
+            continue
         plan_path = session / "activation_candidate_plan.csv"
         if plan_path.exists():
             parts.append(pd.read_csv(plan_path))
@@ -377,6 +380,8 @@ def forward_gate_evidence_status_board(
     sessions_dir = Path(book_dir) / "sessions"
     plans = []
     for session in sorted(sessions_dir.glob("trade_date=*") if sessions_dir.exists() else []):
+        if not is_qualifying_forward_session(session):
+            continue
         path = session / "activation_candidate_plan.csv"
         if path.exists():
             frame = pd.read_csv(path)

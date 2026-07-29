@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,11 +16,15 @@ from .validate import validate
 from ..paths import canonical_output_root
 
 
-CORE_DATASETS = ("trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow", "benchmark_csi1000")
+CORE_DATASETS = (
+    "trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow",
+    "benchmark_csi1000", "lhb_detail_summary",
+)
 # Industry membership is a slow-moving PIT mapping.  The provider carries the
 # latest known mapping forward with its effective date, so it is deliberately
 # not a daily source gate.  PCR and E5c are true daily paper inputs.
 EXTENDED_DATASETS = ("option_pcr", "e5c_factor_cache")
+EVENT_DATASETS = {"lhb_detail_summary"}
 
 
 @dataclass(frozen=True)
@@ -31,7 +36,7 @@ class RefreshResult:
 
 
 class DailyRefresh:
-    """Refresh a date as an auditable release; no partial source is published."""
+    """Refresh a date as an auditable release with per-sleeve event isolation."""
 
     def __init__(self, root: Path, source: DailySource, output_root: Path | None = None) -> None:
         self.root = Path(root)
@@ -53,6 +58,23 @@ class DailyRefresh:
         stage = self.data_root / ".staging" / "daily_refresh" / f"trade_date={date}"
         out.mkdir(parents=True, exist_ok=True)
         stage.mkdir(parents=True, exist_ok=True)
+        prior_manifest = out / "manifest.json"
+        if prior_manifest.exists():
+            try:
+                prior = json.loads(prior_manifest.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                prior = {}
+            if prior.get("status") in {"RUNNING", "PUBLISHING", "PREPARING", "COMMITTING"}:
+                interrupted_at = datetime.now(timezone.utc).isoformat()
+                prior.update({"status": "INTERRUPTED", "interrupted_at": interrupted_at})
+                attempts = out / "attempts"
+                attempts.mkdir(parents=True, exist_ok=True)
+                stamp = interrupted_at.replace(":", "").replace("-", "").replace("+", "_")
+                archived = attempts / f"interrupted_{stamp}.json"
+                self._write_json_atomic(archived, prior)
+                progress = out / "publish_progress.json"
+                if progress.exists():
+                    shutil.copy2(progress, attempts / f"publish_progress_{stamp}.json")
         self._write_json_atomic(out / "manifest.json", {
             "schema_version": "daily_refresh/1.1", "trade_date": date,
             "status": "RUNNING", "source_id": self.source.source_id,
@@ -68,7 +90,14 @@ class DailyRefresh:
                 normalized = normalize(dataset_id, raw)
                 normalized.to_parquet(stage / f"{dataset_id}.parquet", index=False)
                 check = validate(dataset_id, normalized, date)
-                staged[dataset_id] = normalized if check.status == "PASS" else pd.DataFrame()
+                # A confirmed empty event response is authoritative too.  Keep
+                # its canonical zero-row schema so publication can replace an
+                # older same-day overlay with an explicit empty tombstone.  A
+                # BLOCK response is never staged: retaining the last known
+                # cache plus a stale receipt makes the paper sleeve fail closed
+                # without fabricating a successful empty observation.
+                if check.status in {"PASS", "WARN"}:
+                    staged[dataset_id] = normalized
                 rows.append({"dataset_id": dataset_id, "status": check.status, "reason": check.reason,
                              "row_count": check.row_count, "symbol_count": check.symbol_count,
                              "started_at": started, "finished_at": fetched_at_utc(),
@@ -105,13 +134,18 @@ class DailyRefresh:
                 check.status, "derived_open_from_stock_daily", check.row_count, check.symbol_count,
                 sha256(stage / "trade_calendar.parquet"),
             ]
-        ready = not board.status.eq("BLOCK").any()
+        # Sparse event feeds have their own paper sleeve gate.  Their failure
+        # must be visible and must block that sleeve, but must not prevent
+        # unrelated, healthy datasets from being atomically published.
+        hard_blocks = board.status.eq("BLOCK") & ~board.dataset_id.isin(EVENT_DATASETS)
+        ready = not hard_blocks.any()
         published: dict[str, list[dict[str, object]]] = {}
         if ready and publish:
             publish_stage = stage / "publish"
             for dataset_id, frame in staged.items():
                 published[dataset_id] = publish_dataset(
                     self.data_root, dataset_id, frame, stage_root=publish_stage,
+                    trade_date=date,
                 )
                 # No canonical target is visible during preparation.
                 self._write_json_atomic(out / "publish_progress.json", {
@@ -139,10 +173,23 @@ class DailyRefresh:
                     existing_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
                 except (OSError, json.JSONDecodeError):
                     existing_receipts = {}
-            existing_receipts.update({dataset_id: published_at for dataset_id in staged})
+            # A source may be successfully queried yet legitimately return no
+            # event rows.  Keep that observation separate from the parquet
+            # publication so a downstream event strategy can distinguish a
+            # quiet day from a stale or failed feed.
+            confirmed = board.loc[board.status.isin(["PASS", "WARN"]), ["dataset_id", "status", "row_count"]]
+            existing_receipts.update({
+                str(row.dataset_id): {
+                    "published_at": published_at,
+                    "trade_date": date,
+                    "status": str(row.status),
+                    "row_count": int(row.row_count),
+                }
+                for row in confirmed.itertuples(index=False)
+            })
             self._write_json_atomic(receipt_path, existing_receipts)
         status = "DATA_READY" if ready else "DATA_BLOCKED"
-        board["published"] = bool(ready and publish)
+        board["published"] = board["dataset_id"].isin(published) if ready and publish else False
         board.to_csv(out / "source_status.csv", index=False)
         coverage = board[["dataset_id", "row_count", "symbol_count", "status", "reason"]]
         coverage.to_csv(out / "coverage.csv", index=False)

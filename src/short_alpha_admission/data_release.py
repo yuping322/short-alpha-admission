@@ -33,6 +33,10 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _text_sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
 def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
     """Verify the pipeline inputs independently of individual strategy cards."""
     from .market_data import DataRequest
@@ -78,7 +82,14 @@ def verify_release(root: Path, project_root: Path, profile_path: Path, trade_dat
     config, specs, cards = profile_requirements(project_root, profile_path)
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
-    health = pd.concat([_mandatory_daily_health(provider, date), _source_health(provider, cards, date)], ignore_index=True)
+    # A failed event source should be visible in the release and trigger its
+    # dedicated alert, while unrelated sleeves remain runnable.  The paper
+    # runner evaluates the same health with the default BLOCK and skips only
+    # the affected LHB strategy.
+    health = pd.concat([
+        _mandatory_daily_health(provider, date),
+        _source_health(provider, cards, date, event_missing_status="WARN"),
+    ], ignore_index=True)
     # A DATA_READY receipt must also carry PIT publication evidence for
     # after-close sources.  Date coverage alone is not enough for an
     # immutable release that will be used by admission or forward paper.
@@ -124,24 +135,39 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     date_root = release_root / f"trade_date={date}"
     final = date_root / f"profile={profile_sha256}"
     staging = release_root / ".staging" / f"trade_date={date}" / f"profile={profile_sha256}"
+    health_csv = health.to_csv(index=False)
+    health_sha256 = _text_sha256(health_csv)
     if final.exists():
         manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
-        if (manifest.get("schema_version") == "data_release/1.1"
-                and manifest.get("status") == status
-                and manifest.get("profile_sha256") == profile_sha256):
+        same_identity = (
+            manifest.get("schema_version") == "data_release/1.1"
+            and manifest.get("status") == status
+            and manifest.get("profile_sha256") == profile_sha256
+        )
+        existing_health = final / "source_status.csv"
+        same_evidence = (
+            existing_health.exists()
+            and _file_sha256(existing_health) == health_sha256
+        )
+        if same_identity and same_evidence:
             return final
         replace_blocked = (
             manifest.get("schema_version") == "data_release/1.1"
             and manifest.get("status") == "DATA_BLOCKED"
             and status == "DATA_READY"
         )
-        if manifest.get("schema_version") != "data_release/1.1" or replace_blocked:
+        evidence_changed = same_identity and not same_evidence
+        if manifest.get("schema_version") != "data_release/1.1" or replace_blocked or evidence_changed:
             # Older daily-refresh runners wrote their mutable receipt into the
             # immutable release namespace.  A blocked release is also
-            # superseded when a later retry genuinely becomes ready.  Preserve
-            # the evidence instead of silently replacing it.
-            suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            recovery = release_root / ".superseded_release_artifacts" / f"trade_date={date}.{suffix}"
+            # superseded when a later retry genuinely becomes ready.  A
+            # same-status release is superseded when source evidence changes
+            # (for example LHB WARN -> PASS).  Preserve every prior receipt.
+            suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            recovery = (
+                release_root / ".superseded_release_artifacts"
+                / f"trade_date={date}.profile={profile_sha256[:12]}.{suffix}"
+            )
             recovery.parent.mkdir(parents=True, exist_ok=True)
             if recovery.exists():
                 raise FileExistsError(f"superseded release artifact already preserved: {recovery}")
@@ -151,7 +177,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     if staging.exists():
         raise FileExistsError(f"release staging already exists: {staging}")
     staging.mkdir(parents=True)
-    health.to_csv(staging / "source_status.csv", index=False)
+    (staging / "source_status.csv").write_text(health_csv, encoding="utf-8")
     coverage = pd.DataFrame(snapshot.get("coverage", []))
     coverage.to_csv(staging / "coverage.csv", index=False)
     manifest = {
@@ -162,6 +188,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         "profile_path": str(profile_path),
         "profile_sha256": profile_sha256,
         "provider_snapshot": snapshot,
+        "source_status_sha256": health_sha256,
         "source_count": int(len(health)),
         "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
     }

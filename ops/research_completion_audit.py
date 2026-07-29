@@ -225,7 +225,7 @@ def build_audit(
         "oos_period_boards" if checks["oos_period_boards"].get("status") != "PASS" else None,
         "yearly_board" if checks["yearly_board"].get("status") != "PASS" else None,
         "gate_holdout" if checks["gate_holdout"].get("status") != "PASS" else None,
-        "forward_paper_sessions" if paper.get("complete_session_count", paper.get("session_count", 0)) < 60 else None,
+        "forward_paper_sessions" if paper.get("qualifying_forward_session_count", 0) < 60 else None,
     ]
     blockers = [item for item in blockers if item]
     return {

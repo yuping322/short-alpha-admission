@@ -359,8 +359,20 @@ def _forward_fill_daily(
     When chunk_dir is given, writes per-batch parquet files and merges at the end.
     """
     dates = trade_dates[["trade_date"]].copy()
-    dates["trade_date"] = pd.to_datetime(dates["trade_date"], errors="coerce")
+    # pandas 3 preserves Arrow parquet timestamp units. merge_asof requires
+    # byte-identical dtypes, so normalise every time key instead of depending
+    # on whether the latest calendar merge happened to write ns or us.
+    dates["trade_date"] = pd.to_datetime(dates["trade_date"], errors="coerce").astype("datetime64[ns]")
     dates = dates.dropna().drop_duplicates().sort_values("trade_date")
+    events = events.copy()
+    events["source_ann_date"] = pd.to_datetime(
+        events["source_ann_date"], errors="coerce"
+    ).astype("datetime64[ns]")
+    if top10_events is not None and not top10_events.empty:
+        top10_events = top10_events.copy()
+        top10_events["top10_source_ann_date"] = pd.to_datetime(
+            top10_events["top10_source_ann_date"], errors="coerce"
+        ).astype("datetime64[ns]")
 
     CHUNK_SIZE = 200
     piece_buffer: list[pd.DataFrame] = []

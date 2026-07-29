@@ -5,6 +5,7 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -20,6 +21,7 @@ from .market_data.contracts import canonical_dataset_id
 from .registry import resolve_registry
 from .paths import data_release_root
 from .paper_book import release_manifest, require_book, file_sha256
+from .paper_evidence import evidence_class_for_timestamp
 from .artifacts import source_tree_hash
 from .schema import validate_signals
 from .paper_report import generate_paper_session_report, generate_paper_book_report
@@ -146,12 +148,14 @@ def _next_trade_date(provider, date: pd.Timestamp) -> pd.Timestamp:
     return date + pd.offsets.BDay(1)
 
 
-def _source_health(provider, cards, date: str) -> pd.DataFrame:
+def _source_health(provider, cards, date: str, *, event_missing_status: str = "BLOCK") -> pd.DataFrame:
     """Check that every current-day source needed for a new signal is present.
 
-    LHB is event driven: no event on a date is a valid outcome, so it is a
-    warning rather than a false hard block.  Its timestamp remains a separate
-    PIT warning in the strategy card.
+    Event feeds may validly have no rows, but only after a date-scoped refresh
+    receipt proves the source was queried for T.  A missing receipt is a stale
+    feed, not a legitimate zero-signal outcome.  Callers publishing a shared
+    release may downgrade that condition to WARN; the paper runner keeps the
+    default BLOCK and therefore fails closed only for the affected sleeve.
     """
     as_of = pd.Timestamp(date)
     codes = provider.universe("csi1000", date)
@@ -184,7 +188,13 @@ def _source_health(provider, cards, date: str) -> pd.DataFrame:
                 if is_static:
                     status, reason = "PASS", "static_or_snapshot_source"
                 elif is_event and frame.empty:
-                    status, reason = "WARN", "no_event_rows_on_trade_date"
+                    receipt = getattr(provider, "publication_receipt", lambda _dataset: None)(dataset_id)
+                    receipt_date = str(receipt.get("trade_date", ""))[:10] if isinstance(receipt, dict) else None
+                    receipt_status = str(receipt.get("status", "")) if isinstance(receipt, dict) else ""
+                    if receipt_date == date and receipt_status in {"PASS", "WARN"}:
+                        status, reason = "PASS", "event_source_checked_no_rows"
+                    else:
+                        status, reason = event_missing_status, "event_source_unconfirmed_or_stale"
                 elif is_pit_asof:
                     date_column = _PIT_ASOF_DATASETS[dataset_id]
                     if frame.empty or date_column not in frame.columns:
@@ -238,6 +248,26 @@ def _pending_orders_for_date(book: Path, date: str) -> pd.DataFrame:
         if not matched.empty:
             frames.append(matched)
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def _missing_open_sessions(provider, previous_date: str, current_date: str) -> list[str]:
+    """Return exchange sessions skipped between two forward-paper dates."""
+    previous = pd.Timestamp(previous_date).normalize()
+    current = pd.Timestamp(current_date).normalize()
+    if current <= previous:
+        return []
+    calendar = provider.read(
+        "trade_calendar",
+        DataRequest.build(start=previous.strftime("%Y-%m-%d"), end=current.strftime("%Y-%m-%d")),
+    )
+    if calendar.empty or not {"trade_date", "is_open"}.issubset(calendar.columns):
+        raise RuntimeError("paper continuity requires an exchange trade calendar")
+    dates = pd.to_datetime(calendar["trade_date"], errors="coerce").dt.normalize()
+    opens = dates.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1)]
+    return [
+        value.strftime("%Y-%m-%d")
+        for value in sorted(opens.loc[opens.gt(previous) & opens.lt(current)].dropna().drop_duplicates())
+    ]
 
 
 def _paper_execution_config(
@@ -577,9 +607,15 @@ def run_paper_daily(
     root_out.mkdir(parents=True, exist_ok=True)
     state = root_out / "state.json"
     if state.exists():
-        previous_date = pd.Timestamp(json.loads(state.read_text(encoding="utf-8")).get("last_trade_date"))
+        previous_date_text = json.loads(state.read_text(encoding="utf-8")).get("last_trade_date")
+        previous_date = pd.Timestamp(previous_date_text)
         if previous_date > pd.Timestamp(date):
             raise ValueError(f"paper trade_date moves backwards: {date} < {previous_date.date()}")
+        missing_sessions = _missing_open_sessions(provider, str(previous_date_text), date)
+        if missing_sessions:
+            raise ValueError(
+                "paper trade_date skips required exchange sessions: " + ",".join(missing_sessions)
+            )
     release_hash, release = release_manifest(
         data_release_root(project_root), date, file_sha256(resolved_profile),
     )
@@ -773,12 +809,14 @@ def run_paper_daily(
     session_status = "PARTIAL" if active_errors else "COMPLETE"
     if has_runnable and not ready:
         session_status = "FAILED"
+    created_at = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
     write_json(session / "manifest.json", {
         "schema_version": "paper_session/1.1", "run_id": run_id, "mode": "paper_daily",
         "trade_date": date, "history_start": history_start, "config_sha256": config_hash,
         "book_kind": book_kind.upper(), "data_release_id": release_hash,
         "previous_session": json.loads(state.read_text(encoding="utf-8")).get("last_session") if state.exists() else None,
-        "live_order_routing": False, "created_at": datetime.now().isoformat(),
+        "live_order_routing": False, "created_at": created_at,
+        "evidence_class": evidence_class_for_timestamp(date, created_at, book_kind=book_kind),
         "accounting_schema_version": "chronological_capital_v2",
         "execution_contract": {"slippage_mode": "fixed", "fixed_one_way_slippage_bps": paper_slippage_bps},
         "regime_check": {

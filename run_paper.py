@@ -40,6 +40,7 @@ def main() -> int:
     parser.add_argument("--book-kind", choices=["REHEARSAL", "FORWARD"], default="REHEARSAL")
     parser.add_argument("--paper-init", action="store_true", help="freeze a book before its first forward signal")
     parser.add_argument("--first-eligible-trade-date")
+    parser.add_argument("--supersedes-book", help="predecessor book to close explicitly during paper-init")
     parser.add_argument("--regime-check-dir", help="immutable T-day regime observation to attach to a daily paper session")
     parser.add_argument("--activation-policy", default=str(PROJECT / "config" / "regime" / "activation_policy.forward_holdout_v1.yaml"))
     parser.add_argument("--refresh-release", action="store_true", help="refresh core data and publish a release")
@@ -108,6 +109,7 @@ def main() -> int:
             strategy_ids=ids, book_kind=args.book_kind,
             first_eligible_trade_date=args.first_eligible_trade_date,
             activation_policy_path=Path(args.activation_policy),
+            supersedes_book=Path(args.supersedes_book) if args.supersedes_book else None,
         )
         print(output_root / args.run_id / "book_config.json")
         return 0

@@ -15,7 +15,8 @@ import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
 from short_alpha_admission.artifacts import source_tree_hash
-from short_alpha_admission.paper_book import file_sha256, strategy_card_hashes
+from short_alpha_admission.paper_book import file_sha256, read_book_closure, strategy_card_hashes
+from short_alpha_admission.paper_evidence import SAME_DAY_FORWARD, session_evidence_class
 
 
 def _frame(path: Path) -> pd.DataFrame:
@@ -36,7 +37,11 @@ def _session_integrity(book: Path, sessions: list[Path], book_kind: str) -> dict
     """Validate immutable daily evidence before it counts toward the sample gate."""
     issues: list[dict[str, object]] = []
     complete = 0
+    qualifying_forward = 0
+    evidence_class_counts: dict[str, int] = {}
     for session in sessions:
+        evidence_class = session_evidence_class(session)
+        evidence_class_counts[evidence_class] = evidence_class_counts.get(evidence_class, 0) + 1
         missing = [name for name in _SESSION_ARTIFACTS if not (session / name).is_file()]
         if str(book_kind).upper() == "FORWARD":
             missing.extend(name for name in _FORWARD_CONTEXT_ARTIFACTS if not (session / name).is_file())
@@ -82,9 +87,13 @@ def _session_integrity(book: Path, sessions: list[Path], book_kind: str) -> dict
             "invalid_regime_manifest",
         } for item in issues):
             complete += 1
+            if str(book_kind).upper() == "FORWARD" and evidence_class == SAME_DAY_FORWARD:
+                qualifying_forward += 1
     return {
         "session_count": len(sessions),
         "complete_session_count": complete,
+        "qualifying_forward_session_count": qualifying_forward,
+        "evidence_class_counts": evidence_class_counts,
         "incomplete_session_count": len(sessions) - complete,
         "issue_count": len(issues),
         "issues": issues[:50],
@@ -169,13 +178,28 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
     if policy_path is not None:
         policy_match = policy_path.exists() and bool(expected_policy) and file_sha256(policy_path) == expected_policy
     integrity = _session_integrity(book, sessions, str(config.get("book_kind", "")))
-    status = "INVALID_RUNTIME" if not runtime_match else (
-        "INVALID_CARDS" if cards_match is False else (
-        "INVALID_POLICY" if policy_match is False else (
-            "INCOMPLETE_SESSIONS" if integrity["status"] == "NOT_READY" else
-            ("READY_NO_SESSIONS" if not sessions else "READY")
-        ))
-    )
+    closure = read_book_closure(book)
+    state_path = book / "state.json"
+    try:
+        pending_order_count = len(json.loads(state_path.read_text(encoding="utf-8")).get("pending_t_plus_1") or []) if state_path.is_file() else 0
+    except (OSError, json.JSONDecodeError):
+        pending_order_count = None
+    if closure.get("status") == "INVALID_CLOSURE":
+        status = "INVALID_CLOSURE"
+    elif not runtime_match:
+        status = "INVALID_RUNTIME"
+    elif cards_match is False:
+        status = "INVALID_CARDS"
+    elif policy_match is False:
+        status = "INVALID_POLICY"
+    elif integrity["status"] == "NOT_READY":
+        status = "INCOMPLETE_SESSIONS"
+    elif not sessions:
+        status = "READY_NO_SESSIONS"
+    elif closure.get("status") == "CLOSED_AT_CUTOVER":
+        status = "READY_CLOSED"
+    else:
+        status = "READY"
     return {
         "book": str(book),
         "status": status,
@@ -196,6 +220,10 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
         "activation_policy_match": policy_match,
         "session_integrity": integrity,
         "complete_session_count": integrity["complete_session_count"],
+        "qualifying_forward_session_count": integrity["qualifying_forward_session_count"],
+        "evidence_class_counts": integrity["evidence_class_counts"],
+        "pending_order_count": pending_order_count,
+        "book_closure": closure,
     }
 
 

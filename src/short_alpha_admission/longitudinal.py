@@ -24,6 +24,7 @@ from .review_gate import (
     research_activation_plan,
 )
 from .review_periods import period_board, yearly_board
+from .paper_evidence import is_qualifying_forward_session
 
 
 def _manifest(path: Path) -> dict[str, Any]:
@@ -110,20 +111,12 @@ def _deduplicate(frame: pd.DataFrame, keys: list[str], value_columns: list[str])
 
 
 def _complete_forward_session_days(book_dir: Path) -> int:
-    """Count complete forward sessions, including days with zero PnL."""
+    """Count same-day complete forward sessions, including zero-PnL days."""
     sessions_dir = book_dir / "sessions"
-    count = 0
-    for session in sessions_dir.glob("trade_date=*") if sessions_dir.exists() else []:
-        manifest = session / "manifest.json"
-        if not manifest.exists():
-            continue
-        try:
-            payload = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if payload.get("book_kind", "").upper() == "FORWARD" and payload.get("status") == "COMPLETE":
-            count += 1
-    return count
+    return sum(
+        is_qualifying_forward_session(session)
+        for session in sessions_dir.glob("trade_date=*") if sessions_dir.exists()
+    )
 
 
 def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir: Path | None = None,

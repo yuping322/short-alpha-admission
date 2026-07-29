@@ -47,6 +47,7 @@ LOCK_FILE="/tmp/short_alpha_forward_paper_daily.lock"
 LOG_FILE="$LOG_DIR/forward_paper_${TRADE_DATE//-/}.log"
 MAX_ATTEMPTS="${SAA_PIPELINE_MAX_ATTEMPTS:-3}"
 RETRY_DELAY_SECONDS="${SAA_PIPELINE_RETRY_DELAY_SECONDS:-300}"
+REFRESH_TIMEOUT_SECONDS="${SAA_REFRESH_TIMEOUT_SECONDS:-900}"
 ALERT_DIR="${SAA_ALERT_DIR:-$STATE_ROOT/short_alpha_review/alerts}"
 MAX_ACTIVE_LOT_TOO_SMALL_RATIO="${SAA_MAX_ACTIVE_LOT_TOO_SMALL_RATIO:-0.05}"
 HISTORY_DAYS="${SAA_PAPER_HISTORY_DAYS:-800}"
@@ -164,9 +165,34 @@ run_once() {
 }
 
 cd "$ROOT"
+if "$PYTHON" -u "$PROJECT/ops/run_with_timeout.py" --timeout 120 -- \
+    "$PYTHON" -u "$PROJECT/ops/trading_day.py" \
+    --calendar "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}/tushare/trade_cal/all.parquet" \
+    --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
+    :
+else
+    TRADING_DAY_STATUS=$?
+    if [ "$TRADING_DAY_STATUS" -eq 3 ]; then
+        printf '[%s] market closed; no paper session due for %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
+        exit 0
+    fi
+    printf '[%s] trading-day preflight unknown; continue with fail-closed refresh for %s\n' \
+        "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
+fi
 printf '[%s] refresh %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_with_retry refresh env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
-    refresh --trade-date "$TRADE_DATE" --profile "$PROFILE"
+run_with_retry refresh "$PYTHON" -u "$PROJECT/ops/run_with_timeout.py" \
+    --timeout "$REFRESH_TIMEOUT_SECONDS" -- env PYTHONPATH="$PROJECT/src" \
+    "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" refresh \
+    --trade-date "$TRADE_DATE" --profile "$PROFILE"
+
+# LHB is an event feed: a confirmed quiet day is healthy, but a missing
+# date-scoped receipt means only that sleeve must be fail-closed.  Surface the
+# dedicated incident while allowing unrelated paper sleeves to continue.
+LHB_ALERT_FILE="$ALERT_DIR/lhb_data_${TRADE_DATE//-/}.json"
+if [ -f "$LHB_ALERT_FILE" ] && grep -q '"status": "OPEN"' "$LHB_ALERT_FILE"; then
+    PIPELINE_DEGRADED=1
+    notify_failure lhb_source
+fi
 
 printf '[%s] regime check %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_once regime_check env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \

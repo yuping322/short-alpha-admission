@@ -10,6 +10,7 @@ import pytest
 from short_alpha_admission.config import load_config
 from short_alpha_admission.paper import (
     _apply_paper_fill_price,
+    _missing_open_sessions,
     _paper_execution_config,
     enhance_daily_pnl,
     paper_preflight,
@@ -18,6 +19,18 @@ from short_alpha_admission.paper import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_missing_open_sessions_detects_a_skipped_exchange_day() -> None:
+    class Provider:
+        def read(self, dataset_id, request):
+            assert dataset_id == "trade_calendar"
+            return pd.DataFrame({
+                "trade_date": pd.to_datetime(["2026-07-23", "2026-07-24", "2026-07-27"]),
+                "is_open": [1, 1, 1],
+            })
+
+    assert _missing_open_sessions(Provider(), "2026-07-23", "2026-07-27") == ["2026-07-24"]
 
 
 def test_paper_fill_price_is_distinct_from_model_and_not_double_charged() -> None:

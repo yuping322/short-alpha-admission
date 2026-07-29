@@ -1,6 +1,6 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-07-23`。
+盘点日期：`2026-07-28`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper、允许 production 是四个不同的结论；本文只报告有代码或产物证据支持的事实。
 
@@ -8,7 +8,7 @@
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
 
-发布链路：v0.1.9 是仅完成版本标记的中间标签；全量候选清单、PIT 数据闸门和候选进程隔离完成后的当前可部署版本为 v0.1.12。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验后，才能切换线上 cron。
+发布链路：v0.1.19 在 v0.1.13 冻结计算 runtime 外提供统一的正式盘/候选盘调度控制层，并把候选盘升级为可搜索、筛选、排序和全策略图形比较的每日总页；逐策略 HTML 同时展示收益曲线、累计收益/回撤、执行质量、完整选股/订单/成交/持仓明细和 manifest 哈希。正式盘与候选盘都由当前控制 release 调度，但计算 pipeline、源码与 Python 明确固定在账本对应的 v0.1.13 release；控制层升级不得把新源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
 
 ## 正式运行边界
 
@@ -37,11 +37,11 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 ## 数据与 Forward Paper
 
-本地读取验证至 `2026-07-22`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。2026-07-22 真实数据演练中，正式盘 4/4 ACTIVE 为 `READY`；候选盘 104/104 有状态，其中 102 个可运行策略为 `READY`，1 个 ERROR_BLOCKED 和 1 个 REJECTED 为预期 `NOT_RUN`，无 `FAILED` 或 `DATA_BLOCKED`。LHB 当日没有事件为预期的 `WARN`，不是数据阻断。
+本地读取验证至 `2026-07-27`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。v0.1.12 正式账本的 7 月 24 日中断已用原冻结 runtime 补跑：4/4 ACTIVE 为 `READY`，60 笔订单全部产生终态，ACTIVE fill ratio 为 85.32%，`LOT_TOO_SMALL=0`。候选 v0.1.12 的 7 月 23、24 日补跑均为 104/104 `COMPLETE`，每日总索引已生成于 `~/.short-alpha-admission/candidate-state/candidate-index/`。这些补跑结果保留为 `historical_catchup` 运维证据，但不计入 60 个同日 forward session；v0.1.13 账本从 7 月 27 日开始累计 `same_day_forward` 证据。
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-旧 v0.1.8/v0.1.10/v0.1.11 forward books（`forward_paper_daily_v6r1_*`、`forward_paper_candidates_v1_*`）保留只读，不原地改写。新 v0.1.12 runtime 使用 `forward_paper_daily_v7_0_1_12` 与 `forward_paper_candidates_v2_0_1_12` 作为新账本标识；首次运行前必须按新 profile 冻结新 book。
+旧 forward books 不再继续运行，历史 session 和 state 均不重写；版本切换时只追加 `book_closure.json` 与 `cancelled_at_cutover.csv`，明确记录未进入后继账本的 T+1 待处理订单。v0.1.12 正式账本保留 7 月 23–24 日恢复后的完整证据。v0.1.13 runtime 使用 `forward_paper_daily_v7_0_1_13` 与 `forward_paper_candidates_v2_0_1_13` 作为当前账本标识，首个 eligible trade date 为 2026-07-27；v0.1.19 只负责调度、关闭审计与报告，不进入冻结账本的策略计算路径。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 
@@ -94,7 +94,7 @@ holdout 后，才允许另行开启 policy PnL 对照。
 
 # 首个交易日前或每日收盘后检查冻结账本
 .venv/bin/python ops/forward_paper_check.py \
-  --book var/short_alpha_review/paper/forward_paper_daily_v7_0_1_12
+  --book var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13
 
 # 需要 TUSHARE_TOKEN；刷新 core 数据并发布不可变 release
 .venv/bin/python ops/daily_refresh.py refresh --trade-date YYYY-MM-DD
@@ -103,13 +103,13 @@ holdout 后，才允许另行开启 policy PnL 对照。
 .venv/bin/python run_paper.py --paper-init --book-kind FORWARD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v7_0_1_12 --first-eligible-trade-date 2026-07-23
+  --run-id forward_paper_daily_v7_0_1_13 --first-eligible-trade-date 2026-07-27
 
 # 只有 DATA_READY 后才允许写 forward session
 .venv/bin/python run_paper.py --book-kind FORWARD --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_12
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_13
 ```
 
 每日 forward session 只结算前一 session 保存的 `planned_orders.parquet`；不会在 T+1 重算昨日信号。每个 session 保存 profile、Card、代码、release 和前序 session 的关联证据。
@@ -123,6 +123,8 @@ holdout 后，才允许另行开启 policy PnL 对照。
 - `.gitignore`：output、nested output、`.staging` 和 paper sessions 不再进入版本管理。
 - `ops/daily_refresh.py`：核心 Tushare 数据刷新、profile-aware verify、不可变 release manifest。
 - `paper_book.py`：冻结 profile、策略 roster、每张 Strategy Card 与运行源码哈希；forward book 只接受同一套运行代码和 data release。
+- `paper_book.py` / `ops/paper_book_cutover.py`：切版时追加带 state 与订单文件哈希的关闭凭据；关闭后的旧账本拒绝继续运行，待处理订单显式记为 `CANCELLED_AT_CUTOVER`。
+- `paper_evidence.py` / `ops/paper_evidence_audit.py`：按上海时区区分 `same_day_forward` 与 `historical_catchup`，分类 sidecar 绑定原 session manifest 哈希；60 日门槛只计同日完整 session。
 - `forward_paper_check.py`：readiness 检查同时校验运行源码 hash、activation policy hash 和每日 session 完整性；policy 漂移会报告 `INVALID_POLICY`，缺少核心产物的 session 不计入 60 天样本。
 - 明文 Tushare token 已从 forward 入口及已定位的旧脚本删除。已泄露的 token 必须在 Tushare 控制台轮换后再配置环境变量。
 - `baseline.py`：基线登记包含 manifest、源码、配置、Card 和本地数据快照 hash；当前四策略研究 run 已登记为 `unified_four_strategy_long_v1_20260718c`。
@@ -135,7 +137,7 @@ holdout 后，才允许另行开启 policy PnL 对照。
 
 ## 下一步的唯一顺序
 
-1. 每个新交易日先执行数据 release、`regime_check` 和四策略 paper session；累计至少 60 个同版本交易日后，再评价回测偏差。
+1. 每个新交易日先执行数据 release、`regime_check` 和四策略 paper session；累计至少 60 个同版本、同日生成的 `same_day_forward` 交易日后，再评价回测偏差。
 2. 完成当前版本的成本/执行敏感性和容量审计，确认收益是否依赖理想成交。
 3. 复盘 LHB 的可成交性、事件类别、缺口风险和持有期，先决定暂停、缩小事件集合还是仅保留诊断。
 4. 对 E5c、资金流修复、行业热度形成分年、分 period、分 regime 的单策略健康结论。
