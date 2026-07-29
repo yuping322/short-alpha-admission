@@ -68,7 +68,7 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
             return pd.DataFrame(columns=[
                 "stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
                 "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
-                "source_download_batch",
+                "source_download_batch", "source_attempt_id", "source_payload_sha256",
             ])
         out["trade_date"] = pd.to_datetime(out.get("上榜日", out.get("trade_date")), errors="coerce")
         out["stock_code"] = out.get("代码", out.get("stock_code", pd.Series("", index=out.index))).map(canonical_code)
@@ -82,10 +82,12 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         text = out.get("解读", pd.Series("", index=out.index)).fillna("").astype(str)
         out["inst_hint"] = out.get("inst_hint", text.str.contains("机构买入", na=False)).fillna(False).astype(bool)
         out["source_download_batch"] = out.get("下载批次月", pd.Series(pd.NA, index=out.index))
+        out["source_attempt_id"] = out.get("source_attempt_id", pd.Series(pd.NA, index=out.index))
+        out["source_payload_sha256"] = out.get("source_payload_sha256", pd.Series(pd.NA, index=out.index))
         # Eastmoney can return multiple independent listing reasons for one
         # stock on the same day.  The provider contract is event-level, so do
-        # not collapse those rows into a stock/day key.  A deterministic
-        # fingerprint plus ordinal only removes exact duplicate payload rows.
+        # not collapse those rows into a stock/day key.  Exact duplicate
+        # payloads, however, must not become distinct synthetic events.
         identity_columns = [
             "stock_code", "trade_date", "reason_text", "net_buy_cny", "float_mv_cny",
             "net_buy_ratio", "pct_change", "turnover_rate",
@@ -94,13 +96,14 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
             lambda column: column.map(lambda value: "" if pd.isna(value) else str(value))
         )
         identity = identity_values.agg(lambda row: "\x1f".join(row.tolist()), axis=1)
+        out = out.loc[~identity.duplicated(keep="first")].copy()
+        identity = identity.loc[out.index]
         digest = identity.map(lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()[:20])
-        ordinal = digest.groupby(digest, sort=False).cumcount()
-        out["event_id"] = "akshare:" + digest + ":" + ordinal.astype(str)
+        out["event_id"] = "akshare:" + digest
         columns = [
             "stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
             "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
-            "source_download_batch",
+            "source_download_batch", "source_attempt_id", "source_payload_sha256",
         ]
         return out[columns].dropna(subset=["stock_code", "trade_date"])
     out = frame.copy()

@@ -16,7 +16,7 @@ def load_universe(
     history_reader = getattr(provider, "universe_history", None)
     if callable(history_reader):
         history = history_reader(pool, start, end)
-        if not history.empty:
+        if isinstance(history, pd.DataFrame) and not history.empty:
             return sorted(history["stock_code"].dropna().unique()), history
     return provider.universe(pool, as_of=end or start), pd.DataFrame()
 

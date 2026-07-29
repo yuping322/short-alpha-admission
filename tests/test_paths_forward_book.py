@@ -34,7 +34,7 @@ def test_forward_book_must_be_frozen_and_profile_cannot_change(tmp_path: Path, f
         require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)
     init_book(
         book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-        book_kind="FORWARD", first_eligible_trade_date="2026-07-20",
+        book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01",
     )
     assert require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)["book_kind"] == "FORWARD"
     profile.write_text("strategies: [changed]\n", encoding="utf-8")
@@ -46,14 +46,14 @@ def test_forward_book_rejects_runtime_source_change(tmp_path: Path, fake_alpha_c
     project = tmp_path / "project"
     source = project / "src"
     source.mkdir(parents=True)
-    (source / "runtime.py").write_text("VERSION = 1\n", encoding="utf-8")
+    (source / "paper.py").write_text("VERSION = 1\n", encoding="utf-8")
     profile = tmp_path / "profile.yaml"
     profile.write_text("strategies: []\n", encoding="utf-8")
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-              book_kind="FORWARD", first_eligible_trade_date="2026-07-20")
-    (source / "runtime.py").write_text("VERSION = 2\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="runtime changed"):
+              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01")
+    (source / "paper.py").write_text("VERSION = 2\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="computation changed"):
         require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)
 
 
@@ -66,7 +66,7 @@ def test_forward_book_rejects_activation_policy_change(tmp_path: Path, fake_alph
     policy.write_text("policy_version: p1\n", encoding="utf-8")
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", activation_policy_path=policy)
+              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", activation_policy_path=policy)
     policy.write_text("policy_version: p2\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="activation policy changed"):
         require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
@@ -85,7 +85,7 @@ def test_forward_book_rejects_strategy_card_change(tmp_path: Path, monkeypatch) 
     )
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-              book_kind="FORWARD", first_eligible_trade_date="2026-07-20")
+              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01")
     current["sha"] = "card-v2"
     with pytest.raises(RuntimeError, match="strategy card changed"):
         require_book(book, project_root=project, profile_path=profile,

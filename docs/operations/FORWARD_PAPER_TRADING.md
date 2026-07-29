@@ -60,8 +60,9 @@ After the market closes and data updates complete, run the freshness gate:
 ```
 
 `BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
-is retained in the immutable audit.  In particular, LHB is event driven, so a
-day with no LHB row is a warning rather than evidence that the source failed.
+is retained in the immutable audit.  LHB is event driven, but an empty event
+day is valid only when the current-date source receipt is present; a non-empty
+old LHB file is never treated as proof that today's source was checked.
 
 When the preflight passes, create the session:
 
@@ -107,11 +108,13 @@ from the preceding session's stored `planned_orders.parquet`, never from a
 rebuilt historical signal. The root-level parquet
 files are rebuilt only by concatenating those sessions.  `manifest.json`
 contains hashes so the book can be used as the paper input to `run_review.py`.
-The frozen contract includes profile, runtime source, every Strategy Card and
-activation-policy hashes. Any change requires a new book ID; an existing
+The frozen contract includes profile, computation source, every Strategy Card,
+activation-policy, frozen `history_start`, and the released data read set.
+Any change requires a new book ID; an existing
 forward book is never silently continued with altered logic.
-`ops/forward_paper_check.py` reports `INVALID_RUNTIME`, `INVALID_CARDS` or
-`INVALID_POLICY` when the corresponding contract drifts.
+`ops/forward_paper_check.py` reports `INVALID_COMPUTATION`, `INVALID_CARDS`,
+`INVALID_POLICY`, stale data receipt, and zero-signal-streak gates when the
+corresponding contract or operational evidence drifts.
 After a runtime cutover, the predecessor receives an append-only closure
 receipt and cannot resume. Its pending orders are recorded as
 `CANCELLED_AT_CUTOVER`; they are not silently migrated into the successor.
@@ -120,12 +123,16 @@ receipt and cannot resume. Its pending orders are recorded as
 
 The scheduler reuses the formal job's daily market-data refresh, rebuilds the
 GDHS PIT panel through the trade date, records same-day after-close receipts,
-and publishes a candidate-profile release. Each of the 104 inventory rows has
-its own frozen book and runs in a separate process. This prevents one large
-strategy from exhausting memory or erasing results already produced by other
-strategies. `ops/candidate_inventory_check.py` then requires exactly 104
-distinct status rows, complete book manifests, and no runnable `FAILED` or
-`DATA_BLOCKED` result. Candidate NAV never changes the formal v7 readout.
+and publishes a candidate-profile release. The 102 runnable rows each have a
+frozen book and run in a separate process with bounded parallelism. This
+prevents one large strategy from exhausting memory or erasing results already
+produced by other strategies. The two `ERROR_BLOCKED`/`REJECTED` definitions
+remain inventory-only rows: they appear in the candidate index but do not
+create synthetic `NOT_RUN` sessions or consume daily compute.
+`ops/candidate_inventory_check.py` requires all runnable rows to have complete
+artifacts and reports inventory-only IDs separately; it fails on a runnable
+`FAILED` or `DATA_BLOCKED` result. Candidate NAV never changes the formal v7
+readout.
 
 At the end of each candidate run, `ops/candidate_index.py` writes a read-only
 daily rollup with one row per strategy and links to the session HTML reports:
@@ -144,10 +151,15 @@ than disappearing from the comparison. Clicking a strategy shows an inline
 summary and links to a detailed strategy HTML containing the return curve,
 complete signal/order/fill/holding tables, execution diagnostics, and manifest
 hashes. The page labels first-session T+1 timing and keeps standalone candidate
-returns separate from the formal portfolio return. It also reports unreadable
-or missing artifacts as errors and regenerates every COMPLETE report from the
-immutable session files. The stable `latest.html` always points to the greatest
-generated trade date, even after an older backfill is rerun.
+returns separate from both the formal portfolio and the separately aggregated
+candidate portfolio. `ops/candidate_portfolio.py` aggregates only ACTIVE
+shards after checking their release ID, computation contract, and history
+start agree. `ops/candidate_review.py` writes the trial census, BH/FDR fields,
+and an explicit `INSUFFICIENT_HISTORY` PBO state until CSCV is actually viable.
+The index also reports unreadable or missing artifacts as errors and regenerates
+every supported COMPLETE report from immutable session files. The stable
+`latest.html` always points to the greatest generated trade date, even after an
+older backfill is rerun.
 `candidate-index/index.html` lists all generated dates.
 
 The scheduler/reporting code and frozen computation runtime are separate on

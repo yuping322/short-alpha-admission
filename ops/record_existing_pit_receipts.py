@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import tempfile
@@ -11,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyarrow.parquet as pq
+
+from short_alpha_admission.refresh.receipts import append_receipt, load_ledger
 
 
 RECEIPT_DATASETS = ("gdhs_daily", "fina_indicator", "universe_csi1000_pit")
@@ -76,12 +79,24 @@ def record_receipts(data_root: Path, trade_date: str, *, now: datetime | None = 
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"invalid publication receipt file: {receipt_path}") from exc
     observed_at = local_now.isoformat()
-    payload.update({dataset: observed_at for dataset in RECEIPT_DATASETS})
-    payload["_existing_pit_evidence"] = {
+    payload = load_ledger(payload)
+    receipt_evidence = {
         "trade_date": trade_date,
         "observed_at": observed_at,
         "datasets": evidence,
     }
+    evidence_hash = hashlib.sha256(json.dumps(receipt_evidence, sort_keys=True).encode("utf-8")).hexdigest()
+    for dataset in RECEIPT_DATASETS:
+        payload = append_receipt(payload, dataset, {
+            "trade_date": trade_date,
+            "published_at": observed_at,
+            "status": "PASS",
+            "row_count": None,
+            "attempt_id": f"pit-receipt-{trade_date}",
+            "payload_sha256": evidence_hash,
+            "evidence": evidence.get(dataset),
+        })
+    payload["pit_evidence"] = receipt_evidence
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{receipt_path.name}.", dir=receipt_path.parent)
     try:
@@ -97,13 +112,13 @@ def record_receipts(data_root: Path, trade_date: str, *, now: datetime | None = 
     descriptor, temporary = tempfile.mkstemp(prefix=f".{dated_receipt.name}.", dir=dated_receipt.parent)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(payload["_existing_pit_evidence"], stream, ensure_ascii=False, indent=2, sort_keys=True)
+            json.dump(receipt_evidence, stream, ensure_ascii=False, indent=2, sort_keys=True)
             stream.write("\n")
         os.replace(temporary, dated_receipt)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    return payload["_existing_pit_evidence"]
+    return receipt_evidence
 
 
 def verify_recorded_receipt(data_root: Path, trade_date: str) -> dict[str, object]:

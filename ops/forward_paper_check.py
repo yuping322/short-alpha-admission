@@ -14,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
-from short_alpha_admission.artifacts import source_tree_hash
+from short_alpha_admission.artifacts import computation_source_hash, source_tree_hash
 from short_alpha_admission.paper_book import file_sha256, read_book_closure, strategy_card_hashes
 from short_alpha_admission.paper_evidence import SAME_DAY_FORWARD, session_evidence_class
 
@@ -154,6 +154,30 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
     return report
 
 
+def daily_zero_signal_streak(book: Path, trade_date: str) -> int:
+    """Count consecutive valid daily-strategy NO_SIGNAL sessions ending at T."""
+    streak = 0
+    target = str(trade_date)[:10]
+    sessions = sorted((book / "sessions").glob("trade_date=*"), reverse=True)
+    for session in sessions:
+        date = session.name.removeprefix("trade_date=")[:10]
+        if date > target:
+            continue
+        status_path = session / "strategy_status.csv"
+        if not status_path.exists():
+            break
+        try:
+            row = pd.read_csv(status_path).iloc[0]
+        except Exception:
+            break
+        if str(row.get("signal_expectation", "daily")) != "daily":
+            break
+        if str(row.get("status", "")) != "NO_SIGNAL":
+            break
+        streak += 1
+    return streak
+
+
 def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, object]:
     """Return a read-only readiness check, including a book with no sessions."""
     book = book.expanduser().resolve()
@@ -164,7 +188,9 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
     sessions = sorted((book / "sessions").glob("trade_date=*") if (book / "sessions").exists() else [])
     expected_runtime = str(config.get("runtime_source_sha256", ""))
     actual_runtime = source_tree_hash(project_root / "src")
-    runtime_match = bool(expected_runtime) and expected_runtime == actual_runtime
+    expected_computation = str(config.get("computation_source_sha256", ""))
+    actual_computation = computation_source_hash(project_root / "src")
+    computation_match = bool(expected_computation) and expected_computation == actual_computation
     expected_cards = config.get("strategy_card_sha256")
     try:
         actual_cards = strategy_card_hashes(project_root, list(config.get("strategies") or [])) if expected_cards else None
@@ -186,8 +212,8 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
         pending_order_count = None
     if closure.get("status") == "INVALID_CLOSURE":
         status = "INVALID_CLOSURE"
-    elif not runtime_match:
-        status = "INVALID_RUNTIME"
+    elif str(config.get("book_kind", "")).upper() == "FORWARD" and not computation_match:
+        status = "INVALID_COMPUTATION"
     elif cards_match is False:
         status = "INVALID_CARDS"
     elif policy_match is False:
@@ -210,7 +236,10 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
         "profile_sha256": config.get("profile_sha256"),
         "expected_runtime_source_sha256": expected_runtime,
         "actual_runtime_source_sha256": actual_runtime,
-        "runtime_match": runtime_match,
+        "runtime_match": expected_runtime == actual_runtime if expected_runtime else None,
+        "expected_computation_source_sha256": expected_computation,
+        "actual_computation_source_sha256": actual_computation,
+        "computation_match": computation_match,
         "expected_strategy_card_sha256": expected_cards,
         "actual_strategy_card_sha256": actual_cards,
         "strategy_cards_match": cards_match,
@@ -240,6 +269,8 @@ def main() -> int:
         help="fail when ACTIVE LOT_TOO_SMALL ratio exceeds this value; 0 disables the ratio gate",
     )
     parser.add_argument("--min-active-fill-ratio", type=float, default=0.0)
+    parser.add_argument("--max-daily-zero-signal-streak", type=int, default=0,
+                        help="fail when a daily strategy has this many consecutive valid NO_SIGNAL sessions; 0 disables")
     args = parser.parse_args()
     if not 0.0 <= args.max_active_lot_too_small_ratio <= 1.0:
         parser.error("--max-active-lot-too-small-ratio must be between 0 and 1")
@@ -268,6 +299,12 @@ def main() -> int:
         if (args.min_active_fill_ratio > 0 and fill_ratio is not None
                 and float(fill_ratio) < args.min_active_fill_ratio):
             payload["check_status"] = "FILL_RATIO_BELOW_THRESHOLD"
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+            return 2
+        zero_streak = daily_zero_signal_streak(args.book, args.trade_date)
+        payload["daily_zero_signal_streak"] = zero_streak
+        if args.max_daily_zero_signal_streak > 0 and zero_streak >= args.max_daily_zero_signal_streak:
+            payload["check_status"] = "DAILY_ZERO_SIGNAL_STREAK"
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
             return 2
     else:

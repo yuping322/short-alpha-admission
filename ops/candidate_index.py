@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import hashlib
 import json
 import math
 import os
@@ -20,6 +21,17 @@ sys.path.insert(0, str(PROJECT / "src"))
 from short_alpha_admission.config import load_config
 from short_alpha_admission.paper_evidence import session_evidence_class
 from short_alpha_admission.paper_report import generate_paper_session_report
+from short_alpha_admission.registry import resolve_registry
+
+
+_REPORTER_SESSION_SCHEMAS = {"paper_session/1.1", "paper_session/1.2"}
+
+
+def _reporter_supports(manifest: dict[str, Any]) -> bool:
+    schema = _text(manifest.get("schema_version"))
+    # Legacy synthetic tests and pre-schema sessions are readable but never
+    # overwritten automatically by the controller.
+    return schema in _REPORTER_SESSION_SCHEMAS
 
 
 def _clean(value: Any) -> Any:
@@ -64,6 +76,68 @@ def _json_ready(value: Any) -> Any:
     return _clean(value)
 
 
+def _strategy_metadata(strategy_id: str) -> dict[str, str]:
+    """Resolve role/family/mode without making the index depend on one card."""
+    try:
+        spec = resolve_registry(PROJECT, [strategy_id])[0]
+    except Exception:
+        return {"role": "Unknown", "family_id": "unknown", "evaluation_mode": "portfolio_candidate"}
+    return {
+        "role": str(spec.role),
+        "family_id": str(spec.metadata.get("family", strategy_id)),
+        "evaluation_mode": str(spec.metadata.get("evaluation_mode", "portfolio_candidate")),
+    }
+
+
+def _is_runnable(allocation: object) -> bool:
+    return bool(getattr(
+        allocation,
+        "is_runnable",
+        getattr(allocation, "enabled", False)
+        and getattr(allocation, "run_state", "ACTIVE") in {"ACTIVE", "SHADOW"},
+    ))
+
+
+def _inventory_row(allocation: object, book_prefix: str) -> dict[str, Any]:
+    """Expose blocked/rejected definitions without creating fake sessions."""
+    strategy_id = str(getattr(allocation, "strategy_id"))
+    metadata = _strategy_metadata(strategy_id)
+    return {
+        "strategy_id": strategy_id,
+        "book_id": f"{book_prefix}_{strategy_id}",
+        "run_state": _text(getattr(allocation, "run_state", "INVENTORY_ONLY")),
+        "status": "INVENTORY_ONLY",
+        "reason": "profile_inventory_only_no_daily_compute",
+        "session_status": "NOT_APPLICABLE",
+        "artifact_schema_version": "",
+        "evidence_class": "inventory_only",
+        "role": metadata["role"], "family_id": metadata["family_id"], "evaluation_mode": metadata["evaluation_mode"],
+        "signals": 0, "paper_order_signals": 0, "research_signals": 0,
+        "history_signal_count": 0, "current_signal_count": 0, "zero_signal_reason_code": "",
+        "planned_orders": 0, "fills": 0, "first_session": False,
+        "execution_status": {}, "filled_count": 0, "partial_count": 0, "rejected_count": 0,
+        "reject_ratio": None, "lot_too_small": 0, "active_lot_too_small": 0, "shadow_lot_too_small": 0,
+        "active_requested_notional": 0.0, "active_filled_notional": 0.0, "active_fill_ratio": None,
+        "fill_ratio": None, "requested_notional": 0.0, "filled_notional": 0.0, "holding_count": 0,
+        "capital_usage": None, "sleeve_capital_base_cny": None, "total_capital_base_cny": None,
+        "capital_usage_sleeve": None, "capital_usage_total": None,
+        "standalone_return": None, "portfolio_contribution": None, "net_return": None,
+        "observation_days": 0, "cumulative_return": None, "max_drawdown": None,
+        "positive_day_ratio": None, "latest_nav": None,
+        "selection_preview": [], "selection_fingerprint": None,
+        "data_release_id": "", "computation_contract_hash": "", "report_link": "", "errors": [],
+    }
+
+
+def _selection_fingerprint(signals: pd.DataFrame) -> str | None:
+    if signals.empty or "stock_code" not in signals:
+        return None
+    columns = [column for column in ["stock_code", "target_weight", "score"] if column in signals]
+    ordered = signals[columns].copy().sort_values(columns[0]).fillna("")
+    encoded = ordered.to_csv(index=False, float_format="%.12g").encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:20]
+
+
 def _book_performance(book: Path, strategy_id: str, trade_date: str) -> dict[str, Any]:
     path = book / "paper_daily_pnl.parquet"
     if not path.exists():
@@ -94,7 +168,9 @@ def _book_performance(book: Path, strategy_id: str, trade_date: str) -> dict[str
             "observation_days": 0, "cumulative_return": None, "max_drawdown": None,
             "positive_day_ratio": None, "latest_nav": None,
         }
-    nav = (1.0 + returns).cumprod()
+    # Include the capital before the first observation.  Otherwise a first-day
+    # loss becomes the baseline and is incorrectly displayed as zero drawdown.
+    nav = pd.concat([pd.Series([1.0]), (1.0 + returns).cumprod()], ignore_index=True)
     drawdown = nav / nav.cummax() - 1.0
     return {
         "observation_days": int(len(returns)),
@@ -145,7 +221,7 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
     strategy_id, run_state, status, state = _read_status(session, strategy_id)
     errors = list(state["errors"])
     frames: dict[str, pd.DataFrame] = {}
-    for artifact in ("signals", "planned_orders", "fills", "holdings"):
+    for artifact in ("signals", "planned_orders", "fills", "holdings", "research_signals", "research_observations"):
         path = session / f"{artifact}.parquet"
         if path.exists():
             try:
@@ -155,11 +231,14 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
                 errors.append(f"invalid_{artifact}:{type(exc).__name__}")
         else:
             frames[artifact] = pd.DataFrame()
-            errors.append(f"missing_{artifact}")
+            if artifact not in {"research_signals", "research_observations"}:
+                errors.append(f"missing_{artifact}")
     signals = frames["signals"]
+    research_signals = frames["research_signals"]
     planned_orders = frames["planned_orders"]
     fills = frames["fills"]
     holdings = frames["holdings"]
+    displayed_signals = research_signals if signals.empty and status == "RESEARCH_ONLY" else signals
     execution = fills.get("execution_status", pd.Series(dtype=str)).fillna("UNKNOWN").astype(str)
     rejects = fills.get("reject_reason", pd.Series(dtype=str)).fillna("").astype(str)
     run_states = fills.get("run_state", pd.Series(dtype=str)).fillna(run_state).astype(str)
@@ -169,7 +248,7 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
     filled = pd.to_numeric(fills.get("filled_notional", pd.Series(dtype=float)), errors="coerce").fillna(0)
     execution_counts = Counter(execution)
 
-    ordered_signals = signals.sort_values("score", ascending=False) if "score" in signals.columns else signals
+    ordered_signals = displayed_signals.sort_values("score", ascending=False) if "score" in displayed_signals.columns else displayed_signals
     selection_preview = []
     for _, signal in ordered_signals.head(12).iterrows():
         selection_preview.append({
@@ -181,7 +260,8 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
             "beta_tag": _text(signal.get("beta_tag")),
         })
 
-    net_return: float | None = None
+    standalone_return: float | None = None
+    portfolio_contribution: float | None = None
     for name in ("daily_pnl.parquet", "portfolio_daily_pnl.parquet"):
         path = session / name
         if not path.exists():
@@ -191,15 +271,16 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
         except Exception as exc:
             errors.append(f"invalid_{name}:{type(exc).__name__}")
             continue
-        for column in ("net_return", "portfolio_net_return", "portfolio_return", "portfolio_contribution"):
-            if column in pnl.columns and not pnl[column].dropna().empty:
-                net_return = _clean(pnl[column].dropna().iloc[-1])
-                break
-        if net_return is not None:
-            break
+        if standalone_return is None:
+            for column in ("net_return", "portfolio_net_return", "portfolio_return"):
+                if column in pnl.columns and not pnl[column].dropna().empty:
+                    standalone_return = _clean(pnl[column].dropna().iloc[-1])
+                    break
+        if portfolio_contribution is None and "portfolio_contribution" in pnl.columns and not pnl["portfolio_contribution"].dropna().empty:
+            portfolio_contribution = _clean(pnl["portfolio_contribution"].dropna().iloc[-1])
 
     report = session / "paper_report.html"
-    if not report.exists() and _text(state["manifest"].get("status")) == "COMPLETE":
+    if not report.exists() and _text(state["manifest"].get("status")) == "COMPLETE" and _reporter_supports(state["manifest"]):
         try:
             generate_paper_session_report(session, run_id=book.name)
         except Exception as exc:
@@ -207,10 +288,22 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
     report_link = ""
     if report.exists():
         report_link = Path(os.path.relpath(report, start=index_dir)).as_posix()
+    elif not report.exists() and _text(state["manifest"].get("status")) == "COMPLETE":
+        errors.append("unsupported_report_schema")
     else:
         errors.append("missing_report")
     performance = _book_performance(book, strategy_id, trade_date)
+    metadata = _strategy_metadata(strategy_id)
+    strategy_row = None
+    status_path = session / "strategy_status.csv"
+    if status_path.exists():
+        try:
+            status_frame = pd.read_csv(status_path)
+            strategy_row = status_frame.iloc[0].to_dict() if not status_frame.empty else None
+        except Exception:
+            strategy_row = None
     capital_usage = None
+    sleeve_capital_base_cny = None
     if (session / "daily_pnl.parquet").exists():
         try:
             current_pnl = pd.read_parquet(session / "daily_pnl.parquet")
@@ -218,6 +311,9 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
                 capital_usage = _clean(pd.to_numeric(current_pnl["capital_usage"], errors="coerce").dropna().iloc[-1])
         except Exception:
             pass
+    if "capital_base_cny" in fills.columns and not fills["capital_base_cny"].dropna().empty:
+        sleeve_capital_base_cny = _clean(pd.to_numeric(fills["capital_base_cny"], errors="coerce").dropna().iloc[0])
+    total_capital_base_cny = _clean((state["manifest"].get("execution_contract") or {}).get("total_capital_base_cny"))
     return {
         "strategy_id": strategy_id,
         "book_id": book.name,
@@ -225,8 +321,17 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
         "status": status,
         "reason": state["reason"],
         "session_status": _text(state["manifest"].get("status"), "MISSING"),
+        "artifact_schema_version": _text(state["manifest"].get("schema_version")),
         "evidence_class": session_evidence_class(session),
-        "signals": int(len(signals)),
+        "role": metadata["role"],
+        "family_id": metadata["family_id"],
+        "evaluation_mode": metadata["evaluation_mode"],
+        "signals": int(len(displayed_signals)),
+        "paper_order_signals": int(len(signals)),
+        "research_signals": int(len(research_signals)),
+        "history_signal_count": int(_clean((strategy_row or {}).get("history_signal_count")) or 0),
+        "current_signal_count": int(_clean((strategy_row or {}).get("current_signal_count")) or 0),
+        "zero_signal_reason_code": _text((strategy_row or {}).get("zero_signal_reason_code")),
         "planned_orders": int(len(planned_orders)),
         "fills": int(len(fills)),
         "first_session": state["manifest"].get("previous_session") in (None, "", {}),
@@ -246,9 +351,20 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
         "filled_notional": float(filled.sum()),
         "holding_count": int(len(holdings)),
         "capital_usage": capital_usage,
-        "net_return": net_return,
+        "sleeve_capital_base_cny": sleeve_capital_base_cny,
+        "total_capital_base_cny": total_capital_base_cny,
+        "capital_usage_sleeve": capital_usage,
+        "capital_usage_total": _ratio(float(filled.sum()), float(total_capital_base_cny or 0.0)),
+        "standalone_return": standalone_return,
+        "portfolio_contribution": portfolio_contribution,
+        # Backward-compatible dashboard field. It is always standalone and
+        # must not be compared to allocated portfolio contribution.
+        "net_return": standalone_return,
         **performance,
         "selection_preview": selection_preview,
+        "selection_fingerprint": _selection_fingerprint(displayed_signals),
+        "data_release_id": _text(state["manifest"].get("data_release_id")),
+        "computation_contract_hash": _text(state["manifest"].get("computation_contract_hash")),
         "report_link": report_link,
         "errors": sorted(set(errors)),
     }
@@ -330,7 +446,7 @@ main{max-width:1800px;margin:auto;padding:18px 28px 56px}.notice{background:#edf
 <section class="kpis">__CARDS__</section>
 <section class="panel"><div class="panel-head"><div><h2>全策略比较图</h2><p id="chart-subtitle">图中始终列出当前筛选范围内的全部策略；尚无该指标的策略显示为“—”。</p></div><div class="chart-controls"><div class="field"><label for="chart-metric">比较指标</label><select id="chart-metric"><option value="net_return" __RETURN_SELECTED__>当日净收益</option><option value="cumulative_return">累计净收益</option><option value="max_drawdown">最大回撤</option><option value="signals" __SIGNALS_SELECTED__>当日信号数</option><option value="fill_ratio">名义成交率</option><option value="capital_usage">资金使用率</option></select></div></div></div><div id="chart" class="chart" aria-live="polite"></div></section>
 <section class="panel"><div class="panel-head"><div><h2>策略筛选与排名</h2><p>搜索、筛选、排序会同时作用于比较图和明细表。</p></div><span id="result-count" class="results"></span></div>
-<div class="filters"><div class="field"><label for="search">策略/选股代码</label><input id="search" type="search" placeholder="例如 small_cap 或 sz.002372"></div><div class="field"><label for="run-state">运行状态</label><select id="run-state"><option value="">全部</option><option>ACTIVE</option><option>SHADOW</option><option>ERROR_BLOCKED</option><option>REJECTED</option></select></div><div class="field"><label for="status">结果状态</label><select id="status"><option value="">全部</option><option>READY</option><option>NOT_RUN</option><option>DATA_BLOCKED</option><option>FAILED</option></select></div><div class="field"><label for="signal-filter">选股结果</label><select id="signal-filter"><option value="">全部</option><option value="nonzero">有信号</option><option value="zero">零信号</option></select></div><div class="field"><label for="return-filter">当日收益</label><select id="return-filter"><option value="">全部</option><option value="positive">正收益</option><option value="negative">负收益</option><option value="zero">零收益</option><option value="missing">尚无收益</option></select></div><div class="field"><label for="sort">默认排序</label><select id="sort"><option value="net_return:desc" __RETURN_SORT_SELECTED__>当日收益 高→低</option><option value="cumulative_return:desc">累计收益 高→低</option><option value="max_drawdown:desc">回撤 小→大</option><option value="signals:desc" __SIGNALS_SORT_SELECTED__>信号数 多→少</option><option value="fill_ratio:desc">成交率 高→低</option><option value="strategy_id:asc">策略名 A→Z</option></select></div></div>
+<div class="filters"><div class="field"><label for="search">策略/选股代码</label><input id="search" type="search" placeholder="例如 small_cap 或 sz.002372"></div><div class="field"><label for="run-state">运行状态</label><select id="run-state"><option value="">全部</option><option>ACTIVE</option><option>SHADOW</option><option>ERROR_BLOCKED</option><option>REJECTED</option></select></div><div class="field"><label for="status">结果状态</label><select id="status"><option value="">全部</option><option>READY</option><option>NO_SIGNAL</option><option>RESEARCH_ONLY</option><option>NOT_RUN</option><option>DATA_BLOCKED</option><option>FAILED</option></select></div><div class="field"><label for="signal-filter">选股结果</label><select id="signal-filter"><option value="">全部</option><option value="nonzero">有信号</option><option value="zero">零信号</option></select></div><div class="field"><label for="return-filter">当日收益</label><select id="return-filter"><option value="">全部</option><option value="positive">正收益</option><option value="negative">负收益</option><option value="zero">零收益</option><option value="missing">尚无收益</option></select></div><div class="field"><label for="sort">默认排序</label><select id="sort"><option value="net_return:desc" __RETURN_SORT_SELECTED__>独立收益 高→低</option><option value="cumulative_return:desc">累计独立收益 高→低</option><option value="max_drawdown:desc">回撤 小→大</option><option value="signals:desc" __SIGNALS_SORT_SELECTED__>信号数 多→少</option><option value="fill_ratio:desc">成交率 高→低</option><option value="strategy_id:asc">策略名 A→Z</option></select></div></div>
 <div id="strategy-detail" class="detail" hidden></div>
 <div class="table-wrap"><table><thead><tr><th><button data-sort="strategy_id">策略</button></th><th><button data-sort="run_state">状态</button></th><th><button data-sort="net_return">当日收益</button></th><th><button data-sort="cumulative_return">累计收益</button></th><th><button data-sort="max_drawdown">最大回撤</button></th><th><button data-sort="observation_days">收益天数</button></th><th><button data-sort="signals">信号</button></th><th>Top 选股</th><th><button data-sort="planned_orders">T+1</button></th><th><button data-sort="fills">结算</button></th><th><button data-sort="fill_ratio">成交率</button></th><th><button data-sort="reject_ratio">拒绝率</button></th><th><button data-sort="holding_count">持仓</button></th><th>报告</th></tr></thead><tbody id="strategy-rows">__FALLBACK_ROWS__</tbody></table></div></section>
 <p class="method">数据来源：<code>candidate-state/paper/&lt;book&gt;/sessions/trade_date=__TRADE_DATE__</code> 与各账本的 <code>paper_daily_pnl.parquet</code>。累计收益按日净收益复利；最大回撤基于该独立账本净值序列。页面只读、无外部网络依赖。</p></main>
@@ -340,7 +456,7 @@ const $=id=>document.getElementById(id);const escapeHtml=value=>String(value??""
 const fmtNum=(v,d=0)=>v==null?"—":Number(v).toLocaleString("zh-CN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const fmtPct=(v,d=2)=>v==null?"—":`${(Number(v)*100).toFixed(d)}%`;const retClass=v=>v>0?"ret-pos":v<0?"ret-neg":"";
 let sortKey="__DEFAULT_SORT_KEY__",sortDir=-1,currentDetail=null;
-const metricMeta={net_return:{label:"当日净收益",fmt:v=>fmtPct(v,4),signed:true},cumulative_return:{label:"累计净收益",fmt:v=>fmtPct(v,4),signed:true},max_drawdown:{label:"最大回撤",fmt:v=>fmtPct(v,4),signed:true},signals:{label:"当日信号数",fmt:v=>fmtNum(v),signed:false},fill_ratio:{label:"名义成交率",fmt:v=>fmtPct(v,1),signed:false},capital_usage:{label:"资金使用率",fmt:v=>fmtPct(v,1),signed:false}};
+const metricMeta={net_return:{label:"当日独立收益",fmt:v=>fmtPct(v,4),signed:true},cumulative_return:{label:"累计独立收益",fmt:v=>fmtPct(v,4),signed:true},max_drawdown:{label:"最大回撤",fmt:v=>fmtPct(v,4),signed:true},signals:{label:"当日信号数",fmt:v=>fmtNum(v),signed:false},fill_ratio:{label:"名义成交率",fmt:v=>fmtPct(v,1),signed:false},capital_usage:{label:"资金使用率",fmt:v=>fmtPct(v,1),signed:false}};
 function selectedRows(){const q=$("search").value.trim().toLowerCase(),state=$("run-state").value,status=$("status").value,sig=$("signal-filter").value,ret=$("return-filter").value;return ROWS.filter(r=>{const picks=(r.selection_preview||[]).map(x=>x.stock_code).join(" ").toLowerCase();if(q&&!r.strategy_id.toLowerCase().includes(q)&&!picks.includes(q))return false;if(state&&r.run_state!==state)return false;if(status&&r.status!==status)return false;if(sig==="nonzero"&&r.signals<=0)return false;if(sig==="zero"&&r.signals!==0)return false;if(ret==="positive"&&!(r.net_return>0))return false;if(ret==="negative"&&!(r.net_return<0))return false;if(ret==="zero"&&r.net_return!==0)return false;if(ret==="missing"&&r.net_return!=null)return false;return true})}
 function compare(a,b,key,dir){const av=a[key],bv=b[key];if(av==null&&bv==null)return a.strategy_id.localeCompare(b.strategy_id);if(av==null)return 1;if(bv==null)return-1;if(typeof av==="string")return dir*av.localeCompare(bv);return dir*(av-bv)}
 function badge(value){return `<span class="badge ${escapeHtml(value)}">${escapeHtml(value)}</span>`}
@@ -375,12 +491,34 @@ def build_index(
     output_root = output_root.expanduser().resolve()
     profile = profile.expanduser().resolve()
     index_root = (index_root or output_root.parent / "candidate-index").expanduser().resolve()
-    expected = [item.strategy_id for item in load_config(profile).allocations if item.enabled]
+    allocations = [item for item in load_config(profile).allocations if item.enabled]
+    runnable_allocations = [item for item in allocations if _is_runnable(item)]
+    inventory_allocations = [item for item in allocations if not _is_runnable(item)]
+    expected = [item.strategy_id for item in runnable_allocations]
+    known_inventory = {item.strategy_id for item in allocations}
     books = {name: output_root / f"{book_prefix}_{name}" for name in expected}
     for book in output_root.glob(f"{book_prefix}_*"):
-        if book.is_dir() and book.name.removeprefix(f"{book_prefix}_") not in books:
-            books[book.name.removeprefix(f"{book_prefix}_")] = book
+        strategy_id = book.name.removeprefix(f"{book_prefix}_")
+        # A prior daily run may still have a directory for an entry that has
+        # since become inventory-only.  Do not revive it as an executable row.
+        if book.is_dir() and strategy_id not in known_inventory:
+            books[strategy_id] = book
     rows = [_book_row(books[name], name, trade_date, index_root / f"trade_date={trade_date}") for name in sorted(books)]
+    rows.extend(_inventory_row(item, book_prefix) for item in inventory_allocations)
+    for row in rows:
+        row["duplicate_selection_group"] = []
+        row["is_duplicate_selection"] = False
+    fingerprint_groups: dict[str, list[str]] = {}
+    for row in rows:
+        fingerprint = row.get("selection_fingerprint")
+        if fingerprint:
+            fingerprint_groups.setdefault(str(fingerprint), []).append(str(row["strategy_id"]))
+    for fingerprint, strategy_ids in fingerprint_groups.items():
+        if len(strategy_ids) > 1:
+            for row in rows:
+                if row.get("selection_fingerprint") == fingerprint:
+                    row["duplicate_selection_group"] = sorted(strategy_ids)
+                    row["is_duplicate_selection"] = True
     summary = {
         "strategy_count": len(rows),
         "session_status_counts": dict(Counter(row["session_status"] for row in rows)),
@@ -399,21 +537,35 @@ def build_index(
         "negative_return_strategies": sum(row["net_return"] is not None and row["net_return"] < 0 for row in rows),
         "return_observation_strategies": sum(row["net_return"] is not None for row in rows),
         "error_count": sum(bool(row["errors"]) for row in rows),
+        # Session completion is an artifact-commit marker, not a strategy
+        # success signal. These fields make the distinction visible.
+        "artifact_committed": sum(row["session_status"] == "COMPLETE" for row in rows),
+        "strategy_executed": sum(row["status"] in {"READY", "NO_SIGNAL", "RESEARCH_ONLY"} for row in rows),
+        "current_signal_ready": sum(row["status"] == "READY" for row in rows),
+        "no_signal": sum(row["status"] == "NO_SIGNAL" for row in rows),
+        "research_only": sum(row["status"] == "RESEARCH_ONLY" for row in rows),
+        "inventory_only": sum(row["status"] == "INVENTORY_ONLY" for row in rows),
+        "not_run": sum(row["status"] == "NOT_RUN" for row in rows),
+        "data_blocked": sum(row["status"] == "DATA_BLOCKED" for row in rows),
+        "failed": sum(row["status"] == "FAILED" for row in rows),
+        "execution_warning": sum(
+            bool(row["errors"]) or row["rejected_count"] > 0 or row["lot_too_small"] > 0 for row in rows
+        ),
+        "duplicate_selection_groups": sum(len(strategy_ids) > 1 for strategy_ids in fingerprint_groups.values()),
+        "duplicate_selection_strategies": sum(len(strategy_ids) for strategy_ids in fingerprint_groups.values() if len(strategy_ids) > 1),
     }
-    payload = {"schema_version": "candidate_index/1.3", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
+    payload = {"schema_version": "candidate_index/2.0", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
     daily_dir = index_root / f"trade_date={trade_date}"
     _write(daily_dir / "index.json", json.dumps(_json_ready(payload), ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     if refresh_reports:
         for _, book in sorted(books.items()):
             session = book / "sessions" / f"trade_date={trade_date}"
-            if _text(next((row["session_status"] for row in rows if row["book_id"] == book.name), "")) == "COMPLETE":
+            row = next((row for row in rows if row["book_id"] == book.name), None)
+            if row and _text(row["session_status"]) == "COMPLETE" and _reporter_supports({"schema_version": row.get("artifact_schema_version")}):
                 try:
                     generate_paper_session_report(session, run_id=book.name)
                 except Exception as exc:
-                    for row in rows:
-                        if row["book_id"] == book.name:
-                            row["errors"] = sorted(set(row["errors"] + [f"report_generation_failed:{type(exc).__name__}"]))
-                            break
+                    row["errors"] = sorted(set(row["errors"] + [f"report_generation_failed:{type(exc).__name__}"]))
         summary["error_count"] = sum(bool(row["errors"]) for row in rows)
         _write(daily_dir / "index.json", json.dumps(_json_ready(payload), ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 

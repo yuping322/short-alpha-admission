@@ -18,6 +18,7 @@ from .contracts import (
     contract_for,
     validate_contract,
 )
+from ..refresh.receipts import receipt_for
 
 
 def normalize_stock_code(value: object) -> str:
@@ -93,27 +94,27 @@ class LocalTushareProvider:
             return None
         try:
             payload = json.loads(metadata.read_text(encoding="utf-8"))
-            value = payload.get(canonical_dataset_id(dataset_id))
-            if isinstance(value, dict):
-                value = value.get("published_at")
+            receipt = receipt_for(payload, canonical_dataset_id(dataset_id))
+            value = receipt.get("published_at") if isinstance(receipt, dict) else None
             return pd.Timestamp(value).timestamp() if value is not None else None
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             return None
 
-    def publication_receipt(self, dataset_id: str) -> dict[str, object] | None:
-        """Return the auditable date-scoped refresh receipt, when present."""
+    def publication_receipt(self, dataset_id: str, trade_date: str | None = None) -> dict[str, object] | None:
+        """Return an auditable receipt, optionally for one exact trade date.
+
+        A date-specific lookup is required for event feeds.  Looking only at
+        the most recent successful refresh can accidentally approve a stale
+        same-day overlay after a later backfill for another date.
+        """
         metadata = self.data_root / "source_publish_times.json"
         if not metadata.exists():
             return None
         try:
-            value = json.loads(metadata.read_text(encoding="utf-8")).get(canonical_dataset_id(dataset_id))
+            payload = json.loads(metadata.read_text(encoding="utf-8"))
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             return None
-        if isinstance(value, dict):
-            return value
-        # Pre-1.2 receipts only carried an instant, not the data date.  They
-        # cannot prove an event feed was checked for a specific T-day.
-        return None
+        return receipt_for(payload, canonical_dataset_id(dataset_id), trade_date)
 
 
     def source_file_mtimes(self, dataset_id: str) -> list[dict[str, object]]:
@@ -506,7 +507,7 @@ class LocalTushareProvider:
 
         keep = ["stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
                 "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
-                "source_download_batch"]
+                "source_download_batch", "source_attempt_id", "source_payload_sha256"]
         if frames:
             raw = pd.concat(frames, ignore_index=True)
             raw["trade_date"] = pd.to_datetime(raw.get("上榜日"), errors="coerce")
@@ -519,6 +520,8 @@ class LocalTushareProvider:
             raw["float_mv_cny"] = pd.to_numeric(raw.get("流通市值"), errors="coerce")
             raw["turnover_rate"] = pd.to_numeric(raw.get("换手率"), errors="coerce")
             raw["source_download_batch"] = raw.get("下载批次月", pd.Series(pd.NA, index=raw.index))
+            raw["source_attempt_id"] = pd.NA
+            raw["source_payload_sha256"] = pd.NA
             text = raw.get("解读", pd.Series("", index=raw.index)).astype(str)
             raw["inst_hint"] = text.str.contains("机构买入", na=False)
             # Legacy aggregates do not contain a stable event identifier. Keep all

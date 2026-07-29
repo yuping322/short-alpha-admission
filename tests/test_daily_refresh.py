@@ -11,6 +11,7 @@ from short_alpha_admission.refresh.orchestrator import DailyRefresh
 from short_alpha_admission.refresh.sources import AksharePCRSource, EmbeddedE5CFactorSource, RoutedSource
 from short_alpha_admission.refresh.publish import _merge, commit_staged_publications, publish_dataset
 from short_alpha_admission.market_data import DataRequest, LocalTushareProvider
+from short_alpha_admission.refresh.receipts import receipt_for
 from ops.daily_refresh import _record_lhb_alert
 
 
@@ -90,8 +91,8 @@ def test_refresh_publishes_a_complete_core_release(tmp_path: Path) -> None:
     assert (tmp_path / "data" / "daily_refresh" / "stk_limit" / "trade_date=2026-07-17.parquet").exists()
     assert (tmp_path / "data" / "benchmark" / "benchmark_csi1000.parquet").exists()
     receipts = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
-    assert set(receipts) >= {"daily_basic", "moneyflow", "stock_daily"}
-    assert receipts["lhb_detail_summary"]["trade_date"] == "2026-07-17"
+    assert set(receipts["datasets"]) >= {"daily_basic", "moneyflow", "stock_daily"}
+    assert receipt_for(receipts, "lhb_detail_summary", "2026-07-17")["trade_date"] == "2026-07-17"
     first = pd.read_parquet(tmp_path / "data" / "daily_refresh" / "stock_daily" / "trade_date=2026-07-17.parquet")
     assert first.loc[0, "stock_code"] == "sh.600000"
     assert first.loc[0, "trade_date"] == pd.Timestamp("2026-07-17")
@@ -206,6 +207,33 @@ def test_lhb_refresh_preserves_distinct_same_stock_events_and_provider_uses_over
     assert provider.publication_receipt("lhb_detail_summary")["trade_date"] == "2026-07-17"
 
 
+def test_lhb_refresh_drops_exact_duplicate_events_but_keeps_distinct_reasons(tmp_path: Path) -> None:
+    class DuplicateLhb(FakeTushare):
+        def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
+            frame = super().fetch(dataset_id, trade_date)
+            if dataset_id == "lhb_detail_summary":
+                return pd.concat([frame, frame.iloc[[0]]], ignore_index=True)
+            return frame
+
+    DailyRefresh(tmp_path, DuplicateLhb()).run("2026-07-17", datasets=("lhb_detail_summary",), publish=True)
+    path = tmp_path / "data" / "daily_refresh" / "lhb_detail_summary" / "trade_date=2026-07-17.parquet"
+    cached = pd.read_parquet(path)
+    assert len(cached) == 2
+    assert cached["event_id"].nunique() == 2
+    assert cached["source_download_batch"].notna().all()
+    assert cached["source_attempt_id"].notna().all()
+    assert cached["source_payload_sha256"].notna().all()
+
+
+def test_receipt_ledger_preserves_backfill_evidence_for_each_trade_date(tmp_path: Path) -> None:
+    refresh = DailyRefresh(tmp_path, FakeTushare())
+    refresh.run("2026-07-17", datasets=("lhb_detail_summary",), publish=True)
+    refresh.run("2026-07-18", datasets=("lhb_detail_summary",), publish=True)
+    payload = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
+    assert receipt_for(payload, "lhb_detail_summary", "2026-07-17")["trade_date"] == "2026-07-17"
+    assert receipt_for(payload, "lhb_detail_summary", "2026-07-18")["trade_date"] == "2026-07-18"
+
+
 def test_lhb_confirmed_empty_response_keeps_release_ready_and_records_receipt(tmp_path: Path) -> None:
     class QuietLhb(FakeTushare):
         def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
@@ -231,7 +259,7 @@ def test_lhb_confirmed_empty_response_keeps_release_ready_and_records_receipt(tm
     row = result.source_status.iloc[0]
     assert (row.status, row.reason) == ("WARN", "confirmed_no_event_rows")
     receipt = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
-    assert receipt["lhb_detail_summary"]["trade_date"] == "2026-07-17"
+    assert receipt_for(receipt, "lhb_detail_summary", "2026-07-17")["trade_date"] == "2026-07-17"
     overlay = tmp_path / "data" / "daily_refresh" / "lhb_detail_summary" / "trade_date=2026-07-17.parquet"
     assert overlay.exists()
     assert pd.read_parquet(overlay).empty

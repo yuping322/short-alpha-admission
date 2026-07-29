@@ -46,4 +46,21 @@ def test_candidate_inventory_check_rejects_failed_strategy(tmp_path: Path) -> No
     frame.to_csv(failed, index=False)
     result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
     assert result["status"] == "FAIL"
-    assert any(error.startswith("strategy_failures:e5c:FAILED") for error in result["errors"])
+    assert result["inventory_status"] == "PASS"
+    assert result["health_status"] == "FAIL"
+    assert any(error.startswith("strategy_failures:e5c:FAILED") for error in result["health_errors"])
+
+
+def test_inventory_only_rows_do_not_require_synthetic_not_run_sessions(tmp_path: Path) -> None:
+    trade_date = "2026-07-22"
+    _write_sessions(tmp_path, trade_date)
+    for allocation in load_config(PROFILE).allocations:
+        if allocation.is_inventory_only:
+            session = tmp_path / f"candidate_{allocation.strategy_id}" / "sessions" / f"trade_date={trade_date}"
+            for path in session.iterdir():
+                path.unlink()
+            session.rmdir()
+    result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
+    assert result["status"] == "PASS"
+    assert result["observed_strategy_count"] == 102
+    assert set(result["inventory_only_strategy_ids"]) == {"cascade_regime_v1", "industry_heat_v2"}

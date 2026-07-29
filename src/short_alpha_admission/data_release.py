@@ -51,21 +51,39 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
         try:
             frame = provider.read(dataset_id, request)
             if frame.empty:
-                status, reason = "BLOCK", "mandatory_source_empty"
+                status, reason, coverage = "BLOCK", "mandatory_source_empty", 0.0
             else:
                 max_date = pd.to_datetime(frame.get("trade_date"), errors="coerce").max()
-                status = "PASS" if pd.notna(max_date) and max_date >= pd.Timestamp(date) else "BLOCK"
-                reason = "current_trade_date_present" if status == "PASS" else "mandatory_source_stale"
+                coverage = (
+                    frame["stock_code"].nunique() / len(universe)
+                    if dataset_id in {"stock_daily", "stk_limit", "daily_basic", "moneyflow"} and universe and "stock_code" in frame
+                    else 1.0
+                )
+                required_columns = {
+                    "stock_daily": ("open", "high", "low", "close", "volume_shares", "amount_cny"),
+                    "stk_limit": ("up_limit", "down_limit"),
+                    "daily_basic": ("circ_mv_cny", "turnover_rate_f_pct"),
+                    "moneyflow": ("net_mf_amount_cny",),
+                }.get(dataset_id, ())
+                missing_required = [column for column in required_columns if column not in frame or frame[column].isna().any()]
+                if pd.isna(max_date) or max_date < pd.Timestamp(date):
+                    status, reason = "BLOCK", "mandatory_source_stale"
+                elif coverage < 0.95:
+                    status, reason = "BLOCK", f"mandatory_coverage_below_95pct:{coverage:.3f}"
+                elif missing_required:
+                    status, reason = "BLOCK", "mandatory_required_values_missing:" + ",".join(missing_required)
+                else:
+                    status, reason = "PASS", "current_trade_date_present"
             rows.append({
                 "strategy_id": "__daily_release__", "dataset_id": dataset_id,
                 "logical_name": dataset_id, "trade_date": date, "status": status,
-                "reason": reason, "row_count": int(len(frame)),
+                "reason": reason, "row_count": int(len(frame)), "coverage_ratio": coverage,
             })
         except Exception as exc:
             rows.append({
                 "strategy_id": "__daily_release__", "dataset_id": dataset_id,
                 "logical_name": dataset_id, "trade_date": date, "status": "BLOCK",
-                "reason": f"mandatory_read_error:{type(exc).__name__}", "row_count": 0,
+                "reason": f"mandatory_read_error:{type(exc).__name__}", "row_count": 0, "coverage_ratio": 0.0,
             })
     return pd.DataFrame(rows)
 
@@ -140,7 +158,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     if final.exists():
         manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
         same_identity = (
-            manifest.get("schema_version") == "data_release/1.1"
+            manifest.get("schema_version") == "data_release/1.2"
             and manifest.get("status") == status
             and manifest.get("profile_sha256") == profile_sha256
         )
@@ -152,12 +170,12 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         if same_identity and same_evidence:
             return final
         replace_blocked = (
-            manifest.get("schema_version") == "data_release/1.1"
+            manifest.get("schema_version") == "data_release/1.2"
             and manifest.get("status") == "DATA_BLOCKED"
             and status == "DATA_READY"
         )
         evidence_changed = same_identity and not same_evidence
-        if manifest.get("schema_version") != "data_release/1.1" or replace_blocked or evidence_changed:
+        if manifest.get("schema_version") != "data_release/1.2" or replace_blocked or evidence_changed:
             # Older daily-refresh runners wrote their mutable receipt into the
             # immutable release namespace.  A blocked release is also
             # superseded when a later retry genuinely becomes ready.  A
@@ -180,8 +198,16 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     (staging / "source_status.csv").write_text(health_csv, encoding="utf-8")
     coverage = pd.DataFrame(snapshot.get("coverage", []))
     coverage.to_csv(staging / "coverage.csv", index=False)
+    # The release is a content lock, not merely a timestamp.  Paper sessions
+    # record this exact manifest and can reject a changed shared cache.
+    read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
+    write_json(staging / "read_set_manifest.json", {
+        "schema_version": "data_release_read_set/1.0", "trade_date": date,
+        "source_files": read_set,
+        "read_set_sha256": _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True)),
+    })
     manifest = {
-        "schema_version": "data_release/1.1",
+        "schema_version": "data_release/1.2",
         "status": status,
         "trade_date": date,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -191,6 +217,8 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         "source_status_sha256": health_sha256,
         "source_count": int(len(health)),
         "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
+        "read_set_sha256": _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True)),
+        "read_set_file": "read_set_manifest.json",
     }
     write_json(staging / "manifest.json", manifest)
     final.parent.mkdir(parents=True, exist_ok=True)

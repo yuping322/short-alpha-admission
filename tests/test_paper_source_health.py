@@ -108,3 +108,25 @@ def test_lhb_confirmed_quiet_day_is_a_valid_zero_signal_outcome():
     health = _source_health(provider, [_LhbCard()], "2026-07-17")
     row = health.iloc[0]
     assert (row.status, row.reason) == ("PASS", "event_source_checked_no_rows")
+
+
+class _LegacyCurrentLhbProvider(_EmptyLhbProvider):
+    def read(self, dataset_id, request):
+        assert dataset_id == "lhb_detail_summary"
+        return pd.DataFrame({
+            "stock_code": ["sh.600000"], "trade_date": [pd.Timestamp("2026-07-17")],
+            "event_id": ["legacy:0"], "net_buy_cny": [1.0], "float_mv_cny": [10.0], "inst_hint": [False],
+        })
+
+
+def test_lhb_current_rows_without_current_receipt_are_not_trusted():
+    health = _source_health(_LegacyCurrentLhbProvider(), [_LhbCard()], "2026-07-17")
+    row = health.iloc[0]
+    assert (row.status, row.reason) == ("BLOCK", "event_source_unconfirmed_or_stale")
+
+
+def test_lhb_current_rows_require_and_accept_current_receipt():
+    provider = _LegacyCurrentLhbProvider({"trade_date": "2026-07-17", "status": "PASS", "row_count": 1})
+    health = _source_health(provider, [_LhbCard()], "2026-07-17")
+    row = health.iloc[0]
+    assert (row.status, row.reason) == ("PASS", "event_source_current_receipt_and_rows")

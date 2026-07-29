@@ -32,6 +32,8 @@ from ..data import zscore
 from ..market_data import DataRequest
 from ..market_data.provider import MarketDataProvider
 from ..schema import normalise_signals
+from .tradable_universe import TradableUniversePolicy, apply_tradable_universe
+from .small_cap_universe import load_universe
 
 # ── Constants ──────────────────────────────────────────────────────────────
 
@@ -460,7 +462,10 @@ def _load_raw_data(
     ``daily_basic`` for the period [warmup_start, end].
     """
     lb_start = _lookback_date(start)
-    request = DataRequest.build(start=lb_start, end=end)
+    # E5c used to rank the entire local cache while health gates validated
+    # CSI1000.  Read the declared PIT universe from the outset instead.
+    codes, _ = load_universe(data_provider, "csi1000", lb_start, end)
+    request = DataRequest.build(start=lb_start, end=end, stock_codes=codes)
 
     daily = data_provider.read("stock_daily", request)
     if daily.empty:
@@ -685,8 +690,10 @@ def build_e5c(
     top_n: int | None = None,
     capacity_adaptation: bool = False,
     enforce_industry: bool = False,
-    regime_map: dict[str, str] | None = None,
+   regime_map: dict[str, str] | None = None,
    regime: str | None = None,
+    evaluation_mode: str = "factor_research",
+    tradable_policy: TradableUniversePolicy | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """E5c strategy with embedded factor computation.
 
@@ -717,11 +724,25 @@ def build_e5c(
     else:
         resolved_variant = _resolve_regime_variant(variant, regime)
 
+    if evaluation_mode not in {"factor_research", "standalone_execution", "portfolio_candidate"}:
+        raise ValueError("unsupported E5c evaluation_mode")
     panel = _load_raw_data(data_provider, start, end)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
     panel = _compute_embedded_factors(panel)
+
+    eligibility_audit = pd.DataFrame()
+    if evaluation_mode != "factor_research":
+        # Ranking and execution must agree on the signal-date eligible pool.
+        # Research stays cross-sectional by design and never emits orders.
+        policy = tradable_policy or TradableUniversePolicy()
+        eligibility_start = _lookback_date(start)
+        panel, eligibility_audit = apply_tradable_universe(
+            panel, data_provider, eligibility_start, end, policy=policy,
+        )
+        if panel.empty:
+            return pd.DataFrame(), pd.DataFrame()
 
     # ─ Auto-detect regime and resolve variant (方向二 fix) ─
     # Without an explicit regime, _resolve_regime_variant always returns
@@ -797,11 +818,12 @@ def build_e5c(
 
     # Capacity adaptation (方向三)
     if capacity_adaptation:
-        if "amount" in panel.columns:
-            trailing_avg = panel.groupby("stock_code")["amount"].transform(
+        if "amount_cny" in panel.columns:
+            trailing_avg = panel.groupby("stock_code")["amount_cny"].transform(
                 lambda x: x.rolling(20, min_periods=5).mean(),
             )
-            selected["trailing_avg_amount_20d"] = trailing_avg.loc[selected.index]
+            panel["trailing_avg_amount_20d"] = trailing_avg
+            selected["trailing_avg_amount_20d"] = panel.loc[selected.index, "trailing_avg_amount_20d"]
         selected = _apply_capacity_adaptation(selected)
 
     # Industry constraints (方向三)
@@ -839,6 +861,10 @@ def build_e5c(
         signals["beta_tag"] = resolved_variant
         signals["alpha_tag"] = resolved_variant
     signals["capacity_tag"] = "medium"
+    signals["evaluation_mode"] = evaluation_mode
+    if evaluation_mode != "factor_research":
+        signals["tradable_universe_policy"] = (tradable_policy or TradableUniversePolicy()).policy_id
+        signals["eligibility_reason"] = "eligible"
     signals["e5c_variant"] = "per_date" if regime_map is not None else resolved_variant
     # Per-date variant tracking (方向二 enhancement)
     if regime_map is not None:
@@ -862,6 +888,13 @@ def build_e5c(
     daily["strategy_version"] = "d10_v1"
     daily["source_quality"] = "embedded_factor_computation"
     daily["variant"] = resolved_variant
+    daily["evaluation_mode"] = evaluation_mode
+    if not eligibility_audit.empty:
+        eligible_counts = eligibility_audit.groupby("trade_date", as_index=False).agg(
+            eligible_universe_count=("eligible", "sum"),
+            rejected_universe_count=("eligible", lambda values: int((~values.astype(bool)).sum())),
+        )
+        daily = daily.merge(eligible_counts, on="trade_date", how="left", validate="one_to_one")
 
     return signals, daily
 

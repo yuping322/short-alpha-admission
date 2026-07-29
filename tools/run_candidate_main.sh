@@ -35,10 +35,14 @@ LOCK_FILE="/tmp/short_alpha_candidate_main.lock"
 LOG_FILE="$LOG_DIR/candidate_main_${TRADE_DATE//-/}.log"
 HISTORY_DAYS="${SAA_CANDIDATE_HISTORY_DAYS:-800}"
 RUN_REVIEWS="${SAA_CANDIDATE_RUN_REVIEWS:-0}"
+MAX_ACTIVE_LOT_TOO_SMALL_RATIO="${SAA_CANDIDATE_MAX_ACTIVE_LOT_TOO_SMALL_RATIO:-0.15}"
+MIN_ACTIVE_FILL_RATIO="${SAA_CANDIDATE_MIN_ACTIVE_FILL_RATIO:-0.50}"
+MAX_DAILY_ZERO_SIGNAL_STREAK="${SAA_CANDIDATE_MAX_DAILY_ZERO_SIGNAL_STREAK:-3}"
+CANDIDATE_PARALLELISM="${SAA_CANDIDATE_PARALLELISM:-4}"
 SOURCE_TIMEOUT_SECONDS="${SAA_CANDIDATE_SOURCE_TIMEOUT_SECONDS:-1800}"
 STRATEGY_TIMEOUT_SECONDS="${SAA_CANDIDATE_STRATEGY_TIMEOUT_SECONDS:-1800}"
 
-for required_path in "$PROJECT/.git" "$PYTHON" "$PROFILE" "$POLICY" "$CONTROL_PROJECT/ops/candidate_index.py"; do
+for required_path in "$PROJECT/.git" "$PYTHON" "$PROFILE" "$POLICY" "$CONTROL_PROJECT/ops/candidate_index.py" "$PROJECT/tools/run_candidate_shard.sh"; do
     if [ ! -e "$required_path" ]; then
         echo "required candidate input is missing: $required_path" >&2
         exit 2
@@ -52,6 +56,10 @@ if [ "$RUN_REVIEWS" != "0" ] && [ "$RUN_REVIEWS" != "1" ]; then
     echo "SAA_CANDIDATE_RUN_REVIEWS must be 0 or 1" >&2
     exit 2
 fi
+if ! [[ "$CANDIDATE_PARALLELISM" =~ ^[1-9][0-9]*$ ]]; then
+    echo "SAA_CANDIDATE_PARALLELISM must be a positive integer" >&2
+    exit 2
+fi
 if ! git -C "$PROJECT" diff --quiet || ! git -C "$PROJECT" diff --cached --quiet; then
     echo "candidate worktree must be clean before it can be pinned" >&2
     exit 2
@@ -63,7 +71,10 @@ import sys
 from pathlib import Path
 from short_alpha_admission.config import load_config
 for allocation in load_config(Path(sys.argv[1])).allocations:
-    if allocation.enabled:
+    # Rejected/blocked inventory is visible in the candidate index, but must
+    # not create a daily paper session.  A NOT_RUN artifact otherwise looks
+    # like a failed live strategy and wastes compute every trading day.
+    if allocation.is_runnable:
         print(allocation.strategy_id)
 PY
 )"
@@ -117,6 +128,7 @@ while IFS= read -r STRATEGY_ID; do
             --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
             --strategies "$STRATEGY_ID" --activation-policy "$POLICY" \
             --first-eligible-trade-date "$TRADE_DATE" \
+            --history-start "$HISTORY_START" \
             "${SUPERSEDES_ARGS[@]}" \
             >> "$LOG_FILE" 2>&1
     fi
@@ -145,58 +157,28 @@ fi
 run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
     --trade-date "$TRADE_DATE" --profile "$PROFILE" --policy "$POLICY" \
     --output-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" >> "$LOG_FILE" 2>&1
+export PROJECT PYTHON OUTPUT_ROOT BOOK_ID TRADE_DATE HISTORY_START PROFILE POLICY REGIME_ROOT LOG_FILE
+export STRATEGY_TIMEOUT_SECONDS MAX_ACTIVE_LOT_TOO_SMALL_RATIO MIN_ACTIVE_FILL_RATIO MAX_DAILY_ZERO_SIGNAL_STREAK
+export RUN_REVIEWS FORMAL_STATE_ROOT BASELINE_RUN_ID REVIEW_ROOT
+declare -a SHARD_PIDS=()
+wait_one_shard() {
+    local pid="${SHARD_PIDS[0]}"
+    if ! wait "$pid"; then
+        FAILURE_COUNT=$((FAILURE_COUNT + 1))
+    fi
+    SHARD_PIDS=("${SHARD_PIDS[@]:1}")
+}
 while IFS= read -r STRATEGY_ID; do
-    STRATEGY_BOOK_ID="${BOOK_ID}_${STRATEGY_ID}"
-    SESSION_MANIFEST="$OUTPUT_ROOT/$STRATEGY_BOOK_ID/sessions/trade_date=$TRADE_DATE/manifest.json"
-    if "$PYTHON" - "$SESSION_MANIFEST" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-try:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-except (OSError, json.JSONDecodeError):
-    raise SystemExit(1)
-raise SystemExit(0 if payload.get("status") == "COMPLETE" else 1)
-PY
-    then
-        printf '[%s] candidate strategy already complete: %s\n' "$(date '+%F %T')" "$STRATEGY_ID" >> "$LOG_FILE"
-        if ! run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
-            --book "$OUTPUT_ROOT/$STRATEGY_BOOK_ID" --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
-            printf '[%s] candidate completed session failed recheck: %s\n' "$(date '+%F %T')" "$STRATEGY_ID" >> "$LOG_FILE"
-            FAILURE_COUNT=$((FAILURE_COUNT + 1))
-        fi
-        continue
-    fi
-    printf '[%s] candidate strategy=%s book=%s\n' "$(date '+%F %T')" "$STRATEGY_ID" "$STRATEGY_BOOK_ID" >> "$LOG_FILE"
-    if ! run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
-        --book-kind FORWARD --trade-date "$TRADE_DATE" --history-start "$HISTORY_START" \
-        --run-id "$STRATEGY_BOOK_ID" --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
-        --strategies "$STRATEGY_ID" --activation-policy "$POLICY" \
-        --regime-check-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" --gen-html \
-        >> "$LOG_FILE" 2>&1; then
-        printf '[%s] candidate strategy failed: %s stage=paper\n' "$(date '+%F %T')" "$STRATEGY_ID" >> "$LOG_FILE"
-        FAILURE_COUNT=$((FAILURE_COUNT + 1))
-        continue
-    fi
-    if ! run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
-        --book "$OUTPUT_ROOT/$STRATEGY_BOOK_ID" --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
-        printf '[%s] candidate strategy failed: %s stage=check\n' "$(date '+%F %T')" "$STRATEGY_ID" >> "$LOG_FILE"
-        FAILURE_COUNT=$((FAILURE_COUNT + 1))
-        continue
-    fi
-    if [ "$RUN_REVIEWS" = "1" ]; then
-        if ! run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
-            longitudinal --run-dir "$FORMAL_STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
-            --paper-dir "$OUTPUT_ROOT/$STRATEGY_BOOK_ID" \
-            --output-dir "$REVIEW_ROOT/strategy=$STRATEGY_ID/trade_date=$TRADE_DATE" \
-            --activation-policy "$POLICY" --overwrite >> "$LOG_FILE" 2>&1; then
-            printf '[%s] candidate strategy failed: %s stage=review\n' "$(date '+%F %T')" "$STRATEGY_ID" >> "$LOG_FILE"
-            FAILURE_COUNT=$((FAILURE_COUNT + 1))
-        fi
+    [ -n "$STRATEGY_ID" ] || continue
+    "$PROJECT/tools/run_candidate_shard.sh" "$STRATEGY_ID" &
+    SHARD_PIDS+=("$!")
+    if [ "${#SHARD_PIDS[@]}" -ge "$CANDIDATE_PARALLELISM" ]; then
+        wait_one_shard
     fi
 done <<< "$STRATEGY_IDS"
+while [ "${#SHARD_PIDS[@]}" -gt 0 ]; do
+    wait_one_shard
+done
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_inventory_check.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
@@ -207,6 +189,18 @@ if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
     --trade-date "$TRADE_DATE" --refresh-reports >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
+    FAILURE_COUNT=$((FAILURE_COUNT + 1))
+fi
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_portfolio.py" \
+    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
+    --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
+    printf '[%s] candidate active portfolio aggregation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
+    FAILURE_COUNT=$((FAILURE_COUNT + 1))
+fi
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_review.py" \
+    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
+    --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
+    printf '[%s] candidate nightly review failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
 

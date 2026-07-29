@@ -144,7 +144,8 @@ def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwar
                               variant="e5c",
                               top_n=30,
                               capacity_adaptation=True,
-                              enforce_industry=True)
+                              enforce_industry=True,
+                              evaluation_mode="portfolio_candidate")
     if not signals.empty:
         signals = signals.copy()
         signals["strategy_id"] = "e5c"
@@ -200,9 +201,11 @@ def _make_e5c_variant_builder(variant: str):
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         signals, obs = build_e5c(root, start, end, data_provider=data_provider,
                                   variant=variant,
+                                  top_n=30,
                                   capacity_adaptation=capacity_adaptation,
                                   regime_map=regime_map,
-                                  enforce_industry=enforce_industry)
+                                  enforce_industry=enforce_industry,
+                                  evaluation_mode="factor_research")
         if not signals.empty:
             signals = signals.copy()
             signals["strategy_id"] = f"e5c_{variant}"
@@ -866,7 +869,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             card_path=variant_card, role="Core", default_weight=0.0,
             entry_model="next_vwap", hold_days=10,
             metadata={"source_quality": "local_artifact", "family": "e5c", "variant": vname,
-                      "known_at_policy": "T_after_close"},
+                      "evaluation_mode": "factor_research", "known_at_policy": "T_after_close"},
             uses_market_data_provider=True,
         )
     return registry

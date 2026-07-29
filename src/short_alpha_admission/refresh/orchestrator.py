@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +14,7 @@ from .normalize import normalize
 from .publish import commit_staged_publications, publish_dataset, sha256
 from .sources import DailySource, fetched_at_utc
 from .validate import validate
+from .receipts import append_receipt
 from ..paths import canonical_output_root
 
 
@@ -54,6 +56,7 @@ class DailyRefresh:
 
     def run(self, trade_date: str, *, datasets: tuple[str, ...] = CORE_DATASETS, publish: bool = True) -> RefreshResult:
         date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
+        attempt_id = f"refresh-{date}-{uuid.uuid4().hex}"
         out = self.output_root / f"trade_date={date}"
         stage = self.data_root / ".staging" / "daily_refresh" / f"trade_date={date}"
         out.mkdir(parents=True, exist_ok=True)
@@ -88,6 +91,22 @@ class DailyRefresh:
             try:
                 raw = self.source.fetch(dataset_id, date)
                 normalized = normalize(dataset_id, raw)
+                if dataset_id in EVENT_DATASETS:
+                    # Keep source lineage with every event row.  This is set
+                    # before the staging hash is calculated so the receipt and
+                    # the parquet artifact can be reconciled exactly.
+                    normalized = normalized.copy()
+                    normalized["source_download_batch"] = f"{self.source.source_id}:{date}:{attempt_id}"
+                    normalized["source_attempt_id"] = attempt_id
+                    payload_columns = [
+                        column for column in normalized.columns
+                        if column not in {"source_download_batch", "source_attempt_id", "source_payload_sha256"}
+                    ]
+                    fingerprint = pd.util.hash_pandas_object(
+                        normalized[payload_columns], index=False
+                    ).values.tobytes()
+                    import hashlib
+                    normalized["source_payload_sha256"] = hashlib.sha256(fingerprint).hexdigest()
                 normalized.to_parquet(stage / f"{dataset_id}.parquet", index=False)
                 check = validate(dataset_id, normalized, date)
                 # A confirmed empty event response is authoritative too.  Keep
@@ -167,7 +186,7 @@ class DailyRefresh:
             # fetched by this run from an old cache merely read today.
             published_at = datetime.now(timezone.utc).isoformat()
             receipt_path = self.data_root / "source_publish_times.json"
-            existing_receipts: dict[str, str] = {}
+            existing_receipts: dict[str, object] = {}
             if receipt_path.exists():
                 try:
                     existing_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -177,16 +196,22 @@ class DailyRefresh:
             # event rows.  Keep that observation separate from the parquet
             # publication so a downstream event strategy can distinguish a
             # quiet day from a stale or failed feed.
-            confirmed = board.loc[board.status.isin(["PASS", "WARN"]), ["dataset_id", "status", "row_count"]]
-            existing_receipts.update({
-                str(row.dataset_id): {
+            confirmed = board.loc[board.status.isin(["PASS", "WARN"])]
+            for row in confirmed.itertuples(index=False):
+                dataset_id = str(row.dataset_id)
+                artifacts = published.get(dataset_id, [])
+                receipt = {
                     "published_at": published_at,
                     "trade_date": date,
                     "status": str(row.status),
                     "row_count": int(row.row_count),
+                    "symbol_count": int(row.symbol_count),
+                    "attempt_id": attempt_id,
+                    "source_id": self.source.source_id,
+                    "payload_sha256": row.staged_sha256,
+                    "published_artifacts": artifacts,
                 }
-                for row in confirmed.itertuples(index=False)
-            })
+                existing_receipts = append_receipt(existing_receipts, dataset_id, receipt)
             self._write_json_atomic(receipt_path, existing_receipts)
         status = "DATA_READY" if ready else "DATA_BLOCKED"
         board["published"] = board["dataset_id"].isin(published) if ready and publish else False
@@ -197,6 +222,7 @@ class DailyRefresh:
             "schema_version": "daily_refresh/1.1", "trade_date": date, "status": status,
             "source_id": self.source.source_id, "created_at": datetime.now(timezone.utc).isoformat(),
             "publish_requested": publish, "published": published,
+            "attempt_id": attempt_id,
             "source_status": board.to_dict(orient="records"),
         }
         self._write_json_atomic(out / "manifest.json", manifest)

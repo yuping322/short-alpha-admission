@@ -26,6 +26,31 @@ def source_tree_hash(root: Path) -> str:
     return digest.hexdigest()
 
 
+def computation_source_hash(root: Path) -> str:
+    """Hash only code that can change a signal, fill, or accounting result.
+
+    Report/controller edits are deliberately excluded so an operator can
+    regenerate presentation artifacts without invalidating a frozen book.
+    """
+    root = Path(root)
+    direct = {
+        "paper.py", "accounting.py", "allocation.py", "execution.py", "schema.py",
+        "registry.py", "paper_evidence.py", "paper_ext.py",
+    }
+    included: list[Path] = []
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root)
+        if "__pycache__" in relative.parts:
+            continue
+        if relative.name in direct or relative.parts[0] in {"strategies", "market_data", "refresh"}:
+            included.append(path)
+    digest = hashlib.sha256()
+    for path in included:
+        digest.update(str(path.relative_to(root)).encode())
+        digest.update(sha256_file(path).encode())
+    return digest.hexdigest()
+
+
 def artifact_hashes(root: Path) -> dict[str, str]:
     return {
         str(path.relative_to(root)): sha256_file(path)
@@ -46,7 +71,9 @@ def git_state(root: Path) -> dict[str, Any]:
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, default=str, sort_keys=True), encoding="utf-8")
+    temporary = path.with_name(f".{path.name}.writing")
+    temporary.write_text(json.dumps(payload, indent=2, default=str, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def prepare_run(output_root: Path, run_id: str) -> tuple[Path, Path]:

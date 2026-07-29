@@ -14,6 +14,15 @@ sys.path.insert(0, str(PROJECT / "src"))
 from short_alpha_admission.config import load_config
 
 
+def _is_runnable(allocation: object) -> bool:
+    return bool(getattr(
+        allocation,
+        "is_runnable",
+        getattr(allocation, "enabled", False)
+        and getattr(allocation, "run_state", "ACTIVE") in {"ACTIVE", "SHADOW"},
+    ))
+
+
 def check_candidate_inventory(
     output_root: Path,
     book_prefix: str,
@@ -22,21 +31,27 @@ def check_candidate_inventory(
 ) -> dict[str, object]:
     expected_allocations = [item for item in load_config(profile).allocations if item.enabled]
     expected = {item.strategy_id for item in expected_allocations}
+    runnable_ids = {item.strategy_id for item in expected_allocations if _is_runnable(item)}
+    inventory_only_ids = expected - runnable_ids
     frames: list[pd.DataFrame] = []
     shard_status: dict[str, str] = {}
-    errors: list[str] = []
+    inventory_errors: list[str] = []
+    health_errors: list[str] = []
     for allocation in expected_allocations:
         strategy_id = allocation.strategy_id
         session = output_root / f"{book_prefix}_{strategy_id}" / "sessions" / f"trade_date={trade_date}"
         manifest_path = session / "manifest.json"
         status_path = session / "strategy_status.csv"
         if not manifest_path.exists() or not status_path.exists():
-            errors.append(f"{strategy_id}:missing_session_artifacts")
+            if strategy_id in inventory_only_ids:
+                shard_status[strategy_id] = "INVENTORY_ONLY"
+                continue
+            inventory_errors.append(f"{strategy_id}:missing_session_artifacts")
             continue
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         shard_status[strategy_id] = str(manifest.get("status", "UNKNOWN"))
         if shard_status[strategy_id] != "COMPLETE":
-            errors.append(f"{strategy_id}:session_{shard_status[strategy_id]}")
+            inventory_errors.append(f"{strategy_id}:session_{shard_status[strategy_id]}")
         frame = pd.read_csv(status_path)
         frame["book_strategy_id"] = strategy_id
         frames.append(frame)
@@ -46,33 +61,47 @@ def check_candidate_inventory(
     duplicates = sorted(
         combined.loc[combined.duplicated("strategy_id", keep=False), "strategy_id"].astype(str).unique()
     ) if not combined.empty else []
-    missing = sorted(expected - actual)
+    # Inventory-only rows are tracked by the profile and index without a
+    # synthetic NOT_RUN session.  Only runnable rows are required to emit
+    # immutable daily artifacts.
+    missing = sorted(runnable_ids - actual)
     unexpected = sorted(actual - expected)
     failures = combined[
         combined.get("status", pd.Series(dtype=str)).isin(["FAILED", "DATA_BLOCKED"])
     ] if not combined.empty else pd.DataFrame()
     if duplicates:
-        errors.append(f"duplicate_strategy_ids:{','.join(duplicates)}")
+        inventory_errors.append(f"duplicate_strategy_ids:{','.join(duplicates)}")
     if missing:
-        errors.append(f"missing_strategy_ids:{','.join(missing)}")
+        inventory_errors.append(f"missing_strategy_ids:{','.join(missing)}")
     if unexpected:
-        errors.append(f"unexpected_strategy_ids:{','.join(unexpected)}")
+        inventory_errors.append(f"unexpected_strategy_ids:{','.join(unexpected)}")
     if not failures.empty:
-        errors.append(
+        health_errors.append(
             "strategy_failures:" + ",".join(
                 f"{row.strategy_id}:{row.status}" for row in failures.itertuples(index=False)
             )
         )
+    not_run = combined[
+        combined.get("status", pd.Series(dtype=str)).eq("NOT_RUN")
+        & combined.get("strategy_id", pd.Series(dtype=str)).astype(str).isin(runnable_ids)
+    ] if not combined.empty else pd.DataFrame()
+    if not not_run.empty:
+        health_errors.append("runnable_not_run:" + ",".join(not_run["strategy_id"].astype(str)))
     return {
-        "schema_version": "candidate_inventory_check/1.0",
+        "schema_version": "candidate_inventory_check/2.0",
         "trade_date": trade_date,
         "book_prefix": book_prefix,
         "expected_strategy_count": len(expected),
+        "runnable_strategy_count": len(runnable_ids),
+        "inventory_only_strategy_ids": sorted(inventory_only_ids),
         "observed_strategy_count": len(actual),
         "book_status": shard_status,
         "status_counts": combined.get("status", pd.Series(dtype=str)).value_counts().to_dict(),
-        "errors": errors,
-        "status": "PASS" if not errors else "FAIL",
+        "inventory_errors": inventory_errors,
+        "health_errors": health_errors,
+        "inventory_status": "PASS" if not inventory_errors else "FAIL",
+        "health_status": "PASS" if not health_errors else "FAIL",
+        "status": "PASS" if not inventory_errors and not health_errors else "FAIL",
     }
 
 

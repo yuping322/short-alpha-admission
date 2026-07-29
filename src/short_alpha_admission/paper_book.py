@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .artifacts import source_tree_hash, write_json
+from .artifacts import computation_source_hash, source_tree_hash, write_json
 from .registry import resolve_registry
 
 
@@ -148,12 +148,15 @@ def init_book(
     strategy_ids: list[str],
     book_kind: str,
     first_eligible_trade_date: str | None = None,
+    history_start: str | None = None,
     activation_policy_path: Path | None = None,
     supersedes_book: Path | None = None,
 ) -> dict:
     kind = book_kind.upper()
     if kind not in {"REHEARSAL", "FORWARD"}:
         raise ValueError("book_kind must be REHEARSAL or FORWARD")
+    if kind == "FORWARD" and not history_start:
+        raise ValueError("FORWARD book requires a fixed history_start")
     if supersedes_book is not None and not first_eligible_trade_date:
         raise ValueError("first_eligible_trade_date is required when superseding a paper book")
     previous = supersedes_book.expanduser().resolve() if supersedes_book is not None else None
@@ -172,21 +175,23 @@ def init_book(
     book.mkdir(parents=True, exist_ok=True)
     path = book_metadata_path(book)
     payload = {
-        "schema_version": "paper_book_config/1.1",
+        "schema_version": "paper_book_config/1.3",
         "book_kind": kind,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "profile_path": str(profile_path),
         "profile_sha256": file_sha256(profile_path),
         "runtime_source_sha256": source_tree_hash(project_root / "src"),
+        "computation_source_sha256": computation_source_hash(project_root / "src"),
         "strategies": sorted(strategy_ids),
         "strategy_card_sha256": strategy_card_hashes(project_root, strategy_ids),
         "first_eligible_trade_date": first_eligible_trade_date,
+        "history_start": str(history_start)[:10] if history_start else None,
         "activation_policy_path": str(activation_policy_path) if activation_policy_path else None,
         "activation_policy_sha256": file_sha256(activation_policy_path) if activation_policy_path else None,
     }
     if path.exists():
         existing = json.loads(path.read_text(encoding="utf-8"))
-        comparable = ("book_kind", "profile_sha256", "runtime_source_sha256", "strategies", "strategy_card_sha256", "first_eligible_trade_date",
+        comparable = ("book_kind", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "first_eligible_trade_date", "history_start",
                       "activation_policy_sha256")
         if any(existing.get(key) != payload.get(key) for key in comparable):
             raise FileExistsError(f"paper book is already frozen with another contract: {book}")
@@ -239,8 +244,11 @@ def require_book(
             raise RuntimeError("activation policy changed after book freeze; start a new book")
     if require_forward and payload.get("book_kind") != "FORWARD":
         raise RuntimeError("forward session requires a FORWARD book")
-    if require_forward and payload.get("runtime_source_sha256") != source_tree_hash(project_root / "src"):
-        raise RuntimeError("paper runtime changed after book freeze; start a new book")
+    expected_computation = payload.get("computation_source_sha256")
+    if require_forward and not expected_computation:
+        raise RuntimeError("forward paper book does not freeze computation contract; start a new book")
+    if require_forward and expected_computation != computation_source_hash(project_root / "src"):
+        raise RuntimeError("paper computation changed after book freeze; start a new book")
     return payload
 
 

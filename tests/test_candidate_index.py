@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from ops import candidate_index
 
@@ -14,7 +15,7 @@ def _make_book(root: Path, prefix: str, strategy: str, date: str, run_state: str
         session / "strategy_status.csv", index=False
     )
     (session / "manifest.json").write_text(json.dumps({
-        "status": "COMPLETE", "book_kind": "FORWARD", "trade_date": date,
+        "schema_version": "paper_session/1.2", "status": "COMPLETE", "book_kind": "FORWARD", "trade_date": date,
         "created_at": f"{date}T19:30:00+08:00", "previous_session": None,
     }), encoding="utf-8")
     pd.DataFrame([{"strategy_id": strategy, "stock_code": "000001", "score": 1.0}]).to_parquet(
@@ -62,9 +63,11 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     assert payload["summary"]["signals"] == 2
     assert payload["summary"]["planned_orders"] == 2
     assert payload["summary"]["evidence_class_counts"] == {"same_day_forward": 2}
-    assert payload["schema_version"] == "candidate_index/1.3"
+    assert payload["schema_version"] == "candidate_index/2.0"
     assert payload["summary"]["strategies_with_signals"] == 2
     assert payload["summary"]["error_count"] == 0
+    assert payload["summary"]["artifact_committed"] == 2
+    assert payload["summary"]["current_signal_ready"] == 2
     assert (daily / "index.html").exists()
     assert (daily / "index.json").exists()
     text = (daily / "index.html").read_text(encoding="utf-8")
@@ -81,6 +84,17 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     candidate_index.build_index(output, "book", "2026-07-23", profile)
     latest = (tmp_path / "candidate-index" / "latest.html").read_text(encoding="utf-8")
     assert "trade_date=2026-07-24" in latest
+
+
+def test_first_negative_observation_has_nonzero_drawdown(tmp_path: Path) -> None:
+    book = tmp_path / "book"
+    book.mkdir()
+    pd.DataFrame([{
+        "strategy_id": "alpha", "trade_date": "2026-07-24", "net_return": -0.01,
+    }]).to_parquet(book / "paper_daily_pnl.parquet", index=False)
+    performance = candidate_index._book_performance(book, "alpha", "2026-07-24")
+    assert performance["cumulative_return"] == pytest.approx(-0.01)
+    assert performance["max_drawdown"] == pytest.approx(-0.01)
 
 
 def test_build_index_regenerates_missing_report_and_surfaces_corrupt_fills(tmp_path: Path, monkeypatch) -> None:
@@ -136,3 +150,37 @@ def test_build_index_refreshes_existing_reports(tmp_path: Path, monkeypatch) -> 
     candidate_index.build_index(output, "book", "2026-07-24", profile, refresh_reports=True)
     assert len(generated) == 1
     assert (generated[0] / "paper_report.html").read_text(encoding="utf-8") == "refreshed"
+
+
+def test_index_does_not_overwrite_unknown_session_schema(tmp_path: Path, monkeypatch) -> None:
+    output = tmp_path / "paper"
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("unused", encoding="utf-8")
+    monkeypatch.setattr(candidate_index, "load_config", lambda _: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)))
+    _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
+    session = output / "book_alpha" / "sessions" / "trade_date=2026-07-24"
+    (session / "paper_report.html").unlink()
+    manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
+    manifest["schema_version"] = "paper_session/99.0"
+    (session / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    called = []
+    monkeypatch.setattr(candidate_index, "generate_paper_session_report", lambda *_: called.append(True))
+    payload = candidate_index.build_index(output, "book", "2026-07-24", profile, refresh_reports=True)
+    assert not called
+    assert "unsupported_report_schema" in payload["rows"][0]["errors"]
+
+
+def test_index_keeps_inventory_only_rows_without_fake_session(tmp_path: Path, monkeypatch) -> None:
+    output = tmp_path / "paper"
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("unused", encoding="utf-8")
+    monkeypatch.setattr(candidate_index, "load_config", lambda _: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="alpha", enabled=True, run_state="ACTIVE"),
+        SimpleNamespace(strategy_id="blocked", enabled=True, run_state="ERROR_BLOCKED"),
+    )))
+    _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
+    payload = candidate_index.build_index(output, "book", "2026-07-24", profile)
+    blocked = next(row for row in payload["rows"] if row["strategy_id"] == "blocked")
+    assert blocked["status"] == "INVENTORY_ONLY"
+    assert blocked["session_status"] == "NOT_APPLICABLE"
+    assert blocked["errors"] == []

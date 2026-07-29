@@ -11,6 +11,7 @@ from short_alpha_admission.config import load_config
 from short_alpha_admission.paper import (
     _apply_paper_fill_price,
     _missing_open_sessions,
+    _next_trade_date,
     _paper_execution_config,
     enhance_daily_pnl,
     paper_preflight,
@@ -31,6 +32,27 @@ def test_missing_open_sessions_detects_a_skipped_exchange_day() -> None:
             })
 
     assert _missing_open_sessions(Provider(), "2026-07-23", "2026-07-27") == ["2026-07-24"]
+
+
+def test_next_trade_date_uses_exchange_calendar_not_weekday_fallback() -> None:
+    class Provider:
+        def read(self, dataset_id, request):
+            assert dataset_id == "trade_calendar"
+            return pd.DataFrame({
+                "trade_date": pd.to_datetime(["2026-10-02", "2026-10-05", "2026-10-09"]),
+                "is_open": [0, 0, 1],
+            })
+
+    assert _next_trade_date(Provider(), pd.Timestamp("2026-09-30")) == pd.Timestamp("2026-10-09")
+
+
+def test_next_trade_date_fails_closed_without_calendar() -> None:
+    class Provider:
+        def read(self, dataset_id, request):
+            return pd.DataFrame()
+
+    with pytest.raises(RuntimeError, match="trade calendar"):
+        _next_trade_date(Provider(), pd.Timestamp("2026-09-30"))
 
 
 def test_paper_fill_price_is_distinct_from_model_and_not_double_charged() -> None:

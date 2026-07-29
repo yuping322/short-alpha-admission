@@ -32,6 +32,8 @@ def test_ready_retry_supersedes_a_blocked_release(tmp_path: Path, monkeypatch) -
     assert result.name.startswith("profile=")
     manifest = json.loads((result / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "DATA_READY"
+    assert manifest["schema_version"] == "data_release/1.2"
+    assert (result / "read_set_manifest.json").exists()
     legacy_manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8"))
     assert legacy_manifest["status"] == "DATA_BLOCKED"
 

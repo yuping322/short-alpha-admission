@@ -5,7 +5,7 @@ import sys
 import pandas as pd
 
 from ops.alert_state import supersede_open_alerts
-from ops.forward_paper_check import build_book_status, build_report, main
+from ops.forward_paper_check import build_book_status, build_report, daily_zero_signal_streak, main
 from short_alpha_admission.paper_book import release_manifest
 
 
@@ -67,13 +67,14 @@ def test_forward_paper_book_status_accepts_frozen_book_without_sessions(tmp_path
     project = tmp_path / "project"
     (project / "src").mkdir(parents=True)
     (project / "src" / "runtime.py").write_text("VERSION = 1\n", encoding="utf-8")
-    from short_alpha_admission.artifacts import source_tree_hash
+    from short_alpha_admission.artifacts import computation_source_hash, source_tree_hash
     book = tmp_path / "book"
     book.mkdir()
     (book / "book_config.json").write_text(__import__("json").dumps({
         "book_kind": "FORWARD",
         "first_eligible_trade_date": "2026-07-20",
-        "runtime_source_sha256": source_tree_hash(project / "src"),
+            "runtime_source_sha256": source_tree_hash(project / "src"),
+            "computation_source_sha256": computation_source_hash(project / "src"),
         "profile_sha256": "profile",
     }), encoding="utf-8")
 
@@ -108,13 +109,14 @@ def test_forward_paper_book_status_detects_activation_policy_drift(tmp_path: Pat
     policy = tmp_path / "policy.yaml"
     policy.write_text("policy_version: p1\n", encoding="utf-8")
     from short_alpha_admission.paper_book import file_sha256
-    from short_alpha_admission.artifacts import source_tree_hash
+    from short_alpha_admission.artifacts import computation_source_hash, source_tree_hash
     book = tmp_path / "book"
     book.mkdir()
     (book / "book_config.json").write_text(__import__("json").dumps({
         "book_kind": "FORWARD",
         "first_eligible_trade_date": "2026-07-20",
-        "runtime_source_sha256": source_tree_hash(project / "src"),
+            "runtime_source_sha256": source_tree_hash(project / "src"),
+            "computation_source_sha256": computation_source_hash(project / "src"),
         "profile_sha256": "profile",
         "activation_policy_path": str(policy),
         "activation_policy_sha256": file_sha256(policy),
@@ -137,6 +139,7 @@ def test_forward_paper_book_counts_only_complete_hashed_sessions(tmp_path: Path)
     (book / "book_config.json").write_text(__import__("json").dumps({
         "book_kind": "FORWARD",
         "runtime_source_sha256": __import__("short_alpha_admission.artifacts", fromlist=["source_tree_hash"]).source_tree_hash(project / "src"),
+        "computation_source_sha256": __import__("short_alpha_admission.artifacts", fromlist=["computation_source_hash"]).computation_source_hash(project / "src"),
     }), encoding="utf-8")
     (session / "manifest.json").write_text(__import__("json").dumps({"status": "COMPLETE", "artifacts": {}}), encoding="utf-8")
 
@@ -167,3 +170,14 @@ def test_forward_paper_book_does_not_count_partial_session(tmp_path: Path) -> No
     assert status["complete_session_count"] == 0
     reasons = {item["reason"] for item in status["session_integrity"]["issues"]}
     assert {"non_complete_session", "missing_artifact_hashes"}.issubset(reasons)
+
+
+def test_daily_zero_signal_streak_ignores_sparse_event_strategy(tmp_path: Path) -> None:
+    for date, expectation in [("2026-07-24", "daily"), ("2026-07-27", "daily"), ("2026-07-28", "event")]:
+        session = tmp_path / "sessions" / f"trade_date={date}"
+        session.mkdir(parents=True)
+        pd.DataFrame([{"status": "NO_SIGNAL", "signal_expectation": expectation}]).to_csv(
+            session / "strategy_status.csv", index=False
+        )
+    assert daily_zero_signal_streak(tmp_path, "2026-07-28") == 0
+    assert daily_zero_signal_streak(tmp_path, "2026-07-27") == 2

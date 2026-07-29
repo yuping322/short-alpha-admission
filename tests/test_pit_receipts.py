@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from ops.record_existing_pit_receipts import record_receipts, verify_recorded_receipt
+from short_alpha_admission.refresh.receipts import receipt_for
 
 
 def _sources(root: Path) -> None:
@@ -34,8 +35,9 @@ def test_record_receipts_validates_and_records_same_day_after_close(tmp_path: Pa
     now = datetime(2026, 7, 23, 19, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
     evidence = record_receipts(tmp_path, "2026-07-23", now=now)
     assert set(evidence["datasets"]) == {"gdhs_daily", "fina_indicator", "universe_csi1000_pit"}
-    payload = pd.read_json(tmp_path / "source_publish_times.json", typ="series")
-    assert payload["gdhs_daily"] == "2026-07-23T19:30:00+08:00"
+    import json
+    payload = json.loads((tmp_path / "source_publish_times.json").read_text(encoding="utf-8"))
+    assert receipt_for(payload, "gdhs_daily", "2026-07-23")["published_at"] == "2026-07-23T19:30:00+08:00"
     assert (tmp_path / "pit_receipts" / "trade_date=2026-07-23.json").is_file()
 
     recovered = verify_recorded_receipt(tmp_path, "2026-07-23")

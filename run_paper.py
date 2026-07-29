@@ -108,6 +108,7 @@ def main() -> int:
             output_root / args.run_id, project_root=PROJECT, profile_path=Path(args.profile),
             strategy_ids=ids, book_kind=args.book_kind,
             first_eligible_trade_date=args.first_eligible_trade_date,
+            history_start=args.history_start,
             activation_policy_path=Path(args.activation_policy),
             supersedes_book=Path(args.supersedes_book) if args.supersedes_book else None,
         )
