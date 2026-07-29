@@ -140,11 +140,13 @@ def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwar
     per-regime optimal variant dynamically.  Industry neutralisation is active
     (both factor-level and portfolio-level) via ``enforce_industry=True``.
     """
+    pool = kwargs.pop("pool", "csi1000")
     signals, obs = build_e5c(root, start, end, data_provider=data_provider,
                               variant="e5c",
                               top_n=30,
                               capacity_adaptation=True,
-                              enforce_industry=True)
+                              enforce_industry=True,
+                              pool=pool)
     if not signals.empty:
         signals = signals.copy()
         signals["strategy_id"] = "e5c"
@@ -197,12 +199,15 @@ def _make_e5c_variant_builder(variant: str):
         capacity_adaptation: bool = True,
         enforce_industry: bool = True,
         regime_map: dict[str, str] | None = None,
+        pool: str = "csi1000",
+        **kwargs,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         signals, obs = build_e5c(root, start, end, data_provider=data_provider,
                                   variant=variant,
                                   capacity_adaptation=capacity_adaptation,
                                   regime_map=regime_map,
-                                  enforce_industry=enforce_industry)
+                                  enforce_industry=enforce_industry,
+                                  pool=pool)
         if not signals.empty:
             signals = signals.copy()
             signals["strategy_id"] = f"e5c_{variant}"

@@ -108,6 +108,26 @@ CONTRACTS: dict[str, DatasetContract] = {
         ("exchange", "trade_date", "is_open"),
         "T_PREOPEN", "calendar flags", "PASS",
     ),
+    "benchmark_csi300": DatasetContract(
+        "benchmark_csi300", "local_tushare/1.0", ("trade_date",),
+        ("trade_date", "close", "daily_return"),
+        "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
+    ),
+    "benchmark_csi500": DatasetContract(
+        "benchmark_csi500", "local_tushare/1.0", ("trade_date",),
+        ("trade_date", "close", "daily_return"),
+        "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
+    ),
+    "benchmark_csi800": DatasetContract(
+        "benchmark_csi800", "local_tushare/1.0", ("trade_date",),
+        ("trade_date", "close", "daily_return"),
+        "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
+    ),
+    "benchmark_csi2000": DatasetContract(
+        "benchmark_csi2000", "local_tushare/1.0", ("trade_date",),
+        ("trade_date", "close", "daily_return"),
+        "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
+    ),
     "benchmark_csi1000": DatasetContract(
         "benchmark_csi1000", "local_tushare/1.0", ("trade_date",),
         ("trade_date", "close", "daily_return"),
@@ -131,6 +151,46 @@ CONTRACTS: dict[str, DatasetContract] = {
         ("stock_code", "trade_date", "factor_basis_mom_ic", "factor_basis_mtrend_lowvol", "factor_basis_ic_sma20"),
         "T_AFTER_CLOSE_POLICY", "factor scores", "WARN",
     ),
+    "universe_csi300": DatasetContract(
+        "universe_csi300", "local_tushare/1.0", ("stock_code",),
+        ("stock_code",),
+        "SNAPSHOT_ASOF_APPROXIMATE", "constituent snapshot", "WARN",
+    ),
+    "universe_csi300_pit": DatasetContract(
+        "universe_csi300_pit", "local_tushare/1.0", ("snapshot_date", "stock_code"),
+        ("snapshot_date", "stock_code", "weight"),
+        "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
+    ),
+    "universe_csi500": DatasetContract(
+        "universe_csi500", "local_tushare/1.0", ("stock_code",),
+        ("stock_code",),
+        "SNAPSHOT_ASOF_APPROXIMATE", "constituent snapshot", "WARN",
+    ),
+    "universe_csi500_pit": DatasetContract(
+        "universe_csi500_pit", "local_tushare/1.0", ("snapshot_date", "stock_code"),
+        ("snapshot_date", "stock_code", "weight"),
+        "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
+    ),
+    "universe_csi800": DatasetContract(
+        "universe_csi800", "local_tushare/1.0", ("stock_code",),
+        ("stock_code",),
+        "SNAPSHOT_ASOF_APPROXIMATE", "constituent snapshot", "WARN",
+    ),
+    "universe_csi800_pit": DatasetContract(
+        "universe_csi800_pit", "local_tushare/1.0", ("snapshot_date", "stock_code"),
+        ("snapshot_date", "stock_code", "weight"),
+        "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
+    ),
+    "universe_csi2000": DatasetContract(
+        "universe_csi2000", "local_tushare/1.0", ("stock_code",),
+        ("stock_code",),
+        "SNAPSHOT_ASOF_APPROXIMATE", "constituent snapshot", "WARN",
+    ),
+    "universe_csi2000_pit": DatasetContract(
+        "universe_csi2000_pit", "local_tushare/1.0", ("snapshot_date", "stock_code"),
+        ("snapshot_date", "stock_code", "weight"),
+        "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
+    ),
     "universe_csi1000": DatasetContract(
         "universe_csi1000", "local_tushare/1.0", ("stock_code",),
         ("stock_code",),
@@ -140,6 +200,16 @@ CONTRACTS: dict[str, DatasetContract] = {
         "universe_csi1000_pit", "local_tushare/1.0", ("snapshot_date", "stock_code"),
         ("snapshot_date", "stock_code", "weight"),
         "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
+    ),
+    "universe_csi_all": DatasetContract(
+        "universe_csi_all", "local_tushare/1.0", ("stock_code",),
+        ("stock_code",),
+        "SNAPSHOT_ASOF_APPROXIMATE", "constituent snapshot", "WARN",
+    ),
+    "universe_csi_all_pit": DatasetContract(
+        "universe_csi_all_pit", "local_tushare/1.0", ("snapshot_date", "stock_code"),
+        ("snapshot_date", "stock_code", "weight"),
+        "T_AFTER_CLOSE_POLICY", "approximate all-A from stock_basic", "WARN",
     ),
     "gdhs_daily": DatasetContract(
        "gdhs_daily", "local_tushare/1.1", ("stock_code", "trade_date"),

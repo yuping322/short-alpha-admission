@@ -453,14 +453,16 @@ def _lookback_date(start: str, lookback_days: int = _WARMUP_LOOKBACK) -> str:
 
 def _load_raw_data(
     data_provider: MarketDataProvider, start: str, end: str | None,
+    pool: str = "csi1000",
 ) -> pd.DataFrame:
     """Load daily OHLCV and fundamentals with warmup lookback.
 
     Returns a sorted DataFrame with columns from ``stock_daily`` and
-    ``daily_basic`` for the period [warmup_start, end].
+    ``daily_basic`` for the period [warmup_start, end], filtered to *pool*.
     """
+    codes = data_provider.universe(pool, as_of=end or start)
     lb_start = _lookback_date(start)
-    request = DataRequest.build(start=lb_start, end=end)
+    request = DataRequest.build(start=lb_start, end=end, stock_codes=codes)
 
     daily = data_provider.read("stock_daily", request)
     if daily.empty:
@@ -687,6 +689,7 @@ def build_e5c(
     enforce_industry: bool = False,
     regime_map: dict[str, str] | None = None,
    regime: str | None = None,
+    pool: str = "csi1000",
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """E5c strategy with embedded factor computation.
 
@@ -701,6 +704,8 @@ def build_e5c(
         * ``RISK_ON``          → normal operation (default ``e5c`` variant)
         * ``STRESS``           → switches to ``e6_gate`` (risk temperature)
         * ``NEUTRAL_ROTATION`` → switches to ``a_plus`` (broader alpha)
+    pool : str
+        Index universe pool (default ``csi1000``).
 
     Returns
     -------
@@ -717,7 +722,7 @@ def build_e5c(
     else:
         resolved_variant = _resolve_regime_variant(variant, regime)
 
-    panel = _load_raw_data(data_provider, start, end)
+    panel = _load_raw_data(data_provider, start, end, pool=pool)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

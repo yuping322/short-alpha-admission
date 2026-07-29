@@ -138,15 +138,24 @@ class LocalTushareProvider:
             "stock_basic": self._stock_basic,
             "st_flags_pit": self._st_flags_pit,
             "trade_calendar": self._trade_calendar,
-            "benchmark_csi1000": self._benchmark_csi1000,
             "industry_pit": self._industry_pit,
             "option_pcr": self._option_pcr,
             "lhb_detail_summary": self._lhb_detail_summary,
             "e5c_factor_cache": self._e5c_factor_cache,
            "gdhs_daily": self._gdhs_daily,
             "fina_indicator": self._fina_indicator,
-            "universe_csi1000_pit": self._universe_csi1000_pit,
-       }
+        }
+        # Dynamic dispatch for benchmark_{pool} and universe_{pool}_pit
+        if canonical.startswith("benchmark_") and canonical not in dispatch:
+            pool = canonical.removeprefix("benchmark_")
+            dispatch[canonical] = lambda req, p=pool: self._benchmark(req, pool=p)
+        elif canonical.endswith("_pit") and canonical not in dispatch:
+            # Handle both "universe_csi300_pit" and plain "{pool}_pit"
+            if canonical.startswith("universe_"):
+                pool = canonical.removeprefix("universe_").removesuffix("_pit")
+            else:
+                pool = canonical.removesuffix("_pit")
+            dispatch[canonical] = lambda req, p=pool: self._universe_pit(req, pool=p)
         if canonical not in dispatch:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
         frame, paths, issues = dispatch[canonical](request)
@@ -157,19 +166,40 @@ class LocalTushareProvider:
         self._cache[key] = frame
         return frame.copy()
 
-    def universe(self, pool: str, as_of: str | None = None) -> list[str]:
-        if pool != "csi1000":
-            raise DataContractError(f"only csi1000 is implemented for local provider, got {pool!r}")
+    def _universe_text_paths(self, pool: str) -> list[tuple[pd.Timestamp, Path]]:
         directory = self.data_root / "universe"
+        prefix = f"{pool}_"
         candidates: list[tuple[pd.Timestamp, Path]] = []
-        for path in directory.glob("csi1000_*.txt"):
-            suffix = path.stem.removeprefix("csi1000_")
+        for path in directory.glob(f"{prefix}*.txt"):
+            suffix = path.stem.removeprefix(prefix)
             parsed = pd.to_datetime(f"{suffix}-01" if len(suffix) == 7 else suffix, errors="coerce")
             if pd.notna(parsed):
                 candidates.append((parsed, path))
-        if not candidates:
-            raise DataContractError("local CSI1000 universe snapshots are missing")
         candidates.sort(key=lambda item: item[0])
+        return candidates
+
+    def _universe_all(self, as_of: str | None = None) -> list[str]:
+        all_stocks = self.read("stock_basic", DataRequest.build())
+        if all_stocks.empty:
+            raise DataContractError("stock_basic is required to build CSI_ALL universe")
+        codes = sorted(all_stocks["stock_code"].dropna().unique())
+        if not codes:
+            raise DataContractError("stock_basic returned no stock codes for CSI_ALL")
+        request = DataRequest.build(end=as_of or "2099-12-31")
+        frame = pd.DataFrame({"stock_code": codes})
+        self._record("universe_csi_all", request, frame, [], [
+            "universe_approximated_from_stock_basic",
+        ])
+        return codes
+
+    def universe(self, pool: str, as_of: str | None = None) -> list[str]:
+        if pool == "csi_all":
+            return self._universe_all(as_of)
+        if pool not in {"csi300", "csi500", "csi800", "csi1000", "csi2000", "csi_all"}:
+            raise DataContractError(f"unknown pool: {pool!r}")
+        candidates = self._universe_text_paths(pool)
+        if not candidates:
+            raise DataContractError(f"local {pool} universe snapshots are missing")
         limit = pd.Timestamp(as_of) if as_of else candidates[-1][0]
         chosen = [item for item in candidates if item[0] <= limit]
         snapshot_date, path = chosen[-1] if chosen else candidates[0]
@@ -179,21 +209,42 @@ class LocalTushareProvider:
             raise DataContractError(f"universe snapshot is empty: {path}")
         request = DataRequest.build(end=str(limit.date()))
         frame = pd.DataFrame({"stock_code": codes})
-        self._record("universe_csi1000", request, frame, [path], [
+        self._record(f"universe_{pool}", request, frame, [path], [
             "universe_snapshot_asof_approximate",
             f"snapshot_date:{snapshot_date.date()}",
         ])
         return codes
 
     def universe_history(self, pool: str, start: str, end: str | None = None) -> pd.DataFrame:
-        if pool != "csi1000":
-            raise DataContractError(f"only csi1000 is implemented for local provider, got {pool!r}")
-        return self.read("universe_csi1000_pit", DataRequest.build(start, end))
+        if pool == "csi_all":
+            return self._universe_all_history(start, end)
+        if pool not in {"csi300", "csi500", "csi800", "csi1000", "csi2000", "csi_all"}:
+            raise DataContractError(f"unknown pool: {pool!r}")
+        dataset_id = f"universe_{pool}_pit"
+        return self.read(dataset_id, DataRequest.build(start, end))
+
+    def _universe_all_history(self, start: str, end: str | None = None) -> pd.DataFrame:
+        all_stocks = self.read("stock_basic", DataRequest.build())
+        if all_stocks.empty:
+            return pd.DataFrame()
+        codes = sorted(all_stocks["stock_code"].dropna().unique())
+        rows = []
+        for code in codes:
+            rows.append({"snapshot_date": pd.Timestamp("2000-01-01"), "stock_code": code, "weight": None})
+        result = pd.DataFrame(rows)
+        self._record("universe_csi_all_pit", DataRequest.build(start, end), result, [], [
+            "universe_approximated_from_stock_basic",
+        ])
+        return result
 
     def _universe_csi1000_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        path = self.data_root / "tushare" / "index_weight" / "csi1000_pit.parquet"
+        return self._universe_pit(request, pool="csi1000")
+
+    def _universe_pit(self, request: DataRequest, pool: str = "csi1000") -> tuple[pd.DataFrame, list[Path], list[str]]:
+        path = self.data_root / "tushare" / "index_weight" / f"{pool}_pit.parquet"
+        ds_id = f"universe_{pool}_pit"
         if not path.exists():
-            return self._empty("universe_csi1000_pit"), [], ["source_missing"]
+            return self._empty(ds_id), [], ["source_missing"]
         frame = pd.read_parquet(path)
         frame["snapshot_date"] = pd.to_datetime(frame["snapshot_date"], errors="coerce")
         frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
@@ -380,6 +431,12 @@ class LocalTushareProvider:
         # daily bars contain the sessions.  Repair the calendar in memory from
         # the benchmark's observed dates; never invent a session from weekdays.
         benchmark_path = self.data_root / "benchmark" / "benchmark_csi1000.parquet"
+        # Also check pool-specific benchmarks for calendar repair
+        for bm_pool in ("csi300", "csi500", "csi800", "csi2000"):
+            alt_path = self.data_root / "benchmark" / f"benchmark_{bm_pool}.parquet"
+            if alt_path.exists():
+                benchmark_path = alt_path
+                break
         issues: list[str] = []
         if benchmark_path.exists():
             benchmark = pd.read_parquet(benchmark_path, columns=["trade_date"])
@@ -404,9 +461,13 @@ class LocalTushareProvider:
         return frame, [path] + ([benchmark_path] if issues else []), issues
 
     def _benchmark_csi1000(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        path = self.data_root / "benchmark" / "benchmark_csi1000.parquet"
+        return self._benchmark(request, pool="csi1000")
+
+    def _benchmark(self, request: DataRequest, pool: str = "csi1000") -> tuple[pd.DataFrame, list[Path], list[str]]:
+        path = self.data_root / "benchmark" / f"benchmark_{pool}.parquet"
+        ds_id = f"benchmark_{pool}"
         if not path.exists():
-            return self._empty("benchmark_csi1000"), [], ["source_missing"]
+            return self._empty(ds_id), [], ["source_missing"]
         frame = self._date_filter(pd.read_parquet(path), request)
         return frame, [path], []
 

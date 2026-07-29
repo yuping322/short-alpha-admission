@@ -71,10 +71,9 @@ def _enrich_prices(provider: MarketDataProvider, signals: pd.DataFrame, start: s
 
 
 def _calendar(provider: MarketDataProvider, start: str, end: str | None, benchmark_id: str = "csi1000") -> tuple[pd.DataFrame, pd.DataFrame]:
-    if benchmark_id != "csi1000":
-        raise RuntimeError(f"unsupported benchmark for local provider: {benchmark_id}")
+    benchmark_ds = f"benchmark_{benchmark_id}"
     request = DataRequest.build(start=start, end=end)
-    benchmark = provider.read("benchmark_csi1000", request)
+    benchmark = provider.read(benchmark_ds, request)
     if benchmark.empty:
         raise RuntimeError(f"{benchmark_id} benchmark is required by the shared runner")
     benchmark["trade_date"] = pd.to_datetime(benchmark["trade_date"])
@@ -484,6 +483,14 @@ def run_registered(
                     continue
                 # Build regime_map from daily_activation if available (方向二)
                 builder_kwargs = {}
+                # Pass pool from strategy allocation config if present
+                pool_from_config = config.extra.get("pool") or next(
+                    (item.get("pool") for item in config.extra.get("strategies", [])
+                     if item.get("strategy_id") == spec.strategy_id),
+                    None,
+                )
+                if pool_from_config:
+                    builder_kwargs["pool"] = pool_from_config
                 if not daily_activation.empty:
                     strategy_regime = daily_activation[daily_activation.strategy_id == spec.strategy_id]
                     if not strategy_regime.empty:
