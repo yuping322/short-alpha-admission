@@ -189,7 +189,7 @@ run_with_retry refresh "$PYTHON" -u "$PROJECT/ops/run_with_timeout.py" \
 # date-scoped receipt means only that sleeve must be fail-closed.  Surface the
 # dedicated incident while allowing unrelated paper sleeves to continue.
 LHB_ALERT_FILE="$ALERT_DIR/lhb_data_${TRADE_DATE//-/}.json"
-if [ -f "$LHB_ALERT_FILE" ] && rg -q '"status": "OPEN"' "$LHB_ALERT_FILE"; then
+if [ -f "$LHB_ALERT_FILE" ] && grep -q '"status": "OPEN"' "$LHB_ALERT_FILE"; then
     PIPELINE_DEGRADED=1
     notify_failure lhb_source
 fi

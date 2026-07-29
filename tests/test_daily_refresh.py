@@ -11,6 +11,7 @@ from short_alpha_admission.refresh.orchestrator import DailyRefresh
 from short_alpha_admission.refresh.sources import AksharePCRSource, EmbeddedE5CFactorSource, RoutedSource
 from short_alpha_admission.refresh.publish import _merge, commit_staged_publications, publish_dataset
 from short_alpha_admission.market_data import DataRequest, LocalTushareProvider
+from ops.daily_refresh import _record_lhb_alert
 
 
 class FakeTushare:
@@ -126,6 +127,24 @@ def test_refresh_blocks_and_does_not_publish_if_one_source_is_bad(tmp_path: Path
     assert result.source_status.loc[result.source_status.dataset_id.eq("moneyflow"), "status"].iloc[0] == "BLOCK"
 
 
+def test_lhb_failure_degrades_only_its_sleeve_and_does_not_publish_fake_receipt(tmp_path: Path) -> None:
+    class BrokenLhb(FakeTushare):
+        def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
+            if dataset_id == "lhb_detail_summary":
+                raise ConnectionError("vendor unavailable")
+            return super().fetch(dataset_id, trade_date)
+
+    result = DailyRefresh(tmp_path, BrokenLhb()).run("2026-07-17")
+
+    assert result.status == "DATA_READY"
+    lhb = result.source_status.loc[result.source_status.dataset_id.eq("lhb_detail_summary")].iloc[0]
+    assert (lhb.status, lhb.reason, bool(lhb.published)) == ("BLOCK", "fetch_error:ConnectionError", False)
+    assert (tmp_path / "data" / "daily_refresh" / "stock_daily" / "trade_date=2026-07-17.parquet").exists()
+    assert not (tmp_path / "data" / "daily_refresh" / "lhb_detail_summary" / "trade_date=2026-07-17.parquet").exists()
+    receipts = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
+    assert "lhb_detail_summary" not in receipts
+
+
 def test_calendar_can_be_derived_only_when_same_day_stock_data_proves_market_open(tmp_path: Path) -> None:
     class NoCalendar(FakeTushare):
         def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
@@ -194,6 +213,17 @@ def test_lhb_confirmed_empty_response_keeps_release_ready_and_records_receipt(tm
                 return pd.DataFrame()
             return super().fetch(dataset_id, trade_date)
 
+    # Seed both a legacy row and a non-empty same-day overlay.  The confirmed
+    # empty retry must suppress both instead of leaking a ghost signal.
+    legacy_dir = tmp_path / "data" / "tushare" / "lhb_detail"
+    legacy_dir.mkdir(parents=True)
+    FakeTushare().fetch("lhb_detail_summary", "2026-07-17").to_parquet(
+        legacy_dir / "lhb_detail_2026.parquet", index=False,
+    )
+    DailyRefresh(tmp_path, FakeTushare()).run(
+        "2026-07-17", datasets=("lhb_detail_summary",), publish=True,
+    )
+
     result = DailyRefresh(tmp_path, QuietLhb()).run(
         "2026-07-17", datasets=("lhb_detail_summary",), publish=True,
     )
@@ -202,6 +232,35 @@ def test_lhb_confirmed_empty_response_keeps_release_ready_and_records_receipt(tm
     assert (row.status, row.reason) == ("WARN", "confirmed_no_event_rows")
     receipt = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
     assert receipt["lhb_detail_summary"]["trade_date"] == "2026-07-17"
+    overlay = tmp_path / "data" / "daily_refresh" / "lhb_detail_summary" / "trade_date=2026-07-17.parquet"
+    assert overlay.exists()
+    assert pd.read_parquet(overlay).empty
+    provider = LocalTushareProvider(tmp_path)
+    events = provider.read("lhb_detail_summary", DataRequest.build(start="2026-07-17", end="2026-07-17"))
+    assert events.empty
+
+
+def test_lhb_alert_transitions_from_open_to_recovered(tmp_path: Path, monkeypatch) -> None:
+    release = tmp_path / "release"
+    release.mkdir()
+    alert_dir = tmp_path / "alerts"
+    monkeypatch.setenv("SAA_ALERT_DIR", str(alert_dir))
+    status_path = release / "source_status.csv"
+    pd.DataFrame([{
+        "dataset_id": "lhb_detail_summary", "status": "WARN",
+        "reason": "event_source_unconfirmed_or_stale", "row_count": 0,
+    }]).to_csv(status_path, index=False)
+
+    _record_lhb_alert(release, "2026-07-17")
+    alert_path = alert_dir / "lhb_data_20260717.json"
+    assert json.loads(alert_path.read_text(encoding="utf-8"))["status"] == "OPEN"
+
+    pd.DataFrame([{
+        "dataset_id": "lhb_detail_summary", "status": "PASS",
+        "reason": "current_trade_date_present", "row_count": 12,
+    }]).to_csv(status_path, index=False)
+    _record_lhb_alert(release, "2026-07-17")
+    assert json.loads(alert_path.read_text(encoding="utf-8"))["status"] == "RECOVERED"
 
 
 def test_local_provider_prefers_a_daily_overlay_over_a_legacy_stock_file(tmp_path: Path) -> None:

@@ -70,7 +70,12 @@ def _write_publication(frame: pd.DataFrame, target: Path, data_root: Path, stage
 
 
 def publish_dataset(
-    data_root: Path, dataset_id: str, incoming: pd.DataFrame, *, stage_root: Path | None = None,
+    data_root: Path,
+    dataset_id: str,
+    incoming: pd.DataFrame,
+    *,
+    stage_root: Path | None = None,
+    trade_date: str | None = None,
 ) -> list[dict[str, object]]:
     """Prepare an already validated batch for canonical publication.
 
@@ -80,12 +85,15 @@ def publish_dataset(
     """
     relative, per_stock = DESTINATIONS[dataset_id]
     if dataset_id in DAILY_OVERLAY_DATASETS:
-        if incoming.empty:
+        if incoming.empty and dataset_id != "lhb_detail_summary":
             return []
-        date = pd.Timestamp(incoming["trade_date"].iloc[0]).strftime("%Y-%m-%d")
+        if incoming.empty and trade_date is None:
+            raise ValueError("trade_date is required for an empty LHB publication")
+        date = pd.Timestamp(trade_date if incoming.empty else incoming["trade_date"].iloc[0]).strftime("%Y-%m-%d")
         target = data_root / "daily_refresh" / dataset_id / f"trade_date={date}.parquet"
         sort_keys = [column for column in ["stock_code", "trade_date", "event_id"] if column in incoming]
-        staged = _write_publication(incoming.sort_values(sort_keys), target, data_root, stage_root)
+        artifact = incoming.sort_values(sort_keys) if sort_keys else incoming.copy()
+        staged = _write_publication(artifact, target, data_root, stage_root)
         return [{"path": str(target), "rows": int(len(incoming)), "sha256": sha256(staged)}]
     if dataset_id == "e5c_factor_cache":
         if incoming.empty:

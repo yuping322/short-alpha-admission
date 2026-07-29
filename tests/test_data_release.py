@@ -58,3 +58,31 @@ def test_release_profile_hash_is_part_of_identity(tmp_path: Path, monkeypatch) -
     # receipt is published beside it.
     legacy_manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8"))
     assert legacy_manifest["profile_sha256"] == "old-profile"
+
+
+def test_same_status_retry_supersedes_stale_lhb_evidence(tmp_path: Path, monkeypatch) -> None:
+    profile = tmp_path / "forward.yaml"
+    profile.write_text("schema_version: admission_config/1.1\n", encoding="utf-8")
+    release_root = tmp_path / "releases"
+    warning = pd.DataFrame([{
+        "strategy_id": "lhb_overlay", "dataset_id": "lhb_detail_summary",
+        "logical_name": "lhb_detail_summary", "trade_date": "2026-07-17",
+        "status": "WARN", "reason": "event_source_unconfirmed_or_stale", "row_count": 0,
+    }])
+    recovered = warning.assign(
+        status="PASS", reason="current_trade_date_present", row_count=12,
+    )
+    responses = iter([(warning, {"provider_id": "fake"}), (recovered, {"provider_id": "fake"})])
+    monkeypatch.setattr(data_release, "data_release_root", lambda _: release_root)
+    monkeypatch.setattr(data_release, "verify_release", lambda *_: next(responses))
+
+    first = data_release.publish_existing_release(tmp_path, tmp_path, profile, "2026-07-17")
+    assert pd.read_csv(first / "source_status.csv").iloc[0].status == "WARN"
+
+    second = data_release.publish_existing_release(tmp_path, tmp_path, profile, "2026-07-17")
+
+    assert second == first
+    assert pd.read_csv(second / "source_status.csv").iloc[0].status == "PASS"
+    superseded = list((release_root / ".superseded_release_artifacts").glob("trade_date=2026-07-17.*"))
+    assert len(superseded) == 1
+    assert pd.read_csv(superseded[0] / "source_status.csv").iloc[0].status == "WARN"

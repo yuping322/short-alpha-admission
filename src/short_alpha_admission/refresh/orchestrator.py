@@ -36,7 +36,7 @@ class RefreshResult:
 
 
 class DailyRefresh:
-    """Refresh a date as an auditable release; no partial source is published."""
+    """Refresh a date as an auditable release with per-sleeve event isolation."""
 
     def __init__(self, root: Path, source: DailySource, output_root: Path | None = None) -> None:
         self.root = Path(root)
@@ -90,7 +90,14 @@ class DailyRefresh:
                 normalized = normalize(dataset_id, raw)
                 normalized.to_parquet(stage / f"{dataset_id}.parquet", index=False)
                 check = validate(dataset_id, normalized, date)
-                staged[dataset_id] = normalized if check.status == "PASS" else pd.DataFrame()
+                # A confirmed empty event response is authoritative too.  Keep
+                # its canonical zero-row schema so publication can replace an
+                # older same-day overlay with an explicit empty tombstone.  A
+                # BLOCK response is never staged: retaining the last known
+                # cache plus a stale receipt makes the paper sleeve fail closed
+                # without fabricating a successful empty observation.
+                if check.status in {"PASS", "WARN"}:
+                    staged[dataset_id] = normalized
                 rows.append({"dataset_id": dataset_id, "status": check.status, "reason": check.reason,
                              "row_count": check.row_count, "symbol_count": check.symbol_count,
                              "started_at": started, "finished_at": fetched_at_utc(),
@@ -127,13 +134,18 @@ class DailyRefresh:
                 check.status, "derived_open_from_stock_daily", check.row_count, check.symbol_count,
                 sha256(stage / "trade_calendar.parquet"),
             ]
-        ready = not board.status.eq("BLOCK").any()
+        # Sparse event feeds have their own paper sleeve gate.  Their failure
+        # must be visible and must block that sleeve, but must not prevent
+        # unrelated, healthy datasets from being atomically published.
+        hard_blocks = board.status.eq("BLOCK") & ~board.dataset_id.isin(EVENT_DATASETS)
+        ready = not hard_blocks.any()
         published: dict[str, list[dict[str, object]]] = {}
         if ready and publish:
             publish_stage = stage / "publish"
             for dataset_id, frame in staged.items():
                 published[dataset_id] = publish_dataset(
                     self.data_root, dataset_id, frame, stage_root=publish_stage,
+                    trade_date=date,
                 )
                 # No canonical target is visible during preparation.
                 self._write_json_atomic(out / "publish_progress.json", {
@@ -177,7 +189,7 @@ class DailyRefresh:
             })
             self._write_json_atomic(receipt_path, existing_receipts)
         status = "DATA_READY" if ready else "DATA_BLOCKED"
-        board["published"] = bool(ready and publish)
+        board["published"] = board["dataset_id"].isin(published) if ready and publish else False
         board.to_csv(out / "source_status.csv", index=False)
         coverage = board[["dataset_id", "row_count", "symbol_count", "status", "reason"]]
         coverage.to_csv(out / "coverage.csv", index=False)

@@ -530,14 +530,20 @@ class LocalTushareProvider:
 
         overlay_frames = [pd.read_parquet(path) for path in overlays]
         overlay = pd.concat(overlay_frames, ignore_index=True) if overlay_frames else pd.DataFrame(columns=keep)
+        # The date in the overlay filename is authoritative even when its
+        # parquet has zero rows.  Such a file is a tombstone proving the feed
+        # was queried and the correct result was "no events"; it must suppress
+        # legacy rows cached for the same date.
+        overlay_dates = {
+            pd.Timestamp(path.stem.removeprefix("trade_date="))
+            for path in overlays
+        }
+        if overlay_dates:
+            legacy = legacy.loc[~legacy["trade_date"].isin(overlay_dates)]
         if not overlay.empty:
             overlay["trade_date"] = pd.to_datetime(overlay["trade_date"], errors="coerce")
             overlay["stock_code"] = overlay["stock_code"].map(normalize_stock_code)
             overlay = overlay[[column for column in keep if column in overlay.columns]].dropna(subset=["trade_date", "stock_code"])
-            # A date-scoped overlay is an authoritative retry of the whole
-            # vendor response.  Drop all legacy rows for that date, not only
-            # matching event ids (legacy ids are intentionally unstable).
-            legacy = legacy.loc[~legacy["trade_date"].isin(set(overlay["trade_date"]))]
         result = pd.concat([legacy, overlay], ignore_index=True)
         result = self._date_filter(result, request)
         if request.stock_codes:
