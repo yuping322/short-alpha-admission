@@ -1,6 +1,6 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-07-28`。
+盘点日期：`2026-07-29`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper、允许 production 是四个不同的结论；本文只报告有代码或产物证据支持的事实。
 
@@ -8,7 +8,7 @@
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
 
-发布链路：v0.1.19 在 v0.1.13 冻结计算 runtime 外提供统一的正式盘/候选盘调度控制层，并把候选盘升级为可搜索、筛选、排序和全策略图形比较的每日总页；逐策略 HTML 同时展示收益曲线、累计收益/回撤、执行质量、完整选股/订单/成交/持仓明细和 manifest 哈希。正式盘与候选盘都由当前控制 release 调度，但计算 pipeline、源码与 Python 明确固定在账本对应的 v0.1.13 release；控制层升级不得把新源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
+发布链路：v0.1.20 同时冻结调度控制层和修正后的正式盘/候选盘计算层，补齐 PIT ST 门禁、数据 read-set、原子 paper session、冻结执行参数、候选组合权重及 review/inventory 口径。逐策略 HTML 继续展示收益曲线、累计收益/回撤、执行质量、完整选股/订单/成交/持仓明细和 manifest 哈希。正式盘与候选盘均由 v0.1.20 release 调度和计算；控制层升级仍不得把新源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
 
 ## 正式运行边界
 
@@ -41,7 +41,7 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-旧 forward books 不再继续运行，历史 session 和 state 均不重写；版本切换时只追加 `book_closure.json` 与 `cancelled_at_cutover.csv`，明确记录未进入后继账本的 T+1 待处理订单。v0.1.12 正式账本保留 7 月 23–24 日恢复后的完整证据。v0.1.13 runtime 使用 `forward_paper_daily_v7_0_1_13` 与 `forward_paper_candidates_v2_0_1_13` 作为当前账本标识，首个 eligible trade date 为 2026-07-27；v0.1.19 只负责调度、关闭审计与报告，不进入冻结账本的策略计算路径。
+旧 forward books 不再继续运行，历史 session 和 state 均不重写；版本切换时只追加 `book_closure.json` 与 `cancelled_at_cutover.csv`，明确记录未进入后继账本的 T+1 待处理订单。v0.1.12 正式账本保留 7 月 23–24 日恢复后的完整证据；v0.1.13 账本保留 7 月 27–28 日证据并在 v0.1.20 切换时关闭。v0.1.20 runtime 使用 `forward_paper_daily_v7_0_1_20` 与 `forward_paper_candidates_v2_0_1_20` 作为当前账本标识，首个 eligible trade date 为 2026-07-29。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 
