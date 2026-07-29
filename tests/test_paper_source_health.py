@@ -76,3 +76,35 @@ def test_financial_indicator_alias_is_a_carry_forward_pit_snapshot(tmp_path):
 
     assert snapshot.status == "WARN"
     assert "source_ends_before_run" in snapshot.issues
+
+
+class _LhbCard:
+    strategy_id = "lhb_overlay"
+    data_sources = [{"logical_name": "lhb_detail_summary"}]
+
+
+class _EmptyLhbProvider(_Provider):
+    def __init__(self, receipt=None):
+        super().__init__()
+        self.receipt = receipt
+
+    def read(self, dataset_id, request):
+        assert dataset_id == "lhb_detail_summary"
+        return pd.DataFrame(columns=["stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint"])
+
+    def publication_receipt(self, dataset_id):
+        assert dataset_id == "lhb_detail_summary"
+        return self.receipt
+
+
+def test_lhb_without_a_current_source_receipt_blocks_only_lhb_sleeve():
+    health = _source_health(_EmptyLhbProvider(), [_LhbCard()], "2026-07-17")
+    row = health.iloc[0]
+    assert (row.status, row.reason) == ("BLOCK", "event_source_unconfirmed_or_stale")
+
+
+def test_lhb_confirmed_quiet_day_is_a_valid_zero_signal_outcome():
+    provider = _EmptyLhbProvider({"trade_date": "2026-07-17", "status": "WARN", "row_count": 0})
+    health = _source_health(provider, [_LhbCard()], "2026-07-17")
+    row = health.iloc[0]
+    assert (row.status, row.reason) == ("PASS", "event_source_checked_no_rows")

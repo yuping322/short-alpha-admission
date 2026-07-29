@@ -185,6 +185,15 @@ run_with_retry refresh "$PYTHON" -u "$PROJECT/ops/run_with_timeout.py" \
     "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" refresh \
     --trade-date "$TRADE_DATE" --profile "$PROFILE"
 
+# LHB is an event feed: a confirmed quiet day is healthy, but a missing
+# date-scoped receipt means only that sleeve must be fail-closed.  Surface the
+# dedicated incident while allowing unrelated paper sleeves to continue.
+LHB_ALERT_FILE="$ALERT_DIR/lhb_data_${TRADE_DATE//-/}.json"
+if [ -f "$LHB_ALERT_FILE" ] && rg -q '"status": "OPEN"' "$LHB_ALERT_FILE"; then
+    PIPELINE_DEGRADED=1
+    notify_failure lhb_source
+fi
+
 printf '[%s] regime check %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_once regime_check env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
     --trade-date "$TRADE_DATE" --profile "$PROFILE" --policy "$REGIME_POLICY" \

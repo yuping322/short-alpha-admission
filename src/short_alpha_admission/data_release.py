@@ -78,7 +78,14 @@ def verify_release(root: Path, project_root: Path, profile_path: Path, trade_dat
     config, specs, cards = profile_requirements(project_root, profile_path)
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
-    health = pd.concat([_mandatory_daily_health(provider, date), _source_health(provider, cards, date)], ignore_index=True)
+    # A failed event source should be visible in the release and trigger its
+    # dedicated alert, while unrelated sleeves remain runnable.  The paper
+    # runner evaluates the same health with the default BLOCK and skips only
+    # the affected LHB strategy.
+    health = pd.concat([
+        _mandatory_daily_health(provider, date),
+        _source_health(provider, cards, date, event_missing_status="WARN"),
+    ], ignore_index=True)
     # A DATA_READY receipt must also carry PIT publication evidence for
     # after-close sources.  Date coverage alone is not enough for an
     # immutable release that will be used by admission or forward paper.

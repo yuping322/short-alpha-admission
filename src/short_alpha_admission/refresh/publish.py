@@ -17,13 +17,16 @@ DESTINATIONS = {
     "option_pcr": ("cross_asset/option_pcr.parquet", False),
     "e5c_factor_cache": ("factor_cache/e5c_embedded_v2", False),
     "industry_pit": ("industry_pit", True),
+    "lhb_detail_summary": ("daily_refresh/lhb_detail_summary", False),
 }
 
 # Historical qsearch caches are one parquet file per stock.  Rewriting every
 # file every evening is slow and makes interruption likely.  Daily releases
 # therefore use small immutable overlays; LocalTushareProvider reads them after
 # the legacy files so a same-key overlay is authoritative.
-DAILY_OVERLAY_DATASETS = {"stock_daily", "stk_limit", "daily_basic", "moneyflow", "industry_pit"}
+DAILY_OVERLAY_DATASETS = {
+    "stock_daily", "stk_limit", "daily_basic", "moneyflow", "industry_pit", "lhb_detail_summary",
+}
 
 
 def sha256(path: Path) -> str:
@@ -81,7 +84,8 @@ def publish_dataset(
             return []
         date = pd.Timestamp(incoming["trade_date"].iloc[0]).strftime("%Y-%m-%d")
         target = data_root / "daily_refresh" / dataset_id / f"trade_date={date}.parquet"
-        staged = _write_publication(incoming.sort_values(["stock_code", "trade_date"]), target, data_root, stage_root)
+        sort_keys = [column for column in ["stock_code", "trade_date", "event_id"] if column in incoming]
+        staged = _write_publication(incoming.sort_values(sort_keys), target, data_root, stage_root)
         return [{"path": str(target), "rows": int(len(incoming)), "sha256": sha256(staged)}]
     if dataset_id == "e5c_factor_cache":
         if incoming.empty:

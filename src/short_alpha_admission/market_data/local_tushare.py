@@ -94,9 +94,26 @@ class LocalTushareProvider:
         try:
             payload = json.loads(metadata.read_text(encoding="utf-8"))
             value = payload.get(canonical_dataset_id(dataset_id))
+            if isinstance(value, dict):
+                value = value.get("published_at")
             return pd.Timestamp(value).timestamp() if value is not None else None
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             return None
+
+    def publication_receipt(self, dataset_id: str) -> dict[str, object] | None:
+        """Return the auditable date-scoped refresh receipt, when present."""
+        metadata = self.data_root / "source_publish_times.json"
+        if not metadata.exists():
+            return None
+        try:
+            value = json.loads(metadata.read_text(encoding="utf-8")).get(canonical_dataset_id(dataset_id))
+        except (OSError, TypeError, ValueError, json.JSONDecodeError):
+            return None
+        if isinstance(value, dict):
+            return value
+        # Pre-1.2 receipts only carried an instant, not the data date.  They
+        # cannot prove an event feed was checked for a specific T-day.
+        return None
 
 
     def source_file_mtimes(self, dataset_id: str) -> list[dict[str, object]]:
@@ -472,11 +489,13 @@ class LocalTushareProvider:
         if not paths:
             fallback = self.data_root / "lhb_full.parquet"
             paths = [fallback] if fallback.exists() else []
-        if not paths:
+        overlay_dir = self.data_root / "daily_refresh" / "lhb_detail_summary"
+        overlays = sorted(overlay_dir.glob("trade_date=*.parquet")) if overlay_dir.exists() else []
+        if not paths and not overlays:
             return self._empty("lhb_detail_summary"), [], ["source_missing"]
         frames = [pd.read_parquet(path) for path in paths]
         from datetime import timezone
-        for _mtime_path in paths:
+        for _mtime_path in paths + overlays:
             _mtime_stat = _mtime_path.stat()
             _mtimes.append({
                 "path": str(_mtime_path.relative_to(self.root)) if _mtime_path.is_relative_to(self.root) else str(_mtime_path),
@@ -485,34 +504,51 @@ class LocalTushareProvider:
             })
         self._source_file_mtimes["lhb_detail_summary"] = _mtimes
 
-        frame = pd.concat(frames, ignore_index=True)
-        frame["trade_date"] = pd.to_datetime(frame.get("上榜日"), errors="coerce")
-        frame["stock_code"] = frame.get("代码", pd.Series("", index=frame.index)).map(normalize_stock_code)
-        frame["net_buy_ratio"] = pd.to_numeric(frame.get("净买额占总成交比"), errors="coerce")
-        frame["reason_text"] = frame.get("上榜原因", pd.Series(pd.NA, index=frame.index))
-        frame["pct_change"] = pd.to_numeric(frame.get("涨跌幅"), errors="coerce")
-        frame["net_amount_ratio"] = pd.to_numeric(frame.get("净买额占总成交比"), errors="coerce")
-        frame["net_buy_cny"] = pd.to_numeric(frame.get("龙虎榜净买额"), errors="coerce")
-        frame["float_mv_cny"] = pd.to_numeric(frame.get("流通市值"), errors="coerce")
-        frame["turnover_rate"] = pd.to_numeric(frame.get("换手率"), errors="coerce")
-        frame["source_download_batch"] = frame.get("下载批次月", pd.Series(pd.NA, index=frame.index))
-        text = frame.get("解读", pd.Series("", index=frame.index)).astype(str)
-        frame["inst_hint"] = text.str.contains("机构买入", na=False)
-        frame["event_id"] = frame.index.astype(str)
-        frame = self._date_filter(frame, request)
-        if request.stock_codes:
-            frame = frame[frame["stock_code"].isin(set(request.stock_codes))]
-        self._fetched_at["lhb_detail_summary"] = _time_module.time()
         keep = ["stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
                 "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
                 "source_download_batch"]
-        result = frame[keep].dropna(subset=["trade_date", "stock_code"]).copy()
+        if frames:
+            raw = pd.concat(frames, ignore_index=True)
+            raw["trade_date"] = pd.to_datetime(raw.get("上榜日"), errors="coerce")
+            raw["stock_code"] = raw.get("代码", pd.Series("", index=raw.index)).map(normalize_stock_code)
+            raw["net_buy_ratio"] = pd.to_numeric(raw.get("净买额占总成交比"), errors="coerce")
+            raw["reason_text"] = raw.get("上榜原因", pd.Series(pd.NA, index=raw.index))
+            raw["pct_change"] = pd.to_numeric(raw.get("涨跌幅"), errors="coerce")
+            raw["net_amount_ratio"] = pd.to_numeric(raw.get("净买额占总成交比"), errors="coerce")
+            raw["net_buy_cny"] = pd.to_numeric(raw.get("龙虎榜净买额"), errors="coerce")
+            raw["float_mv_cny"] = pd.to_numeric(raw.get("流通市值"), errors="coerce")
+            raw["turnover_rate"] = pd.to_numeric(raw.get("换手率"), errors="coerce")
+            raw["source_download_batch"] = raw.get("下载批次月", pd.Series(pd.NA, index=raw.index))
+            text = raw.get("解读", pd.Series("", index=raw.index)).astype(str)
+            raw["inst_hint"] = text.str.contains("机构买入", na=False)
+            # Legacy aggregates do not contain a stable event identifier. Keep all
+            # rows and make the fallback unique without collapsing distinct reasons.
+            raw["event_id"] = "legacy:" + raw.index.astype(str)
+            legacy = raw[keep].dropna(subset=["trade_date", "stock_code"]).copy()
+        else:
+            legacy = pd.DataFrame(columns=keep)
+
+        overlay_frames = [pd.read_parquet(path) for path in overlays]
+        overlay = pd.concat(overlay_frames, ignore_index=True) if overlay_frames else pd.DataFrame(columns=keep)
+        if not overlay.empty:
+            overlay["trade_date"] = pd.to_datetime(overlay["trade_date"], errors="coerce")
+            overlay["stock_code"] = overlay["stock_code"].map(normalize_stock_code)
+            overlay = overlay[[column for column in keep if column in overlay.columns]].dropna(subset=["trade_date", "stock_code"])
+            # A date-scoped overlay is an authoritative retry of the whole
+            # vendor response.  Drop all legacy rows for that date, not only
+            # matching event ids (legacy ids are intentionally unstable).
+            legacy = legacy.loc[~legacy["trade_date"].isin(set(overlay["trade_date"]))]
+        result = pd.concat([legacy, overlay], ignore_index=True)
+        result = self._date_filter(result, request)
+        if request.stock_codes:
+            result = result[result["stock_code"].isin(set(request.stock_codes))]
         if "net_buy_ratio" in result.columns and result["net_buy_ratio"].isna().all():
-            fallback = pd.to_numeric(frame.get("净买额占总成交比"), errors="coerce")
-            result["net_buy_ratio"] = fallback if not fallback.isna().all() else (
-                pd.to_numeric(result.get("net_buy_cny"), errors="coerce") / result["float_mv_cny"].replace(0, pd.NA) * 100.0
+            result["net_buy_ratio"] = (
+                pd.to_numeric(result.get("net_buy_cny"), errors="coerce")
+                / result["float_mv_cny"].replace(0, pd.NA) * 100.0
             )
-        return result, paths, ["source_publish_time_assumed"]
+        all_paths = paths + overlays
+        return result, all_paths, ["source_publish_time_assumed"]
 
     def _e5c_factor_cache(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         if self.factor_cache_root is None or not self.factor_cache_root.exists():

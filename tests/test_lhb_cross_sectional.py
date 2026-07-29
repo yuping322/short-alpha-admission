@@ -131,6 +131,14 @@ class TestBuildLhbCrossSectional:
         assert signals.empty
         assert daily.empty
 
+    def test_quiet_trading_days_keep_the_trailing_score_observable(self, mock_provider, project_root):
+        signals, _ = build_lhb_cross_sectional(
+            project_root, "2024-01-29", "2024-01-31", data_provider=mock_provider,
+        )
+        dates = set(pd.to_datetime(signals.get("signal_date", pd.Series(dtype="datetime64[ns]"))).dt.normalize())
+        assert pd.Timestamp("2024-01-30") in dates
+        assert pd.Timestamp("2024-01-31") in dates
+
 
 def synthetic_events_codes(provider) -> list[str]:
     return provider.universe("csi1000")

@@ -16,11 +16,15 @@ from .validate import validate
 from ..paths import canonical_output_root
 
 
-CORE_DATASETS = ("trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow", "benchmark_csi1000")
+CORE_DATASETS = (
+    "trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow",
+    "benchmark_csi1000", "lhb_detail_summary",
+)
 # Industry membership is a slow-moving PIT mapping.  The provider carries the
 # latest known mapping forward with its effective date, so it is deliberately
 # not a daily source gate.  PCR and E5c are true daily paper inputs.
 EXTENDED_DATASETS = ("option_pcr", "e5c_factor_cache")
+EVENT_DATASETS = {"lhb_detail_summary"}
 
 
 @dataclass(frozen=True)
@@ -157,7 +161,20 @@ class DailyRefresh:
                     existing_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
                 except (OSError, json.JSONDecodeError):
                     existing_receipts = {}
-            existing_receipts.update({dataset_id: published_at for dataset_id in staged})
+            # A source may be successfully queried yet legitimately return no
+            # event rows.  Keep that observation separate from the parquet
+            # publication so a downstream event strategy can distinguish a
+            # quiet day from a stale or failed feed.
+            confirmed = board.loc[board.status.isin(["PASS", "WARN"]), ["dataset_id", "status", "row_count"]]
+            existing_receipts.update({
+                str(row.dataset_id): {
+                    "published_at": published_at,
+                    "trade_date": date,
+                    "status": str(row.status),
+                    "row_count": int(row.row_count),
+                }
+                for row in confirmed.itertuples(index=False)
+            })
             self._write_json_atomic(receipt_path, existing_receipts)
         status = "DATA_READY" if ready else "DATA_BLOCKED"
         board["published"] = bool(ready and publish)

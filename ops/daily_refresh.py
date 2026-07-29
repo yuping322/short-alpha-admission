@@ -17,11 +17,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 PROJECT = Path(__file__).resolve().parents[1]
 WORKSPACE = PROJECT
 sys.path.insert(0, str(PROJECT / "src"))
 
 from short_alpha_admission.data_release import publish_existing_release, verify_release
+from short_alpha_admission.paths import canonical_output_root
 
 
 def _fetch_core(trade_date: str, only: set[str] | None = None) -> None:
@@ -37,6 +40,37 @@ def _fetch_core(trade_date: str, only: set[str] | None = None) -> None:
     result = subprocess.run(command, cwd=WORKSPACE, env=os.environ.copy(), check=False)
     if result.returncode:
         raise RuntimeError(f"unified daily refresh failed with exit code {result.returncode}")
+
+
+def _record_lhb_alert(release: Path, trade_date: str) -> None:
+    """Publish a machine-readable LHB incident without blocking other sleeves."""
+    status_path = release / "source_status.csv"
+    if not status_path.exists():
+        return
+    board = pd.read_csv(status_path)
+    rows = board.loc[board.get("dataset_id", pd.Series(dtype=str)).eq("lhb_detail_summary")].copy()
+    if rows.empty:
+        return
+    unhealthy = rows.loc[~rows["status"].eq("PASS")]
+    state_root = canonical_output_root(PROJECT)
+    alert_dir = Path(os.environ.get("SAA_ALERT_DIR", state_root / "alerts"))
+    alert_dir.mkdir(parents=True, exist_ok=True)
+    path = alert_dir / f"lhb_data_{pd.Timestamp(trade_date):%Y%m%d}.json"
+    payload = {
+        "schema_version": "short_alpha_alert/1.0",
+        "trade_date": str(pd.Timestamp(trade_date).date()),
+        "stage": "lhb_source",
+        "status": "OPEN" if not unhealthy.empty else "RECOVERED",
+        "message": (
+            "LHB source is unconfirmed or stale; the LHB sleeve must not emit orders."
+            if not unhealthy.empty else "LHB source refreshed and confirmed."
+        ),
+        "release": str(release),
+        "source_rows": rows[["status", "reason", "row_count"]].to_dict(orient="records"),
+    }
+    temporary = path.with_suffix(path.suffix + ".writing")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def main() -> int:
@@ -61,6 +95,7 @@ def main() -> int:
             f"data release is {manifest.get('status', 'UNKNOWN')}; "
             f"see {release / 'source_status.csv'}"
         )
+    _record_lhb_alert(release, args.trade_date)
     print(release)
     return 0
 

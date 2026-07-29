@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import hashlib
 
 import numpy as np
 import pandas as pd
@@ -61,6 +62,47 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
             out.get("l1_name", pd.Series(index=out.index))
         )
         return out[["stock_code", "trade_date", "industry_l2"]].dropna(subset=["stock_code", "trade_date", "industry_l2"])
+    if dataset_id == "lhb_detail_summary":
+        out = frame.copy()
+        if out.empty:
+            return pd.DataFrame(columns=[
+                "stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
+                "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
+                "source_download_batch",
+            ])
+        out["trade_date"] = pd.to_datetime(out.get("上榜日", out.get("trade_date")), errors="coerce")
+        out["stock_code"] = out.get("代码", out.get("stock_code", pd.Series("", index=out.index))).map(canonical_code)
+        out["net_buy_cny"] = pd.to_numeric(out.get("龙虎榜净买额", out.get("net_buy_cny")), errors="coerce")
+        out["float_mv_cny"] = pd.to_numeric(out.get("流通市值", out.get("float_mv_cny")), errors="coerce")
+        out["net_buy_ratio"] = pd.to_numeric(out.get("净买额占总成交比", out.get("net_buy_ratio")), errors="coerce")
+        out["reason_text"] = out.get("上榜原因", out.get("reason_text", pd.Series("", index=out.index))).fillna("").astype(str)
+        out["pct_change"] = pd.to_numeric(out.get("涨跌幅", out.get("pct_change")), errors="coerce")
+        out["net_amount_ratio"] = out["net_buy_ratio"]
+        out["turnover_rate"] = pd.to_numeric(out.get("换手率", out.get("turnover_rate")), errors="coerce")
+        text = out.get("解读", pd.Series("", index=out.index)).fillna("").astype(str)
+        out["inst_hint"] = out.get("inst_hint", text.str.contains("机构买入", na=False)).fillna(False).astype(bool)
+        out["source_download_batch"] = out.get("下载批次月", pd.Series(pd.NA, index=out.index))
+        # Eastmoney can return multiple independent listing reasons for one
+        # stock on the same day.  The provider contract is event-level, so do
+        # not collapse those rows into a stock/day key.  A deterministic
+        # fingerprint plus ordinal only removes exact duplicate payload rows.
+        identity_columns = [
+            "stock_code", "trade_date", "reason_text", "net_buy_cny", "float_mv_cny",
+            "net_buy_ratio", "pct_change", "turnover_rate",
+        ]
+        identity_values = out[identity_columns].apply(
+            lambda column: column.map(lambda value: "" if pd.isna(value) else str(value))
+        )
+        identity = identity_values.agg(lambda row: "\x1f".join(row.tolist()), axis=1)
+        digest = identity.map(lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()[:20])
+        ordinal = digest.groupby(digest, sort=False).cumcount()
+        out["event_id"] = "akshare:" + digest + ":" + ordinal.astype(str)
+        columns = [
+            "stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
+            "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
+            "source_download_batch",
+        ]
+        return out[columns].dropna(subset=["stock_code", "trade_date"])
     out = frame.copy()
     out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
     if dataset_id == "benchmark_csi1000":

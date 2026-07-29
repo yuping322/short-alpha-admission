@@ -20,7 +20,7 @@ if str(SRC) not in sys.path:
 
 from short_alpha_admission.refresh import DailyRefresh, TushareDailySource
 from short_alpha_admission.refresh.orchestrator import CORE_DATASETS, EXTENDED_DATASETS
-from short_alpha_admission.refresh.sources import AksharePCRSource, EmbeddedE5CFactorSource, RoutedSource
+from short_alpha_admission.refresh.sources import AkshareLHBSource, AksharePCRSource, EmbeddedE5CFactorSource, RoutedSource
 
 
 def _token() -> str:
@@ -48,15 +48,20 @@ def main() -> int:
     invalid = sorted(set(selected) - set(CORE_DATASETS) - set(EXTENDED_DATASETS))
     if invalid:
         parser.error(f"unsupported core datasets: {', '.join(invalid)}")
-    token = _token()
-    if not token:
-        parser.error("TUSHARE_TOKEN is required in the environment or project .env")
-    import tushare as ts
-    # Tushare's default client timeout is effectively unbounded in some SDK
-    # versions. Keep the source call bounded even before the scheduler's
-    # process-level timeout is reached.
-    tushare = TushareDailySource(ts.pro_api(token, timeout=60))
-    routes = {dataset: tushare for dataset in CORE_DATASETS}
+    tushare_datasets = set(selected) & (set(CORE_DATASETS) - {"lhb_detail_summary"})
+    routes = {}
+    if tushare_datasets:
+        token = _token()
+        if not token:
+            parser.error("TUSHARE_TOKEN is required in the environment or project .env")
+        import tushare as ts
+        # Tushare's default client timeout is effectively unbounded in some SDK
+        # versions. Keep the source call bounded even before the scheduler's
+        # process-level timeout is reached.
+        tushare = TushareDailySource(ts.pro_api(token, timeout=60))
+        routes.update({dataset: tushare for dataset in tushare_datasets})
+    if "lhb_detail_summary" in selected:
+        routes["lhb_detail_summary"] = AkshareLHBSource()
     if "industry_pit" in selected:
         routes["industry_pit"] = tushare
     if "option_pcr" in selected:

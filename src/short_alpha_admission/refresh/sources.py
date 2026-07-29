@@ -155,6 +155,27 @@ class AksharePCRSource:
 
 
 @dataclass
+class AkshareLHBSource:
+    """Date-scoped Eastmoney LHB detail source.
+
+    The normalizer owns the provider-facing canonical schema.  This adapter
+    deliberately returns the vendor payload intact so source-schema changes
+    remain visible to validation instead of being silently fabricated.
+    """
+
+    source_id: str = "akshare_eastmoney_lhb_detail"
+
+    def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
+        if dataset_id != "lhb_detail_summary":
+            raise KeyError(dataset_id)
+        import akshare as ak
+
+        date = pd.Timestamp(trade_date).strftime("%Y%m%d")
+        frame = ak.stock_lhb_detail_em(start_date=date, end_date=date)
+        return frame.copy() if isinstance(frame, pd.DataFrame) else pd.DataFrame()
+
+
+@dataclass
 class ExistingE5CFactorSource:
     """Validate a factor artifact produced by the pinned analysis_v2 release.
 

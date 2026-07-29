@@ -22,6 +22,14 @@ class FakeTushare:
             return pd.DataFrame({"exchange": ["SSE"], "trade_date": [day], "is_open": [1], "pretrade_date": [day - pd.Timedelta(days=1)]})
         if dataset_id == "benchmark_csi1000":
             return pd.DataFrame({"ts_code": ["000852.SH"], "trade_date": [day], "close": [1000.0], "pct_chg": [1.0], "open": [990.0], "high": [1001.0], "low": [989.0]})
+        if dataset_id == "lhb_detail_summary":
+            return pd.DataFrame({
+                "代码": ["600000", "600000"], "上榜日": [day, day],
+                "上榜原因": ["日涨幅偏离值达到7%的前五只证券", "日换手率达到20%的前五只证券"],
+                "龙虎榜净买额": [10_000_000.0, 8_000_000.0], "流通市值": [1e9, 1e9],
+                "净买额占总成交比": [10.0, 8.0], "涨跌幅": [3.0, 3.0], "换手率": [5.0, 5.0],
+                "解读": ["机构买入", "普通席位买入"],
+            })
         base = {"ts_code": ["600000.SH", "000001.SZ"], "trade_date": [day, day]}
         if dataset_id == "stock_daily":
             return pd.DataFrame({**base, "open": [10.0, 11.0], "high": [11.0, 12.0], "low": [9.0, 10.0], "close": [10.5, 11.5], "vol": [100.0, 100.0], "amount": [105.0, 115.0], "pct_chg": [1.0, 2.0]})
@@ -82,6 +90,7 @@ def test_refresh_publishes_a_complete_core_release(tmp_path: Path) -> None:
     assert (tmp_path / "data" / "benchmark" / "benchmark_csi1000.parquet").exists()
     receipts = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
     assert set(receipts) >= {"daily_basic", "moneyflow", "stock_daily"}
+    assert receipts["lhb_detail_summary"]["trade_date"] == "2026-07-17"
     first = pd.read_parquet(tmp_path / "data" / "daily_refresh" / "stock_daily" / "trade_date=2026-07-17.parquet")
     assert first.loc[0, "stock_code"] == "sh.600000"
     assert first.loc[0, "trade_date"] == pd.Timestamp("2026-07-17")
@@ -160,6 +169,39 @@ def test_extended_release_publishes_industry_membership_overlay(tmp_path: Path) 
     result = DailyRefresh(tmp_path, Extended()).run("2026-07-17", datasets=("industry_pit",))
     assert result.status == "DATA_READY"
     assert (tmp_path / "data" / "daily_refresh" / "industry_pit" / "trade_date=2026-07-17.parquet").exists()
+
+
+def test_lhb_refresh_preserves_distinct_same_stock_events_and_provider_uses_overlay(tmp_path: Path) -> None:
+    result = DailyRefresh(tmp_path, FakeTushare()).run(
+        "2026-07-17", datasets=("lhb_detail_summary",), publish=True,
+    )
+    assert result.status == "DATA_READY"
+    path = tmp_path / "data" / "daily_refresh" / "lhb_detail_summary" / "trade_date=2026-07-17.parquet"
+    cached = pd.read_parquet(path)
+    assert len(cached) == 2
+    assert cached["event_id"].nunique() == 2
+    provider = LocalTushareProvider(tmp_path)
+    events = provider.read("lhb_detail_summary", DataRequest.build(start="2026-07-17", end="2026-07-17"))
+    assert len(events) == 2
+    assert events["reason_text"].nunique() == 2
+    assert provider.publication_receipt("lhb_detail_summary")["trade_date"] == "2026-07-17"
+
+
+def test_lhb_confirmed_empty_response_keeps_release_ready_and_records_receipt(tmp_path: Path) -> None:
+    class QuietLhb(FakeTushare):
+        def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
+            if dataset_id == "lhb_detail_summary":
+                return pd.DataFrame()
+            return super().fetch(dataset_id, trade_date)
+
+    result = DailyRefresh(tmp_path, QuietLhb()).run(
+        "2026-07-17", datasets=("lhb_detail_summary",), publish=True,
+    )
+    assert result.status == "DATA_READY"
+    row = result.source_status.iloc[0]
+    assert (row.status, row.reason) == ("WARN", "confirmed_no_event_rows")
+    receipt = json.loads((tmp_path / "data" / "source_publish_times.json").read_text(encoding="utf-8"))
+    assert receipt["lhb_detail_summary"]["trade_date"] == "2026-07-17"
 
 
 def test_local_provider_prefers_a_daily_overlay_over_a_legacy_stock_file(tmp_path: Path) -> None:

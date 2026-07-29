@@ -148,12 +148,14 @@ def _next_trade_date(provider, date: pd.Timestamp) -> pd.Timestamp:
     return date + pd.offsets.BDay(1)
 
 
-def _source_health(provider, cards, date: str) -> pd.DataFrame:
+def _source_health(provider, cards, date: str, *, event_missing_status: str = "BLOCK") -> pd.DataFrame:
     """Check that every current-day source needed for a new signal is present.
 
-    LHB is event driven: no event on a date is a valid outcome, so it is a
-    warning rather than a false hard block.  Its timestamp remains a separate
-    PIT warning in the strategy card.
+    Event feeds may validly have no rows, but only after a date-scoped refresh
+    receipt proves the source was queried for T.  A missing receipt is a stale
+    feed, not a legitimate zero-signal outcome.  Callers publishing a shared
+    release may downgrade that condition to WARN; the paper runner keeps the
+    default BLOCK and therefore fails closed only for the affected sleeve.
     """
     as_of = pd.Timestamp(date)
     codes = provider.universe("csi1000", date)
@@ -186,7 +188,13 @@ def _source_health(provider, cards, date: str) -> pd.DataFrame:
                 if is_static:
                     status, reason = "PASS", "static_or_snapshot_source"
                 elif is_event and frame.empty:
-                    status, reason = "WARN", "no_event_rows_on_trade_date"
+                    receipt = getattr(provider, "publication_receipt", lambda _dataset: None)(dataset_id)
+                    receipt_date = str(receipt.get("trade_date", ""))[:10] if isinstance(receipt, dict) else None
+                    receipt_status = str(receipt.get("status", "")) if isinstance(receipt, dict) else ""
+                    if receipt_date == date and receipt_status in {"PASS", "WARN"}:
+                        status, reason = "PASS", "event_source_checked_no_rows"
+                    else:
+                        status, reason = event_missing_status, "event_source_unconfirmed_or_stale"
                 elif is_pit_asof:
                     date_column = _PIT_ASOF_DATASETS[dataset_id]
                     if frame.empty or date_column not in frame.columns:
