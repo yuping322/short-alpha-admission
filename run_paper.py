@@ -104,11 +104,20 @@ def main() -> int:
 
     output_root = Path(args.output_root)
     if args.paper_init:
+        execution_contract = {
+            "one_way_cost": args.cost,
+            "paper_slippage_bps": args.paper_slippage_bps,
+            "capital_base_cny": args.capital_base_cny,
+            "min_amount_cny": args.min_amount_cny,
+            "max_open_gap": args.max_open_gap,
+            "participation_rate": args.participation_rate,
+        }
         init_book(
             output_root / args.run_id, project_root=PROJECT, profile_path=Path(args.profile),
             strategy_ids=ids, book_kind=args.book_kind,
             first_eligible_trade_date=args.first_eligible_trade_date,
             history_start=args.history_start,
+            execution_contract=execution_contract,
             activation_policy_path=Path(args.activation_policy),
             supersedes_book=Path(args.supersedes_book) if args.supersedes_book else None,
         )

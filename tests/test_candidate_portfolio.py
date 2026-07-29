@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from ops import candidate_portfolio
 
@@ -51,3 +52,42 @@ def test_candidate_portfolio_rejects_mixed_data_releases(tmp_path: Path, monkeyp
     manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "PARTIAL"
     assert "inconsistent_data_release_id" in manifest["errors"]
+
+
+def test_candidate_portfolio_scales_holdings_by_active_allocation(tmp_path: Path, monkeypatch) -> None:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("unused", encoding="utf-8")
+    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="a", participates_in_portfolio=True, allocation=0.25),
+        SimpleNamespace(strategy_id="b", participates_in_portfolio=True, allocation=0.10),
+    )))
+    _session(tmp_path, "book", "a", "2026-07-28")
+    _session(tmp_path, "book", "b", "2026-07-28")
+    destination = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=tmp_path / "portfolio")
+    holding = pd.read_parquet(destination / "holdings.parquet").iloc[0]
+    assert holding["weight"] == 0.035
+    sleeve = pd.read_parquet(destination / "holdings_by_strategy.parquet")
+    assert sleeve["weight"].tolist() == [0.1, 0.1]
+    assert sleeve["portfolio_weight"].tolist() == pytest.approx([0.025, 0.01])
+
+
+def test_candidate_portfolio_recovers_a_partial_same_date_attempt(tmp_path: Path, monkeypatch) -> None:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("unused", encoding="utf-8")
+    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="a", participates_in_portfolio=True),
+        SimpleNamespace(strategy_id="b", participates_in_portfolio=True),
+    )))
+    _session(tmp_path, "book", "a", "2026-07-28", release="one")
+    _session(tmp_path, "book", "b", "2026-07-28", release="two")
+    destination = tmp_path / "portfolio"
+    first = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=destination)
+    assert json.loads((first / "manifest.json").read_text(encoding="utf-8"))["status"] == "PARTIAL"
+    manifest_path = tmp_path / "book_b" / "sessions" / "trade_date=2026-07-28" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["data_release_id"] = "one"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    second = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=destination)
+    assert second == destination
+    assert json.loads((second / "manifest.json").read_text(encoding="utf-8"))["status"] == "COMPLETE"
+    assert list((tmp_path / ".superseded_candidate_portfolios").glob("portfolio.*"))

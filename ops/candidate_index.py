@@ -98,17 +98,19 @@ def _is_runnable(allocation: object) -> bool:
     ))
 
 
-def _inventory_row(allocation: object, book_prefix: str) -> dict[str, Any]:
+def _inventory_row(allocation: object, book_prefix: str, output_root: Path, trade_date: str) -> dict[str, Any]:
     """Expose blocked/rejected definitions without creating fake sessions."""
     strategy_id = str(getattr(allocation, "strategy_id"))
     metadata = _strategy_metadata(strategy_id)
+    session = output_root / f"{book_prefix}_{strategy_id}" / "sessions" / f"trade_date={trade_date}"
+    unexpected_session = (session / "manifest.json").exists() or (session / "strategy_status.csv").exists()
     return {
         "strategy_id": strategy_id,
         "book_id": f"{book_prefix}_{strategy_id}",
         "run_state": _text(getattr(allocation, "run_state", "INVENTORY_ONLY")),
         "status": "INVENTORY_ONLY",
-        "reason": "profile_inventory_only_no_daily_compute",
-        "session_status": "NOT_APPLICABLE",
+        "reason": "inventory_only_session_exists" if unexpected_session else "profile_inventory_only_no_daily_compute",
+        "session_status": "UNEXPECTED_SESSION" if unexpected_session else "NOT_APPLICABLE",
         "artifact_schema_version": "",
         "evidence_class": "inventory_only",
         "role": metadata["role"], "family_id": metadata["family_id"], "evaluation_mode": metadata["evaluation_mode"],
@@ -125,7 +127,8 @@ def _inventory_row(allocation: object, book_prefix: str) -> dict[str, Any]:
         "observation_days": 0, "cumulative_return": None, "max_drawdown": None,
         "positive_day_ratio": None, "latest_nav": None,
         "selection_preview": [], "selection_fingerprint": None,
-        "data_release_id": "", "computation_contract_hash": "", "report_link": "", "errors": [],
+        "data_release_id": "", "computation_contract_hash": "", "report_link": "",
+        "errors": ["inventory_only_session_exists"] if unexpected_session else [],
     }
 
 
@@ -385,7 +388,7 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
         ("候选策略", _number(summary["strategy_count"]), "本页比较的独立候选账本"),
         ("完整 session", f'{summary["session_status_counts"].get("COMPLETE", 0)}/{summary["strategy_count"]}', "manifest status=COMPLETE"),
         ("非空选股策略", f'{summary["strategies_with_signals"]}/{summary["strategy_count"]}', "当日 signals > 0"),
-        ("当日选股信号", _number(summary["signals"]), "104 本账本 signals 行数合计"),
+        ("当日选股信号", _number(summary["signals"]), f'{summary["runnable_strategy_count"]} 本可运行账本 signals 行数合计'),
         ("T+1 计划单", _number(summary["planned_orders"]), "本日新生成，下一交易日结算"),
         ("昨日计划结算", _number(summary["fills"]), "本日 fills 终态记录"),
         ("正收益策略", _number(summary["positive_return_strategies"]), f'{summary["return_observation_strategies"]} 个策略已有收益观测'),
@@ -424,7 +427,7 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
     rows_json = rows_json.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     first_session_note = (
         f'本批 {summary["strategy_count"]} 个账本均为首个 session：本日计划单在下一交易日结算，因此 fills / PnL 为 0 是预期结果。'
-        if summary["first_sessions"] == summary["strategy_count"] and summary["fills"] == 0
+        if summary["first_sessions"] == summary["runnable_strategy_count"] and summary["fills"] == 0
         else "收益、fills 与当日信号不是同一批数据：fills 结算上一 session 的计划单；signals / planned T+1 是本日新选股。"
     )
     document = """<!doctype html>
@@ -441,7 +444,7 @@ main{max-width:1800px;margin:auto;padding:18px 28px 56px}.notice{background:#edf
 .results{color:var(--muted);font-size:12px}.table-wrap{overflow:auto;max-height:760px}table{border-collapse:collapse;width:100%;font-size:12px}th{position:sticky;top:61px;z-index:5;background:#eef3f4;color:#53666d;text-align:left}th button{border:0;background:none;color:inherit;font:inherit;font-weight:700;cursor:pointer;padding:0}td,th{padding:8px 9px;border-bottom:1px solid #e7edef;white-space:nowrap}tbody tr:hover{background:#f3f9fa}.strategy-button{border:0;background:none;color:var(--teal);font-weight:700;cursor:pointer;padding:0;text-align:left}.badge{display:inline-block;padding:2px 6px;border-radius:10px;font-size:10px;font-weight:700}.ACTIVE,.READY,.COMPLETE{background:#dcecdf;color:var(--green)}.SHADOW,.PARTIAL{background:#e4eef2;color:var(--teal)}.REJECTED,.ERROR_BLOCKED,.FAILED{background:#f3dddd;color:var(--red)}.NOT_RUN{background:#f4ead2;color:var(--amber)}.ret-pos{color:var(--green);font-weight:700}.ret-neg{color:var(--red);font-weight:700}.preview{max-width:260px;overflow:hidden;text-overflow:ellipsis}.method{color:var(--muted);font-size:12px;margin:12px 2px}.method code{font-size:11px}
 @media(max-width:800px){.top{padding:16px}.top-inner{display:block}.fresh{text-align:left;margin-top:8px}main{padding:12px}.panel-head{display:block}.chart-controls{margin-top:8px}.field input{min-width:180px}.bar-row{grid-template-columns:130px 1fr 70px}.kpis{grid-template-columns:repeat(2,1fr)}th{top:113px}}
 </style></head><body>
-<header class="top"><div class="top-inner"><div><div class="eyebrow">SHORT ALPHA · CANDIDATE PAPER</div><h1>候选策略横向比较</h1><p>104 本独立账本，同一交易日统一比较；保留每策略详细审计报告。</p></div><div class="fresh">交易日 __TRADE_DATE__<br>证据粒度：strategy × trade_date</div></div></header>
+<header class="top"><div class="top-inner"><div><div class="eyebrow">SHORT ALPHA · CANDIDATE PAPER</div><h1>候选策略横向比较</h1><p>__RUNNABLE_COUNT__ 本可运行独立账本，另含库存记录；保留每策略详细审计报告。</p></div><div class="fresh">交易日 __TRADE_DATE__<br>证据粒度：strategy × trade_date</div></div></header>
 <main><div class="notice"><strong>阅读口径</strong>__NOTICE__ 候选收益均为单策略 standalone paper 收益，不能直接相加，也不代表正式组合收益。</div>
 <section class="kpis">__CARDS__</section>
 <section class="panel"><div class="panel-head"><div><h2>全策略比较图</h2><p id="chart-subtitle">图中始终列出当前筛选范围内的全部策略；尚无该指标的策略显示为“—”。</p></div><div class="chart-controls"><div class="field"><label for="chart-metric">比较指标</label><select id="chart-metric"><option value="net_return" __RETURN_SELECTED__>当日净收益</option><option value="cumulative_return">累计净收益</option><option value="max_drawdown">最大回撤</option><option value="signals" __SIGNALS_SELECTED__>当日信号数</option><option value="fill_ratio">名义成交率</option><option value="capital_usage">资金使用率</option></select></div></div></div><div id="chart" class="chart" aria-live="polite"></div></section>
@@ -468,6 +471,7 @@ document.querySelectorAll(".filters input,.filters select").forEach(el=>el.addEv
 </script></body></html>"""
     return (document
             .replace("__TRADE_DATE__", html.escape(trade_date))
+            .replace("__RUNNABLE_COUNT__", _number(summary["runnable_strategy_count"]))
             .replace("__NOTICE__", html.escape(first_session_note))
             .replace("__CARDS__", card_html)
             .replace("__FALLBACK_ROWS__", "".join(fallback_rows))
@@ -497,14 +501,19 @@ def build_index(
     expected = [item.strategy_id for item in runnable_allocations]
     known_inventory = {item.strategy_id for item in allocations}
     books = {name: output_root / f"{book_prefix}_{name}" for name in expected}
+    unregistered_books: set[str] = set()
     for book in output_root.glob(f"{book_prefix}_*"):
         strategy_id = book.name.removeprefix(f"{book_prefix}_")
         # A prior daily run may still have a directory for an entry that has
         # since become inventory-only.  Do not revive it as an executable row.
         if book.is_dir() and strategy_id not in known_inventory:
             books[strategy_id] = book
+            unregistered_books.add(strategy_id)
     rows = [_book_row(books[name], name, trade_date, index_root / f"trade_date={trade_date}") for name in sorted(books)]
-    rows.extend(_inventory_row(item, book_prefix) for item in inventory_allocations)
+    for row in rows:
+        if row["strategy_id"] in unregistered_books:
+            row["errors"] = sorted(set(row["errors"] + ["unregistered_book"]))
+    rows.extend(_inventory_row(item, book_prefix, output_root, trade_date) for item in inventory_allocations)
     for row in rows:
         row["duplicate_selection_group"] = []
         row["is_duplicate_selection"] = False
@@ -521,6 +530,8 @@ def build_index(
                     row["is_duplicate_selection"] = True
     summary = {
         "strategy_count": len(rows),
+        "runnable_strategy_count": len(runnable_allocations),
+        "inventory_strategy_count": len(inventory_allocations),
         "session_status_counts": dict(Counter(row["session_status"] for row in rows)),
         "evidence_class_counts": dict(Counter(row["evidence_class"] for row in rows)),
         "run_state_counts": dict(Counter(row["run_state"] for row in rows)),
@@ -540,7 +551,8 @@ def build_index(
         # Session completion is an artifact-commit marker, not a strategy
         # success signal. These fields make the distinction visible.
         "artifact_committed": sum(row["session_status"] == "COMPLETE" for row in rows),
-        "strategy_executed": sum(row["status"] in {"READY", "NO_SIGNAL", "RESEARCH_ONLY"} for row in rows),
+        "strategy_executed": sum(row["status"] in {"READY", "NO_SIGNAL"} for row in rows),
+        "strategy_observed": sum(row["status"] in {"READY", "NO_SIGNAL", "RESEARCH_ONLY"} for row in rows),
         "current_signal_ready": sum(row["status"] == "READY" for row in rows),
         "no_signal": sum(row["status"] == "NO_SIGNAL" for row in rows),
         "research_only": sum(row["status"] == "RESEARCH_ONLY" for row in rows),

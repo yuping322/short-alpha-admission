@@ -191,7 +191,7 @@ def _build_industry_heat_v4(root: Path, start: str, end: str | None, *, data_pro
     return signals, obs
 
 
-def _make_e5c_variant_builder(variant: str):
+def _make_e5c_variant_builder(variant: str, *, evaluation_mode: str = "factor_research"):
     """Create a builder for a specific E5c variant."""
     def _builder(
         root: Path, start: str, end: str | None, *, data_provider,
@@ -205,7 +205,7 @@ def _make_e5c_variant_builder(variant: str):
                                   capacity_adaptation=capacity_adaptation,
                                   regime_map=regime_map,
                                   enforce_industry=enforce_industry,
-                                  evaluation_mode="factor_research")
+                                  evaluation_mode=evaluation_mode)
         if not signals.empty:
             signals = signals.copy()
             signals["strategy_id"] = f"e5c_{variant}"
@@ -860,7 +860,12 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         "e5c_turnover_contraction",
         "e5c_value_momentum",
     ]:
-        vbuilder = _make_e5c_variant_builder(vname)
+        # A variant may remain research-only while it is SHADOW, but the one
+        # explicitly allocated candidate sleeve must build executable signals.
+        # Keeping this decision in the registry makes an ACTIVE allocation
+        # impossible to silently turn into a research-only no-order session.
+        evaluation_mode = "portfolio_candidate" if vname == "e6_gate_60_40" else "factor_research"
+        vbuilder = _make_e5c_variant_builder(vname, evaluation_mode=evaluation_mode)
         variant_card = cards / f"e5c_{vname}.yaml"
         if not variant_card.exists():
             variant_card = cards / "e5c.yaml"
@@ -869,7 +874,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             card_path=variant_card, role="Core", default_weight=0.0,
             entry_model="next_vwap", hold_days=10,
             metadata={"source_quality": "local_artifact", "family": "e5c", "variant": vname,
-                      "evaluation_mode": "factor_research", "known_at_policy": "T_after_close"},
+                      "evaluation_mode": evaluation_mode, "known_at_policy": "T_after_close"},
             uses_market_data_provider=True,
         )
     return registry

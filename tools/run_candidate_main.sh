@@ -162,11 +162,24 @@ export STRATEGY_TIMEOUT_SECONDS MAX_ACTIVE_LOT_TOO_SMALL_RATIO MIN_ACTIVE_FILL_R
 export RUN_REVIEWS FORMAL_STATE_ROOT BASELINE_RUN_ID REVIEW_ROOT
 declare -a SHARD_PIDS=()
 wait_one_shard() {
-    local pid="${SHARD_PIDS[0]}"
-    if ! wait "$pid"; then
-        FAILURE_COUNT=$((FAILURE_COUNT + 1))
-    fi
-    SHARD_PIDS=("${SHARD_PIDS[@]:1}")
+    # Do not wait in launch order: a slow first shard previously left already
+    # finished slots idle.  Bash on macOS lacks portable `wait -n -p`, so poll
+    # for any completed child and reap that one.
+    local index pid
+    while true; do
+        for index in "${!SHARD_PIDS[@]}"; do
+            pid="${SHARD_PIDS[$index]}"
+            if ! kill -0 "$pid" 2>/dev/null; then
+                if ! wait "$pid"; then
+                    FAILURE_COUNT=$((FAILURE_COUNT + 1))
+                fi
+                unset "SHARD_PIDS[$index]"
+                SHARD_PIDS=("${SHARD_PIDS[@]}")
+                return
+            fi
+        done
+        sleep 0.1
+    done
 }
 while IFS= read -r STRATEGY_ID; do
     [ -n "$STRATEGY_ID" ] || continue

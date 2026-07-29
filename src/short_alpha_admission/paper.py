@@ -58,10 +58,15 @@ def _release_read_set_mismatches(project_root: Path, profile_sha256: str, date: 
     expected = payload.get("source_files", [])
     if not isinstance(expected, list):
         return ["release_read_set_invalid"]
+    serialized = json.dumps(expected, ensure_ascii=False, sort_keys=True)
+    expected_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+    if payload.get("read_set_sha256") != expected_hash or release.get("read_set_sha256") != expected_hash:
+        return ["release_read_set_hash_mismatch"]
     mismatches: list[str] = []
     provider_root = Path(getattr(provider, "root", project_root))
     for item in expected:
         if not isinstance(item, dict) or not item.get("path") or not item.get("sha256"):
+            mismatches.append("invalid_read_set_item")
             continue
         candidate = Path(str(item["path"]))
         file_path = candidate if candidate.is_absolute() else provider_root / candidate
@@ -89,21 +94,24 @@ def _prices(provider, signals: pd.DataFrame, start: str, end: str | None) -> pd.
         raise RuntimeError("paper session requires stock_daily and stk_limit")
     prices = prices.merge(limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
                           on=["stock_code", "trade_date"], how="left", validate="one_to_one")
-    # Use PIT ST flags when available; fall back to static ST snapshot
+    # Entry eligibility is point-in-time.  A static name snapshot cannot
+    # prove that a symbol was not ST on the execution date, so fail closed
+    # instead of silently substituting it when PIT coverage is incomplete.
     try:
         st_pit = provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
-        if not st_pit.empty and "is_st_pit" in st_pit.columns:
-            prices = prices.merge(
-                st_pit[["stock_code", "trade_date", "is_st_pit"]],
-                on=["stock_code", "trade_date"], how="left", validate="one_to_one"
-            )
-            prices["is_st_static"] = prices["is_st_pit"].fillna(False)
-            prices = prices.drop(columns=["is_st_pit"], errors="ignore")
-        else:
-            raise ValueError("empty st_flags_pit, falling back to static")
-    except Exception:
-        basics = provider.read("stock_basic", DataRequest.build(stock_codes=codes))
-        prices = prices.merge(basics[["stock_code", "is_st_static"]], on="stock_code", how="left", validate="many_to_one")
+    except Exception as exc:
+        raise RuntimeError("paper session requires point-in-time ST flags") from exc
+    required_st_columns = {"stock_code", "trade_date", "is_st_pit"}
+    if st_pit.empty or not required_st_columns.issubset(st_pit.columns):
+        raise RuntimeError("paper session requires complete point-in-time ST flags")
+    prices = prices.merge(
+        st_pit[["stock_code", "trade_date", "is_st_pit"]],
+        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    )
+    if prices["is_st_pit"].isna().any():
+        raise RuntimeError("paper session point-in-time ST flags have incomplete coverage")
+    prices["is_st_static"] = prices["is_st_pit"].astype(bool)
+    prices = prices.drop(columns=["is_st_pit"])
     prices["volume"] = prices["volume_shares"]
     return prices
 
@@ -343,6 +351,25 @@ def _pending_state_from_session(session: Path, *, config_sha256: str | None = No
     }
 
 
+def _latest_committed_session(book: Path) -> Path | None:
+    """Return the latest immutable session, never an interrupted directory."""
+    sessions_root = book / "sessions"
+    if not sessions_root.exists():
+        return None
+    committed: list[Path] = []
+    for candidate in sessions_root.glob("trade_date=*"):
+        manifest_path = candidate / "manifest.json"
+        if not manifest_path.is_file():
+            continue
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if str(manifest.get("trade_date", ""))[:10] == candidate.name.removeprefix("trade_date=")[:10]:
+            committed.append(candidate)
+    return max(committed, default=None, key=lambda path: path.name)
+
+
 def _ensure_state_from_session(book: Path, session: Path, *, config_sha256: str | None = None) -> None:
     """Repair a state file left behind by an interrupted post-commit write."""
     state_path = book / "state.json"
@@ -352,9 +379,11 @@ def _ensure_state_from_session(book: Path, session: Path, *, config_sha256: str 
             current = json.loads(state_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             current = {}
-    if current.get("last_session") == str(session) and current.get("config_sha256") == config_sha256:
+    latest = _latest_committed_session(book) or session
+    expected_hash = config_sha256 if latest == session else None
+    if current.get("last_session") == str(latest) and (expected_hash is None or current.get("config_sha256") == expected_hash):
         return
-    write_json(state_path, _pending_state_from_session(session, config_sha256=config_sha256))
+    write_json(state_path, _pending_state_from_session(latest, config_sha256=expected_hash))
 
 
 def _missing_open_sessions(provider, previous_date: str, current_date: str) -> list[str]:
@@ -471,7 +500,10 @@ def _settle_pending_orders(
 
 def _write_rollup(book: Path, *, run_id: str, strategies: list[str]) -> None:
     """Rebuild book-level logs only from immutable session artifacts."""
-    sessions = sorted((book / "sessions").glob("trade_date=*"))
+    sessions = [
+        session for session in sorted((book / "sessions").glob("trade_date=*"))
+        if (session / "manifest.json").is_file()
+    ]
     mapping = {
         "signals.parquet": "paper_signal_log.parquet",
         "planned_orders.parquet": "paper_order_log.parquet",
@@ -716,11 +748,29 @@ def run_paper_daily(
             raise RuntimeError("forward paper book does not freeze history_start; start a new book")
         if str(frozen_history_start)[:10] != str(history_start)[:10]:
             raise RuntimeError("paper history_start changed after book freeze; start a new book")
-    session = root_out / "sessions" / f"trade_date={date}"
+        execution_contract = {
+            "one_way_cost": cost,
+            "paper_slippage_bps": paper_slippage_bps,
+            "capital_base_cny": capital_base_cny,
+            "min_amount_cny": min_amount_cny,
+            "max_open_gap": max_open_gap,
+            "participation_rate": participation_rate,
+        }
+        if book_contract.get("execution_contract") != execution_contract:
+            raise RuntimeError("paper execution contract changed after book freeze; start a new book")
+    session_final = root_out / "sessions" / f"trade_date={date}"
     root_out.mkdir(parents=True, exist_ok=True)
     state = root_out / "state.json"
     if state.exists():
-        previous_date_text = json.loads(state.read_text(encoding="utf-8")).get("last_trade_date")
+        try:
+            previous_state_payload = json.loads(state.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            latest = _latest_committed_session(root_out)
+            if latest is None:
+                raise RuntimeError("paper state is invalid and no committed session can repair it")
+            _ensure_state_from_session(root_out, latest)
+            previous_state_payload = json.loads(state.read_text(encoding="utf-8"))
+        previous_date_text = previous_state_payload.get("last_trade_date")
         previous_date = pd.Timestamp(previous_date_text)
         if previous_date > pd.Timestamp(date):
             raise ValueError(f"paper trade_date moves backwards: {date} < {previous_date.date()}")
@@ -779,6 +829,7 @@ def run_paper_daily(
     config_hash = hashlib.sha256(json.dumps(config_payload, sort_keys=True).encode()).hexdigest()
     computation_contract = {
         "profile_sha256": book_contract.get("profile_sha256"),
+        "computation_source_sha256": book_contract.get("computation_source_sha256"),
         "history_start": history_start,
         "book_kind": book_kind.upper(),
         "data_release_id": release_hash,
@@ -795,15 +846,15 @@ def run_paper_daily(
     computation_contract_hash = hashlib.sha256(
         json.dumps(computation_contract, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    existing_manifest = session / "manifest.json"
+    existing_manifest = session_final / "manifest.json"
     if existing_manifest.exists():
         existing = json.loads(existing_manifest.read_text(encoding="utf-8"))
         if existing.get("config_sha256") == config_hash:
-            _ensure_state_from_session(root_out, session, config_sha256=config_hash)
+            _ensure_state_from_session(root_out, session_final, config_sha256=config_hash)
             _write_rollup(root_out, run_id=run_id, strategies=[spec.strategy_id for spec in specs])
-            return session
-        raise FileExistsError(f"paper session already exists with another config: {session}")
-    if session.exists():
+            return session_final
+        raise FileExistsError(f"paper session already exists with another config: {session_final}")
+    if session_final.exists():
         # A session becomes immutable only after its manifest is written.  A
         # directory without one can only be a pre-commit interruption (for
         # example, a crashed strategy builder) and must not prevent the
@@ -811,7 +862,11 @@ def run_paper_daily(
         interrupted = root_out / "sessions" / ".interrupted"
         interrupted.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%dT%H%M%S%f")
-        session.replace(interrupted / f"{session.name}.{stamp}")
+        session_final.replace(interrupted / f"{session_final.name}.{stamp}")
+    staging_root = root_out / "sessions" / ".staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%dT%H%M%S%f")
+    session = staging_root / f"{session_final.name}.{stamp}"
     session.mkdir(parents=True, exist_ok=False)
     if regime_check_dir:
         # Keep the observation beside the session. Candidate multipliers are
@@ -1044,14 +1099,12 @@ def run_paper_daily(
                 "planned_entry_date": str(frow.get("planned_entry_date", ""))[:10],
                 "tranche_id": str(frow.get("tranche_id", frow.get("stock_code", ""))),
             })
-    # Commit mutable state before the session manifest.  The manifest is the
-    # immutable completion marker; a retry can reconstruct state from it if a
-    # process dies after this point.
+    # The session manifest is written in a private staging directory and then
+    # atomically moved into the immutable sessions tree.  State and rollups
+    # are strictly post-commit caches and can be reconstructed on retry.
     state_dict = {"schema_version": "paper_state/1.2", "last_trade_date": date,
-                  "last_session": str(session), "config_sha256": config_hash,
+                  "last_session": str(session_final), "config_sha256": config_hash,
                   "pending_t_plus_1": pending_t_plus_1}
-    write_json(state, state_dict)
-    _write_rollup(root_out, run_id=run_id, strategies=[spec.strategy_id for spec in specs])
     write_json(session / "manifest.json", {
         "schema_version": "paper_session/1.2", "run_id": run_id, "mode": "paper_daily",
         "trade_date": date, "history_start": history_start, "config_sha256": config_hash,
@@ -1081,15 +1134,18 @@ def run_paper_daily(
         "data_snapshot": provider.snapshot(),
         "artifacts": _artifact_hashes(session),
     })
+    session.replace(session_final)
+    write_json(state, state_dict)
+    _write_rollup(root_out, run_id=run_id, strategies=[spec.strategy_id for spec in specs])
     try:
-        generate_paper_session_report(session, run_id=run_id)
+        generate_paper_session_report(session_final, run_id=run_id)
     except Exception as exc:
         print(f"[paper] WARNING: session HTML report failed: {exc}", file=__import__("sys").stderr)
     try:
         generate_paper_book_report(root_out, run_id=run_id)
     except Exception as exc:
         print(f"[paper] WARNING: book HTML report failed: {exc}", file=__import__("sys").stderr)
-    return session
+    return session_final
 
 
 # ── Paper extensions: dual-book PnL, deviation attribution, pending reconciliation ──

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -32,20 +33,44 @@ def _numeric_sum(frame: pd.DataFrame, column: str) -> float:
     return float(pd.to_numeric(frame[column], errors="coerce").fillna(0).sum())
 
 
+def _allocation_weight(allocation: object) -> float:
+    """Return the portfolio allocation, retaining 1.0 for legacy callers."""
+    return float(getattr(allocation, "allocation", 1.0))
+
+
 def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path, trade_date: str, *, destination: Path | None = None) -> Path:
     config = load_config(profile)
     active = [allocation for allocation in config.allocations if allocation.participates_in_portfolio]
     destination = destination or output_root.parent / "candidate-portfolio" / f"trade_date={trade_date}"
     staging = destination.with_name(f".{destination.name}.staging")
     if staging.exists():
-        raise FileExistsError(staging)
+        # A staging directory is never a valid immutable output.  Preserve it
+        # for diagnosis, then allow the deterministic retry to proceed.
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        orphaned = destination.parent / ".orphaned_candidate_portfolio_staging" / f"{staging.name}.{stamp}"
+        orphaned.parent.mkdir(parents=True, exist_ok=True)
+        staging.replace(orphaned)
     if destination.exists():
         manifest = destination / "manifest.json"
         if manifest.exists():
-            existing = json.loads(manifest.read_text(encoding="utf-8"))
-            if existing.get("trade_date") == trade_date and existing.get("book_prefix") == book_prefix:
+            try:
+                existing = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                existing = {}
+            if (existing.get("trade_date") == trade_date and existing.get("book_prefix") == book_prefix
+                    and existing.get("status") == "COMPLETE"):
                 return destination
-        raise FileExistsError(destination)
+            if existing.get("status") == "PARTIAL":
+                # A later retry may have all shards available.  Never let an
+                # incomplete first attempt permanently poison that date.
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                archived = destination.parent / ".superseded_candidate_portfolios" / f"{destination.name}.{stamp}"
+                archived.parent.mkdir(parents=True, exist_ok=True)
+                destination.replace(archived)
+            else:
+                raise FileExistsError(destination)
+        else:
+            raise FileExistsError(destination)
     staging.mkdir(parents=True)
     manifests: list[tuple[str, dict]] = []
     fills: list[pd.DataFrame] = []
@@ -54,6 +79,7 @@ def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path
     errors: list[str] = []
     for allocation in active:
         strategy_id = allocation.strategy_id
+        allocation_weight = _allocation_weight(allocation)
         session = output_root / f"{book_prefix}_{strategy_id}" / "sessions" / f"trade_date={trade_date}"
         manifest_path = session / "manifest.json"
         if not manifest_path.exists():
@@ -73,6 +99,10 @@ def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path
                 if not frame.empty:
                     frame = frame.copy()
                     frame["candidate_strategy_id"] = strategy_id
+                    frame["portfolio_allocation"] = allocation_weight
+                    if target == "holdings.parquet" and "weight" in frame:
+                        frame["sleeve_weight"] = pd.to_numeric(frame["weight"], errors="coerce")
+                        frame["portfolio_weight"] = frame["sleeve_weight"] * allocation_weight
                     accumulator.append(frame)
             except Exception as exc:
                 errors.append(f"{strategy_id}:invalid_{target}:{type(exc).__name__}")
@@ -101,9 +131,18 @@ def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path
         portfolio_pnl = pd.DataFrame([{"trade_date": trade_date, "net_return": 0.0, "active_strategy_count": 0}])
     if not holdings_frame.empty and "stock_code" in holdings_frame:
         aggregate = {"candidate_strategy_id": lambda values: ",".join(sorted(set(values.astype(str))))}
-        if "weight" in holdings_frame:
+        if "portfolio_weight" in holdings_frame:
             aggregate["weight"] = "sum"
-        combined_holdings = holdings_frame.groupby("stock_code", as_index=False).agg(aggregate)
+            # Keep the by-strategy artifact at its native sleeve weight.  The
+            # combined artifact is the only one whose weight is portfolio
+            # scaled; otherwise downstream review could scale it twice.
+            combined_source = holdings_frame.assign(weight=holdings_frame["portfolio_weight"])
+        elif "weight" in holdings_frame:
+            aggregate["weight"] = "sum"
+            combined_source = holdings_frame
+        else:
+            combined_source = holdings_frame
+        combined_holdings = combined_source.groupby("stock_code", as_index=False).agg(aggregate)
     else:
         combined_holdings = pd.DataFrame()
     fills_frame.to_parquet(staging / "fills.parquet", index=False)

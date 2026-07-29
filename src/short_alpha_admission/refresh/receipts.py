@@ -9,10 +9,26 @@ format while writing the append-only v2 ledger.
 """
 
 from copy import deepcopy
+from contextlib import contextmanager
+import fcntl
+from pathlib import Path
 from typing import Any
 
 
 SCHEMA_VERSION = "source_receipts/2.0"
+
+
+@contextmanager
+def receipt_file_lock(receipt_path: Path):
+    """Serialize ledger read-modify-write across formal/candidate refreshes."""
+    lock_path = receipt_path.with_name(f".{receipt_path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+", encoding="utf-8") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def _normalise_legacy(payload: object) -> dict[str, Any]:
@@ -52,8 +68,14 @@ def append_receipt(payload: object, dataset_id: str, receipt: dict[str, Any]) ->
     item["trade_date"] = trade_date
     attempts = entry.setdefault("by_trade_date", {}).setdefault(trade_date, [])
     # An idempotent retry must not multiply an identical publication record.
-    identity = (item.get("attempt_id"), item.get("published_at"), item.get("payload_sha256"))
-    if not any((x.get("attempt_id"), x.get("published_at"), x.get("payload_sha256")) == identity for x in attempts):
+    def artifact_identity(value: dict[str, Any]) -> Any:
+        # ``payload_sha256`` was the old, ambiguous name.  Receipts now keep
+        # the actual published artifact hash separate from the raw source
+        # payload hash, but must remain idempotent across both schemas.
+        return value.get("artifact_sha256") or value.get("payload_sha256") or value.get("source_payload_sha256")
+
+    identity = (item.get("attempt_id"), item.get("published_at"), artifact_identity(item))
+    if not any((x.get("attempt_id"), x.get("published_at"), artifact_identity(x)) == identity for x in attempts):
         attempts.append(item)
     entry["latest"] = item
     return ledger

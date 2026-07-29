@@ -149,6 +149,7 @@ def init_book(
     book_kind: str,
     first_eligible_trade_date: str | None = None,
     history_start: str | None = None,
+    execution_contract: dict | None = None,
     activation_policy_path: Path | None = None,
     supersedes_book: Path | None = None,
 ) -> dict:
@@ -157,6 +158,8 @@ def init_book(
         raise ValueError("book_kind must be REHEARSAL or FORWARD")
     if kind == "FORWARD" and not history_start:
         raise ValueError("FORWARD book requires a fixed history_start")
+    if kind == "FORWARD" and not execution_contract:
+        raise ValueError("FORWARD book requires a frozen execution_contract")
     if supersedes_book is not None and not first_eligible_trade_date:
         raise ValueError("first_eligible_trade_date is required when superseding a paper book")
     previous = supersedes_book.expanduser().resolve() if supersedes_book is not None else None
@@ -186,12 +189,13 @@ def init_book(
         "strategy_card_sha256": strategy_card_hashes(project_root, strategy_ids),
         "first_eligible_trade_date": first_eligible_trade_date,
         "history_start": str(history_start)[:10] if history_start else None,
+        "execution_contract": execution_contract,
         "activation_policy_path": str(activation_policy_path) if activation_policy_path else None,
         "activation_policy_sha256": file_sha256(activation_policy_path) if activation_policy_path else None,
     }
     if path.exists():
         existing = json.loads(path.read_text(encoding="utf-8"))
-        comparable = ("book_kind", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "first_eligible_trade_date", "history_start",
+        comparable = ("book_kind", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "first_eligible_trade_date", "history_start", "execution_contract",
                       "activation_policy_sha256")
         if any(existing.get(key) != payload.get(key) for key in comparable):
             raise FileExistsError(f"paper book is already frozen with another contract: {book}")
@@ -249,6 +253,8 @@ def require_book(
         raise RuntimeError("forward paper book does not freeze computation contract; start a new book")
     if require_forward and expected_computation != computation_source_hash(project_root / "src"):
         raise RuntimeError("paper computation changed after book freeze; start a new book")
+    if require_forward and not isinstance(payload.get("execution_contract"), dict):
+        raise RuntimeError("forward paper book does not freeze execution contract; start a new book")
     return payload
 
 

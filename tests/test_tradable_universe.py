@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from short_alpha_admission.strategies.tradable_universe import TradableUniversePolicy, apply_tradable_universe
 
@@ -48,3 +49,18 @@ def test_signal_pool_excludes_board_st_suspension_and_limit_locked_names() -> No
     assert reasons["sz.000001"] == "st_signal_date"
     assert reasons["sz.000002"] == "suspended_signal_date"
     assert reasons["sz.000003"] == "limit_locked_signal_date"
+
+
+def test_signal_pool_fails_closed_without_required_limit_data() -> None:
+    class MissingLimitProvider(_Provider):
+        def read(self, dataset_id, request):
+            if dataset_id == "stk_limit":
+                return pd.DataFrame()
+            return super().read(dataset_id, request)
+
+    panel = pd.DataFrame({
+        "stock_code": ["sh.600000"], "trade_date": [pd.Timestamp("2026-07-28")],
+        "close": [10.0], "volume_shares": [1.0], "amount_cny": [1_000.0],
+    })
+    with pytest.raises(RuntimeError, match="stk_limit"):
+        apply_tradable_universe(panel, MissingLimitProvider(), "2026-07-28", "2026-07-28")

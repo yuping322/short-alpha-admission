@@ -28,6 +28,17 @@ class RoutedSource:
         except KeyError as exc:
             raise KeyError(f"no source route for {dataset_id}") from exc
 
+    def set_stage_path(self, stage_path: Path) -> None:
+        """Pass an attempt-private staging path to stage-aware sources."""
+        seen: set[int] = set()
+        for source in self.routes.values():
+            if id(source) in seen:
+                continue
+            seen.add(id(source))
+            setter = getattr(source, "set_stage_path", None)
+            if callable(setter):
+                setter(stage_path)
+
 
 @dataclass
 class TushareDailySource:
@@ -213,6 +224,10 @@ class EmbeddedE5CFactorSource:
 
     root: Path
     source_id: str = "qsearch_embedded_e5c_v2"
+    stage_path: Path | None = None
+
+    def set_stage_path(self, stage_path: Path) -> None:
+        self.stage_path = Path(stage_path)
 
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
         if dataset_id != "e5c_factor_cache":
@@ -222,10 +237,10 @@ class EmbeddedE5CFactorSource:
         from ..strategies.e5c import _compute_embedded_factors, _lookback_date
 
         date = pd.Timestamp(trade_date).normalize()
-        stage_path = (
+        stage_path = ((self.stage_path / "stock_daily.parquet") if self.stage_path is not None else (
             Path(self.root) / "data" / ".staging" / "daily_refresh"
             / f"trade_date={date:%Y-%m-%d}" / "stock_daily.parquet"
-        )
+        ))
         if not stage_path.exists():
             raise FileNotFoundError(f"staged stock_daily is required before E5c build: {stage_path}")
 

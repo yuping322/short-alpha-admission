@@ -14,7 +14,7 @@ from .normalize import normalize
 from .publish import commit_staged_publications, publish_dataset, sha256
 from .sources import DailySource, fetched_at_utc
 from .validate import validate
-from .receipts import append_receipt
+from .receipts import append_receipt, receipt_file_lock
 from ..paths import canonical_output_root
 
 
@@ -56,11 +56,25 @@ class DailyRefresh:
 
     def run(self, trade_date: str, *, datasets: tuple[str, ...] = CORE_DATASETS, publish: bool = True) -> RefreshResult:
         date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
+        # Preparation reads the canonical cache as well as publication
+        # changing it.  Serialise the whole same-date attempt, not only the
+        # final receipt write, so a second refresh cannot publish against a
+        # stale pre-commit snapshot from the first one.
+        run_lock = self.data_root / ".locks" / f"daily_refresh.trade_date={date}"
+        with receipt_file_lock(run_lock):
+            return self._run_locked(date, datasets=datasets, publish=publish)
+
+    def _run_locked(self, date: str, *, datasets: tuple[str, ...], publish: bool) -> RefreshResult:
         attempt_id = f"refresh-{date}-{uuid.uuid4().hex}"
         out = self.output_root / f"trade_date={date}"
-        stage = self.data_root / ".staging" / "daily_refresh" / f"trade_date={date}"
+        # Multiple recovery paths may refresh the same date.  Every attempt
+        # needs a private staging tree; publication itself is serialized below.
+        stage = self.data_root / ".staging" / "daily_refresh" / f"trade_date={date}" / attempt_id
         out.mkdir(parents=True, exist_ok=True)
         stage.mkdir(parents=True, exist_ok=True)
+        stage_setter = getattr(self.source, "set_stage_path", None)
+        if callable(stage_setter):
+            stage_setter(stage)
         prior_manifest = out / "manifest.json"
         if prior_manifest.exists():
             try:
@@ -179,40 +193,41 @@ class DailyRefresh:
                 "published": published,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             })
-            commit_staged_publications(self.data_root, publish_stage)
-            # The local provider deliberately refuses to treat a file mtime as
-            # point-in-time evidence.  Record this successful, post-close
-            # release explicitly so the next paper gate can distinguish data
-            # fetched by this run from an old cache merely read today.
-            published_at = datetime.now(timezone.utc).isoformat()
             receipt_path = self.data_root / "source_publish_times.json"
-            existing_receipts: dict[str, object] = {}
-            if receipt_path.exists():
-                try:
-                    existing_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    existing_receipts = {}
-            # A source may be successfully queried yet legitimately return no
-            # event rows.  Keep that observation separate from the parquet
-            # publication so a downstream event strategy can distinguish a
-            # quiet day from a stale or failed feed.
-            confirmed = board.loc[board.status.isin(["PASS", "WARN"])]
-            for row in confirmed.itertuples(index=False):
-                dataset_id = str(row.dataset_id)
-                artifacts = published.get(dataset_id, [])
-                receipt = {
-                    "published_at": published_at,
-                    "trade_date": date,
-                    "status": str(row.status),
-                    "row_count": int(row.row_count),
-                    "symbol_count": int(row.symbol_count),
-                    "attempt_id": attempt_id,
-                    "source_id": self.source.source_id,
-                    "payload_sha256": row.staged_sha256,
-                    "published_artifacts": artifacts,
-                }
-                existing_receipts = append_receipt(existing_receipts, dataset_id, receipt)
-            self._write_json_atomic(receipt_path, existing_receipts)
+            with receipt_file_lock(receipt_path):
+                commit_staged_publications(self.data_root, publish_stage)
+                # The local provider deliberately refuses to treat a file
+                # mtime as point-in-time evidence.  Record this successful,
+                # post-close release while holding the same lock as the
+                # publication so concurrent refreshes cannot lose receipts.
+                published_at = datetime.now(timezone.utc).isoformat()
+                existing_receipts: dict[str, object] = {}
+                if receipt_path.exists():
+                    try:
+                        existing_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        existing_receipts = {}
+                # A source may be successfully queried yet legitimately
+                # return no event rows.  Keep that observation separate from
+                # the parquet publication so a downstream event strategy can
+                # distinguish a quiet day from a stale or failed feed.
+                confirmed = board.loc[board.status.isin(["PASS", "WARN"])]
+                for row in confirmed.itertuples(index=False):
+                    dataset_id = str(row.dataset_id)
+                    artifacts = published.get(dataset_id, [])
+                    receipt = {
+                        "published_at": published_at,
+                        "trade_date": date,
+                        "status": str(row.status),
+                        "row_count": int(row.row_count),
+                        "symbol_count": int(row.symbol_count),
+                        "attempt_id": attempt_id,
+                        "source_id": self.source.source_id,
+                        "artifact_sha256": row.staged_sha256,
+                        "published_artifacts": artifacts,
+                    }
+                    existing_receipts = append_receipt(existing_receipts, dataset_id, receipt)
+                self._write_json_atomic(receipt_path, existing_receipts)
         status = "DATA_READY" if ready else "DATA_BLOCKED"
         board["published"] = board["dataset_id"].isin(published) if ready and publish else False
         board.to_csv(out / "source_status.csv", index=False)

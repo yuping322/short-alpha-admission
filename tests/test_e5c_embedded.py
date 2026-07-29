@@ -22,6 +22,7 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from short_alpha_admission.data import zscore
 from short_alpha_admission.strategies.e5c import (
     VARIANTS,
     _REGIME_VARIANT_MAP,
@@ -30,6 +31,7 @@ from short_alpha_admission.strategies.e5c import (
     _apply_variant_scoring_with_regime,
     _apply_capacity_adaptation,
     _compute_embedded_factors,
+    _recompute_cross_sectional_factors,
     _enforce_industry_constraints,
     _industry_neutralise,
     _load_industry,
@@ -294,6 +296,16 @@ class TestComputeEmbeddedFactors:
         for col in ["factor_basis_mom_ic", "factor_basis_mtrend_lowvol",
                      "factor_basis_ic_sma20"]:
            assert col in result.columns
+
+    def test_pit_subset_restandardises_after_membership_filter(self, synthetic_panel: pd.DataFrame) -> None:
+        """Excluded future members must not affect the retained cross-section."""
+        enriched = _compute_embedded_factors(synthetic_panel)
+        members = enriched.loc[enriched["stock_code"].isin(["stock_0", "stock_1", "stock_2"])].copy()
+        result = _recompute_cross_sectional_factors(members)
+        expected = result.groupby("trade_date", group_keys=False)["ret_20d"].transform(
+            lambda values: zscore(values.fillna(0)),
+        )
+        assert result["factor_basis_mom_ic"].equals(expected)
 
 
 # ── Tests: Factor formula correctness (方向五+六) ────────────────────────────

@@ -59,8 +59,9 @@ def apply_tradable_universe(
         return panel.copy(), pd.DataFrame()
     result = panel.copy()
     codes, history = load_universe(data_provider, policy.pool, start, end)
-    if codes:
-        result = result[result["stock_code"].isin(set(codes))].copy()
+    if not codes:
+        raise RuntimeError(f"tradable universe is unavailable or empty: {policy.pool}")
+    result = result[result["stock_code"].isin(set(codes))].copy()
     result = apply_universe_history(result, history)
     if result.empty:
         return result, pd.DataFrame(columns=["stock_code", "trade_date", "eligible", "eligibility_reason"])
@@ -68,34 +69,26 @@ def apply_tradable_universe(
     request = DataRequest.build(start=start, end=end, stock_codes=sorted(result["stock_code"].dropna().unique()))
     try:
         limits = data_provider.read("stk_limit", request)
-    except Exception:
-        limits = pd.DataFrame()
-    if not limits.empty and {"stock_code", "trade_date"}.issubset(limits.columns):
+    except Exception as exc:
+        raise RuntimeError("tradable universe requires stk_limit") from exc
+    if not limits.empty and {"stock_code", "trade_date", "up_limit", "down_limit"}.issubset(limits.columns):
         result = result.merge(
             limits[[column for column in ["stock_code", "trade_date", "up_limit", "down_limit"] if column in limits]],
             on=["stock_code", "trade_date"], how="left", validate="one_to_one",
         )
     else:
-        result["up_limit"] = np.nan
-        result["down_limit"] = np.nan
+        raise RuntimeError("tradable universe requires complete stk_limit fields")
 
     try:
         st = data_provider.read("st_flags_pit", request)
-    except Exception:
-        st = pd.DataFrame()
+    except Exception as exc:
+        raise RuntimeError("tradable universe requires point-in-time ST flags") from exc
     if not st.empty and {"stock_code", "trade_date", "is_st_pit"}.issubset(st.columns):
         result = result.merge(st[["stock_code", "trade_date", "is_st_pit"]], on=["stock_code", "trade_date"], how="left", validate="one_to_one")
+        result["st_data_missing"] = result["is_st_pit"].isna()
         result["is_st_signal"] = result["is_st_pit"].fillna(False).astype(bool)
     else:
-        try:
-            basic = data_provider.read("stock_basic", DataRequest.build(stock_codes=request.stock_codes))
-        except Exception:
-            basic = pd.DataFrame()
-        if not basic.empty and {"stock_code", "is_st_static"}.issubset(basic.columns):
-            result = result.merge(basic[["stock_code", "is_st_static"]], on="stock_code", how="left", validate="many_to_one")
-            result["is_st_signal"] = result["is_st_static"].fillna(False).astype(bool)
-        else:
-            result["is_st_signal"] = False
+        raise RuntimeError("tradable universe requires point-in-time ST flag coverage")
 
     grouped = result.groupby("stock_code", group_keys=False)
     result["amount_ma20"] = grouped["amount_cny"].transform(lambda values: values.rolling(20, min_periods=5).mean())
@@ -105,17 +98,20 @@ def apply_tradable_universe(
         result["close"].sub(result["up_limit"]).abs().lt(1e-6)
         | result["close"].sub(result["down_limit"]).abs().lt(1e-6)
     )
+    limit_data_missing = result[["up_limit", "down_limit"]].isna().any(axis=1)
     board = _board_blocked(result["stock_code"], policy)
     reasons = np.select(
         [
             board,
+            result["st_data_missing"],
             result["is_st_signal"].astype(bool) if policy.block_st else pd.Series(False, index=result.index),
             suspended,
+            limit_data_missing,
             limit_locked if policy.block_limit_locked else pd.Series(False, index=result.index),
-            result["amount_ma20"].fillna(0).lt(policy.min_amount_20d_cny),
             result["observed_history_days"].lt(policy.min_history_days),
+            result["amount_ma20"].fillna(0).lt(policy.min_amount_20d_cny),
         ],
-        ["board_excluded", "st_signal_date", "suspended_signal_date", "limit_locked_signal_date", "liquidity_below_floor", "insufficient_history"],
+        ["board_excluded", "st_data_missing", "st_signal_date", "suspended_signal_date", "limit_data_missing", "limit_locked_signal_date", "insufficient_history", "liquidity_below_floor"],
         default="eligible",
     )
     result["eligibility_reason"] = reasons

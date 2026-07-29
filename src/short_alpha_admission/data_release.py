@@ -20,7 +20,7 @@ from .paper import _source_health
 
 
 _MANDATORY_DAILY_DATASETS = (
-    "trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow",
+    "trade_calendar", "stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow",
     "benchmark_csi1000", "option_pcr", "e5c_factor_cache",
 )
 
@@ -46,7 +46,7 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
     for dataset_id in _MANDATORY_DAILY_DATASETS:
         request = DataRequest.build(
             start=date, end=date,
-            stock_codes=universe if dataset_id in {"stock_daily", "stk_limit", "daily_basic", "moneyflow"} else None,
+            stock_codes=universe if dataset_id in {"stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow"} else None,
         )
         try:
             frame = provider.read(dataset_id, request)
@@ -56,12 +56,13 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
                 max_date = pd.to_datetime(frame.get("trade_date"), errors="coerce").max()
                 coverage = (
                     frame["stock_code"].nunique() / len(universe)
-                    if dataset_id in {"stock_daily", "stk_limit", "daily_basic", "moneyflow"} and universe and "stock_code" in frame
+                    if dataset_id in {"stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow"} and universe and "stock_code" in frame
                     else 1.0
                 )
                 required_columns = {
                     "stock_daily": ("open", "high", "low", "close", "volume_shares", "amount_cny"),
                     "stk_limit": ("up_limit", "down_limit"),
+                    "st_flags_pit": ("is_st_pit",),
                     "daily_basic": ("circ_mv_cny", "turnover_rate_f_pct"),
                     "moneyflow": ("net_mf_amount_cny",),
                 }.get(dataset_id, ())
@@ -155,6 +156,8 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     staging = release_root / ".staging" / f"trade_date={date}" / f"profile={profile_sha256}"
     health_csv = health.to_csv(index=False)
     health_sha256 = _text_sha256(health_csv)
+    read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
+    read_set_sha256 = _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True))
     if final.exists():
         manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
         same_identity = (
@@ -167,14 +170,15 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
             existing_health.exists()
             and _file_sha256(existing_health) == health_sha256
         )
-        if same_identity and same_evidence:
+        same_read_set = manifest.get("read_set_sha256") == read_set_sha256
+        if same_identity and same_evidence and same_read_set:
             return final
         replace_blocked = (
             manifest.get("schema_version") == "data_release/1.2"
             and manifest.get("status") == "DATA_BLOCKED"
             and status == "DATA_READY"
         )
-        evidence_changed = same_identity and not same_evidence
+        evidence_changed = same_identity and (not same_evidence or not same_read_set)
         if manifest.get("schema_version") != "data_release/1.2" or replace_blocked or evidence_changed:
             # Older daily-refresh runners wrote their mutable receipt into the
             # immutable release namespace.  A blocked release is also
@@ -200,11 +204,10 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     coverage.to_csv(staging / "coverage.csv", index=False)
     # The release is a content lock, not merely a timestamp.  Paper sessions
     # record this exact manifest and can reject a changed shared cache.
-    read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
     write_json(staging / "read_set_manifest.json", {
         "schema_version": "data_release_read_set/1.0", "trade_date": date,
         "source_files": read_set,
-        "read_set_sha256": _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True)),
+        "read_set_sha256": read_set_sha256,
     })
     manifest = {
         "schema_version": "data_release/1.2",
@@ -217,7 +220,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         "source_status_sha256": health_sha256,
         "source_count": int(len(health)),
         "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
-        "read_set_sha256": _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True)),
+        "read_set_sha256": read_set_sha256,
         "read_set_file": "read_set_manifest.json",
     }
     write_json(staging / "manifest.json", manifest)

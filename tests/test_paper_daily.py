@@ -16,6 +16,9 @@ from short_alpha_admission.paper import (
     enhance_daily_pnl,
     paper_preflight,
     run_paper_daily,
+    _ensure_state_from_session,
+    _prices,
+    _write_rollup,
 )
 
 
@@ -68,6 +71,30 @@ def test_paper_fill_price_is_distinct_from_model_and_not_double_charged() -> Non
     assert paper.loc[0, "paper_fill_price"] == pytest.approx(100.05)
     assert paper.loc[0, "entry_price"] == pytest.approx(100.05)
     assert paper.loc[0, "entry_cost"] == pytest.approx(0.000595)
+
+
+def test_paper_prices_fail_closed_when_pit_st_coverage_is_missing() -> None:
+    class Provider:
+        def read(self, dataset_id, _request):
+            date = pd.Timestamp("2026-07-28")
+            if dataset_id == "stock_daily":
+                return pd.DataFrame([{
+                    "stock_code": "sh.600000", "trade_date": date, "open": 10.0,
+                    "high": 11.0, "low": 9.0, "close": 10.0,
+                    "volume_shares": 1000.0, "amount_cny": 10000.0,
+                }])
+            if dataset_id == "stk_limit":
+                return pd.DataFrame([{
+                    "stock_code": "sh.600000", "trade_date": date,
+                    "up_limit": 11.0, "down_limit": 9.0,
+                }])
+            if dataset_id == "st_flags_pit":
+                return pd.DataFrame(columns=["stock_code", "trade_date", "is_st_pit"])
+            raise AssertionError(dataset_id)
+
+    signals = pd.DataFrame({"stock_code": ["sh.600000"]})
+    with pytest.raises(RuntimeError, match="point-in-time ST flags"):
+        _prices(Provider(), signals, "2026-07-28", "2026-07-28")
 
 
 def test_daily_pnl_receives_price_level_attribution() -> None:
@@ -186,3 +213,25 @@ def test_daily_paper_attaches_regime_observation_without_applying_it(tmp_path: P
     assert (session / "regime_snapshot.json").exists()
     manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["regime_check"]["application"] == "OBSERVE_ONLY"
+
+
+def test_rollup_ignores_uncommitted_session_and_state_repairs_to_latest_commit(tmp_path: Path) -> None:
+    book = tmp_path / "book"
+    first = book / "sessions" / "trade_date=2026-07-28"
+    second = book / "sessions" / "trade_date=2026-07-29"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    (first / "manifest.json").write_text(json.dumps({"trade_date": "2026-07-28", "config_sha256": "first"}), encoding="utf-8")
+    (second / "manifest.json").write_text(json.dumps({"trade_date": "2026-07-29", "config_sha256": "second"}), encoding="utf-8")
+    pd.DataFrame([{"strategy_id": "alpha", "trade_date": "2026-07-28"}]).to_parquet(first / "signals.parquet", index=False)
+    pd.DataFrame([{"strategy_id": "alpha", "trade_date": "2026-07-29"}]).to_parquet(second / "signals.parquet", index=False)
+    # A staging-like directory has no manifest and must never enter rollups.
+    uncommitted = book / "sessions" / "trade_date=2026-07-30"
+    uncommitted.mkdir()
+    pd.DataFrame([{"strategy_id": "alpha", "trade_date": "2026-07-30"}]).to_parquet(uncommitted / "signals.parquet", index=False)
+    _write_rollup(book, run_id="book", strategies=["alpha"])
+    rollup = pd.read_parquet(book / "paper_signal_log.parquet")
+    assert rollup["trade_date"].astype(str).tolist() == ["2026-07-28", "2026-07-29"]
+    _ensure_state_from_session(book, first, config_sha256="first")
+    state = json.loads((book / "state.json").read_text(encoding="utf-8"))
+    assert state["last_session"] == str(second)

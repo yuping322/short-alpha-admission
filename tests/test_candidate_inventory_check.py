@@ -27,19 +27,25 @@ def _write_sessions(root: Path, trade_date: str) -> None:
         }]).to_csv(session / "strategy_status.csv", index=False)
 
 
-def test_candidate_inventory_check_requires_all_104_books(tmp_path: Path) -> None:
+def test_candidate_inventory_check_rejects_inventory_only_execution(tmp_path: Path) -> None:
     trade_date = "2026-07-22"
     _write_sessions(tmp_path, trade_date)
     result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
-    assert result["status"] == "PASS"
+    assert result["status"] == "FAIL"
     assert result["expected_strategy_count"] == 104
-    assert result["observed_strategy_count"] == 104
-    assert result["status_counts"] == {"READY": 102, "NOT_RUN": 2}
+    assert result["observed_strategy_count"] == 102
+    assert any("inventory_only_session_exists" in item for item in result["inventory_errors"])
 
 
 def test_candidate_inventory_check_rejects_failed_strategy(tmp_path: Path) -> None:
     trade_date = "2026-07-22"
     _write_sessions(tmp_path, trade_date)
+    for allocation in load_config(PROFILE).allocations:
+        if allocation.is_inventory_only:
+            session = tmp_path / f"candidate_{allocation.strategy_id}" / "sessions" / f"trade_date={trade_date}"
+            for path in session.iterdir():
+                path.unlink()
+            session.rmdir()
     failed = tmp_path / "candidate_e5c" / "sessions" / f"trade_date={trade_date}" / "strategy_status.csv"
     frame = pd.read_csv(failed)
     frame.loc[:, "status"] = "FAILED"
@@ -64,3 +70,21 @@ def test_inventory_only_rows_do_not_require_synthetic_not_run_sessions(tmp_path:
     assert result["status"] == "PASS"
     assert result["observed_strategy_count"] == 102
     assert set(result["inventory_only_strategy_ids"]) == {"cascade_regime_v1", "industry_heat_v2"}
+
+
+def test_candidate_inventory_check_rejects_status_book_swap(tmp_path: Path) -> None:
+    trade_date = "2026-07-22"
+    _write_sessions(tmp_path, trade_date)
+    for allocation in load_config(PROFILE).allocations:
+        if allocation.is_inventory_only:
+            session = tmp_path / f"candidate_{allocation.strategy_id}" / "sessions" / f"trade_date={trade_date}"
+            for path in session.iterdir():
+                path.unlink()
+            session.rmdir()
+    path = tmp_path / "candidate_e5c" / "sessions" / f"trade_date={trade_date}" / "strategy_status.csv"
+    frame = pd.read_csv(path)
+    frame.loc[0, "strategy_id"] = "industry_heat"
+    frame.to_csv(path, index=False)
+    result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
+    assert result["status"] == "FAIL"
+    assert "e5c:strategy_status_book_mismatch" in result["inventory_errors"]

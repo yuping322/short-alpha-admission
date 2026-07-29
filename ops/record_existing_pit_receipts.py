@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pyarrow.parquet as pq
 
-from short_alpha_admission.refresh.receipts import append_receipt, load_ledger
+from short_alpha_admission.refresh.receipts import append_receipt, load_ledger, receipt_file_lock
 
 
 RECEIPT_DATASETS = ("gdhs_daily", "fina_indicator", "universe_csi1000_pit")
@@ -73,40 +73,41 @@ def record_receipts(data_root: Path, trade_date: str, *, now: datetime | None = 
     evidence = validate_existing_pit_sources(data_root, trade_date)
     receipt_path = data_root / "source_publish_times.json"
     payload: dict[str, object] = {}
-    if receipt_path.exists():
-        try:
-            payload = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError(f"invalid publication receipt file: {receipt_path}") from exc
     observed_at = local_now.isoformat()
-    payload = load_ledger(payload)
     receipt_evidence = {
         "trade_date": trade_date,
         "observed_at": observed_at,
         "datasets": evidence,
     }
     evidence_hash = hashlib.sha256(json.dumps(receipt_evidence, sort_keys=True).encode("utf-8")).hexdigest()
-    for dataset in RECEIPT_DATASETS:
-        payload = append_receipt(payload, dataset, {
-            "trade_date": trade_date,
-            "published_at": observed_at,
-            "status": "PASS",
-            "row_count": None,
-            "attempt_id": f"pit-receipt-{trade_date}",
-            "payload_sha256": evidence_hash,
-            "evidence": evidence.get(dataset),
-        })
-    payload["pit_evidence"] = receipt_evidence
-    receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{receipt_path.name}.", dir=receipt_path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
-            stream.write("\n")
-        os.replace(temporary, receipt_path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    with receipt_file_lock(receipt_path):
+        if receipt_path.exists():
+            try:
+                payload = json.loads(receipt_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"invalid publication receipt file: {receipt_path}") from exc
+        payload = load_ledger(payload)
+        for dataset in RECEIPT_DATASETS:
+            payload = append_receipt(payload, dataset, {
+                "trade_date": trade_date,
+                "published_at": observed_at,
+                "status": "PASS",
+                "row_count": None,
+                "attempt_id": f"pit-receipt-{trade_date}",
+                "payload_sha256": evidence_hash,
+                "evidence": evidence.get(dataset),
+            })
+        payload["pit_evidence"] = receipt_evidence
+        receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{receipt_path.name}.", dir=receipt_path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
+                stream.write("\n")
+            os.replace(temporary, receipt_path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
     dated_receipt = data_root / "pit_receipts" / f"trade_date={trade_date}.json"
     dated_receipt.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{dated_receipt.name}.", dir=dated_receipt.parent)

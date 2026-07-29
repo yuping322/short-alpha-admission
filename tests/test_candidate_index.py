@@ -184,3 +184,15 @@ def test_index_keeps_inventory_only_rows_without_fake_session(tmp_path: Path, mo
     assert blocked["status"] == "INVENTORY_ONLY"
     assert blocked["session_status"] == "NOT_APPLICABLE"
     assert blocked["errors"] == []
+
+
+def test_index_flags_an_unexpected_inventory_only_session(tmp_path: Path, monkeypatch) -> None:
+    output = tmp_path / "paper"
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("unused", encoding="utf-8")
+    monkeypatch.setattr(candidate_index, "load_config", lambda _: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="blocked", enabled=True, run_state="ERROR_BLOCKED"),
+    )))
+    _make_book(output, "book", "blocked", "2026-07-24", "ERROR_BLOCKED")
+    payload = candidate_index.build_index(output, "book", "2026-07-24", profile)
+    assert "inventory_only_session_exists" in payload["rows"][0]["errors"]

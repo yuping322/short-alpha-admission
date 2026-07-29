@@ -8,9 +8,9 @@ The paper book may create a signal for `T` only after a point-in-time-safe
 release confirms all of its required `T` data.  The pipeline is deliberately
 paper-only: it creates simulated T+1 orders and never calls a broker.
 
-The mandatory daily inputs are `stock_daily`, `stk_limit`, `daily_basic`,
-`moneyflow`, CSI1000 benchmark, trade calendar, PCR, and the E5c base-factor
-cache.  LHB is event-driven (`WARN` when there is no event); industry
+The mandatory daily inputs are `stock_daily`, `stk_limit`, PIT `st_flags_pit`,
+`daily_basic`, `moneyflow`, CSI1000 benchmark, trade calendar, PCR, and the
+E5c base-factor cache.  LHB is event-driven (`WARN` when there is no event); industry
 membership is a slow-moving PIT mapping that is carried forward from its last
 known effective date and is not a daily vendor gate.
 
@@ -51,6 +51,7 @@ from masquerading as a release.
 |---|---|---|---|
 | `stock_daily` | Tushare `daily` | `data/daily_refresh/stock_daily/trade_date=T.parquet` overlay | valid T OHLC, 5,522 rows in the verified release |
 | `stk_limit` | Tushare `stk_limit` | daily overlay | valid upper/lower limits |
+| `st_flags_pit` | Tushare name-change history | provider-derived PIT table | valid T-day `is_st_pit` for at least 95% of the CSI1000 universe; otherwise block |
 | `daily_basic` | Tushare `daily_basic` | daily overlay | valid T keys and fundamentals |
 | `moneyflow` | Tushare `moneyflow` | daily overlay | valid T keys; eligible universe coverage is checked in paper |
 | CSI1000 | Tushare `index_daily` | benchmark aggregate | one valid T row |
@@ -120,8 +121,12 @@ v5/v18 books remain read-only and cannot be appended to.
 - A process interruption leaves `RUNNING`/`PUBLISHING` progress. The next
   guarded run records an `INTERRUPTED` alert, archives the stale refresh
   attempt, and reruns the same date idempotently before advancing.
+- Same-date refresh attempts hold one process lock from staging through
+  publication and receipt write. Their staging directories are attempt private,
+  so two schedulers cannot publish from different pre-commit views.
 - A `DATA_BLOCKED` formal release may be superseded by a later same-day
-  `DATA_READY` retry; the blocked receipt is preserved under the release
+  `DATA_READY` retry; a same-status retry is also superseded when its immutable
+  source read-set hash changes. The prior receipt is preserved under the release
   archive for audit.
 - Empty LHB on T is a warning, not a failed release.
 - A known non-trading date is a successful no-op. An unknown calendar or

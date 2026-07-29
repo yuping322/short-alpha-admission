@@ -33,7 +33,7 @@ from ..market_data import DataRequest
 from ..market_data.provider import MarketDataProvider
 from ..schema import normalise_signals
 from .tradable_universe import TradableUniversePolicy, apply_tradable_universe
-from .small_cap_universe import load_universe
+from .small_cap_universe import apply_universe_history, load_universe
 
 # ── Constants ──────────────────────────────────────────────────────────────
 
@@ -610,6 +610,46 @@ def _compute_embedded_factors(panel: pd.DataFrame) -> pd.DataFrame:
     return p
 
 
+def _recompute_cross_sectional_factors(panel: pd.DataFrame) -> pd.DataFrame:
+    """Re-standardise factors after applying the signal-date PIT universe.
+
+    Rolling inputs deliberately retain each stock's pre-membership history,
+    because that history was observable when the stock became eligible.  The
+    cross-sectional normalisation, however, must only include securities that
+    were members on that exact date; otherwise future entrants change an older
+    member's score.
+    """
+    p = panel.copy()
+
+    def _zscore_by_date(column: str, *, negate: bool = False) -> pd.Series:
+        values = -p[column] if negate else p[column]
+        return values.groupby(p["trade_date"], group_keys=False).transform(
+            lambda series: zscore(series.fillna(0)),
+        )
+
+    p["factor_basis_mom_ic"] = _zscore_by_date("ret_20d")
+    p["z_low_vol"] = _zscore_by_date("hv_20d", negate=True)
+    p["z_mtrend"] = _zscore_by_date("mtrend_signal")
+    p["factor_basis_mtrend_lowvol"] = (p["z_low_vol"] + p["z_mtrend"]) / 2.0
+    p["factor_basis_ic_sma20"] = _zscore_by_date("sharpe_20d")
+    if "pb" in p:
+        p["pb_inv"] = _zscore_by_date("pb", negate=True)
+    if "vwap_ratio_raw" in p:
+        p["vwap_ratio"] = _zscore_by_date("vwap_ratio_raw")
+    if "turnover_rate_f_pct" in p:
+        p["turnover_reverse"] = _zscore_by_date("turnover_rate_f_pct", negate=True)
+    if "ps" in p:
+        p["ps_inv"] = _zscore_by_date("ps", negate=True)
+    if "pe" in p:
+        p["pe_inv"] = _zscore_by_date("pe", negate=True)
+    p["factor_mom_10"] = _zscore_by_date("ret_10d")
+    p["factor_high_pct_52w"] = _zscore_by_date("pct_52w")
+    p["factor_lowvol_ic"] = p["factor_basis_mtrend_lowvol"]
+    p["factor_vol_ic"] = -p["factor_basis_mtrend_lowvol"]
+    p["factor_iv_lowvol_50"] = p["factor_basis_mtrend_lowvol"]
+    return p
+
+
 # ── Scoring ────────────────────────────────────────────────────────────────
 
 
@@ -731,6 +771,16 @@ def build_e5c(
         return pd.DataFrame(), pd.DataFrame()
 
     panel = _compute_embedded_factors(panel)
+
+    # The input request uses the union of PIT members for efficient loading,
+    # but selection/ranking must still be restricted to the membership known
+    # on each individual signal date.  Otherwise a later index entrant leaks
+    # into an earlier research cross-section.
+    _, universe_history = load_universe(data_provider, "csi1000", _lookback_date(start), end)
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = _recompute_cross_sectional_factors(panel)
 
     eligibility_audit = pd.DataFrame()
     if evaluation_mode != "factor_research":

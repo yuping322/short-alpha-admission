@@ -75,7 +75,10 @@ When the preflight passes, create the session:
 
 The command is idempotent for the same date and frozen configuration.  It
 rejects date reversal and rejects overwriting a session made with another
-configuration.
+configuration. It writes a session under an attempt-specific staging path,
+publishes the session manifest before atomically moving it into `sessions/`,
+and only then advances `state.json` and root rollups. A restart therefore
+repairs from the newest committed session rather than from partial files.
 
 ## Book Layout
 
@@ -109,7 +112,8 @@ rebuilt historical signal. The root-level parquet
 files are rebuilt only by concatenating those sessions.  `manifest.json`
 contains hashes so the book can be used as the paper input to `run_review.py`.
 The frozen contract includes profile, computation source, every Strategy Card,
-activation-policy, frozen `history_start`, and the released data read set.
+activation-policy, frozen `history_start`, the released data read set, capital,
+cost/slippage, participation and order-size assumptions.
 Any change requires a new book ID; an existing
 forward book is never silently continued with altered logic.
 `ops/forward_paper_check.py` reports `INVALID_COMPUTATION`, `INVALID_CARDS`,
@@ -154,8 +158,11 @@ hashes. The page labels first-session T+1 timing and keeps standalone candidate
 returns separate from both the formal portfolio and the separately aggregated
 candidate portfolio. `ops/candidate_portfolio.py` aggregates only ACTIVE
 shards after checking their release ID, computation contract, and history
-start agree. `ops/candidate_review.py` writes the trial census, BH/FDR fields,
-and an explicit `INSUFFICIENT_HISTORY` PBO state until CSCV is actually viable.
+start agree. It records native sleeve weights separately from allocation-scaled
+portfolio weights, so combined exposure cannot be overstated. Candidate review
+is immutable and strictly as-of its trade date; it writes exploratory BH/FDR
+fields, but PBO remains `REQUIRES_CSCV_TRIAL_RETURNS` until a complete external
+trial census and aligned CSCV return matrix are supplied.
 The index also reports unreadable or missing artifacts as errors and regenerates
 every supported COMPLETE report from immutable session files. The stable
 `latest.html` always points to the greatest generated trade date, even after an

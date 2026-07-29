@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from ops.record_existing_pit_receipts import record_receipts, verify_recorded_receipt
-from short_alpha_admission.refresh.receipts import receipt_for
+from short_alpha_admission.refresh.receipts import append_receipt, receipt_for
 
 
 def _sources(root: Path) -> None:
@@ -55,3 +55,14 @@ def test_historical_catchup_requires_a_preserved_same_day_receipt(tmp_path: Path
     _sources(tmp_path)
     with pytest.raises(RuntimeError, match="historical PIT receipt"):
         verify_recorded_receipt(tmp_path, "2026-07-23")
+
+
+def test_receipt_idempotency_uses_the_renamed_artifact_hash() -> None:
+    receipt = {
+        "attempt_id": "attempt-1", "published_at": "2026-07-23T19:30:00+08:00",
+        "trade_date": "2026-07-23", "artifact_sha256": "artifact-a",
+    }
+    payload = append_receipt({}, "stock_daily", receipt)
+    payload = append_receipt(payload, "stock_daily", receipt)
+    attempts = payload["datasets"]["stock_daily"]["by_trade_date"]["2026-07-23"]
+    assert attempts == [receipt]

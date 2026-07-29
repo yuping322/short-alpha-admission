@@ -42,17 +42,35 @@ def check_candidate_inventory(
         session = output_root / f"{book_prefix}_{strategy_id}" / "sessions" / f"trade_date={trade_date}"
         manifest_path = session / "manifest.json"
         status_path = session / "strategy_status.csv"
+        if strategy_id in inventory_only_ids and (manifest_path.exists() or status_path.exists()):
+            inventory_errors.append(f"{strategy_id}:inventory_only_session_exists")
+            shard_status[strategy_id] = "UNEXPECTED_SESSION"
+            continue
         if not manifest_path.exists() or not status_path.exists():
             if strategy_id in inventory_only_ids:
                 shard_status[strategy_id] = "INVENTORY_ONLY"
                 continue
             inventory_errors.append(f"{strategy_id}:missing_session_artifacts")
             continue
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            inventory_errors.append(f"{strategy_id}:invalid_manifest")
+            continue
         shard_status[strategy_id] = str(manifest.get("status", "UNKNOWN"))
         if shard_status[strategy_id] != "COMPLETE":
             inventory_errors.append(f"{strategy_id}:session_{shard_status[strategy_id]}")
-        frame = pd.read_csv(status_path)
+        try:
+            frame = pd.read_csv(status_path)
+        except Exception as exc:
+            inventory_errors.append(f"{strategy_id}:invalid_strategy_status:{type(exc).__name__}")
+            continue
+        if len(frame) != 1:
+            inventory_errors.append(f"{strategy_id}:strategy_status_row_count:{len(frame)}")
+            continue
+        if str(frame.iloc[0].get("strategy_id", "")) != strategy_id:
+            inventory_errors.append(f"{strategy_id}:strategy_status_book_mismatch")
+            continue
         frame["book_strategy_id"] = strategy_id
         frames.append(frame)
 
@@ -87,6 +105,10 @@ def check_candidate_inventory(
     ] if not combined.empty else pd.DataFrame()
     if not not_run.empty:
         health_errors.append("runnable_not_run:" + ",".join(not_run["strategy_id"].astype(str)))
+    allowed = {"READY", "NO_SIGNAL", "RESEARCH_ONLY", "FAILED", "DATA_BLOCKED", "NOT_RUN"}
+    unknown = combined[~combined.get("status", pd.Series(dtype=str)).isin(allowed)] if not combined.empty else pd.DataFrame()
+    if not unknown.empty:
+        health_errors.append("unknown_strategy_status:" + ",".join(unknown["strategy_id"].astype(str)))
     return {
         "schema_version": "candidate_inventory_check/2.0",
         "trade_date": trade_date,

@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -62,15 +63,50 @@ def _role_metric(role: str, run_state: str) -> str:
     return "standalone_return"
 
 
+def _session_manifest_hash(session: Path) -> str:
+    return hashlib.sha256((session / "manifest.json").read_bytes()).hexdigest()
+
+
 def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, trade_date: str, *, destination: Path | None = None) -> Path:
     config = load_config(profile)
     destination = destination or output_root.parent / "candidate-review" / f"trade_date={trade_date}"
-    destination.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        manifest_path = destination / "manifest.json"
+        if manifest_path.exists():
+            try:
+                existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                existing = {}
+            if (existing.get("schema_version") == "candidate_review/1.1"
+                    and existing.get("trade_date") == trade_date
+                    and existing.get("book_prefix") == book_prefix):
+                return destination
+        # Preserve pre-as-of review artifacts, but do not let their mutable
+        # semantics block creation of the corrected immutable revision.
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        archived = destination.parent / ".superseded_candidate_reviews" / f"{destination.name}.{stamp}"
+        archived.parent.mkdir(parents=True, exist_ok=True)
+        destination.replace(archived)
+    staging = destination.with_name(f".{destination.name}.staging")
+    if staging.exists():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        orphaned = destination.parent / ".orphaned_candidate_review_staging" / f"{staging.name}.{stamp}"
+        orphaned.parent.mkdir(parents=True, exist_ok=True)
+        staging.replace(orphaned)
+    staging.mkdir(parents=True)
+    as_of = pd.Timestamp(trade_date).normalize()
     rows = []
+    input_sessions: list[dict[str, str]] = []
     for allocation in config.allocations:
         sid = allocation.strategy_id
         book = output_root / f"{book_prefix}_{sid}"
-        sessions = sorted((book / "sessions").glob("trade_date=*")) if (book / "sessions").exists() else []
+        sessions = []
+        if (book / "sessions").exists():
+            for session in (book / "sessions").glob("trade_date=*"):
+                session_date = pd.to_datetime(session.name.removeprefix("trade_date="), errors="coerce")
+                if pd.notna(session_date) and pd.Timestamp(session_date).normalize() <= as_of:
+                    sessions.append(session)
+            sessions.sort()
         returns: list[float] = []
         contributions: list[float] = []
         fingerprints: set[str] = set()
@@ -78,9 +114,17 @@ def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, t
         for session in sessions:
             try:
                 manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
-                if manifest.get("status") not in {"COMPLETE", "PARTIAL"}:
+                manifest_date = pd.to_datetime(str(manifest.get("trade_date", ""))[:10], errors="coerce")
+                session_date = pd.to_datetime(session.name.removeprefix("trade_date="), errors="coerce")
+                if (manifest.get("status") != "COMPLETE" or pd.isna(manifest_date)
+                        or pd.Timestamp(manifest_date).normalize() != pd.Timestamp(session_date).normalize()):
                     continue
                 valid_sessions += 1
+                input_sessions.append({
+                    "strategy_id": sid,
+                    "trade_date": session.name.removeprefix("trade_date="),
+                    "manifest_sha256": _session_manifest_hash(session),
+                })
             except (OSError, json.JSONDecodeError):
                 continue
             pnl_path = session / "daily_pnl.parquet"
@@ -104,6 +148,12 @@ def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, t
         array = np.asarray(returns, dtype=float)
         contribution_array = np.asarray(contributions, dtype=float)
         role, family, mode = _metadata(sid)
+        metric_array = contribution_array if allocation.run_state == "ACTIVE" and len(contribution_array) else array
+        metric_basis = "portfolio_contribution" if allocation.run_state == "ACTIVE" and len(contribution_array) else "standalone_return"
+        # Overlay promotion requires a paired add-one portfolio comparison.
+        # This daily shard review does not have that counterfactual, so it may
+        # never manufacture a P-value or a promotion-ready PBO label.
+        p_value = None if role == "Overlay" else _p_value_mean(metric_array)
         rows.append({
             "strategy_id": sid, "run_state": allocation.run_state, "role": role, "family_id": family,
             "evaluation_mode": mode, "session_count": valid_sessions, "return_observations": int(len(array)),
@@ -113,25 +163,30 @@ def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, t
             "portfolio_contribution_observations": int(len(contribution_array)),
             "mean_portfolio_contribution": float(contribution_array.mean()) if len(contribution_array) else None,
             "role_review_metric": _role_metric(role, allocation.run_state),
-            "trial_fingerprint_count": len(fingerprints), "p_value": _p_value_mean(array),
+            "statistical_return_basis": metric_basis,
+            "selection_fingerprint_count": len(fingerprints), "p_value": p_value,
         })
     p_values = {str(row["strategy_id"]): row["p_value"] for row in rows}
     q_values = _bh_adjusted(p_values)
     for row in rows:
         row["fdr_q_value"] = q_values[str(row["strategy_id"])]
-        # PBO needs enough independent historical folds; never fake it from a
-        # two-day candidate run.
-        row["pbo_status"] = "READY_FOR_CSCV" if row["return_observations"] >= 40 else "INSUFFICIENT_HISTORY"
+        row["pbo_status"] = "REQUIRES_CSCV_TRIAL_RETURNS"
+        row["review_status"] = "REQUIRES_PAIRED_ADD_ONE" if row["role"] == "Overlay" else "EXPLORATORY"
     frame = pd.DataFrame(rows)
-    frame.to_csv(destination / "candidate_review.csv", index=False)
-    effective_trials = int(frame["trial_fingerprint_count"].sum()) if not frame.empty else 0
-    write_json(destination / "manifest.json", {
-        "schema_version": "candidate_review/1.0", "trade_date": trade_date, "book_prefix": book_prefix,
+    frame.to_csv(staging / "candidate_review.csv", index=False)
+    selection_fingerprints = int(frame["selection_fingerprint_count"].sum()) if not frame.empty else 0
+    write_json(staging / "manifest.json", {
+        "schema_version": "candidate_review/1.1", "trade_date": trade_date, "book_prefix": book_prefix,
         "status": "COMPLETE", "strategy_count": len(rows),
-        "trial_census": {"configured_trials": len(rows), "effective_selection_trials": effective_trials,
-                          "multiple_testing_method": "benjamini_hochberg", "pbo_method": "CSCV_when_ready"},
-        "artifacts": {"candidate_review.csv": hashlib.sha256((destination / "candidate_review.csv").read_bytes()).hexdigest()},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "input_sessions": sorted(input_sessions, key=lambda item: (item["trade_date"], item["strategy_id"])),
+        "trial_census": {"configured_strategies": len(rows), "selection_fingerprint_count": selection_fingerprints,
+                          "trial_census_status": "EXTERNAL_RESEARCH_CENSUS_REQUIRED",
+                          "multiple_testing_method": "benjamini_hochberg_exploratory",
+                          "pbo_method": "CSCV_TRIAL_RETURNS_REQUIRED"},
+        "artifacts": {"candidate_review.csv": hashlib.sha256((staging / "candidate_review.csv").read_bytes()).hexdigest()},
     })
+    staging.replace(destination)
     return destination
 
 

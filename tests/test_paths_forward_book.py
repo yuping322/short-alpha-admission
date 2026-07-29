@@ -9,6 +9,10 @@ from short_alpha_admission import paper_book
 from short_alpha_admission.paths import canonical_output_root, resolve_output_root
 
 
+EXECUTION = {"one_way_cost": 0.0015, "paper_slippage_bps": 5.0, "capital_base_cny": 10_000_000.0,
+             "min_amount_cny": 20_000_000.0, "max_open_gap": 0.07, "participation_rate": 0.02}
+
+
 @pytest.fixture
 def fake_alpha_card(monkeypatch):
     monkeypatch.setattr(
@@ -34,7 +38,7 @@ def test_forward_book_must_be_frozen_and_profile_cannot_change(tmp_path: Path, f
         require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)
     init_book(
         book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-        book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01",
+        book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", execution_contract=EXECUTION,
     )
     assert require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)["book_kind"] == "FORWARD"
     profile.write_text("strategies: [changed]\n", encoding="utf-8")
@@ -51,7 +55,7 @@ def test_forward_book_rejects_runtime_source_change(tmp_path: Path, fake_alpha_c
     profile.write_text("strategies: []\n", encoding="utf-8")
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01")
+              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", execution_contract=EXECUTION)
     (source / "paper.py").write_text("VERSION = 2\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="computation changed"):
         require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)
@@ -66,7 +70,7 @@ def test_forward_book_rejects_activation_policy_change(tmp_path: Path, fake_alph
     policy.write_text("policy_version: p1\n", encoding="utf-8")
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", activation_policy_path=policy)
+              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", activation_policy_path=policy, execution_contract=EXECUTION)
     policy.write_text("policy_version: p2\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="activation policy changed"):
         require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
@@ -85,8 +89,20 @@ def test_forward_book_rejects_strategy_card_change(tmp_path: Path, monkeypatch) 
     )
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
-              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01")
+              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", execution_contract=EXECUTION)
     current["sha"] = "card-v2"
     with pytest.raises(RuntimeError, match="strategy card changed"):
         require_book(book, project_root=project, profile_path=profile,
                      strategy_ids=["alpha"], require_forward=True)
+
+
+def test_forward_book_freezes_execution_contract(tmp_path: Path, fake_alpha_card) -> None:
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("strategies: []\n", encoding="utf-8")
+    book = tmp_path / "book"
+    init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
+              book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", execution_contract=EXECUTION)
+    payload = require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)
+    assert payload["execution_contract"] == EXECUTION

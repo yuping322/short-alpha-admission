@@ -25,6 +25,16 @@ def test_candidate_inventory_has_no_archived_rows() -> None:
     assert sum(item.run_state == "REJECTED" for item in config.allocations) == 1
 
 
+def test_active_candidates_are_never_registered_as_research_only() -> None:
+    config = load_config(PROJECT_ROOT / "config/strategy_profiles/forward_paper_candidates_v2.yaml")
+    registry = build_registry(PROJECT_ROOT)
+    research_only = [
+        item.strategy_id for item in config.allocations
+        if item.run_state == "ACTIVE" and registry[item.strategy_id].metadata.get("evaluation_mode") == "factor_research"
+    ]
+    assert research_only == []
+
+
 def test_formal_v7_allocation_is_fully_active() -> None:
     config = load_config(PROJECT_ROOT / "config/strategy_profiles/forward_paper_daily_v7.yaml")
     assert len(config.allocations) == 4

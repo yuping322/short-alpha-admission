@@ -35,7 +35,7 @@ def computation_source_hash(root: Path) -> str:
     root = Path(root)
     direct = {
         "paper.py", "accounting.py", "allocation.py", "execution.py", "schema.py",
-        "registry.py", "paper_evidence.py", "paper_ext.py",
+        "registry.py", "paper_evidence.py", "paper_ext.py", "config.py", "cards.py", "data.py",
     }
     included: list[Path] = []
     for path in sorted(root.rglob("*.py")):

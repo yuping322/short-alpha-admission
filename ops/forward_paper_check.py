@@ -278,6 +278,17 @@ def main() -> int:
         session = args.book / "sessions" / f"trade_date={args.trade_date}"
         if not session.exists():
             raise SystemExit(f"session not found: {session}")
+        config_path = args.book / "book_config.json"
+        if config_path.exists():
+            try:
+                config = json.loads(config_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                config = {}
+            integrity = _session_integrity(args.book, [session], str(config.get("book_kind", "")))
+            if integrity["status"] != "PASS":
+                payload = {"session": str(session), "check_status": "SESSION_INCOMPLETE", "session_integrity": integrity}
+                print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+                return 2
         payload = build_report(session, args.capital_base_cny)
         # Shadow books deliberately explore broad universes.  Their lot
         # statistics remain visible, but only an ACTIVE sleeve can block the
