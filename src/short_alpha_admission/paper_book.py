@@ -53,8 +53,12 @@ def read_book_closure(book: Path) -> dict:
         reasons.append("invalid_status")
     if not orders_path.is_file() or file_sha256(orders_path) != payload.get("cancelled_orders_sha256"):
         reasons.append("cancelled_orders_hash_mismatch")
-    if not state_path.is_file() or file_sha256(state_path) != payload.get("source_state_sha256"):
-        reasons.append("source_state_hash_mismatch")
+    source_state_present = bool(payload.get("source_state_present", True))
+    if source_state_present:
+        if not state_path.is_file() or file_sha256(state_path) != payload.get("source_state_sha256"):
+            reasons.append("source_state_hash_mismatch")
+    elif state_path.exists():
+        reasons.append("unexpected_state_after_unstarted_closure")
     return payload | ({"verification_status": "PASS"} if not reasons else {
         "status": "INVALID_CLOSURE", "verification_status": "FAIL", "reasons": reasons,
     })
@@ -79,19 +83,21 @@ def close_book_at_cutover(
     book = book.expanduser().resolve()
     config_path = book_metadata_path(book)
     state_path = book / "state.json"
-    if not config_path.is_file() or not state_path.is_file():
-        raise FileNotFoundError(f"paper book config/state is missing: {book}")
-    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if not config_path.is_file():
+        raise FileNotFoundError(f"paper book config is missing: {book}")
+    source_state_present = state_path.is_file()
+    state = json.loads(state_path.read_text(encoding="utf-8")) if source_state_present else {}
+    source_state_sha256 = file_sha256(state_path) if source_state_present else None
     pending_value = state.get("pending_t_plus_1") or []
     if not isinstance(pending_value, list) or not all(isinstance(item, dict) for item in pending_value):
         raise ValueError(f"paper book pending_t_plus_1 must be a list of records: {book}")
     pending = list(pending_value)
     existing = read_book_closure(book)
     if existing.get("status") == "CLOSED_AT_CUTOVER":
-        expected = (successor_book, cutover_trade_date, len(pending), file_sha256(state_path))
+        expected = (successor_book, cutover_trade_date, len(pending), source_state_sha256)
         actual = (
             str(existing.get("successor_book")), str(existing.get("cutover_trade_date"))[:10],
-            int(existing.get("pending_order_count", -1)), str(existing.get("source_state_sha256")),
+            int(existing.get("pending_order_count", -1)), existing.get("source_state_sha256"),
         )
         if actual != expected:
             raise FileExistsError(f"paper book is already closed with another cutover contract: {book}")
@@ -134,7 +140,8 @@ def close_book_at_cutover(
         "cancelled_order_count": len(rows),
         "cancelled_orders_path": orders_path.name,
         "cancelled_orders_sha256": file_sha256(orders_path),
-        "source_state_sha256": file_sha256(state_path),
+        "source_state_present": source_state_present,
+        "source_state_sha256": source_state_sha256,
     }
     write_json(book / "book_closure.json", payload)
     return read_book_closure(book)
@@ -165,10 +172,8 @@ def init_book(
     previous = supersedes_book.expanduser().resolve() if supersedes_book is not None else None
     if previous == book.expanduser().resolve():
         raise ValueError("a paper book cannot supersede itself")
-    if previous is not None and (
-        not book_metadata_path(previous).is_file() or not (previous / "state.json").is_file()
-    ):
-        raise FileNotFoundError(f"predecessor paper book config/state is missing: {previous}")
+    if previous is not None and not book_metadata_path(previous).is_file():
+        raise FileNotFoundError(f"predecessor paper book config is missing: {previous}")
     profile_path = profile_path.resolve()
     if not profile_path.exists():
         raise FileNotFoundError(profile_path)

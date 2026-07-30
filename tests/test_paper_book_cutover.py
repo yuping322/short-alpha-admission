@@ -59,6 +59,24 @@ def test_closed_book_cannot_resume_and_receipt_is_idempotent(tmp_path: Path) -> 
         )
 
 
+def test_unstarted_book_can_be_closed_without_fabricating_state(tmp_path: Path) -> None:
+    book = tmp_path / "old"
+    book.mkdir()
+    (book / "book_config.json").write_text(
+        json.dumps({"book_kind": "FORWARD"}), encoding="utf-8"
+    )
+
+    first = close_book_at_cutover(book, successor_book="new", cutover_trade_date="2026-07-29")
+    second = close_book_at_cutover(book, successor_book="new", cutover_trade_date="2026-07-29")
+
+    assert first["verification_status"] == "PASS"
+    assert first["source_state_present"] is False
+    assert first["source_state_sha256"] is None
+    assert first["pending_order_count"] == 0
+    assert second["closed_at"] == first["closed_at"]
+    assert not (book / "state.json").exists()
+
+
 def test_cutover_receipt_detects_state_tampering(tmp_path: Path) -> None:
     book = _book(tmp_path / "old")
     close_book_at_cutover(book, successor_book="new", cutover_trade_date="2026-07-27")
