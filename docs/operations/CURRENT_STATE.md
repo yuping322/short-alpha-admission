@@ -1,6 +1,6 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-07-29`。
+盘点日期：`2026-07-30`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper、允许 production 是四个不同的结论；本文只报告有代码或产物证据支持的事实。
 
@@ -8,7 +8,7 @@
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
 
-发布链路：v0.1.20 同时冻结调度控制层和修正后的正式盘/候选盘计算层，补齐 PIT ST 门禁、数据 read-set、原子 paper session、冻结执行参数、候选组合权重及 review/inventory 口径。逐策略 HTML 继续展示收益曲线、累计收益/回撤、执行质量、完整选股/订单/成交/持仓明细和 manifest 哈希。正式盘与候选盘均由 v0.1.20 release 调度和计算；控制层升级仍不得把新源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
+发布链路：正式盘由 v0.1.23 控制器和 v0.1.23 计算层运行，当前账本为 `forward_paper_daily_v7_0_1_23`；候选盘由 v0.1.26 控制器/报告层调度冻结在 v0.1.24（commit `ac8fd0e`）的计算层，当前账本前缀为 `forward_paper_candidates_v2_0_1_24`。控制层和计算层在 manifest 中分别留痕，控制层升级不得把新计算源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
 
 ## 正式运行边界
 
@@ -37,11 +37,13 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 ## 数据与 Forward Paper
 
-本地读取验证至 `2026-07-27`：股票日线、涨跌停、资金流、CSI1000 benchmark、PCR、GDHS 与 PIT 行业/成分归属均可读。v0.1.12 正式账本的 7 月 24 日中断已用原冻结 runtime 补跑：4/4 ACTIVE 为 `READY`，60 笔订单全部产生终态，ACTIVE fill ratio 为 85.32%，`LOT_TOO_SMALL=0`。候选 v0.1.12 的 7 月 23、24 日补跑均为 104/104 `COMPLETE`，每日总索引已生成于 `~/.short-alpha-admission/candidate-state/candidate-index/`。这些补跑结果保留为 `historical_catchup` 运维证据，但不计入 60 个同日 forward session；v0.1.13 账本从 7 月 27 日开始累计 `same_day_forward` 证据。
+本地读取已验证至 `2026-07-29`。共享股票日线缓存曾异常变空，已从 Tushare 按官方交易日历恢复为 2023-01-03 至 2026-07-29、4,618,770 行、5,681 只股票，并同时发布 aggregate 与 per-symbol parquet；GDHS PIT 面板在 2026-07-29 有 5,520 只股票，交易日历还包含至 2026-08-19 的 15 个未来开市日。
+
+7 月 29 日正式盘补跑结果为 scheduler/session 双 `COMPLETE`，4 个正式策略共产生 78 条信号和 78 笔 T+1 计划单，首日 fill 为 0。候选盘在 v0.1.26 控制器下补跑并完成 102/102 个 runnable session：45 个 `READY`、17 个 `NO_SIGNAL`、40 个 `RESEARCH_ONLY`，合计 2,165 条信号、965 笔 T+1 计划单，`error_count=0`、`failed=0`、`data_blocked=0`。另有 2 个 inventory-only 注册项不创建 session。两盘本次均明确保留为 `historical_catchup` 运维证据，不计入 60 个同日 forward session；PIT receipt 记录真实观察时间 `2026-07-30T10:49:20+08:00`，未回填伪造为 7 月 29 日。
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-旧 forward books 不再继续运行，历史 session 和 state 均不重写；版本切换时只追加 `book_closure.json` 与 `cancelled_at_cutover.csv`，明确记录未进入后继账本的 T+1 待处理订单。v0.1.12 正式账本保留 7 月 23–24 日恢复后的完整证据；v0.1.13 账本保留 7 月 27–28 日证据并在 v0.1.20 切换时关闭。v0.1.20 runtime 使用 `forward_paper_daily_v7_0_1_20` 与 `forward_paper_candidates_v2_0_1_20` 作为当前账本标识，首个 eligible trade date 为 2026-07-29。
+旧 forward books 不再继续运行，历史 session 和 state 均不重写；版本切换时只追加 `book_closure.json` 与 `cancelled_at_cutover.csv`，明确记录未进入后继账本的 T+1 待处理订单。v0.1.23 的 102 个候选旧账本均已有关闭凭证，当前正式盘使用 v0.1.23 账本，候选盘使用冻结 v0.1.24 账本，首个 eligible trade date 均为 2026-07-29。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 
@@ -94,7 +96,7 @@ holdout 后，才允许另行开启 policy PnL 对照。
 
 # 首个交易日前或每日收盘后检查冻结账本
 .venv/bin/python ops/forward_paper_check.py \
-  --book var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13
+  --book var/short_alpha_review/paper/forward_paper_daily_v7_0_1_23
 
 # 需要 TUSHARE_TOKEN；刷新 core 数据并发布不可变 release
 .venv/bin/python ops/daily_refresh.py refresh --trade-date YYYY-MM-DD
@@ -103,13 +105,13 @@ holdout 后，才允许另行开启 policy PnL 对照。
 .venv/bin/python run_paper.py --paper-init --book-kind FORWARD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v7_0_1_13 --first-eligible-trade-date 2026-07-27
+  --run-id forward_paper_daily_v7_0_1_23 --first-eligible-trade-date 2026-07-29
 
 # 只有 DATA_READY 后才允许写 forward session
 .venv/bin/python run_paper.py --book-kind FORWARD --trade-date YYYY-MM-DD \
   --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_13
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_23
 ```
 
 每日 forward session 只结算前一 session 保存的 `planned_orders.parquet`；不会在 T+1 重算昨日信号。每个 session 保存 profile、Card、代码、release 和前序 session 的关联证据。
@@ -134,6 +136,9 @@ holdout 后，才允许另行开启 policy PnL 对照。
 - `review_gate.py`：gate 结果区分 `same_days_neutral_vs_policy`、`observational_on_off` 和 `not_applicable`；纵向 review 可从固定历史 regime 生成标记为 `research_counterfactual` 的 policy plan，不会改写准入回测。
 - `regime_history()`：股票日线和涨跌停数据按历史批量读取，避免逐交易日重复扫描本地文件。
 - `data_catalog`：`industry_pit` 与 `industry_pit.sw2021_membership_daily` 统一指向同一 PIT 数据源，修复 E5c 被错误 `DATA_BLOCKED` 的目录别名问题。
+- 历史补跑固定读取账本初始化时冻结的 `history_start`；候选分片不再随重试日期漂移。交易日历刷新会保留并验证未来开市日，GDHS 重建增加磁盘门禁、原子输出和“已覆盖则复用”的幂等恢复。
+- `candidate_schedule.py` 与 `run_candidate_main.sh`：兼容 macOS Bash 3.2 空数组行为；调度器必须看到匹配日期、账本前缀且 `failure_count=0` 的候选总清单才允许报告成功。分片已完成但汇总缺失时会自动幂等重跑汇总。
+- `tools/rebuild_stock_daily_cache.py`：按官方开市日分片下载、可续跑、原子合并并同时生成 aggregate/per-symbol 日线缓存；用于共享股票日线损坏或丢失后的审计式恢复。
 
 ## 下一步的唯一顺序
 
