@@ -71,6 +71,11 @@ def candidate_completion_error(output_root: Path, book_prefix: str, trade_date: 
     return None
 
 
+def candidate_sessions_exist(output_root: Path, book_prefix: str, trade_date: str) -> bool:
+    pattern = f"{book_prefix}_*/sessions/trade_date={trade_date}/manifest.json"
+    return any(output_root.glob(pattern))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", required=True, type=Path)
@@ -83,8 +88,25 @@ def main() -> int:
         args.output_root, args.book_prefix, args.calendar, args.trade_date,
     )
     if not dates:
-        print(f"candidate scheduler: no open session due through {args.trade_date}", flush=True)
-        return 0
+        completion_error = candidate_completion_error(
+            args.output_root, args.book_prefix, args.trade_date,
+        )
+        if completion_error and candidate_sessions_exist(
+            args.output_root, args.book_prefix, args.trade_date,
+        ):
+            # Every shard may have advanced its state while the aggregate
+            # inventory/index/portfolio stage crashed. Force an idempotent
+            # target-date rerun so a missing completion manifest cannot be
+            # mistaken for "nothing due" on the next scheduler invocation.
+            print(
+                f"candidate scheduler: recover incomplete aggregate for {args.trade_date}: "
+                f"{completion_error}",
+                flush=True,
+            )
+            dates = [args.trade_date]
+        else:
+            print(f"candidate scheduler: no open session due through {args.trade_date}", flush=True)
+            return 0
     for trade_date in dates:
         print(f"candidate scheduler: run {trade_date}", flush=True)
         result = subprocess.run(["/bin/bash", str(args.runner), trade_date], check=False)

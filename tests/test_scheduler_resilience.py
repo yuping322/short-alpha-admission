@@ -13,7 +13,11 @@ if str(OPS) not in sys.path:
     sys.path.insert(0, str(OPS))
 
 from formal_schedule import scheduled_trade_dates
-from candidate_schedule import candidate_completion_error, scheduled_candidate_dates
+from candidate_schedule import (
+    candidate_completion_error,
+    candidate_sessions_exist,
+    scheduled_candidate_dates,
+)
 from job_guard import run_guarded_job
 from run_with_timeout import TIMEOUT_EXIT_CODE, run_with_timeout
 from trading_day import CLOSED, OPEN, UNKNOWN, local_market_status
@@ -115,6 +119,16 @@ def test_candidate_schedule_accepts_matching_zero_failure_manifest(tmp_path: Pat
     }), encoding="utf-8")
 
     assert candidate_completion_error(output_root, "candidate_v1", "2026-07-29") is None
+
+
+def test_candidate_schedule_detects_completed_shards_without_aggregate_manifest(tmp_path: Path) -> None:
+    output_root = tmp_path / "candidate-state" / "paper"
+    session = output_root / "candidate_v1_alpha" / "sessions" / "trade_date=2026-07-29"
+    session.mkdir(parents=True)
+    (session / "manifest.json").write_text(json.dumps({"status": "COMPLETE"}), encoding="utf-8")
+
+    assert candidate_sessions_exist(output_root, "candidate_v1", "2026-07-29") is True
+    assert candidate_sessions_exist(output_root, "candidate_v1", "2026-07-30") is False
 
 
 def test_formal_schedule_backfills_open_gap_before_target(tmp_path: Path) -> None:
