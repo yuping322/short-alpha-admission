@@ -226,6 +226,11 @@ present.
 - Historical candidate catch-up never backdates PIT evidence. It requires the
   same-day receipt preserved under `data/pit_receipts/`; without that evidence
   the retry fails closed and requires operator recovery.
+- Before settling persisted T+1 orders, the control release checks that every
+  due stock has authoritative Tushare name-change history covering the target
+  date. Missing histories are fetched atomically before the immutable data
+  release is published; an empty or invalid API response fails the job instead
+  of classifying the stock as non-ST.
 - The first reliable evaluation window begins only after continuous forward
   sessions. Treat the first 20 trading days as operational validation; use at
   least 60 trading days, and enough sparse LHB events, before discussing a

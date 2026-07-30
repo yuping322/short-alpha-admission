@@ -42,7 +42,7 @@ CANDIDATE_PARALLELISM="${SAA_CANDIDATE_PARALLELISM:-4}"
 SOURCE_TIMEOUT_SECONDS="${SAA_CANDIDATE_SOURCE_TIMEOUT_SECONDS:-1800}"
 STRATEGY_TIMEOUT_SECONDS="${SAA_CANDIDATE_STRATEGY_TIMEOUT_SECONDS:-1800}"
 
-for required_path in "$PROJECT/.git" "$PYTHON" "$PROFILE" "$POLICY" "$CONTROL_PROJECT/ops/candidate_index.py" "$PROJECT/tools/run_candidate_shard.sh"; do
+for required_path in "$PROJECT/.git" "$PYTHON" "$PROFILE" "$POLICY" "$CONTROL_PROJECT/ops/candidate_index.py" "$CONTROL_PROJECT/ops/pending_namechange.py" "$PROJECT/tools/run_candidate_shard.sh"; do
     if [ ! -e "$required_path" ]; then
         echo "required candidate input is missing: $required_path" >&2
         exit 2
@@ -148,6 +148,10 @@ run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "
     --through-date "$TRADE_DATE" --skip-if-current >> "$LOG_FILE" 2>&1
 run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/record_existing_pit_receipts.py" \
     --data-root "$SAA_DATA_ROOT" --trade-date "$TRADE_DATE" --allow-existing >> "$LOG_FILE" 2>&1
+printf '[%s] ensure pending PIT namechange history through %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
+run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/pending_namechange.py" \
+    --books-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" \
+    --data-root "$SAA_DATA_ROOT" --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
     publish-existing --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1; then
     run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \

@@ -145,6 +145,46 @@ class TestBuildPitStFlags:
         # Should not be in ST period (static is False)
         stock = flags[flags.stock_code.eq("sz.000001")]
         assert not stock.empty
+        assert stock["trade_date"].notna().all()
+        assert len(stock) == len(pd.date_range("2024-01-01", "2024-01-31", freq="B"))
+
+    def test_missing_namechange_fallback_accepts_data_root(self, tmp_path):
+        """Providers pass the canonical data root, not its project parent."""
+        data_root = tmp_path / "data"
+        stock_basic_dir = data_root / "tushare" / "stock_basic"
+        stock_basic_dir.mkdir(parents=True)
+        pd.DataFrame({
+            "stock_code": ["sz.000001"],
+            "name": ["平安银行"],
+        }).to_parquet(stock_basic_dir / "static.parquet", index=False)
+
+        flags = build_pit_st_flags(
+            data_root,
+            ["sz.000001"],
+            start="2024-01-01", end="2024-01-02",
+        )
+
+        assert len(flags) == 2
+        assert not flags["is_st_pit"].any()
+
+    def test_partial_namechange_coverage_uses_static_flag_for_missing_code(self, mock_namechange_dir):
+        """A code missing history must not be silently classified as non-ST."""
+        stock_basic_dir = mock_namechange_dir / "data" / "tushare" / "stock_basic"
+        stock_basic_dir.mkdir(parents=True)
+        pd.DataFrame({
+            "stock_code": ["sh.600519", "sz.002199"],
+            "name": ["贵州茅台", "*ST东晶"],
+        }).to_parquet(stock_basic_dir / "static.parquet", index=False)
+
+        flags = build_pit_st_flags(
+            mock_namechange_dir,
+            ["sh.600519", "sz.002199"],
+            start="2024-03-01", end="2024-03-04",
+        )
+
+        missing_history = flags[flags.stock_code.eq("sz.002199")]
+        assert len(missing_history) == 2
+        assert missing_history["is_st_pit"].all()
 
     def test_empty_codes(self, mock_namechange_dir):
         flags = build_pit_st_flags(

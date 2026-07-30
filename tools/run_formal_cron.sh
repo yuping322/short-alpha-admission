@@ -24,7 +24,7 @@ export SAA_PYTHON="$PYTHON"
 TRADE_DATE="${1:-$(date +%F)}"
 LOG_FILE="$STATE_ROOT/logs/forward_paper_${TRADE_DATE//-/}.log"
 
-for required_path in "$PROJECT/daily_paper_pipeline.sh" "$PYTHON" "$CONTROL_PROJECT/ops/job_guard.py" "$CONTROL_PROJECT/ops/formal_schedule.py"; do
+for required_path in "$PROJECT/daily_paper_pipeline.sh" "$PYTHON" "$CONTROL_PROJECT/ops/job_guard.py" "$CONTROL_PROJECT/ops/formal_schedule.py" "$CONTROL_PROJECT/ops/pending_namechange.py" "$CONTROL_PROJECT/tools/run_formal_session.sh"; do
     if [ ! -e "$required_path" ]; then
         echo "required formal input is missing: $required_path" >&2
         exit 2
@@ -44,4 +44,4 @@ exec "$PYTHON" -u "$CONTROL_PROJECT/ops/job_guard.py" \
     "$PYTHON" -u "$CONTROL_PROJECT/ops/formal_schedule.py" \
     --book "$STATE_ROOT/short_alpha_review/paper/$BOOK_ID" \
     --calendar "$DATA_ROOT/tushare/trade_cal/all.parquet" \
-    --pipeline "$PROJECT/daily_paper_pipeline.sh" --trade-date "$TRADE_DATE"
+    --pipeline "$CONTROL_PROJECT/tools/run_formal_session.sh" --trade-date "$TRADE_DATE"

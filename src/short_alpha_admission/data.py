@@ -520,7 +520,8 @@ def limit_panel(root: Path, codes: Iterable[str]) -> pd.DataFrame:
 
 def static_st_flags(root: Path, codes: Iterable[str]) -> pd.DataFrame:
     """Best available ST fallback; callers must record that it is not PIT history."""
-    path = root / "data" / "tushare" / "stock_basic" / "static.parquet"
+    data_root = root / "data" if (root / "data").exists() else root
+    path = data_root / "tushare" / "stock_basic" / "static.parquet"
     if not path.exists():
         return pd.DataFrame(columns=["stock_code", "is_st_static"])
     df = pd.read_parquet(path, columns=["stock_code", "name"])

@@ -104,6 +104,7 @@ def build_pit_st_flags(
     namechange_dir = data_root / "tushare" / "namechange"
     codes_set = set(codes)
     records: list[pd.DataFrame] = []
+    history_codes: set[str] = set()
     missing_codes: list[str] = []
 
     for code in codes_set:
@@ -112,6 +113,7 @@ def build_pit_st_flags(
         df = _load_namechange_stock(path)
         if df is not None:
             records.append(df)
+            history_codes.add(code)
         else:
             missing_codes.append(code)
 
@@ -183,7 +185,7 @@ def build_pit_st_flags(
     n_dates = len(dates_arr)
     st_active = st_periods[st_periods["is_st_pit"]].copy()
     result_chunks: list[pd.DataFrame] = []
-    for code in codes_set:
+    for code in history_codes:
         periods = st_active[st_active["stock_code"] == code]
         if periods.empty:
             is_st = np.zeros(n_dates, dtype=bool)
@@ -244,4 +246,10 @@ def _fallback_static_st(
     fallback_df = _static_st_flags_fn(root, codes)
     if "is_st_static" in fallback_df.columns and "is_st_pit" not in fallback_df.columns:
         fallback_df = fallback_df.rename(columns={"is_st_static": "is_st_pit"})
+    if fallback_df.empty or start is None or end is None:
+        return fallback_df
+    dates = pd.DataFrame({"trade_date": pd.date_range(start, end, freq="B")})
+    fallback_df = fallback_df.assign(_join_key=1).merge(
+        dates.assign(_join_key=1), on="_join_key", how="inner",
+    ).drop(columns="_join_key")
     return fallback_df
