@@ -13,6 +13,8 @@ import runpy
 import sys
 from pathlib import Path
 
+from short_alpha_admission import __version__
+
 
 COMMANDS = {
     "run": "run_multi_admission.py",
@@ -36,7 +38,11 @@ def main() -> int:
     )
     parser.add_argument("-h", "--help", action="store_true", help="show this help message and exit")
     parser.add_argument("--project-root", type=Path, default=_default_project_root())
-    parser.add_argument("--version", action="version", version="short-alpha-admission 0.1.26")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"short-alpha-admission {__version__}",
+    )
     parser.add_argument("command", choices=sorted(COMMANDS), nargs="?")
     args, remainder = parser.parse_known_args()
     if args.command is None:
