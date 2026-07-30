@@ -8,7 +8,13 @@ import sys
 import pandas as pd
 
 from short_alpha_admission.refresh.orchestrator import DailyRefresh
-from short_alpha_admission.refresh.sources import AksharePCRSource, EmbeddedE5CFactorSource, RoutedSource
+from short_alpha_admission.refresh.sources import (
+    AksharePCRSource,
+    EmbeddedE5CFactorSource,
+    RoutedSource,
+    TushareDailySource,
+)
+from short_alpha_admission.refresh.validate import validate
 from short_alpha_admission.refresh.publish import _merge, commit_staged_publications, publish_dataset
 from short_alpha_admission.market_data import DataRequest, LocalTushareProvider
 from short_alpha_admission.refresh.receipts import receipt_for
@@ -21,7 +27,12 @@ class FakeTushare:
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
         day = pd.Timestamp(trade_date)
         if dataset_id == "trade_calendar":
-            return pd.DataFrame({"exchange": ["SSE"], "trade_date": [day], "is_open": [1], "pretrade_date": [day - pd.Timedelta(days=1)]})
+            return pd.DataFrame({
+                "exchange": ["SSE", "SSE"],
+                "trade_date": [day, day + pd.Timedelta(days=1)],
+                "is_open": [1, 1],
+                "pretrade_date": [day - pd.Timedelta(days=1), day],
+            })
         if dataset_id == "benchmark_csi1000":
             return pd.DataFrame({"ts_code": ["000852.SH"], "trade_date": [day], "close": [1000.0], "pct_chg": [1.0], "open": [990.0], "high": [1001.0], "low": [989.0]})
         if dataset_id == "lhb_detail_summary":
@@ -146,15 +157,46 @@ def test_lhb_failure_degrades_only_its_sleeve_and_does_not_publish_fake_receipt(
     assert "lhb_detail_summary" not in receipts
 
 
-def test_calendar_can_be_derived_only_when_same_day_stock_data_proves_market_open(tmp_path: Path) -> None:
+def test_calendar_fallback_blocks_without_a_confirmed_future_session(tmp_path: Path) -> None:
     class NoCalendar(FakeTushare):
         def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
             return pd.DataFrame() if dataset_id == "trade_calendar" else super().fetch(dataset_id, trade_date)
     result = DailyRefresh(tmp_path, NoCalendar()).run("2026-07-17")
     calendar = result.source_status[result.source_status.dataset_id.eq("trade_calendar")].iloc[0]
-    assert result.status == "DATA_READY"
-    assert calendar.status == "PASS"
-    assert calendar.reason == "derived_open_from_stock_daily"
+    assert result.status == "DATA_BLOCKED"
+    assert calendar.status == "BLOCK"
+    assert calendar.reason == "future_open_session_missing"
+
+
+def test_tushare_calendar_fetch_includes_a_future_scheduling_horizon() -> None:
+    class Pro:
+        kwargs = None
+
+        def trade_cal(self, **kwargs):
+            self.kwargs = kwargs
+            return pd.DataFrame()
+
+    pro = Pro()
+    TushareDailySource(pro).fetch("trade_calendar", "2026-07-29")
+
+    assert pro.kwargs == {
+        "exchange": "SSE", "start_date": "20260729", "end_date": "20260819",
+    }
+
+
+def test_calendar_validation_requires_current_and_future_open_sessions() -> None:
+    current_only = pd.DataFrame({
+        "exchange": ["SSE"], "trade_date": [pd.Timestamp("2026-07-29")], "is_open": [1],
+    })
+    with_future = pd.concat([
+        current_only,
+        pd.DataFrame({
+            "exchange": ["SSE"], "trade_date": [pd.Timestamp("2026-07-30")], "is_open": [1],
+        }),
+    ], ignore_index=True)
+
+    assert validate("trade_calendar", current_only, "2026-07-29").reason == "future_open_session_missing"
+    assert validate("trade_calendar", with_future, "2026-07-29").status == "PASS"
 
 
 def test_extended_release_publishes_pcr_and_project_owned_e5c_artifact(tmp_path: Path) -> None:

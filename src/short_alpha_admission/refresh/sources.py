@@ -48,7 +48,8 @@ class TushareDailySource:
     source_id: str = "tushare_pro"
 
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
-        date = pd.Timestamp(trade_date).strftime("%Y%m%d")
+        target = pd.Timestamp(trade_date)
+        date = target.strftime("%Y%m%d")
         if dataset_id == "industry_pit":
             classes = self.pro.index_classify(src="SW2021")
             if classes is None or classes.empty:
@@ -74,7 +75,10 @@ class TushareDailySource:
             "daily_basic": lambda: self.pro.daily_basic(trade_date=date),
             "moneyflow": lambda: self.pro.moneyflow(trade_date=date),
             "benchmark_csi1000": lambda: self.pro.index_daily(ts_code="000852.SH", trade_date=date),
-            "trade_calendar": lambda: self.pro.trade_cal(exchange="SSE", start_date=date, end_date=date),
+            "trade_calendar": lambda: self.pro.trade_cal(
+                exchange="SSE", start_date=date,
+                end_date=(target + pd.Timedelta(days=21)).strftime("%Y%m%d"),
+            ),
         }
         if dataset_id not in calls:
             raise KeyError(f"unsupported Tushare daily dataset: {dataset_id}")

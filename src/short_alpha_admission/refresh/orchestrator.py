@@ -153,18 +153,30 @@ class DailyRefresh:
             if existing_path.exists():
                 existing = pd.read_parquet(existing_path)
                 if {"trade_date", "is_open"}.issubset(existing.columns):
+                    existing["trade_date"] = pd.to_datetime(existing["trade_date"], errors="coerce")
                     opens = pd.to_datetime(existing.loc[pd.to_numeric(existing.is_open, errors="coerce").eq(1), "trade_date"], errors="coerce")
                     previous = opens[opens.lt(pd.Timestamp(date))].max()
             if pd.isna(previous):
                 previous = pd.Timestamp(date) - pd.offsets.BDay(1)
             derived = pd.DataFrame({"exchange": ["SSE"], "trade_date": [pd.Timestamp(date)],
                                     "is_open": [1], "pretrade_date": [previous]})
+            if existing_path.exists() and {"exchange", "trade_date", "is_open"}.issubset(existing.columns):
+                horizon = pd.Timestamp(date) + pd.Timedelta(days=21)
+                future = existing.loc[
+                    existing["trade_date"].gt(pd.Timestamp(date)) & existing["trade_date"].le(horizon),
+                    [column for column in derived.columns if column in existing.columns],
+                ]
+                derived = pd.concat([derived, future], ignore_index=True).drop_duplicates(
+                    ["exchange", "trade_date"], keep="last"
+                )
             staged["trade_calendar"] = derived
             derived.to_parquet(stage / "trade_calendar.parquet", index=False)
             check = validate("trade_calendar", derived, date)
             row = calendar_row[0]
             board.loc[row, ["status", "reason", "row_count", "symbol_count", "staged_sha256"]] = [
-                check.status, "derived_open_from_stock_daily", check.row_count, check.symbol_count,
+                check.status,
+                "derived_open_from_stock_daily" if check.status == "PASS" else check.reason,
+                check.row_count, check.symbol_count,
                 sha256(stage / "trade_calendar.parquet"),
             ]
         # Sparse event feeds have their own paper sleeve gate.  Their failure

@@ -41,7 +41,15 @@ def validate(dataset_id: str, frame: pd.DataFrame, trade_date: str) -> Validatio
     if frame[keys].isna().any().any() or frame.duplicated(keys).any():
         return Validation("BLOCK", "invalid_or_duplicate_primary_key", len(frame), 0)
     target = pd.Timestamp(trade_date)
-    if not pd.to_datetime(frame["trade_date"]).eq(target).all():
+    dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+    if dataset_id == "trade_calendar":
+        opens = pd.to_numeric(frame["is_open"], errors="coerce").eq(1)
+        if not (dates.eq(target) & opens).any():
+            return Validation("BLOCK", "target_open_session_missing", len(frame), 0)
+        if not (dates.gt(target) & opens).any():
+            return Validation("BLOCK", "future_open_session_missing", len(frame), 0)
+        return Validation("PASS", "validated", len(frame), 0)
+    if not dates.eq(target).all():
         return Validation("BLOCK", "response_contains_wrong_trade_date", len(frame), 0)
     if dataset_id == "stock_daily":
         if (pd.to_numeric(frame["close"], errors="coerce") <= 0).any() or (pd.to_numeric(frame["high"], errors="coerce") < pd.to_numeric(frame["low"], errors="coerce")).any():
