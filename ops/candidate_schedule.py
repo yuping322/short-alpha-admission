@@ -51,6 +51,26 @@ def scheduled_candidate_dates(
     return [date.strftime("%Y-%m-%d") for date in sorted(set(pending))]
 
 
+def candidate_completion_error(output_root: Path, book_prefix: str, trade_date: str) -> str | None:
+    """Return why a nominally successful runner did not finish its aggregate stage."""
+    manifest_path = output_root.parent / f"candidate-manifest-{trade_date}.json"
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return f"completion manifest missing or invalid: {manifest_path} ({type(error).__name__})"
+    if payload.get("trade_date") != trade_date:
+        return f"completion manifest trade_date mismatch: {manifest_path}"
+    if payload.get("book_prefix") != book_prefix:
+        return f"completion manifest book_prefix mismatch: {manifest_path}"
+    try:
+        failure_count = int(payload.get("failure_count", -1))
+    except (TypeError, ValueError):
+        failure_count = -1
+    if failure_count != 0:
+        return f"completion manifest reports failure_count={failure_count}: {manifest_path}"
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", required=True, type=Path)
@@ -71,6 +91,10 @@ def main() -> int:
         if result.returncode:
             print(f"candidate scheduler: {trade_date} failed with exit={result.returncode}", flush=True)
             return result.returncode
+        completion_error = candidate_completion_error(args.output_root, args.book_prefix, trade_date)
+        if completion_error:
+            print(f"candidate scheduler: {trade_date} failed: {completion_error}", flush=True)
+            return 1
     return 0
 
 

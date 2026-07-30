@@ -13,7 +13,7 @@ if str(OPS) not in sys.path:
     sys.path.insert(0, str(OPS))
 
 from formal_schedule import scheduled_trade_dates
-from candidate_schedule import scheduled_candidate_dates
+from candidate_schedule import candidate_completion_error, scheduled_candidate_dates
 from job_guard import run_guarded_job
 from run_with_timeout import TIMEOUT_EXIT_CODE, run_with_timeout
 from trading_day import CLOSED, OPEN, UNKNOWN, local_market_status
@@ -92,6 +92,29 @@ def test_job_guard_persists_timeout_alert(tmp_path: Path) -> None:
     alert = json.loads((tmp_path / "alerts" / "scheduler_candidate_20260727.json").read_text(encoding="utf-8"))
     assert state["status"] == "TIMEOUT"
     assert alert["status"] == "OPEN"
+
+
+def test_candidate_schedule_rejects_nominal_success_without_completion_manifest(tmp_path: Path) -> None:
+    output_root = tmp_path / "candidate-state" / "paper"
+    output_root.mkdir(parents=True)
+
+    error = candidate_completion_error(output_root, "candidate_v1", "2026-07-29")
+
+    assert error is not None
+    assert "completion manifest missing or invalid" in error
+
+
+def test_candidate_schedule_accepts_matching_zero_failure_manifest(tmp_path: Path) -> None:
+    output_root = tmp_path / "candidate-state" / "paper"
+    output_root.mkdir(parents=True)
+    manifest = output_root.parent / "candidate-manifest-2026-07-29.json"
+    manifest.write_text(json.dumps({
+        "trade_date": "2026-07-29",
+        "book_prefix": "candidate_v1",
+        "failure_count": 0,
+    }), encoding="utf-8")
+
+    assert candidate_completion_error(output_root, "candidate_v1", "2026-07-29") is None
 
 
 def test_formal_schedule_backfills_open_gap_before_target(tmp_path: Path) -> None:

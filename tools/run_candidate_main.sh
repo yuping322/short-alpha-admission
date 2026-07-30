@@ -173,7 +173,10 @@ wait_one_shard() {
                     FAILURE_COUNT=$((FAILURE_COUNT + 1))
                 fi
                 unset "SHARD_PIDS[$index]"
-                SHARD_PIDS=("${SHARD_PIDS[@]}")
+                # Keep sparse indexes. On macOS Bash 3.2, expanding an empty
+                # array under `set -u` aborts the script after the last shard.
+                # `${!SHARD_PIDS[@]}` and `${#SHARD_PIDS[@]}` both handle
+                # sparse/empty arrays safely, so compaction is unnecessary.
                 return
             fi
         done
