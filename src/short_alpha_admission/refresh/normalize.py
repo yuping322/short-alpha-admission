@@ -107,16 +107,16 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         ]
         return out[columns].dropna(subset=["stock_code", "trade_date"])
     out = frame.copy()
+    if dataset_id == "trade_calendar":
+        out = out.rename(columns={"cal_date": "trade_date"})
+        out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
+        return out[[column for column in ["exchange", "trade_date", "is_open", "pretrade_date"] if column in out.columns]].dropna(subset=["trade_date", "is_open"])
     out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
     if dataset_id == "benchmark_csi1000":
         out = out.rename(columns={"pct_chg": "pct_change", "vol": "volume"})
         if "daily_return" not in out:
             out["daily_return"] = pd.to_numeric(out.get("pct_change"), errors="coerce") / 100.0
         return out[[column for column in ["ts_code", "trade_date", "close", "open", "high", "low", "pre_close", "change", "pct_change", "volume", "amount", "daily_return"] if column in out.columns]].dropna(subset=["trade_date", "close"])
-    if dataset_id == "trade_calendar":
-        out = out.rename(columns={"cal_date": "trade_date"})
-        out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
-        return out[[column for column in ["exchange", "trade_date", "is_open", "pretrade_date"] if column in out.columns]].dropna(subset=["trade_date", "is_open"])
     if dataset_id == "option_pcr":
         return out.dropna(subset=["trade_date", "option_symbol"])
     raise KeyError(dataset_id)

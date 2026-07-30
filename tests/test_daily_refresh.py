@@ -8,6 +8,7 @@ import sys
 import pandas as pd
 
 from short_alpha_admission.refresh.orchestrator import DailyRefresh
+from short_alpha_admission.refresh.normalize import normalize
 from short_alpha_admission.refresh.sources import (
     AksharePCRSource,
     EmbeddedE5CFactorSource,
@@ -182,6 +183,20 @@ def test_tushare_calendar_fetch_includes_a_future_scheduling_horizon() -> None:
     assert pro.kwargs == {
         "exchange": "SSE", "start_date": "20260729", "end_date": "20260819",
     }
+
+
+def test_tushare_calendar_schema_normalizes_without_duplicate_trade_date() -> None:
+    raw = pd.DataFrame({
+        "exchange": ["SSE", "SSE"],
+        "cal_date": ["20260729", "20260730"],
+        "is_open": [1, 1],
+        "pretrade_date": ["20260728", "20260729"],
+    })
+
+    result = normalize("trade_calendar", raw)
+
+    assert result.columns.tolist().count("trade_date") == 1
+    assert result.trade_date.tolist() == [pd.Timestamp("2026-07-29"), pd.Timestamp("2026-07-30")]
 
 
 def test_calendar_validation_requires_current_and_future_open_sessions() -> None:
