@@ -85,6 +85,23 @@ def ensure_free_space(path: Path, min_free_gib: float) -> None:
         )
 
 
+def rebuilt_panel_is_current(path: Path, through_date: str) -> bool:
+    """Return whether an atomic prior rebuild already covers the requested date."""
+    if not path.is_file():
+        return False
+    required = {"trade_date", "source_ann_date", "gdhs_count_current"}
+    try:
+        import pyarrow.parquet as pq
+
+        if not required.issubset(set(pq.ParquetFile(path).schema.names)):
+            return False
+        dates = pd.read_parquet(path, columns=["trade_date"])
+    except (OSError, ValueError):
+        return False
+    observed = pd.to_datetime(dates["trade_date"], errors="coerce").max()
+    return bool(not pd.isna(observed) and observed.normalize() >= pd.Timestamp(through_date).normalize())
+
+
 def _load_stock_basic(data_root: Path) -> pd.DataFrame:
     path = data_root / "tushare" / "stock_basic" / "static.parquet"
     if not path.exists():
@@ -534,6 +551,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--sleep", type=float, default=RATE_LIMIT_SLEEP)
     parser.add_argument("--through-date", help="cap the rebuilt panel at this trade date")
     parser.add_argument(
+        "--skip-if-current", action="store_true",
+        help="reuse an already validated atomic panel whose max trade date covers --through-date",
+    )
+    parser.add_argument(
         "--min-free-gib", type=float, default=DEFAULT_MIN_FREE_GIB,
         help="minimum free space required on the output volume before rebuilding",
     )
@@ -546,6 +567,12 @@ def main() -> int:
     raw_path = data_root / "tushare" / "gdhs_raw_pit.parquet"
     top10_raw_path = data_root / "tushare" / "gdhs_top10_raw_pit.parquet"
     output_path = data_root / "tushare" / "gdhs_daily_rebuilt.parquet"
+    if args.skip_if_current:
+        if not args.through_date:
+            raise ValueError("--skip-if-current requires --through-date")
+        if rebuilt_panel_is_current(output_path, args.through_date):
+            print(f"GDHS PIT panel already covers {args.through_date}; skip rebuild", flush=True)
+            return 0
     codes = sorted(_load_stock_basic(data_root)["stock_code"].unique())
     if args.max_stocks:
         codes = codes[: args.max_stocks]

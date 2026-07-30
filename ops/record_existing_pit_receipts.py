@@ -62,12 +62,24 @@ def validate_existing_pit_sources(data_root: Path, trade_date: str) -> dict[str,
     }
 
 
-def record_receipts(data_root: Path, trade_date: str, *, now: datetime | None = None) -> dict[str, object]:
+def record_receipts(
+    data_root: Path,
+    trade_date: str,
+    *,
+    now: datetime | None = None,
+    allow_historical_catchup: bool = False,
+) -> dict[str, object]:
     now = now or datetime.now(SHANGHAI)
     if now.tzinfo is None:
         now = now.replace(tzinfo=SHANGHAI)
     local_now = now.astimezone(SHANGHAI)
-    if local_now.date() != pd.Timestamp(trade_date).date() or local_now.hour < 15:
+    trade_day = pd.Timestamp(trade_date).date()
+    same_day_observation = local_now.date() == trade_day
+    if local_now.date() < trade_day:
+        raise RuntimeError("PIT receipts cannot be recorded before the trade date")
+    if same_day_observation and local_now.hour < 15:
+        raise RuntimeError("PIT receipts may only be recorded after 15:00 CST on the same trade date")
+    if not same_day_observation and not allow_historical_catchup:
         raise RuntimeError("PIT receipts may only be recorded after 15:00 CST on the same trade date")
 
     evidence = validate_existing_pit_sources(data_root, trade_date)
@@ -77,6 +89,8 @@ def record_receipts(data_root: Path, trade_date: str, *, now: datetime | None = 
     receipt_evidence = {
         "trade_date": trade_date,
         "observed_at": observed_at,
+        "same_day_observation": same_day_observation,
+        "evidence_class": "same_day_forward" if same_day_observation else "historical_catchup",
         "datasets": evidence,
     }
     evidence_hash = hashlib.sha256(json.dumps(receipt_evidence, sort_keys=True).encode("utf-8")).hexdigest()
@@ -93,7 +107,10 @@ def record_receipts(data_root: Path, trade_date: str, *, now: datetime | None = 
                 "published_at": observed_at,
                 "status": "PASS",
                 "row_count": None,
-                "attempt_id": f"pit-receipt-{trade_date}",
+                "attempt_id": (
+                    f"pit-receipt-{trade_date}"
+                    if same_day_observation else f"late-catchup-pit-receipt-{trade_date}"
+                ),
                 "payload_sha256": evidence_hash,
                 "evidence": evidence.get(dataset),
             })
@@ -132,7 +149,21 @@ def verify_recorded_receipt(data_root: Path, trade_date: str) -> dict[str, objec
     if payload.get("trade_date") != trade_date or set(payload.get("datasets", {})) != set(RECEIPT_DATASETS):
         raise RuntimeError(f"historical PIT receipt is incomplete: {path}")
     observed = pd.Timestamp(payload.get("observed_at"))
-    if pd.isna(observed) or observed.tzinfo is None or observed.tz_convert(SHANGHAI).date() != pd.Timestamp(trade_date).date():
+    observed_date = observed.tz_convert(SHANGHAI).date() if not pd.isna(observed) and observed.tzinfo else None
+    trade_day = pd.Timestamp(trade_date).date()
+    evidence_class = payload.get("evidence_class", "same_day_forward")
+    same_day_observation = payload.get("same_day_observation", evidence_class != "historical_catchup")
+    valid_observation = (
+        evidence_class == "same_day_forward"
+        and same_day_observation is True
+        and observed_date == trade_day
+    ) or (
+        evidence_class == "historical_catchup"
+        and same_day_observation is False
+        and observed_date is not None
+        and observed_date > trade_day
+    )
+    if not valid_observation:
         raise RuntimeError(f"historical PIT receipt has the wrong observation date: {path}")
     # Revalidate that the current local artifacts can still reproduce T. The
     # dated receipt proves they were also observed after close on T.
@@ -148,10 +179,20 @@ def main() -> int:
         "--allow-existing", action="store_true",
         help="for a historical catch-up, require a preserved same-day receipt instead of backdating one",
     )
+    parser.add_argument(
+        "--record-late-catchup", action="store_true",
+        help="explicitly record current observation time as historical_catchup; never backdates evidence",
+    )
     args = parser.parse_args()
     data_root = args.data_root.expanduser().resolve()
     now = datetime.now(SHANGHAI)
-    if args.allow_existing and now.date() != pd.Timestamp(args.trade_date).date():
+    if args.allow_existing and args.record_late_catchup:
+        parser.error("--allow-existing and --record-late-catchup are mutually exclusive")
+    if args.record_late_catchup:
+        evidence = record_receipts(
+            data_root, args.trade_date, now=now, allow_historical_catchup=True,
+        )
+    elif args.allow_existing and now.date() != pd.Timestamp(args.trade_date).date():
         evidence = verify_recorded_receipt(data_root, args.trade_date)
     else:
         evidence = record_receipts(data_root, args.trade_date, now=now)

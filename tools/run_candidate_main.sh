@@ -145,7 +145,7 @@ fi
 printf '[%s] rebuild GDHS PIT panel through %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
 run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/pull_gdhs_data.py" \
     --skip-download --data-root "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}" \
-    --through-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1
+    --through-date "$TRADE_DATE" --skip-if-current >> "$LOG_FILE" 2>&1
 run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/record_existing_pit_receipts.py" \
     --data-root "$SAA_DATA_ROOT" --trade-date "$TRADE_DATE" --allow-existing >> "$LOG_FILE" 2>&1
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \

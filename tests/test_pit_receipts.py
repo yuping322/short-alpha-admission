@@ -57,6 +57,20 @@ def test_historical_catchup_requires_a_preserved_same_day_receipt(tmp_path: Path
         verify_recorded_receipt(tmp_path, "2026-07-23")
 
 
+def test_late_catchup_receipt_records_real_observation_time_without_backdating(tmp_path: Path) -> None:
+    _sources(tmp_path)
+    now = datetime(2026, 7, 24, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+    evidence = record_receipts(
+        tmp_path, "2026-07-23", now=now, allow_historical_catchup=True,
+    )
+
+    assert evidence["observed_at"] == "2026-07-24T10:00:00+08:00"
+    assert evidence["same_day_observation"] is False
+    assert evidence["evidence_class"] == "historical_catchup"
+    assert verify_recorded_receipt(tmp_path, "2026-07-23") == evidence
+
+
 def test_receipt_idempotency_uses_the_renamed_artifact_hash() -> None:
     receipt = {
         "attempt_id": "attempt-1", "published_at": "2026-07-23T19:30:00+08:00",

@@ -97,3 +97,15 @@ def test_gdhs_rebuild_fails_before_staging_when_disk_is_too_full(
 
     with pytest.raises(RuntimeError, match="insufficient free disk"):
         pull_gdhs_data.ensure_free_space(tmp_path, 2.0)
+
+
+def test_gdhs_retry_reuses_an_atomic_panel_that_already_covers_date(tmp_path: Path) -> None:
+    path = tmp_path / "gdhs.parquet"
+    pd.DataFrame({
+        "trade_date": pd.to_datetime(["2026-07-28", "2026-07-29"]),
+        "source_ann_date": pd.to_datetime(["2026-07-18", "2026-07-18"]),
+        "gdhs_count_current": [1000.0, 1000.0],
+    }).to_parquet(path, index=False)
+
+    assert pull_gdhs_data.rebuilt_panel_is_current(path, "2026-07-29") is True
+    assert pull_gdhs_data.rebuilt_panel_is_current(path, "2026-07-30") is False
