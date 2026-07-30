@@ -8,6 +8,8 @@ STRATEGY_ID="${1:?strategy id is required}"
 
 STRATEGY_BOOK_ID="${BOOK_ID}_${STRATEGY_ID}"
 SESSION_MANIFEST="$OUTPUT_ROOT/$STRATEGY_BOOK_ID/sessions/trade_date=$TRADE_DATE/manifest.json"
+BOOK_HISTORY_START="$(env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/book_history_start.py" \
+    --book "$OUTPUT_ROOT/$STRATEGY_BOOK_ID" --default "$HISTORY_START")"
 
 run_timed() {
     local timeout_seconds="$1"
@@ -38,7 +40,7 @@ then
 else
     printf '[%s] candidate strategy=%s book=%s\n' "$(date '+%F %T')" "$STRATEGY_ID" "$STRATEGY_BOOK_ID" >> "$LOG_FILE"
     run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
-        --book-kind FORWARD --trade-date "$TRADE_DATE" --history-start "$HISTORY_START" \
+        --book-kind FORWARD --trade-date "$TRADE_DATE" --history-start "$BOOK_HISTORY_START" \
         --run-id "$STRATEGY_BOOK_ID" --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
         --strategies "$STRATEGY_ID" --activation-policy "$POLICY" \
         --regime-check-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" --gen-html >> "$LOG_FILE" 2>&1

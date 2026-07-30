@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 import pull_gdhs_data
 from short_alpha_admission.market_data import DataRequest, LocalTushareProvider
@@ -84,3 +85,15 @@ def test_top10_concentration_uses_its_own_announcement_date() -> None:
     assert after["top10_total_ratio"] == 60.0
     assert after["top10_top1_ratio"] == 30.0
     assert round(after["top10_herfindahl"], 8) == round((0.5 ** 2) + ((1 / 3) ** 2) + ((1 / 6) ** 2), 8)
+
+
+def test_gdhs_rebuild_fails_before_staging_when_disk_is_too_full(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    class Usage:
+        free = 1024 ** 3
+
+    monkeypatch.setattr(pull_gdhs_data.shutil, "disk_usage", lambda _: Usage())
+
+    with pytest.raises(RuntimeError, match="insufficient free disk"):
+        pull_gdhs_data.ensure_free_space(tmp_path, 2.0)

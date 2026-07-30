@@ -51,7 +51,9 @@ REFRESH_TIMEOUT_SECONDS="${SAA_REFRESH_TIMEOUT_SECONDS:-900}"
 ALERT_DIR="${SAA_ALERT_DIR:-$STATE_ROOT/short_alpha_review/alerts}"
 MAX_ACTIVE_LOT_TOO_SMALL_RATIO="${SAA_MAX_ACTIVE_LOT_TOO_SMALL_RATIO:-0.05}"
 HISTORY_DAYS="${SAA_PAPER_HISTORY_DAYS:-800}"
-HISTORY_START="$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")"
+DEFAULT_HISTORY_START="${SAA_PAPER_HISTORY_START:-$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")}"
+HISTORY_START="$(env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/book_history_start.py" \
+    --book "$OUTPUT_ROOT/$BOOK_ID" --default "$DEFAULT_HISTORY_START")"
 PIPELINE_DEGRADED=0
 
 for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY"; do

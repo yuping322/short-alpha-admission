@@ -65,7 +65,7 @@ if ! git -C "$PROJECT" diff --quiet || ! git -C "$PROJECT" diff --cached --quiet
     exit 2
 fi
 
-HISTORY_START="$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")"
+HISTORY_START="${SAA_CANDIDATE_HISTORY_START:-$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")}"
 STRATEGY_IDS="$(env PYTHONPATH="$PROJECT/src" "$PYTHON" - "$PROFILE" <<'PY'
 import sys
 from pathlib import Path
@@ -101,6 +101,7 @@ run_timed() {
     "$PYTHON" -u "$PROJECT/ops/run_with_timeout.py" --timeout "$timeout_seconds" -- "$@"
 }
 
+NEEDS_SOURCE_REFRESH=0
 if run_timed 120 "$PYTHON" -u "$PROJECT/ops/trading_day.py" \
     --calendar "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}/tushare/trade_cal/all.parquet" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
@@ -112,6 +113,7 @@ else
         exit 0
     fi
     printf '[%s] candidate trading-day preflight unknown; continue fail-closed\n' "$(date '+%F %T')" >> "$LOG_FILE"
+    NEEDS_SOURCE_REFRESH=1
 fi
 
 printf '[%s] candidate pinned commit=%s trade_date=%s\n' "$(date '+%F %T')" "$COMMIT" "$TRADE_DATE" >> "$LOG_FILE"
@@ -135,18 +137,15 @@ while IFS= read -r STRATEGY_ID; do
 done <<< "$STRATEGY_IDS"
 # The formal job publishes the same shared daily inputs 90 minutes earlier.
 # Reuse them when ready; independently refresh only as a recovery path.
-printf '[%s] rebuild GDHS PIT panel through %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/pull_gdhs_data.py" \
-    --skip-download --data-root "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}" \
-    --through-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
-    # If the formal job did not publish today's calendar, recover the shared
-    # daily datasets first and then rebuild the PIT panel deterministically.
+if [ "$NEEDS_SOURCE_REFRESH" = "1" ]; then
+    printf '[%s] refresh shared daily inputs before GDHS rebuild\n' "$(date '+%F %T')" >> "$LOG_FILE"
     run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_daily_refresh.py" \
         refresh --trade-date "$TRADE_DATE" --with-extended >> "$LOG_FILE" 2>&1
-    run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/pull_gdhs_data.py" \
-        --skip-download --data-root "$SAA_DATA_ROOT" --through-date "$TRADE_DATE" \
-        >> "$LOG_FILE" 2>&1
 fi
+printf '[%s] rebuild GDHS PIT panel through %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
+run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/pull_gdhs_data.py" \
+    --skip-download --data-root "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}" \
+    --through-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1
 run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/record_existing_pit_receipts.py" \
     --data-root "$SAA_DATA_ROOT" --trade-date "$TRADE_DATE" --allow-existing >> "$LOG_FILE" 2>&1
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \

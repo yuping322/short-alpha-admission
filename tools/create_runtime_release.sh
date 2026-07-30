@@ -44,7 +44,7 @@ trap cleanup EXIT
 mkdir -p "$STAGING/source"
 git -C "$PROJECT" archive "$SHA" | tar -x -C "$STAGING/source"
 "$BOOTSTRAP_PYTHON" -m venv "$STAGING/venv"
-"$STAGING/venv/bin/python" -m pip install --disable-pip-version-check --no-input "$STAGING/source[ops]"
+"$STAGING/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir "$STAGING/source[ops]"
 
 SOURCE_HASH="$(shasum -a 256 "$STAGING/source/daily_paper_pipeline.sh" | awk '{print $1}')"
 cat > "$STAGING/release-manifest.json" <<EOF
@@ -72,7 +72,7 @@ trap - EXIT
 # console-script shebangs pointing at that old path, so reinstall the local
 # package from the final immutable source directory after the move.  Runtime
 # jobs call venv/bin/python directly, but the public CLI must work too.
-"$TARGET/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-deps --force-reinstall "$TARGET/source"
+"$TARGET/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir --no-deps --force-reinstall "$TARGET/source"
 
 "$TARGET/venv/bin/python" - <<PY
 import importlib.metadata as metadata

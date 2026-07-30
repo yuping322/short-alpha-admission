@@ -41,6 +41,7 @@ from short_alpha_admission.market_data.local_tushare import normalize_stock_code
 
 
 RATE_LIMIT_SLEEP = 0.13
+DEFAULT_MIN_FREE_GIB = 2.0
 RAW_COLUMNS = ["stock_code", "ann_date", "end_date", "holder_num"]
 TOP10_RAW_COLUMNS = [
     "stock_code", "ann_date", "end_date", "holder_name", "hold_amount", "hold_ratio",
@@ -67,6 +68,21 @@ def _atomic_parquet(frame: pd.DataFrame, path: Path) -> None:
     temporary = path.with_name(f".{path.name}.tmp")
     frame.to_parquet(temporary, index=False)
     os.replace(temporary, path)
+
+
+def ensure_free_space(path: Path, min_free_gib: float) -> None:
+    """Fail before a chunked rebuild if its target volume is nearly full."""
+    if min_free_gib < 0:
+        raise ValueError("min_free_gib must be non-negative")
+    path.mkdir(parents=True, exist_ok=True)
+    free_bytes = shutil.disk_usage(path).free
+    required_bytes = int(min_free_gib * 1024 ** 3)
+    if free_bytes < required_bytes:
+        free_gib = free_bytes / 1024 ** 3
+        raise RuntimeError(
+            f"insufficient free disk for GDHS rebuild: {free_gib:.2f} GiB available; "
+            f"require at least {min_free_gib:.2f} GiB on {path}"
+        )
 
 
 def _load_stock_basic(data_root: Path) -> pd.DataFrame:
@@ -517,6 +533,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--max-stocks", type=int, default=None, help="debug-only stock limit")
     parser.add_argument("--sleep", type=float, default=RATE_LIMIT_SLEEP)
     parser.add_argument("--through-date", help="cap the rebuilt panel at this trade date")
+    parser.add_argument(
+        "--min-free-gib", type=float, default=DEFAULT_MIN_FREE_GIB,
+        help="minimum free space required on the output volume before rebuilding",
+    )
     return parser.parse_args()
 
 
@@ -566,7 +586,8 @@ def main() -> int:
             raise RuntimeError(f"trade calendar does not contain requested date: {through_date.date()}")
 
     import tempfile
-    chunk_dir = Path(tempfile.mkdtemp(prefix="gdhs_pit_chunks_"))
+    ensure_free_space(output_path.parent, args.min_free_gib)
+    chunk_dir = Path(tempfile.mkdtemp(prefix=".gdhs_pit_chunks_", dir=output_path.parent))
     print("Building announcement-date PIT daily panel (chunked)...", flush=True)
     try:
         daily = rebuild(raw, trade_dates, top10_raw, chunk_dir=chunk_dir)
