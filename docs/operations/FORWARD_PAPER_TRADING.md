@@ -192,7 +192,11 @@ separate from candidate standalone metrics:
 
 Candidate daily pages additionally expose an evidence funnel, family-level
 aggregation, duplicate selection groups, ACTIVE candidate portfolio history,
-and as-of previous-day status changes.  These are diagnostic views only:
+and as-of previous-day status changes. Known frozen-runtime/data incompatibilities
+are surfaced as `ERROR_BLOCKED` in the candidate index instead of aborting the
+full batch; the original computation profile remains unchanged. Candidate
+research strategies' consecutive no-signal streaks are diagnostic only and do
+not fail the aggregate cron. These are diagnostic views only:
 candidate Sharpe/p-value/FDR fields remain exploratory until their minimum
 observation and external trial-census requirements are met.
 

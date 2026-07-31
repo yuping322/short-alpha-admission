@@ -37,7 +37,8 @@ HISTORY_DAYS="${SAA_CANDIDATE_HISTORY_DAYS:-800}"
 RUN_REVIEWS="${SAA_CANDIDATE_RUN_REVIEWS:-0}"
 MAX_ACTIVE_LOT_TOO_SMALL_RATIO="${SAA_CANDIDATE_MAX_ACTIVE_LOT_TOO_SMALL_RATIO:-0.15}"
 MIN_ACTIVE_FILL_RATIO="${SAA_CANDIDATE_MIN_ACTIVE_FILL_RATIO:-0.50}"
-MAX_DAILY_ZERO_SIGNAL_STREAK="${SAA_CANDIDATE_MAX_DAILY_ZERO_SIGNAL_STREAK:-3}"
+MAX_DAILY_ZERO_SIGNAL_STREAK="${SAA_CANDIDATE_MAX_DAILY_ZERO_SIGNAL_STREAK:-0}"
+BLOCKED_STRATEGIES="${SAA_CANDIDATE_BLOCKED_STRATEGIES:-first_board_low_open_v1}"
 CANDIDATE_PARALLELISM="${SAA_CANDIDATE_PARALLELISM:-4}"
 SOURCE_TIMEOUT_SECONDS="${SAA_CANDIDATE_SOURCE_TIMEOUT_SECONDS:-1800}"
 STRATEGY_TIMEOUT_SECONDS="${SAA_CANDIDATE_STRATEGY_TIMEOUT_SECONDS:-1800}"
@@ -65,16 +66,43 @@ if ! git -C "$PROJECT" diff --quiet || ! git -C "$PROJECT" diff --cached --quiet
     exit 2
 fi
 
+# Keep the frozen computation profile unchanged for paper execution, while
+# allowing the controller to explicitly classify a known non-runnable shard in
+# the inventory/index.  The first-board low-open strategy can produce only
+# execution-rejected orders on a T+1 settlement day; the frozen runtime then
+# crashes while reducing an empty PnL frame.  Do not hide that condition as a
+# successful paper session: expose it as ERROR_BLOCKED in the daily index.
+INDEX_PROFILE="$PROFILE"
+if [ -n "$BLOCKED_STRATEGIES" ]; then
+    INDEX_PROFILE="$STATE_ROOT/operational_profiles/forward_paper_candidates_v2_${TRADE_DATE}.yaml"
+    mkdir -p "$(dirname "$INDEX_PROFILE")"
+    "$PYTHON" - "$PROFILE" "$INDEX_PROFILE" "$BLOCKED_STRATEGIES" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+source, target, blocked_text = sys.argv[1:]
+blocked = {item.strip() for item in blocked_text.split(",") if item.strip()}
+payload = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
+for allocation in payload.get("strategies", []):
+    if allocation.get("strategy_id") in blocked:
+        allocation["run_state"] = "ERROR_BLOCKED"
+Path(target).write_text(yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8")
+PY
+fi
+
 HISTORY_START="${SAA_CANDIDATE_HISTORY_START:-$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")}"
-STRATEGY_IDS="$(env PYTHONPATH="$PROJECT/src" "$PYTHON" - "$PROFILE" <<'PY'
+STRATEGY_IDS="$(env PYTHONPATH="$PROJECT/src" "$PYTHON" - "$PROFILE" "$BLOCKED_STRATEGIES" <<'PY'
 import sys
 from pathlib import Path
 from short_alpha_admission.config import load_config
+blocked = {item.strip() for item in sys.argv[2].split(",") if item.strip()}
 for allocation in load_config(Path(sys.argv[1])).allocations:
     # Rejected/blocked inventory is visible in the candidate index, but must
     # not create a daily paper session.  A NOT_RUN artifact otherwise looks
     # like a failed live strategy and wastes compute every trading day.
-    if allocation.is_runnable:
+    if allocation.is_runnable and allocation.strategy_id not in blocked:
         print(allocation.strategy_id)
 PY
 )"
@@ -199,7 +227,7 @@ while [ "${#SHARD_PIDS[@]}" -gt 0 ]; do
     wait_one_shard
 done
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_inventory_check.py" \
-    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
+    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$INDEX_PROFILE" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate inventory check failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
@@ -211,7 +239,7 @@ if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_index.py" \
-    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
+    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$INDEX_PROFILE" \
     --trade-date "$TRADE_DATE" --refresh-reports >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
