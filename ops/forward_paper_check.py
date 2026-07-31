@@ -23,6 +23,22 @@ def _frame(path: Path) -> pd.DataFrame:
     return pd.read_parquet(path) if path.exists() else pd.DataFrame()
 
 
+def _model_filled_notional(fills: pd.DataFrame) -> pd.Series:
+    """Value execution coverage before paper-price slippage and bound it by budget."""
+    requested = pd.to_numeric(fills.get("requested_notional", 0.0), errors="coerce").fillna(0.0)
+    if {"filled_shares", "model_entry_price"}.issubset(fills.columns):
+        covered = (
+            pd.to_numeric(fills["filled_shares"], errors="coerce").fillna(0.0)
+            * pd.to_numeric(fills["model_entry_price"], errors="coerce").fillna(0.0)
+        )
+    elif "fill_ratio" in fills:
+        covered = pd.to_numeric(fills["fill_ratio"], errors="coerce").fillna(0.0).clip(0.0, 1.0) * requested
+    else:
+        actual = pd.to_numeric(fills.get("filled_notional", 0.0), errors="coerce").fillna(0.0)
+        covered = actual.where(actual.le(requested), requested)
+    return covered.clip(lower=0.0).where(covered.le(requested), requested)
+
+
 _SESSION_ARTIFACTS = (
     "data_health.parquet", "strategy_status.csv", "signals.parquet",
     "planned_orders.parquet", "fills.parquet", "holdings.parquet",
@@ -122,6 +138,8 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
         "active_requested_notional": 0.0,
         "active_fill_ratio": None,
         "shadow_fill_ratio": None,
+        "active_notional_fill_ratio": None,
+        "shadow_notional_fill_ratio": None,
         "portfolio_net_return": None,
     }
     if fills.empty:
@@ -133,6 +151,7 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
     reject_reason = fills.get("reject_reason", pd.Series(dtype="object"))
     active = fills.get("run_state", pd.Series("ACTIVE", index=fills.index)).eq("ACTIVE")
     filled_notional = pd.to_numeric(fills.get("filled_notional", 0.0), errors="coerce").fillna(0.0)
+    model_filled_notional = _model_filled_notional(fills)
     requested_notional = pd.to_numeric(fills.get("requested_notional", 0.0), errors="coerce").fillna(0.0)
     report["execution_status"] = execution_status.value_counts(dropna=False).to_dict()
     lot_too_small = reject_reason.eq("LOT_TOO_SMALL")
@@ -147,8 +166,10 @@ def build_report(session: Path, capital_base_cny: float) -> dict[str, object]:
     shadow = ~active
     shadow_requested = float(requested_notional[shadow].sum())
     report["active_requested_notional"] = active_requested
-    report["active_fill_ratio"] = float(filled_notional[active].sum() / active_requested) if active_requested > 0 else None
-    report["shadow_fill_ratio"] = float(filled_notional[shadow].sum() / shadow_requested) if shadow_requested > 0 else None
+    report["active_fill_ratio"] = float(model_filled_notional[active].sum() / active_requested) if active_requested > 0 else None
+    report["shadow_fill_ratio"] = float(model_filled_notional[shadow].sum() / shadow_requested) if shadow_requested > 0 else None
+    report["active_notional_fill_ratio"] = float(filled_notional[active].sum() / active_requested) if active_requested > 0 else None
+    report["shadow_notional_fill_ratio"] = float(filled_notional[shadow].sum() / shadow_requested) if shadow_requested > 0 else None
     if not pnl.empty and "net_return" in pnl:
         report["portfolio_net_return"] = float(pd.to_numeric(pnl["net_return"], errors="coerce").fillna(0.0).sum())
     return report

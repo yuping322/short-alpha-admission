@@ -63,7 +63,7 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     assert payload["summary"]["signals"] == 2
     assert payload["summary"]["planned_orders"] == 2
     assert payload["summary"]["evidence_class_counts"] == {"same_day_forward": 2}
-    assert payload["schema_version"] == "candidate_index/2.0"
+    assert payload["schema_version"] == "candidate_index/2.1"
     assert payload["summary"]["strategies_with_signals"] == 2
     assert payload["summary"]["error_count"] == 0
     assert payload["summary"]["artifact_committed"] == 2
@@ -74,6 +74,9 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     assert "alpha" in text and "beta" in text
     assert "全策略比较图" in text and "策略筛选与排名" in text
     assert "chart-metric" in text and "data-sort" in text
+    assert "预算成交率（模型价）" in text
+    assert "总组合资金使用率" in text
+    assert "数据口径警告" in text
     assert "paper_report.html" in text
     alpha = next(row for row in payload["rows"] if row["strategy_id"] == "alpha")
     assert (daily / alpha["report_link"]).resolve() == (
@@ -84,6 +87,50 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     candidate_index.build_index(output, "book", "2026-07-23", profile)
     latest = (tmp_path / "candidate-index" / "latest.html").read_text(encoding="utf-8")
     assert "trade_date=2026-07-24" in latest
+
+
+def test_fill_ratios_separate_execution_coverage_from_slippage_cash_overshoot() -> None:
+    fills = pd.DataFrame([{
+        "requested_notional": 10_000.0,
+        "filled_notional": 10_005.0,
+        "requested_shares": 1_000.0,
+        "filled_shares": 1_000.0,
+        "model_entry_price": 10.0,
+        "paper_fill_price": 10.005,
+    }])
+    ratios = candidate_index._fill_ratios(fills)
+    assert ratios["fill_ratio"] == pytest.approx(1.0)
+    assert ratios["share_fill_ratio"] == pytest.approx(1.0)
+    assert ratios["notional_fill_ratio"] == pytest.approx(1.0005)
+
+
+def test_effective_units_correct_legacy_manifest_without_discarding_record() -> None:
+    effective, recorded, corrected = candidate_index._effective_unit_contract(
+        "fina_indicator", "financial indicator ratios as decimal"
+    )
+    assert "netprofit_yoy=percentage_points" in effective
+    assert recorded == "financial indicator ratios as decimal"
+    assert corrected is True
+
+
+def test_total_capital_usage_applies_only_configured_portfolio_allocation(tmp_path: Path) -> None:
+    output = tmp_path / "paper"
+    _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
+    session = output / "book_alpha" / "sessions" / "trade_date=2026-07-24"
+    pd.DataFrame([{"trade_date": "2026-07-24", "net_return": 0.0, "capital_usage": 0.5}]).to_parquet(
+        session / "daily_pnl.parquet", index=False
+    )
+    manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
+    manifest["execution_contract"] = {"total_capital_base_cny": 10_000_000.0}
+    (session / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    active = candidate_index._book_row(output / "book_alpha", "alpha", "2026-07-24", tmp_path, 0.2)
+    shadow = candidate_index._book_row(output / "book_alpha", "alpha", "2026-07-24", tmp_path, 0.0)
+
+    assert active["capital_usage_sleeve"] == 0.5
+    assert active["capital_usage_total"] == 0.1
+    assert active["sleeve_capital_base_cny"] == 2_000_000.0
+    assert shadow["capital_usage_total"] == 0.0
 
 
 def test_first_negative_observation_has_nonzero_drawdown(tmp_path: Path) -> None:

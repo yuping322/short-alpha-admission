@@ -32,6 +32,22 @@ def test_forward_paper_check_reports_lot_rejections_and_active_usage(tmp_path: P
     assert report["portfolio_net_return"] == 0.01
 
 
+def test_forward_paper_check_fill_gate_ignores_paper_price_slippage(tmp_path: Path) -> None:
+    session = tmp_path / "sessions" / "trade_date=2026-07-21"
+    session.mkdir(parents=True)
+    pd.DataFrame([{
+        "execution_status": "FILLED", "reject_reason": "", "run_state": "ACTIVE",
+        "requested_notional": 10_000.0, "filled_notional": 10_005.0,
+        "requested_shares": 1_000.0, "filled_shares": 1_000.0,
+        "model_entry_price": 10.0,
+    }]).to_parquet(session / "fills.parquet", index=False)
+
+    report = build_report(session, 10_000_000.0)
+
+    assert report["active_fill_ratio"] == 1.0
+    assert report["active_notional_fill_ratio"] == 1.0005
+
+
 def test_forward_paper_check_supports_a_ratio_gate_for_active_lot_rejections(
     tmp_path: Path, monkeypatch
 ) -> None:

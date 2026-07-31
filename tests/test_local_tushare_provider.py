@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data import DataContractError, DataRequest, LocalTushareProvider
+from short_alpha_admission.market_data.contracts import contract_for
 from short_alpha_admission.market_data.local_tushare import normalize_stock_code
 
 
@@ -73,6 +74,14 @@ def test_provider_normalizes_units_and_records_sources(tmp_path: Path) -> None:
     assert snapshot["provider_id"] == "local_tushare"
     assert snapshot["source_files"]
     assert snapshot["snapshot_sha256"]
+
+
+def test_fina_indicator_contract_uses_field_specific_units() -> None:
+    units = contract_for("fina_indicator").unit_contract
+    assert "roe_waa=percentage_points" in units
+    assert "netprofit_yoy=percentage_points" in units
+    assert "grossprofit_margin=percentage_points" in units
+    assert "ocf_to_profit=dimensionless_ratio" in units
 
 
 def test_provider_snapshot_reuses_unchanged_file_hashes(tmp_path: Path, monkeypatch) -> None:

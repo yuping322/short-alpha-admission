@@ -221,7 +221,17 @@ def apply_execution(signals: pd.DataFrame, prices: pd.DataFrame, config: Executi
     )
     out["filled_notional"] = out["filled_shares"] * out["entry_price"]
     out["filled_weight"] = out["filled_notional"] / config.capital_base_cny
-    out["fill_ratio"] = out["filled_notional"] / out["requested_notional"].replace(0, np.nan)
+    # ``fill_ratio`` is an execution-coverage metric and must remain bounded
+    # by 100%.  Paper fills can later carry an adverse price adjustment, so
+    # actual cash spent belongs in the separate notional ratio instead of
+    # silently changing the meaning of fill coverage.
+    out["share_fill_ratio"] = (
+        out["filled_shares"] / out["requested_shares"].replace(0, np.nan)
+    ).clip(lower=0.0, upper=1.0)
+    out["fill_ratio"] = (
+        out["filled_notional"] / out["requested_notional"].replace(0, np.nan)
+    ).clip(lower=0.0, upper=1.0)
+    out["notional_fill_ratio"] = out["fill_ratio"]
     reject(out["requested_shares"].le(0), "LOT_TOO_SMALL")
     out["entry_cost"] = out["filled_weight"] * config.one_way_cost
     out["exit_cost"] = out["filled_weight"] * config.one_way_cost

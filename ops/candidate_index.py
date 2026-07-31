@@ -13,12 +13,14 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
 
 from short_alpha_admission.config import load_config
+from short_alpha_admission.market_data.contracts import contract_for
 from short_alpha_admission.paper_evidence import session_evidence_class
 from short_alpha_admission.paper_report import generate_paper_session_report
 from short_alpha_admission.registry import resolve_registry
@@ -66,6 +68,67 @@ def _percent(value: Any, digits: int = 1) -> str:
 
 def _ratio(numerator: float, denominator: float) -> float | None:
     return numerator / denominator if denominator else None
+
+
+def _fill_ratios(fills: pd.DataFrame, mask: pd.Series | None = None) -> dict[str, float | None]:
+    """Return bounded execution coverage plus explicit share/cash ratios.
+
+    ``fill_ratio`` is valued at the pre-slippage model price so it measures how
+    much of the requested budget was executable and cannot exceed 100% merely
+    because the paper fill price includes adverse slippage.  The actual cash
+    ratio remains available separately and is intentionally allowed to exceed
+    100% by a small amount.
+    """
+    scoped = fills if mask is None else fills.loc[mask]
+    requested_notional = pd.to_numeric(
+        scoped.get("requested_notional", pd.Series(0.0, index=scoped.index)), errors="coerce"
+    ).fillna(0.0)
+    filled_notional = pd.to_numeric(
+        scoped.get("filled_notional", pd.Series(0.0, index=scoped.index)), errors="coerce"
+    ).fillna(0.0)
+    requested_shares = pd.to_numeric(
+        scoped.get("requested_shares", pd.Series(0.0, index=scoped.index)), errors="coerce"
+    )
+    filled_shares = pd.to_numeric(
+        scoped.get("filled_shares", pd.Series(0.0, index=scoped.index)), errors="coerce"
+    ).fillna(0.0)
+
+    model_price_column = "model_entry_price" if "model_entry_price" in scoped else "entry_price"
+    if model_price_column in scoped and "filled_shares" in scoped:
+        model_price = pd.to_numeric(scoped[model_price_column], errors="coerce")
+        model_filled_notional = (filled_shares * model_price).fillna(0.0)
+    else:
+        # Legacy/minimal artifacts may not retain shares or the model price.
+        # They can still provide a conservative bounded coverage estimate.
+        model_filled_notional = pd.Series(
+            np.minimum(filled_notional.to_numpy(), requested_notional.to_numpy()),
+            index=requested_notional.index,
+            dtype=float,
+        )
+    model_filled_notional = model_filled_notional.clip(lower=0.0).where(
+        model_filled_notional.le(requested_notional), requested_notional
+    )
+    requested_total = float(requested_notional.sum())
+    valid_shares = requested_shares.gt(0)
+    requested_share_total = float(requested_shares[valid_shares].sum())
+    covered_shares = filled_shares.clip(lower=0.0).where(
+        ~valid_shares | filled_shares.le(requested_shares), requested_shares
+    )
+    return {
+        "fill_ratio": _ratio(float(model_filled_notional.sum()), requested_total),
+        "share_fill_ratio": _ratio(float(covered_shares[valid_shares].sum()), requested_share_total),
+        "notional_fill_ratio": _ratio(float(filled_notional.sum()), requested_total),
+    }
+
+
+def _effective_unit_contract(dataset_id: str, recorded: Any) -> tuple[str, str, bool]:
+    """Return current units while preserving a differing immutable record."""
+    recorded_text = _text(recorded)
+    try:
+        effective = contract_for(dataset_id).unit_contract
+    except KeyError:
+        effective = recorded_text
+    return effective, recorded_text, bool(recorded_text and effective != recorded_text)
 
 
 def _json_ready(value: Any) -> Any:
@@ -120,8 +183,11 @@ def _inventory_row(allocation: object, book_prefix: str, output_root: Path, trad
         "execution_status": {}, "filled_count": 0, "partial_count": 0, "rejected_count": 0,
         "reject_ratio": None, "lot_too_small": 0, "active_lot_too_small": 0, "shadow_lot_too_small": 0,
         "active_requested_notional": 0.0, "active_filled_notional": 0.0, "active_fill_ratio": None,
-        "fill_ratio": None, "requested_notional": 0.0, "filled_notional": 0.0, "holding_count": 0,
+        "active_share_fill_ratio": None, "active_notional_fill_ratio": None,
+        "fill_ratio": None, "share_fill_ratio": None, "notional_fill_ratio": None,
+        "requested_notional": 0.0, "filled_notional": 0.0, "holding_count": 0,
         "capital_usage": None, "sleeve_capital_base_cny": None, "total_capital_base_cny": None,
+        "portfolio_allocation": float(getattr(allocation, "allocation", 0.0)),
         "capital_usage_sleeve": None, "capital_usage_total": None,
         "standalone_return": None, "portfolio_contribution": None, "net_return": None,
         "observation_days": 0, "cumulative_return": None, "max_drawdown": None,
@@ -129,6 +195,7 @@ def _inventory_row(allocation: object, book_prefix: str, output_root: Path, trad
         "selection_preview": [], "selection_fingerprint": None,
         "data_release_id": "", "computation_contract_hash": "", "report_link": "",
         "errors": ["inventory_only_session_exists"] if unexpected_session else [],
+        "data_warning_count": 0, "data_warnings": [], "execution_warning": False,
     }
 
 
@@ -219,7 +286,13 @@ def _read_status(session: Path, strategy_id: str) -> tuple[str, str, str, dict[s
     return strategy_id, run_state, state_status, {"reason": reason, "manifest": payload, "errors": errors}
 
 
-def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) -> dict[str, Any]:
+def _book_row(
+    book: Path,
+    strategy_id: str,
+    trade_date: str,
+    index_dir: Path,
+    portfolio_allocation: float,
+) -> dict[str, Any]:
     session = book / "sessions" / f"trade_date={trade_date}"
     strategy_id, run_state, status, state = _read_status(session, strategy_id)
     errors = list(state["errors"])
@@ -250,6 +323,8 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
     requested = pd.to_numeric(fills.get("requested_notional", pd.Series(dtype=float)), errors="coerce").fillna(0)
     filled = pd.to_numeric(fills.get("filled_notional", pd.Series(dtype=float)), errors="coerce").fillna(0)
     execution_counts = Counter(execution)
+    fill_ratios = _fill_ratios(fills)
+    active_fill_ratios = _fill_ratios(fills, active)
 
     ordered_signals = displayed_signals.sort_values("score", ascending=False) if "score" in displayed_signals.columns else displayed_signals
     selection_preview = []
@@ -312,11 +387,35 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
             current_pnl = pd.read_parquet(session / "daily_pnl.parquet")
             if "capital_usage" in current_pnl.columns and not current_pnl["capital_usage"].dropna().empty:
                 capital_usage = _clean(pd.to_numeric(current_pnl["capital_usage"], errors="coerce").dropna().iloc[-1])
+            elif current_pnl.empty:
+                capital_usage = 0.0
         except Exception:
             pass
     if "capital_base_cny" in fills.columns and not fills["capital_base_cny"].dropna().empty:
         sleeve_capital_base_cny = _clean(pd.to_numeric(fills["capital_base_cny"], errors="coerce").dropna().iloc[0])
     total_capital_base_cny = _clean((state["manifest"].get("execution_contract") or {}).get("total_capital_base_cny"))
+    capital_usage_total = (
+        float(capital_usage) * float(portfolio_allocation) if capital_usage is not None else None
+    )
+    if sleeve_capital_base_cny is None and total_capital_base_cny and portfolio_allocation > 0:
+        sleeve_capital_base_cny = float(total_capital_base_cny) * float(portfolio_allocation)
+    data_warnings = []
+    snapshot_reads = (state["manifest"].get("data_snapshot") or {}).get("reads") or []
+    for read in snapshot_reads:
+        issues = [str(issue) for issue in (read.get("issues") or [])]
+        if _text(read.get("status")).upper() == "WARN" or issues:
+            dataset_id = _text(read.get("dataset_id"), "unknown")
+            effective_units, recorded_units, corrected = _effective_unit_contract(
+                dataset_id, read.get("unit_contract")
+            )
+            data_warnings.append({
+                "dataset_id": dataset_id,
+                "status": _text(read.get("status"), "WARN"),
+                "issues": issues,
+                "unit_contract": effective_units,
+                "recorded_unit_contract": recorded_units if corrected else "",
+                "unit_contract_corrected": corrected,
+            })
     return {
         "strategy_id": strategy_id,
         "book_id": book.name,
@@ -348,16 +447,19 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
         "shadow_lot_too_small": int((lot & ~active).sum()),
         "active_requested_notional": float(requested[active].sum()),
         "active_filled_notional": float(filled[active].sum()),
-        "active_fill_ratio": _ratio(float(filled[active].sum()), float(requested[active].sum())),
-        "fill_ratio": _ratio(float(filled.sum()), float(requested.sum())),
+        "active_fill_ratio": active_fill_ratios["fill_ratio"],
+        "active_share_fill_ratio": active_fill_ratios["share_fill_ratio"],
+        "active_notional_fill_ratio": active_fill_ratios["notional_fill_ratio"],
+        **fill_ratios,
         "requested_notional": float(requested.sum()),
         "filled_notional": float(filled.sum()),
         "holding_count": int(len(holdings)),
         "capital_usage": capital_usage,
         "sleeve_capital_base_cny": sleeve_capital_base_cny,
         "total_capital_base_cny": total_capital_base_cny,
+        "portfolio_allocation": portfolio_allocation,
         "capital_usage_sleeve": capital_usage,
-        "capital_usage_total": _ratio(float(filled.sum()), float(total_capital_base_cny or 0.0)),
+        "capital_usage_total": capital_usage_total,
         "standalone_return": standalone_return,
         "portfolio_contribution": portfolio_contribution,
         # Backward-compatible dashboard field. It is always standalone and
@@ -370,6 +472,9 @@ def _book_row(book: Path, strategy_id: str, trade_date: str, index_dir: Path) ->
         "computation_contract_hash": _text(state["manifest"].get("computation_contract_hash")),
         "report_link": report_link,
         "errors": sorted(set(errors)),
+        "data_warning_count": len(data_warnings),
+        "data_warnings": data_warnings,
+        "execution_warning": bool(errors) or int(execution_counts.get("REJECTED", 0)) > 0 or int(lot.sum()) > 0,
     }
 
 
@@ -394,7 +499,10 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
         ("正收益策略", _number(summary["positive_return_strategies"]), f'{summary["return_observation_strategies"]} 个策略已有收益观测'),
         ("负收益策略", _number(summary["negative_return_strategies"]), "独立策略当日净收益小于 0"),
         ("HTML 报告", f'{summary["reports"]}/{summary["strategy_count"]}', "每策略完整审计报告"),
-        ("数据/报告错误", _number(summary["error_count"]), "缺失或不可读产物"),
+        ("硬错误", _number(summary["error_count"]), "仅缺失或不可读产物；不含执行/PIT 警告"),
+        ("执行警告策略", _number(summary["execution_warning"]), "存在拒单、不足一手或产物错误"),
+        ("数据口径警告", f'{summary["data_warning_strategies"]}/{summary["runnable_strategy_count"]}',
+         f'{summary["data_warning_events"]} 条 PIT、来源或单位 caveat；{summary["unit_contract_corrections"]} 条旧单位记录已校正展示'),
     ]
     card_html = "".join(
         f'<article class="kpi"><div class="kpi-label">{html.escape(label)}</div><div class="kpi-value">{html.escape(value)}</div><div class="kpi-note">{html.escape(note)}</div></article>'
@@ -419,8 +527,12 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
             f'<td>{row["planned_orders"]:,}</td>',
             f'<td>{row["fills"]:,}</td>',
             f'<td>{_percent(row["fill_ratio"], 1)}</td>',
+            f'<td>{_percent(row["notional_fill_ratio"], 1)}</td>',
             f'<td>{_percent(row["reject_ratio"], 1)}</td>',
+            f'<td>{_percent(row["capital_usage_sleeve"], 1)}</td>',
+            f'<td>{_percent(row["capital_usage_total"], 1)}</td>',
             f'<td>{row["holding_count"]:,}</td>',
+            f'<td>{row["data_warning_count"]:,} / {"是" if row["execution_warning"] else "否"}</td>',
             f'<td>{report}</td>',
         ]) + "</tr>")
     rows_json = json.dumps(_json_ready(rows), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
@@ -447,25 +559,25 @@ main{max-width:1800px;margin:auto;padding:18px 28px 56px}.notice{background:#edf
 <header class="top"><div class="top-inner"><div><div class="eyebrow">SHORT ALPHA · CANDIDATE PAPER</div><h1>候选策略横向比较</h1><p>__RUNNABLE_COUNT__ 本可运行独立账本，另含库存记录；保留每策略详细审计报告。</p></div><div class="fresh">交易日 __TRADE_DATE__<br>证据粒度：strategy × trade_date</div></div></header>
 <main><div class="notice"><strong>阅读口径</strong>__NOTICE__ 候选收益均为单策略 standalone paper 收益，不能直接相加，也不代表正式组合收益。</div>
 <section class="kpis">__CARDS__</section>
-<section class="panel"><div class="panel-head"><div><h2>全策略比较图</h2><p id="chart-subtitle">图中始终列出当前筛选范围内的全部策略；尚无该指标的策略显示为“—”。</p></div><div class="chart-controls"><div class="field"><label for="chart-metric">比较指标</label><select id="chart-metric"><option value="net_return" __RETURN_SELECTED__>当日净收益</option><option value="cumulative_return">累计净收益</option><option value="max_drawdown">最大回撤</option><option value="signals" __SIGNALS_SELECTED__>当日信号数</option><option value="fill_ratio">名义成交率</option><option value="capital_usage">资金使用率</option></select></div></div></div><div id="chart" class="chart" aria-live="polite"></div></section>
+<section class="panel"><div class="panel-head"><div><h2>全策略比较图</h2><p id="chart-subtitle">图中始终列出当前筛选范围内的全部策略；尚无该指标的策略显示为“—”。</p></div><div class="chart-controls"><div class="field"><label for="chart-metric">比较指标</label><select id="chart-metric"><option value="net_return" __RETURN_SELECTED__>当日净收益</option><option value="cumulative_return">累计净收益</option><option value="max_drawdown">最大回撤</option><option value="signals" __SIGNALS_SELECTED__>当日信号数</option><option value="fill_ratio">预算成交率（模型价）</option><option value="notional_fill_ratio">实际成交金额/预算</option><option value="capital_usage_sleeve">独立账本资金使用率</option><option value="capital_usage_total">总组合资金使用率</option></select></div></div></div><div id="chart" class="chart" aria-live="polite"></div></section>
 <section class="panel"><div class="panel-head"><div><h2>策略筛选与排名</h2><p>搜索、筛选、排序会同时作用于比较图和明细表。</p></div><span id="result-count" class="results"></span></div>
-<div class="filters"><div class="field"><label for="search">策略/选股代码</label><input id="search" type="search" placeholder="例如 small_cap 或 sz.002372"></div><div class="field"><label for="run-state">运行状态</label><select id="run-state"><option value="">全部</option><option>ACTIVE</option><option>SHADOW</option><option>ERROR_BLOCKED</option><option>REJECTED</option></select></div><div class="field"><label for="status">结果状态</label><select id="status"><option value="">全部</option><option>READY</option><option>NO_SIGNAL</option><option>RESEARCH_ONLY</option><option>NOT_RUN</option><option>DATA_BLOCKED</option><option>FAILED</option></select></div><div class="field"><label for="signal-filter">选股结果</label><select id="signal-filter"><option value="">全部</option><option value="nonzero">有信号</option><option value="zero">零信号</option></select></div><div class="field"><label for="return-filter">当日收益</label><select id="return-filter"><option value="">全部</option><option value="positive">正收益</option><option value="negative">负收益</option><option value="zero">零收益</option><option value="missing">尚无收益</option></select></div><div class="field"><label for="sort">默认排序</label><select id="sort"><option value="net_return:desc" __RETURN_SORT_SELECTED__>独立收益 高→低</option><option value="cumulative_return:desc">累计独立收益 高→低</option><option value="max_drawdown:desc">回撤 小→大</option><option value="signals:desc" __SIGNALS_SORT_SELECTED__>信号数 多→少</option><option value="fill_ratio:desc">成交率 高→低</option><option value="strategy_id:asc">策略名 A→Z</option></select></div></div>
+<div class="filters"><div class="field"><label for="search">策略/选股代码</label><input id="search" type="search" placeholder="例如 small_cap 或 sz.002372"></div><div class="field"><label for="run-state">运行状态</label><select id="run-state"><option value="">全部</option><option>ACTIVE</option><option>SHADOW</option><option>ERROR_BLOCKED</option><option>REJECTED</option></select></div><div class="field"><label for="status">结果状态</label><select id="status"><option value="">全部</option><option>READY</option><option>NO_SIGNAL</option><option>RESEARCH_ONLY</option><option>INVENTORY_ONLY</option><option>NOT_RUN</option><option>DATA_BLOCKED</option><option>FAILED</option></select></div><div class="field"><label for="signal-filter">选股结果</label><select id="signal-filter"><option value="">全部</option><option value="nonzero">有信号</option><option value="zero">零信号</option></select></div><div class="field"><label for="return-filter">当日收益</label><select id="return-filter"><option value="">全部</option><option value="positive">正收益</option><option value="negative">负收益</option><option value="zero">零收益</option><option value="missing">尚无收益</option></select></div><div class="field"><label for="sort">默认排序</label><select id="sort"><option value="net_return:desc" __RETURN_SORT_SELECTED__>独立收益 高→低</option><option value="cumulative_return:desc">累计独立收益 高→低</option><option value="max_drawdown:desc">回撤 小→大</option><option value="signals:desc" __SIGNALS_SORT_SELECTED__>信号数 多→少</option><option value="fill_ratio:desc">预算成交率 高→低</option><option value="notional_fill_ratio:desc">实际金额/预算 高→低</option><option value="capital_usage_total:desc">总组合资金使用 高→低</option><option value="strategy_id:asc">策略名 A→Z</option></select></div></div>
 <div id="strategy-detail" class="detail" hidden></div>
-<div class="table-wrap"><table><thead><tr><th><button data-sort="strategy_id">策略</button></th><th><button data-sort="run_state">状态</button></th><th><button data-sort="net_return">当日收益</button></th><th><button data-sort="cumulative_return">累计收益</button></th><th><button data-sort="max_drawdown">最大回撤</button></th><th><button data-sort="observation_days">收益天数</button></th><th><button data-sort="signals">信号</button></th><th>Top 选股</th><th><button data-sort="planned_orders">T+1</button></th><th><button data-sort="fills">结算</button></th><th><button data-sort="fill_ratio">成交率</button></th><th><button data-sort="reject_ratio">拒绝率</button></th><th><button data-sort="holding_count">持仓</button></th><th>报告</th></tr></thead><tbody id="strategy-rows">__FALLBACK_ROWS__</tbody></table></div></section>
-<p class="method">数据来源：<code>candidate-state/paper/&lt;book&gt;/sessions/trade_date=__TRADE_DATE__</code> 与各账本的 <code>paper_daily_pnl.parquet</code>。累计收益按日净收益复利；最大回撤基于该独立账本净值序列。页面只读、无外部网络依赖。</p></main>
+<div class="table-wrap"><table><thead><tr><th><button data-sort="strategy_id">策略</button></th><th><button data-sort="run_state">状态</button></th><th><button data-sort="net_return">当日收益</button></th><th><button data-sort="cumulative_return">累计收益</button></th><th><button data-sort="max_drawdown">最大回撤</button></th><th><button data-sort="observation_days">收益天数</button></th><th><button data-sort="signals">信号</button></th><th>Top 选股</th><th><button data-sort="planned_orders">T+1</button></th><th><button data-sort="fills">结算</button></th><th><button data-sort="fill_ratio">预算成交率</button></th><th><button data-sort="notional_fill_ratio">实际金额/预算</button></th><th><button data-sort="reject_ratio">拒绝率</button></th><th><button data-sort="capital_usage_sleeve">账本资金</button></th><th><button data-sort="capital_usage_total">组合资金</button></th><th><button data-sort="holding_count">持仓</button></th><th>数据/执行警告</th><th>报告</th></tr></thead><tbody id="strategy-rows">__FALLBACK_ROWS__</tbody></table></div></section>
+<p class="method">单位：收益、回撤、成交率、拒绝率与资金使用率在 JSON 中均为 decimal ratio，页面统一乘 100 显示百分数；requested/filled notional 为人民币元，股数与条数为 count。预算成交率按模型价估值并限制在 100% 内；实际金额/预算使用含滑点成交价，可能略高于 100%。独立账本资金使用率以策略 sleeve 为分母；总组合资金使用率等于独立账本使用率 × 配置中的 ACTIVE allocation，SHADOW allocation 为 0。数据来源：<code>candidate-state/paper/&lt;book&gt;/sessions/trade_date=__TRADE_DATE__</code> 与各账本的 <code>paper_daily_pnl.parquet</code>。累计收益按日净收益复利；最大回撤基于该独立账本净值序列。页面只读、无外部网络依赖。</p></main>
 <script>
 const ROWS=__ROWS_JSON__;
 const $=id=>document.getElementById(id);const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const fmtNum=(v,d=0)=>v==null?"—":Number(v).toLocaleString("zh-CN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const fmtPct=(v,d=2)=>v==null?"—":`${(Number(v)*100).toFixed(d)}%`;const retClass=v=>v>0?"ret-pos":v<0?"ret-neg":"";
 let sortKey="__DEFAULT_SORT_KEY__",sortDir=-1,currentDetail=null;
-const metricMeta={net_return:{label:"当日独立收益",fmt:v=>fmtPct(v,4),signed:true},cumulative_return:{label:"累计独立收益",fmt:v=>fmtPct(v,4),signed:true},max_drawdown:{label:"最大回撤",fmt:v=>fmtPct(v,4),signed:true},signals:{label:"当日信号数",fmt:v=>fmtNum(v),signed:false},fill_ratio:{label:"名义成交率",fmt:v=>fmtPct(v,1),signed:false},capital_usage:{label:"资金使用率",fmt:v=>fmtPct(v,1),signed:false}};
+const metricMeta={net_return:{label:"当日独立收益",fmt:v=>fmtPct(v,4),signed:true},cumulative_return:{label:"累计独立收益",fmt:v=>fmtPct(v,4),signed:true},max_drawdown:{label:"最大回撤",fmt:v=>fmtPct(v,4),signed:true},signals:{label:"当日信号数",fmt:v=>fmtNum(v),signed:false},fill_ratio:{label:"预算成交率（模型价）",fmt:v=>fmtPct(v,1),signed:false},notional_fill_ratio:{label:"实际成交金额/预算",fmt:v=>fmtPct(v,1),signed:false},capital_usage_sleeve:{label:"独立账本资金使用率",fmt:v=>fmtPct(v,1),signed:false},capital_usage_total:{label:"总组合资金使用率",fmt:v=>fmtPct(v,1),signed:false}};
 function selectedRows(){const q=$("search").value.trim().toLowerCase(),state=$("run-state").value,status=$("status").value,sig=$("signal-filter").value,ret=$("return-filter").value;return ROWS.filter(r=>{const picks=(r.selection_preview||[]).map(x=>x.stock_code).join(" ").toLowerCase();if(q&&!r.strategy_id.toLowerCase().includes(q)&&!picks.includes(q))return false;if(state&&r.run_state!==state)return false;if(status&&r.status!==status)return false;if(sig==="nonzero"&&r.signals<=0)return false;if(sig==="zero"&&r.signals!==0)return false;if(ret==="positive"&&!(r.net_return>0))return false;if(ret==="negative"&&!(r.net_return<0))return false;if(ret==="zero"&&r.net_return!==0)return false;if(ret==="missing"&&r.net_return!=null)return false;return true})}
 function compare(a,b,key,dir){const av=a[key],bv=b[key];if(av==null&&bv==null)return a.strategy_id.localeCompare(b.strategy_id);if(av==null)return 1;if(bv==null)return-1;if(typeof av==="string")return dir*av.localeCompare(bv);return dir*(av-bv)}
 function badge(value){return `<span class="badge ${escapeHtml(value)}">${escapeHtml(value)}</span>`}
-function renderTable(){const data=selectedRows().sort((a,b)=>compare(a,b,sortKey,sortDir));$("result-count").textContent=`显示 ${data.length} / ${ROWS.length} 个策略`;$("strategy-rows").innerHTML=data.map(r=>{const picks=(r.selection_preview||[]).slice(0,4).map(x=>x.stock_code).join("、")||"—";return `<tr><td><button class="strategy-button" data-detail="${escapeHtml(r.strategy_id)}">${escapeHtml(r.strategy_id)}</button></td><td>${badge(r.run_state)} ${badge(r.status)}</td><td class="${retClass(r.net_return)}">${fmtPct(r.net_return,4)}</td><td class="${retClass(r.cumulative_return)}">${fmtPct(r.cumulative_return,4)}</td><td class="${retClass(r.max_drawdown)}">${fmtPct(r.max_drawdown,4)}</td><td>${fmtNum(r.observation_days)}</td><td>${fmtNum(r.signals)}</td><td class="preview" title="${escapeHtml(picks)}">${escapeHtml(picks)}</td><td>${fmtNum(r.planned_orders)}</td><td>${fmtNum(r.fills)}</td><td>${fmtPct(r.fill_ratio,1)}</td><td>${fmtPct(r.reject_ratio,1)}</td><td>${fmtNum(r.holding_count)}</td><td>${r.report_link?`<a href="${escapeHtml(r.report_link)}">完整 HTML</a>`:"—"}</td></tr>`}).join("");if(currentDetail&&!data.some(r=>r.strategy_id===currentDetail))hideDetail();renderChart(data)}
+function renderTable(){const data=selectedRows().sort((a,b)=>compare(a,b,sortKey,sortDir));$("result-count").textContent=`显示 ${data.length} / ${ROWS.length} 个策略`;$("strategy-rows").innerHTML=data.map(r=>{const picks=(r.selection_preview||[]).slice(0,4).map(x=>x.stock_code).join("、")||"—",warnings=`${fmtNum(r.data_warning_count)} / ${r.execution_warning?'是':'否'}`;return `<tr><td><button class="strategy-button" data-detail="${escapeHtml(r.strategy_id)}">${escapeHtml(r.strategy_id)}</button></td><td>${badge(r.run_state)} ${badge(r.status)}</td><td class="${retClass(r.net_return)}">${fmtPct(r.net_return,4)}</td><td class="${retClass(r.cumulative_return)}">${fmtPct(r.cumulative_return,4)}</td><td class="${retClass(r.max_drawdown)}">${fmtPct(r.max_drawdown,4)}</td><td>${fmtNum(r.observation_days)}</td><td>${fmtNum(r.signals)}</td><td class="preview" title="${escapeHtml(picks)}">${escapeHtml(picks)}</td><td>${fmtNum(r.planned_orders)}</td><td>${fmtNum(r.fills)}</td><td>${fmtPct(r.fill_ratio,1)}</td><td>${fmtPct(r.notional_fill_ratio,1)}</td><td>${fmtPct(r.reject_ratio,1)}</td><td>${fmtPct(r.capital_usage_sleeve,1)}</td><td>${fmtPct(r.capital_usage_total,1)}</td><td>${fmtNum(r.holding_count)}</td><td>${warnings}</td><td>${r.report_link?`<a href="${escapeHtml(r.report_link)}">完整 HTML</a>`:"—"}</td></tr>`}).join("");if(currentDetail&&!data.some(r=>r.strategy_id===currentDetail))hideDetail();renderChart(data)}
 function renderChart(data=selectedRows()){const key=$("chart-metric").value,meta=metricMeta[key],values=[...data].sort((a,b)=>compare(a,b,key,-1)),numeric=values.filter(r=>r[key]!=null);$("chart-subtitle").textContent=`${meta.label} · ${values.length} 个策略，其中 ${numeric.length} 个有数值`;if(!values.length){$("chart").innerHTML='<div class="empty-chart">当前筛选条件下没有策略</div>';return}const maxAbs=Math.max(...numeric.map(r=>Math.abs(Number(r[key]))),1e-12);$("chart").innerHTML=values.map(r=>{const missing=r[key]==null,value=missing?0:Number(r[key]),size=missing?0:Math.max(Math.abs(value)/maxAbs*(meta.signed?50:100),.25),position=meta.signed?(value>=0?`left:50%;width:${size}%`:`right:50%;width:${size}%`):`left:0;width:${size}%`;return `<div class="bar-row"><button class="bar-label" data-detail="${escapeHtml(r.strategy_id)}" title="${escapeHtml(r.strategy_id)}">${escapeHtml(r.strategy_id)}</button><div class="bar-track ${meta.signed?'signed':''}">${missing?'':`<span class="bar ${value>0?'pos':value<0?'neg':''}" style="${position}"></span>`}</div><span class="bar-value ${retClass(meta.signed?value:0)}">${missing?'—':meta.fmt(value)}</span></div>`}).join("")}
-function showDetail(id){const r=ROWS.find(x=>x.strategy_id===id);if(!r)return;currentDetail=id;const picks=(r.selection_preview||[]).map(x=>`<span class="pick" title="score ${x.score==null?'—':Number(x.score).toFixed(4)}">${escapeHtml(x.stock_code)}</span>`).join("")||'<span class="results">本日零信号</span>';$("strategy-detail").innerHTML=`<div class="panel-head"><div><h2>${escapeHtml(r.strategy_id)}</h2><p>${badge(r.run_state)} ${badge(r.status)} · ${escapeHtml(r.evidence_class)} ${r.reason?`· ${escapeHtml(r.reason)}`:''}</p></div><button id="close-detail" type="button">关闭</button></div><div class="detail-grid"><div class="mini"><b class="${retClass(r.net_return)}">${fmtPct(r.net_return,4)}</b><span>当日净收益</span></div><div class="mini"><b class="${retClass(r.cumulative_return)}">${fmtPct(r.cumulative_return,4)}</b><span>累计净收益</span></div><div class="mini"><b>${fmtPct(r.max_drawdown,4)}</b><span>最大回撤</span></div><div class="mini"><b>${fmtNum(r.signals)}</b><span>当日信号</span></div><div class="mini"><b>${fmtPct(r.fill_ratio,1)}</b><span>名义成交率</span></div><div class="mini"><b>${fmtNum(r.holding_count)}</b><span>当前持仓</span></div><div class="mini"><b>${fmtPct(r.capital_usage,1)}</b><span>资金使用率</span></div><div class="mini"><b>${fmtNum(r.observation_days)}</b><span>收益观测日</span></div></div><h3>Top 选股预览</h3><div class="picks">${picks}</div><div class="detail-actions">${r.report_link?`<a href="${escapeHtml(r.report_link)}">打开完整单策略报告 →</a>`:''}</div>`;$("strategy-detail").hidden=false;$("close-detail").onclick=hideDetail;$("strategy-detail").scrollIntoView({behavior:"smooth",block:"nearest"})}
+function showDetail(id){const r=ROWS.find(x=>x.strategy_id===id);if(!r)return;currentDetail=id;const picks=(r.selection_preview||[]).map(x=>`<span class="pick" title="score ${x.score==null?'—':Number(x.score).toFixed(4)}">${escapeHtml(x.stock_code)}</span>`).join("")||'<span class="results">本日零信号</span>',warningRows=(r.data_warnings||[]).map(w=>`<li><code>${escapeHtml(w.dataset_id)}</code> · ${escapeHtml((w.issues||[]).join('; ')||w.status)}${w.unit_contract?` · 生效单位：${escapeHtml(w.unit_contract)}`:''}${w.recorded_unit_contract?` · manifest 旧记录（仅审计保留）：${escapeHtml(w.recorded_unit_contract)}`:''}</li>`).join('')||'<li>无数据口径警告</li>';$("strategy-detail").innerHTML=`<div class="panel-head"><div><h2>${escapeHtml(r.strategy_id)}</h2><p>${badge(r.run_state)} ${badge(r.status)} · ${escapeHtml(r.evidence_class)} ${r.reason?`· ${escapeHtml(r.reason)}`:''}</p></div><button id="close-detail" type="button">关闭</button></div><div class="detail-grid"><div class="mini"><b class="${retClass(r.net_return)}">${fmtPct(r.net_return,4)}</b><span>当日净收益</span></div><div class="mini"><b class="${retClass(r.cumulative_return)}">${fmtPct(r.cumulative_return,4)}</b><span>累计净收益</span></div><div class="mini"><b>${fmtPct(r.max_drawdown,4)}</b><span>最大回撤</span></div><div class="mini"><b>${fmtNum(r.signals)}</b><span>当日信号</span></div><div class="mini"><b>${fmtPct(r.fill_ratio,1)}</b><span>预算成交率（模型价）</span></div><div class="mini"><b>${fmtPct(r.share_fill_ratio,1)}</b><span>股数成交率</span></div><div class="mini"><b>${fmtPct(r.notional_fill_ratio,1)}</b><span>实际成交金额/预算</span></div><div class="mini"><b>${fmtNum(r.holding_count)}</b><span>当前持仓</span></div><div class="mini"><b>${fmtPct(r.capital_usage_sleeve,1)}</b><span>独立账本资金使用率</span></div><div class="mini"><b>${fmtPct(r.capital_usage_total,1)}</b><span>总组合资金使用率</span></div><div class="mini"><b>${fmtNum(r.observation_days)}</b><span>收益观测日</span></div><div class="mini"><b>${r.execution_warning?'是':'否'}</b><span>执行警告</span></div></div><h3>数据口径警告</h3><ul>${warningRows}</ul><h3>Top 选股预览</h3><div class="picks">${picks}</div><div class="detail-actions">${r.report_link?`<a href="${escapeHtml(r.report_link)}">打开完整单策略报告 →</a>`:''}</div>`;$("strategy-detail").hidden=false;$("close-detail").onclick=hideDetail;$("strategy-detail").scrollIntoView({behavior:"smooth",block:"nearest"})}
 function hideDetail(){currentDetail=null;$("strategy-detail").hidden=true}
 document.querySelectorAll(".filters input,.filters select").forEach(el=>el.addEventListener("input",()=>{if(el.id==="sort"){const [key,direction]=el.value.split(":");sortKey=key;sortDir=direction==="asc"?1:-1}renderTable()}));$("chart-metric").addEventListener("change",()=>renderChart());document.addEventListener("click",event=>{const target=event.target.closest("[data-detail]");if(target)showDetail(target.dataset.detail);const header=event.target.closest("[data-sort]");if(header){const key=header.dataset.sort;sortDir=sortKey===key?-sortDir:-1;sortKey=key;$("sort").value=`${key}:${sortDir===1?'asc':'desc'}`;renderTable()}});renderTable();
 </script></body></html>"""
@@ -501,6 +613,13 @@ def build_index(
     expected = [item.strategy_id for item in runnable_allocations]
     known_inventory = {item.strategy_id for item in allocations}
     books = {name: output_root / f"{book_prefix}_{name}" for name in expected}
+    portfolio_allocations = {
+        item.strategy_id: (
+            float(getattr(item, "allocation", 0.0))
+            if getattr(item, "run_state", "ACTIVE") == "ACTIVE" else 0.0
+        )
+        for item in runnable_allocations
+    }
     unregistered_books: set[str] = set()
     for book in output_root.glob(f"{book_prefix}_*"):
         strategy_id = book.name.removeprefix(f"{book_prefix}_")
@@ -509,12 +628,19 @@ def build_index(
         if book.is_dir() and strategy_id not in known_inventory:
             books[strategy_id] = book
             unregistered_books.add(strategy_id)
-    rows = [_book_row(books[name], name, trade_date, index_root / f"trade_date={trade_date}") for name in sorted(books)]
+    rows = [
+        _book_row(
+            books[name], name, trade_date, index_root / f"trade_date={trade_date}",
+            portfolio_allocations.get(name, 0.0),
+        )
+        for name in sorted(books)
+    ]
     for row in rows:
         if row["strategy_id"] in unregistered_books:
             row["errors"] = sorted(set(row["errors"] + ["unregistered_book"]))
     rows.extend(_inventory_row(item, book_prefix, output_root, trade_date) for item in inventory_allocations)
     for row in rows:
+        row["execution_warning"] = bool(row["errors"]) or row["rejected_count"] > 0 or row["lot_too_small"] > 0
         row["duplicate_selection_group"] = []
         row["is_duplicate_selection"] = False
     fingerprint_groups: dict[str, list[str]] = {}
@@ -560,13 +686,18 @@ def build_index(
         "not_run": sum(row["status"] == "NOT_RUN" for row in rows),
         "data_blocked": sum(row["status"] == "DATA_BLOCKED" for row in rows),
         "failed": sum(row["status"] == "FAILED" for row in rows),
-        "execution_warning": sum(
-            bool(row["errors"]) or row["rejected_count"] > 0 or row["lot_too_small"] > 0 for row in rows
+        "execution_warning": sum(bool(row["execution_warning"]) for row in rows),
+        "data_warning_strategies": sum(row["data_warning_count"] > 0 for row in rows),
+        "data_warning_events": sum(row["data_warning_count"] for row in rows),
+        "unit_contract_corrections": sum(
+            warning.get("unit_contract_corrected", False)
+            for row in rows
+            for warning in row["data_warnings"]
         ),
         "duplicate_selection_groups": sum(len(strategy_ids) > 1 for strategy_ids in fingerprint_groups.values()),
         "duplicate_selection_strategies": sum(len(strategy_ids) for strategy_ids in fingerprint_groups.values() if len(strategy_ids) > 1),
     }
-    payload = {"schema_version": "candidate_index/2.0", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
+    payload = {"schema_version": "candidate_index/2.1", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
     daily_dir = index_root / f"trade_date={trade_date}"
     _write(daily_dir / "index.json", json.dumps(_json_ready(payload), ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     if refresh_reports:
@@ -579,6 +710,9 @@ def build_index(
                 except Exception as exc:
                     row["errors"] = sorted(set(row["errors"] + [f"report_generation_failed:{type(exc).__name__}"]))
         summary["error_count"] = sum(bool(row["errors"]) for row in rows)
+        for row in rows:
+            row["execution_warning"] = bool(row["errors"]) or row["rejected_count"] > 0 or row["lot_too_small"] > 0
+        summary["execution_warning"] = sum(bool(row["execution_warning"]) for row in rows)
         _write(daily_dir / "index.json", json.dumps(_json_ready(payload), ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
     _write(daily_dir / "index.html", _build_dashboard_document(payload))

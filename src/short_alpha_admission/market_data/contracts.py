@@ -156,7 +156,9 @@ CONTRACTS: dict[str, DatasetContract] = {
         "fina_indicator", "local_tushare/1.0", ("stock_code", "stat_date"),
         ("stock_code", "pub_date", "stat_date", "roe_waa", "netprofit_yoy", "ocf_to_profit"),
         "T_AFTER_CLOSE_POLICY",
-        "financial indicator ratios as decimal; pub_date=datetime when report became available; stat_date=quarterly-end date",
+        "roe_waa=percentage_points; netprofit_yoy=percentage_points; "
+        "grossprofit_margin=percentage_points; ocf_to_profit=dimensionless_ratio; "
+        "pub_date=datetime when report became available; stat_date=quarterly-end date",
         "WARN",
     ),
    "st_flags_pit": DatasetContract(

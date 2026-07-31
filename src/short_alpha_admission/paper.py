@@ -135,10 +135,16 @@ def _apply_paper_fill_price(executions: pd.DataFrame, one_way_slippage_bps: floa
     old_weight = pd.to_numeric(out.get("filled_weight", 0.0), errors="coerce").fillna(0.0)
     out["entry_price"] = out["paper_fill_price"]
     if "filled_shares" in out:
-        out["filled_notional"] = pd.to_numeric(out["filled_shares"], errors="coerce").fillna(0.0) * out["paper_fill_price"]
+        filled_shares = pd.to_numeric(out["filled_shares"], errors="coerce").fillna(0.0)
+        requested_shares = pd.to_numeric(out.get("requested_shares", 0.0), errors="coerce").replace(0, np.nan)
+        requested_notional = pd.to_numeric(out.get("requested_notional", 0.0), errors="coerce").replace(0, np.nan)
+        out["filled_notional"] = filled_shares * out["paper_fill_price"]
         capital = pd.to_numeric(out.get("capital_base_cny", 0.0), errors="coerce").replace(0, np.nan)
         out["filled_weight"] = (out["filled_notional"] / capital).fillna(0.0)
-        out["fill_ratio"] = out["filled_notional"] / pd.to_numeric(out.get("requested_notional", 0.0), errors="coerce").replace(0, np.nan)
+        out["share_fill_ratio"] = (filled_shares / requested_shares).clip(lower=0.0, upper=1.0)
+        model_filled_notional = filled_shares * out["model_entry_price"]
+        out["fill_ratio"] = (model_filled_notional / requested_notional).clip(lower=0.0, upper=1.0)
+        out["notional_fill_ratio"] = out["filled_notional"] / requested_notional
     # apply_execution stores a round-trip slippage column but charges each leg
     # separately.  Remove that synthetic leg before the price carries it.
     slip_leg = old_weight * bps / 10000.0

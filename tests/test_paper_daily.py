@@ -61,6 +61,7 @@ def test_next_trade_date_fails_closed_without_calendar() -> None:
 def test_paper_fill_price_is_distinct_from_model_and_not_double_charged() -> None:
     executions = pd.DataFrame([{
         "entry_price": 100.0, "filled_shares": 100.0,
+        "requested_shares": 100.0,
         "requested_notional": 10000.0, "filled_notional": 10000.0,
         "filled_weight": 0.01, "capital_base_cny": 100000.0,
         "entry_cost": 0.0006, "exit_cost": 0.0006, "side": "long",
@@ -71,6 +72,9 @@ def test_paper_fill_price_is_distinct_from_model_and_not_double_charged() -> Non
     assert paper.loc[0, "paper_fill_price"] == pytest.approx(100.05)
     assert paper.loc[0, "entry_price"] == pytest.approx(100.05)
     assert paper.loc[0, "entry_cost"] == pytest.approx(0.000595)
+    assert paper.loc[0, "fill_ratio"] == pytest.approx(1.0)
+    assert paper.loc[0, "share_fill_ratio"] == pytest.approx(1.0)
+    assert paper.loc[0, "notional_fill_ratio"] == pytest.approx(1.0005)
 
 
 def test_paper_prices_fail_closed_when_pit_st_coverage_is_missing() -> None:

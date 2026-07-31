@@ -103,6 +103,10 @@ def test_report_includes_history_execution_manifest_and_searchable_full_details(
         "book_kind": "FORWARD", "trade_date": "2026-07-27", "created_at": "2026-07-27T19:30:00+08:00",
         "data_release_id": "release-hash", "config_sha256": "config-hash",
         "execution_contract": {"slippage_mode": "fixed"}, "artifacts": {"signals.parquet": "abc"},
+        "data_snapshot": {"reads": [{
+            "dataset_id": "fina_indicator", "status": "WARN", "issues": [],
+            "unit_contract": "financial indicator ratios as decimal",
+        }]},
     })
     (session / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
@@ -112,5 +116,8 @@ def test_report_includes_history_execution_manifest_and_searchable_full_details(
     assert "独立账本净值走势" in text
     assert "成交执行汇总" in text and "50.00%" in text
     assert "运行契约与不可变证据" in text and "release-hash" in text
+    assert "netprofit_yoy=percentage_points" in text
+    assert "Recorded Units (if corrected)" in text
+    assert "financial indicator ratios as decimal" in text
     assert "当日选股信号" in text and "sz.000001" in text
     assert "detail-search" in text and "全部 · 1 行" in text

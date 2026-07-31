@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from .market_data.contracts import contract_for
 from .paper_evidence import session_evidence_class
 
 
@@ -46,6 +47,96 @@ def _num(value: Any, digits: int = 2) -> str:
         return f"{float(value):,.{digits}f}"
     except (TypeError, ValueError):
         return _esc(value)
+
+
+def _with_fill_ratios(fills: pd.DataFrame) -> pd.DataFrame:
+    """Normalize legacy and current fills to explicit bounded/cash ratios."""
+    if fills.empty:
+        return fills.copy()
+    out = fills.copy()
+    requested_notional = pd.to_numeric(
+        out.get("requested_notional", pd.Series(0.0, index=out.index)), errors="coerce"
+    )
+    requested_notional = requested_notional.mask(requested_notional.eq(0))
+    filled_notional = pd.to_numeric(
+        out.get("filled_notional", pd.Series(0.0, index=out.index)), errors="coerce"
+    ).fillna(0.0)
+    requested_shares = pd.to_numeric(
+        out.get("requested_shares", pd.Series(0.0, index=out.index)), errors="coerce"
+    )
+    requested_shares = requested_shares.mask(requested_shares.eq(0))
+    filled_shares = pd.to_numeric(
+        out.get("filled_shares", pd.Series(0.0, index=out.index)), errors="coerce"
+    ).fillna(0.0)
+    model_price_column = "model_entry_price" if "model_entry_price" in out else "entry_price"
+    if model_price_column in out and "filled_shares" in out:
+        model_price = pd.to_numeric(out[model_price_column], errors="coerce")
+        model_filled_notional = (filled_shares * model_price).fillna(0.0)
+    else:
+        model_filled_notional = filled_notional.where(
+            requested_notional.isna() | filled_notional.le(requested_notional), requested_notional
+        )
+    model_filled_notional = model_filled_notional.clip(lower=0.0).where(
+        requested_notional.isna() | model_filled_notional.le(requested_notional), requested_notional
+    )
+    out["share_fill_ratio"] = (filled_shares / requested_shares).clip(lower=0.0, upper=1.0)
+    out["fill_ratio"] = model_filled_notional / requested_notional
+    out["notional_fill_ratio"] = filled_notional / requested_notional
+    return out
+
+
+def _aggregate_fill_ratios(fills: pd.DataFrame) -> tuple[float | None, float | None, float | None]:
+    normalized = _with_fill_ratios(fills)
+    if normalized.empty:
+        return None, None, None
+    requested_notional = pd.to_numeric(
+        normalized.get("requested_notional", pd.Series(0.0, index=normalized.index)), errors="coerce"
+    ).fillna(0.0)
+    requested_shares = pd.to_numeric(
+        normalized.get("requested_shares", pd.Series(0.0, index=normalized.index)), errors="coerce"
+    )
+    requested_total = float(requested_notional.sum())
+    valid_shares = requested_shares.gt(0)
+    requested_share_total = float(requested_shares[valid_shares].sum())
+    covered_shares = (
+        pd.to_numeric(normalized["share_fill_ratio"], errors="coerce").fillna(0.0)
+        * requested_shares.fillna(0.0)
+    )
+    budget_filled = pd.to_numeric(normalized["fill_ratio"], errors="coerce").fillna(0.0) * requested_notional
+    actual_filled = pd.to_numeric(
+        normalized.get("filled_notional", pd.Series(0.0, index=normalized.index)), errors="coerce"
+    ).fillna(0.0)
+    return (
+        float(budget_filled.sum() / requested_total) if requested_total else None,
+        float(covered_shares[valid_shares].sum() / requested_share_total) if requested_share_total else None,
+        float(actual_filled.sum() / requested_total) if requested_total else None,
+    )
+
+
+def _unit_contract_rows(manifest: dict[str, Any]) -> list[list[str]]:
+    """Show effective units for warned reads without altering frozen evidence."""
+    rows: list[list[str]] = []
+    reads = (manifest.get("data_snapshot") or {}).get("reads") or []
+    for read in reads:
+        issues = read.get("issues") or []
+        status = str(read.get("status", "UNKNOWN"))
+        recorded = str(read.get("unit_contract") or "")
+        dataset_id = str(read.get("dataset_id") or "unknown")
+        try:
+            effective = contract_for(dataset_id).unit_contract
+        except KeyError:
+            effective = recorded
+        corrected = bool(recorded and effective != recorded)
+        if status.upper() != "WARN" and not issues and not corrected:
+            continue
+        record_note = recorded if corrected else "--"
+        rows.append([
+            _esc(dataset_id),
+            _status_badge(status),
+            f'<span class="wrap-text">{_esc(effective)}</span>',
+            f'<span class="wrap-text">{_esc(record_note)}</span>',
+        ])
+    return rows
 
 
 def _status_badge(text: str) -> str:
@@ -289,7 +380,9 @@ def _summary_cards(summary: dict[str, Any]) -> str:
         ("Signals", _num(summary.get("signal_count", 0), 0)),
         ("Planned T+1", _num(summary.get("planned_order_count", 0), 0)),
         ("Fills", _num(summary.get("fill_count", 0), 0)),
-        ("Fill Ratio", _pct(summary.get("fill_ratio"))),
+        ("Budget Fill Ratio (Model Price)", _pct(summary.get("fill_ratio"))),
+        ("Share Fill Ratio", _pct(summary.get("share_fill_ratio"))),
+        ("Actual Notional / Budget", _pct(summary.get("notional_fill_ratio"))),
         ("Today Net Return", _pct(summary.get("today_net_return"), 4)),
         ("Cumulative Return", _pct(summary.get("cumulative_return"), 4)),
         ("Max Drawdown", _pct(summary.get("max_drawdown"), 4)),
@@ -376,10 +469,13 @@ def _execution_summary_section(fills: pd.DataFrame) -> str:
     reasons = fills.get("reject_reason", pd.Series("", index=fills.index)).fillna("").astype(str)
     requested = pd.to_numeric(fills.get("requested_notional", 0.0), errors="coerce").fillna(0.0)
     filled = pd.to_numeric(fills.get("filled_notional", 0.0), errors="coerce").fillna(0.0)
+    budget_fill_ratio, share_fill_ratio, notional_fill_ratio = _aggregate_fill_ratios(fills)
     cards = [
         ("Requested Notional", _num(requested.sum(), 2)),
         ("Filled Notional", _num(filled.sum(), 2)),
-        ("Notional Fill Ratio", _pct(float(filled.sum() / requested.sum()) if requested.sum() else None, 2)),
+        ("Budget Fill Ratio (Model Price)", _pct(budget_fill_ratio, 2)),
+        ("Share Fill Ratio", _pct(share_fill_ratio, 2)),
+        ("Actual Notional / Budget", _pct(notional_fill_ratio, 2)),
         ("FILLED", _num(execution.eq("FILLED").sum(), 0)),
         ("PARTIAL", _num(execution.eq("PARTIAL").sum(), 0)),
         ("REJECTED", _num(execution.eq("REJECTED").sum(), 0)),
@@ -393,11 +489,13 @@ def _execution_summary_section(fills: pd.DataFrame) -> str:
 def _fills_section(fills: pd.DataFrame, limit: int | None = None) -> str:
     if fills.empty:
         return _empty_section("成交明细", "本交易日没有成交、部分成交或拒绝记录。")
+    fills = _with_fill_ratios(fills)
     cols = [c for c in ["strategy_id", "stock_code", "signal_date", "entry_date",
                          "execution_status", "can_enter", "reject_reason",
                          "requested_notional", "filled_notional", "requested_shares", "filled_shares",
                          "entry_open", "entry_vwap", "entry_close", "model_entry_price",
                          "paper_fill_price", "paper_slippage_bps", "fill_ratio",
+                         "share_fill_ratio", "notional_fill_ratio",
                          "capacity_notional", "filled_weight", "open_gap", "run_state"]
             if c in fills.columns]
     if not cols:
@@ -408,7 +506,7 @@ def _fills_section(fills: pd.DataFrame, limit: int | None = None) -> str:
         row = []
         for c in cols:
             v = r[c]
-            if c == "fill_ratio":
+            if c in ("fill_ratio", "share_fill_ratio", "notional_fill_ratio"):
                 row.append(_pct(v))
             elif c in ("entry_price", "entry_open", "entry_vwap", "entry_close", "model_entry_price", "paper_fill_price"):
                 row.append(_num(v, 3))
@@ -547,8 +645,15 @@ def _manifest_section(manifest: dict[str, Any], evidence_class: str) -> str:
     artifacts = manifest.get("artifacts") or {}
     artifact_rows = [[_esc(name), f'<span class="wrap-text">{_esc(digest)}</span>'] for name, digest in sorted(artifacts.items())]
     artifact_section = _table(["Artifact", "SHA256"], artifact_rows) if artifact_rows else ""
+    unit_rows = _unit_contract_rows(manifest)
+    unit_section = (
+        '<div class="section-title" style="margin-top:16px">数据警告与单位口径'
+        '<span class="sub">生效单位优先；旧 manifest 记录仅作不可变审计证据</span></div>'
+        + _table(["Dataset", "Status", "Effective Units", "Recorded Units (if corrected)"], unit_rows)
+        if unit_rows else ""
+    )
     return f"""<div class="section"><div class="section-title">运行契约与不可变证据<span class="sub">来源：session manifest</span></div>
-<div class="two-col"><div>{_table(["Field", "Value"], rows)}</div><div>{artifact_section}</div></div></div>"""
+<div class="two-col"><div>{_table(["Field", "Value"], rows)}</div><div>{artifact_section}</div></div>{unit_section}</div>"""
 
 
 def _strategy_detail_section(
@@ -654,8 +759,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         ]
     if current_performance.empty:
         current_performance = pnl
-    requested = pd.to_numeric(fills.get("requested_notional", pd.Series(dtype=float)), errors="coerce").fillna(0.0)
-    filled = pd.to_numeric(fills.get("filled_notional", pd.Series(dtype=float)), errors="coerce").fillna(0.0)
+    budget_fill_ratio, share_fill_ratio, notional_fill_ratio = _aggregate_fill_ratios(fills)
     execution = fills.get("execution_status", pd.Series(dtype=str)).fillna("UNKNOWN").astype(str)
     summary_row.update(performance)
     summary_row.update({
@@ -664,7 +768,9 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         "planned_order_count": len(planned_orders),
         "fill_count": len(fills),
         "holding_count": len(holdings),
-        "fill_ratio": float(filled.sum() / requested.sum()) if requested.sum() else None,
+        "fill_ratio": budget_fill_ratio,
+        "share_fill_ratio": share_fill_ratio,
+        "notional_fill_ratio": notional_fill_ratio,
         "rejected_count": int(execution.eq("REJECTED").sum()),
         "data_warn_count": int(health.get("status", pd.Series(dtype=str)).eq("WARN").sum()),
         "run_state": ", ".join(sorted(status_df.get("run_state", pd.Series(dtype=str)).dropna().astype(str).unique())) or "--",
@@ -672,7 +778,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         "today_net_return": float(pd.to_numeric(current_performance["net_return"], errors="coerce").sum())
         if not current_performance.empty and "net_return" in current_performance else None,
         "capital_usage": float(pd.to_numeric(current_performance["capital_usage"], errors="coerce").sum())
-        if not current_performance.empty and "capital_usage" in current_performance else None,
+        if not current_performance.empty and "capital_usage" in current_performance else 0.0,
     })
     evidence_class = session_evidence_class(session_dir)
     sections = []
