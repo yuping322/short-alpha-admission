@@ -18,6 +18,20 @@ REQUIRED_COLUMNS = {
 }
 
 
+def _is_b_share(stock_code: str) -> bool:
+    """Return whether a code is a Shanghai/Shenzhen B-share.
+
+    B-shares are rejected by the execution contract before settlement and do
+    not have a complete Tushare ``namechange`` history in every account. They
+    must not turn the PIT preflight into a false hard failure.
+    """
+    try:
+        _, code = stock_code.split(".", 1)
+    except ValueError:
+        return False
+    return code.startswith(("200", "900"))
+
+
 def pending_codes(books_root: Path, book_prefix: str, trade_date: str) -> list[str]:
     target = pd.Timestamp(trade_date).normalize()
     codes: set[str] = set()
@@ -29,7 +43,12 @@ def pending_codes(books_root: Path, book_prefix: str, trade_date: str) -> list[s
         for order in state.get("pending_t_plus_1", []):
             planned = pd.to_datetime(order.get("planned_entry_date"), errors="coerce")
             code = str(order.get("stock_code") or "")
-            if code and not pd.isna(planned) and planned.normalize() <= target:
+            if (
+                code
+                and not _is_b_share(code)
+                and not pd.isna(planned)
+                and planned.normalize() <= target
+            ):
                 codes.add(code)
     return sorted(codes)
 

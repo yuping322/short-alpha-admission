@@ -36,6 +36,21 @@ def test_pending_codes_only_includes_orders_due_through_target(tmp_path: Path) -
     assert pending_codes(tmp_path, "candidate", "2026-07-30") == ["sz.002212"]
 
 
+def test_pending_codes_ignores_b_shares_rejected_before_settlement(tmp_path: Path) -> None:
+    books_root = tmp_path / "books"
+    book = books_root / "candidate_alpha"
+    book.mkdir(parents=True)
+    (book / "state.json").write_text(json.dumps({
+        "pending_t_plus_1": [
+            {"stock_code": "sh.900916", "planned_entry_date": "2026-07-31"},
+            {"stock_code": "sz.200016", "planned_entry_date": "2026-07-31"},
+            {"stock_code": "sz.002212", "planned_entry_date": "2026-07-31"},
+        ],
+    }), encoding="utf-8")
+
+    assert pending_codes(books_root, "candidate", "2026-07-31") == ["sz.002212"]
+
+
 def test_ensure_pending_namechange_publishes_valid_history_atomically(tmp_path: Path) -> None:
     books_root = tmp_path / "books"
     data_root = tmp_path / "data"

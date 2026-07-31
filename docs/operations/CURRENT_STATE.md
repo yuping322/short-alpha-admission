@@ -8,7 +8,7 @@
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。当前四策略研究基线是 `unified_four_strategy_long_v1_20260718c`，配套当前源码版本 paper replay 是 `paper_four_strategy_current_v1_20260718c`。两者均保留 manifest、策略版本、Card hash、profile/runtime hash、成本和数据快照信息。它们用于建立可比较的长期证据，不代表已经允许实盘。
 
-发布链路：正式盘由 v0.1.28 控制器调度 v0.1.23 计算层，当前账本为 `forward_paper_daily_v7_0_1_23`；候选盘由 v0.1.28 控制器/报告层调度冻结在 v0.1.24（commit `ac8fd0e`）的计算层，当前账本前缀为 `forward_paper_candidates_v2_0_1_24`。控制器会在结算前按账本中的待处理订单补齐缺失的 Tushare namechange PIT 历史，但不改写冻结策略、执行参数或旧 session。控制层和计算层在 manifest 中分别留痕，控制层升级不得把新计算源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
+发布链路：正式盘由 v0.1.29 控制器调度 v0.1.23 计算层，当前账本为 `forward_paper_daily_v7_0_1_23`；候选盘由 v0.1.29 控制器/报告层调度冻结在 v0.1.24（commit `ac8fd0e`）的计算层，当前账本前缀为 `forward_paper_candidates_v2_0_1_24`。控制器会在结算前按账本中的待处理订单补齐缺失的 Tushare namechange PIT 历史，但不改写冻结策略、执行参数或旧 session。B 股订单在执行会计中必然拒绝，不进入 namechange 结算预检；其他代码缺少权威历史仍保持 fail-closed。控制层和计算层在 manifest 中分别留痕，控制层升级不得把新计算源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
 
 ## 正式运行边界
 
@@ -41,7 +41,7 @@ Registry 中存在大量策略和变体，它们是研究候选，不等于正�
 
 7 月 29 日正式盘补跑结果为 scheduler/session 双 `COMPLETE`，4 个正式策略共产生 78 条信号和 78 笔 T+1 计划单，首日 fill 为 0。候选盘在 v0.1.26 控制器下补跑并完成 102/102 个 runnable session：45 个 `READY`、17 个 `NO_SIGNAL`、40 个 `RESEARCH_ONLY`，合计 2,165 条信号、965 笔 T+1 计划单，`error_count=0`、`failed=0`、`data_blocked=0`。另有 2 个 inventory-only 注册项不创建 session。两盘本次均明确保留为 `historical_catchup` 运维证据，不计入 60 个同日 forward session；PIT receipt 记录真实观察时间 `2026-07-30T10:49:20+08:00`，未回填伪造为 7 月 29 日。
 
-7 月 30 日正式盘于 18:03 完成，候选盘首次运行因 15 只待结算股票缺少本地 namechange 历史而有 8 个分片 fail-closed。根因是 PIT ST 静态回退把 canonical data root 重复拼接为 `data/data`，且混合覆盖会把没有历史文件的代码静默当成非 ST。补齐权威 Tushare 历史后，原冻结 v0.1.24 账本在 21:58 幂等恢复为 scheduler `COMPLETE`、102/102 runnable session `COMPLETE`、`failure_count=0`，原告警转为 `RECOVERED`；所有 102 个 session 均分类为 `same_day_forward`。v0.1.28 控制器增加待结算 namechange 预检，源码回退同时修正 canonical data root 和混合覆盖语义，缺少静态证明的代码仍保持 fail-closed。
+7 月 30 日正式盘于 18:03 完成，候选盘首次运行因 15 只待结算股票缺少本地 namechange 历史而有 8 个分片 fail-closed。根因是 PIT ST 静态回退把 canonical data root 重复拼接为 `data/data`，且混合覆盖会把没有历史文件的代码静默当成非 ST。补齐权威 Tushare 历史后，原冻结 v0.1.24 账本在 21:58 幂等恢复为 scheduler `COMPLETE`、102/102 runnable session `COMPLETE`、`failure_count=0`，原告警转为 `RECOVERED`；所有 102 个 session 均分类为 `same_day_forward`。v0.1.29 控制器增加待结算 namechange 预检，B 股订单在执行前置规则中排除，源码回退同时修正 canonical data root 和混合覆盖语义，缺少静态证明的其他代码仍保持 fail-closed。
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
