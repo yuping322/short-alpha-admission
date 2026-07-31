@@ -852,6 +852,11 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
     if mp.exists():
         manifest = json.loads(mp.read_text(encoding="utf-8"))
     strategy_ids = [s["strategy_id"] for s in manifest.get("strategies", [])]
+    portfolio_history = pd.DataFrame()
+    portfolio_path = book_dir / "paper_portfolio_daily_pnl.parquet"
+    if portfolio_path.exists():
+        portfolio_history = pd.read_parquet(portfolio_path)
+    history = portfolio_history if not portfolio_history.empty else data.get("pnl", pd.DataFrame())
     sections = []
     sections.append(f"""<div class="summary-grid">
 <div class="card"><div class="label">Sessions</div><div class="value">{len(session_dirs)}</div></div>
@@ -860,8 +865,13 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
 </div>""")
     if "health" in data and not data["health"].empty:
         sections.append(_health_section(data["health"]))
-    if "pnl" in data and not data["pnl"].empty:
-        sections.append(_pnl_section(data["pnl"]))
+    if not history.empty:
+        sections.append(_equity_chart(history))
+        sections.append(_pnl_section(history, title="历史组合收益与资金使用"))
+    if "fills" in data and not data["fills"].empty:
+        sections.append(_execution_summary_section(data["fills"]))
+    if "holdings" in data and not data["holdings"].empty:
+        sections.append(_holdings_section(data["holdings"], limit=100))
     for sid in strategy_ids:
         sections.append(_strategy_detail_section(
             sid,

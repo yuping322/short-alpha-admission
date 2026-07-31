@@ -169,6 +169,33 @@ every supported COMPLETE report from immutable session files. The stable
 older backfill is rerun.
 `candidate-index/index.html` lists all generated dates.
 
+The formal scheduler now writes a matching controller-owned daily dashboard:
+
+```text
+~/.short-alpha-admission/formal-state/short_alpha_review/formal-index/
+  latest.html
+  trade_date=YYYY-MM-DD/index.html
+```
+
+The formal page is portfolio-first and includes combination NAV/drawdown,
+strategy portfolio contribution, execution rejection reasons, activation and
+regime state, data health, holdings, and model-to-paper attribution.  The
+book-level `paper_report.html` also includes the portfolio equity curve and
+current holdings.  A cross-book landing page keeps formal portfolio metrics
+separate from candidate standalone metrics:
+
+```text
+~/.short-alpha-admission/formal-state/short_alpha_review/daily-index/
+  latest.html
+  trade_date=YYYY-MM-DD/index.html
+```
+
+Candidate daily pages additionally expose an evidence funnel, family-level
+aggregation, duplicate selection groups, ACTIVE candidate portfolio history,
+and as-of previous-day status changes.  These are diagnostic views only:
+candidate Sharpe/p-value/FDR fields remain exploratory until their minimum
+observation and external trial-census requirements are met.
+
 The scheduler/reporting code and frozen computation runtime are separate on
 purpose for both formal and candidate jobs. `SAA_FORMAL_PROJECT` and
 `SAA_CANDIDATE_PROJECT` must remain at the release/commit recorded by their

@@ -485,6 +485,119 @@ def _write(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
+def _family_summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        family = _text(row.get("family_id"), "unknown")
+        item = grouped.setdefault(family, {
+            "family_id": family, "strategy_count": 0, "signals": 0,
+            "return_observations": 0, "positive_returns": 0,
+            "negative_returns": 0, "warnings": 0, "duplicate_strategies": 0,
+        })
+        item["strategy_count"] += 1
+        item["signals"] += int(row.get("signals") or 0)
+        item["return_observations"] += int(row.get("net_return") is not None)
+        item["positive_returns"] += int(row.get("net_return") is not None and row.get("net_return") > 0)
+        item["negative_returns"] += int(row.get("net_return") is not None and row.get("net_return") < 0)
+        item["warnings"] += int(row.get("data_warning_count") or 0)
+        item["duplicate_strategies"] += int(row.get("is_duplicate_selection", False))
+    return sorted(grouped.values(), key=lambda item: (-item["signals"], item["family_id"]))
+
+
+def _candidate_portfolio_summary(output_root: Path, trade_date: str) -> dict[str, Any]:
+    root = output_root.parent / "candidate-portfolio"
+    points: list[dict[str, Any]] = []
+    for directory in sorted(root.glob("trade_date=*")):
+        if not directory.is_dir():
+            continue
+        day = directory.name.removeprefix("trade_date=")
+        if day > trade_date:
+            continue
+        path = directory / "portfolio_daily_pnl.parquet"
+        if not path.exists():
+            continue
+        try:
+            frame = pd.read_parquet(path)
+        except Exception:
+            continue
+        if frame.empty or "net_return" not in frame:
+            continue
+        value = float(pd.to_numeric(frame["net_return"], errors="coerce").fillna(0).sum())
+        points.append({"trade_date": day, "net_return": value})
+    if not points:
+        return {"status": "data_missing", "points": [], "latest_nav": None, "cumulative_return": None, "max_drawdown": None}
+    nav = 1.0
+    peak = 1.0
+    for point in points:
+        nav *= 1.0 + point["net_return"]
+        peak = max(peak, nav)
+        point["nav"] = nav
+        point["drawdown"] = nav / peak - 1.0
+    active_count = None
+    current = root / f"trade_date={trade_date}" / "portfolio_daily_pnl.parquet"
+    if current.exists():
+        try:
+            current_frame = pd.read_parquet(current)
+            active_count = int(pd.to_numeric(current_frame.get("active_strategy_count", pd.Series(dtype=float)), errors="coerce").max())
+        except Exception:
+            pass
+    return {
+        "status": "ok", "points": points, "latest_nav": nav,
+        "cumulative_return": nav - 1.0, "max_drawdown": min(point["drawdown"] for point in points),
+        "active_strategy_count": active_count,
+    }
+
+
+def _previous_delta(index_root: Path, trade_date: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    previous_dates = sorted(
+        p.name.removeprefix("trade_date=")
+        for p in index_root.glob("trade_date=*")
+        if p.is_dir() and p.name.removeprefix("trade_date=") < trade_date and (p / "index.json").exists()
+    )
+    if not previous_dates:
+        return {"status": "no_previous_day", "previous_trade_date": None, "status_changes": [], "signal_changes": 0, "return_changes": 0}
+    previous_path = index_root / f"trade_date={previous_dates[-1]}" / "index.json"
+    try:
+        previous = json.loads(previous_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"status": "previous_unreadable", "previous_trade_date": previous_dates[-1], "status_changes": [], "signal_changes": 0, "return_changes": 0}
+    old = {str(row.get("strategy_id")): row for row in previous.get("rows", [])}
+    changes = []
+    signal_changes = 0
+    return_changes = 0
+    for row in rows:
+        sid = str(row.get("strategy_id"))
+        prior = old.get(sid)
+        if not prior:
+            changes.append({"strategy_id": sid, "change": "NEW"})
+            continue
+        if prior.get("status") != row.get("status"):
+            changes.append({"strategy_id": sid, "change": f'{prior.get("status", "—")} → {row.get("status", "—")}'})
+        signal_changes += int((row.get("signals") or 0) != (prior.get("signals") or 0))
+        if row.get("net_return") != prior.get("net_return"):
+            return_changes += 1
+    return {
+        "status": "ok", "previous_trade_date": previous_dates[-1],
+        "status_changes": changes[:40], "signal_changes": signal_changes, "return_changes": return_changes,
+    }
+
+
+def _inline_line_chart(points: list[dict[str, Any]], title: str, key: str = "nav") -> str:
+    values = [point.get(key) for point in points if point.get(key) is not None]
+    if not values:
+        return f'<div class="empty-chart">{html.escape(title)}：暂无 ACTIVE 候选组合收益观测</div>'
+    width, height, pad = 760, 210, 32
+    low, high = min(values), max(values)
+    if low == high:
+        low, high = low - 1e-9, high + 1e-9
+    coords = []
+    for index, point in enumerate(points):
+        x = pad + (width - 2 * pad) * index / max(len(points) - 1, 1)
+        y = height - pad - (height - 2 * pad) * (float(point[key]) - low) / (high - low)
+        coords.append(f"{x:.1f},{y:.1f}")
+    return f'<div class="candidate-history"><div class="chart-caption">{html.escape(title)}<span>{html.escape(points[0]["trade_date"])} → {html.escape(points[-1]["trade_date"])}</span></div><svg viewBox="0 0 {width} {height}" role="img" aria-label="{html.escape(title)}"><line class="history-axis" x1="{pad}" y1="{height-pad}" x2="{width-pad}" y2="{height-pad}"/><polyline class="history-line" points="{" ".join(coords)}"/><text class="history-label" x="{pad}" y="16">{_percent(high, 3)}</text><text class="history-label" x="{pad}" y="{height-4}">{_percent(low, 3)}</text></svg></div>'
+
+
 def _build_dashboard_document(payload: dict[str, Any]) -> str:
     trade_date = str(payload["trade_date"])
     summary = payload["summary"]
@@ -542,6 +655,31 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
         if summary["first_sessions"] == summary["runnable_strategy_count"] and summary["fills"] == 0
         else "收益、fills 与当日信号不是同一批数据：fills 结算上一 session 的计划单；signals / planned T+1 是本日新选股。"
     )
+    family_rows = payload.get("family_summary", [])
+    family_table = "".join(
+        f'<tr><td>{html.escape(str(item["family_id"]))}</td><td>{item["strategy_count"]:,}</td><td>{item["signals"]:,}</td><td>{item["return_observations"]:,}</td><td>{item["positive_returns"]:,}</td><td>{item["negative_returns"]:,}</td><td>{item["duplicate_strategies"]:,}</td><td>{item["warnings"]:,}</td></tr>'
+        for item in family_rows
+    ) or '<tr><td colspan="8">暂无家族信息</td></tr>'
+    funnel = payload.get("evidence_funnel", {})
+    funnel_html = "".join(
+        f'<div class="funnel-item"><b>{int(funnel.get(key, 0)):,}</b><span>{html.escape(label)}</span></div>'
+        for key, label in [
+            ("configured", "配置策略"), ("runnable", "可运行"), ("complete", "已完成"),
+            ("observed", "已观察"), ("executed", "可执行"), ("return_observed", "有收益观测"),
+        ]
+    )
+    delta = payload.get("previous_delta", {})
+    delta_rows = "".join(
+        f'<tr><td>{html.escape(str(item["strategy_id"]))}</td><td>{html.escape(str(item["change"]))}</td></tr>'
+        for item in delta.get("status_changes", [])
+    ) or '<tr><td colspan="2">无状态变化</td></tr>'
+    duplicate_rows = "".join(
+        f'<tr><td>{index + 1}</td><td>{html.escape("、".join(group))}</td><td>{len(group):,}</td></tr>'
+        for index, group in enumerate(payload.get("duplicate_groups", []))
+    ) or '<tr><td colspan="3">当前没有重复选股组</td></tr>'
+    portfolio = payload.get("candidate_portfolio", {})
+    portfolio_html = _inline_line_chart(portfolio.get("points", []), "ACTIVE 候选组合净值")
+    insight_html = f'''<section class="insights"><section class="insight-panel"><h2>候选证据漏斗</h2><p>状态与收益口径分层显示；收益观测不足时不把统计指标当作晋级结论。</p><div class="funnel">{funnel_html}</div><p>上一交易日：{html.escape(str(delta.get("previous_trade_date") or "—"))} · 状态变化 {len(delta.get("status_changes", [])):,} · 信号变化策略 {int(delta.get("signal_changes", 0)):,} · 收益变化策略 {int(delta.get("return_changes", 0)):,}</p></section><section class="insight-panel"><h2>ACTIVE 候选组合</h2><p>只聚合 profile 中参与组合的 ACTIVE 分片，不能与 standalone 策略横向收益相加。</p>{portfolio_html}<p>累计收益 {_percent(portfolio.get("cumulative_return"), 3)} · 最大回撤 {_percent(portfolio.get("max_drawdown"), 3)} · 当前 ACTIVE 数 {portfolio.get("active_strategy_count", "—")}</p></section></section><section class="insights"><section class="insight-panel"><h2>策略家族分布</h2><p>用于识别家族集中、重复研究和 warnings 聚集。</p><div class="table-wrap"><table><thead><tr><th>家族</th><th>策略</th><th>信号</th><th>收益观测</th><th>正收益</th><th>负收益</th><th>重复选股</th><th>警告</th></tr></thead><tbody>{family_table}</tbody></table></div></section><section class="insight-panel"><h2>重复选股组</h2><p>selection fingerprint 相同的策略组；重复不代表收益独立。</p><div class="table-wrap"><table><thead><tr><th>组</th><th>策略</th><th>数量</th></tr></thead><tbody>{duplicate_rows}</tbody></table></div></section></section><section class="insight-panel"><h2>上一交易日状态变化</h2><p>仅比较同一候选 index 的 as-of 页面，不跨越缺失日期。</p><div class="table-wrap"><table><thead><tr><th>策略</th><th>变化</th></tr></thead><tbody>{delta_rows}</tbody></table></div></section>'''
     document = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>候选盘策略比较 · __TRADE_DATE__</title>
@@ -553,13 +691,16 @@ main{max-width:1800px;margin:auto;padding:18px 28px 56px}.notice{background:#edf
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:9px;margin-top:14px}.panel-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:end;justify-content:space-between;gap:12px}.panel-head h2{margin:0;font-size:17px}.panel-head p{margin:2px 0 0;color:var(--muted);font-size:12px}.chart-controls,.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.field{display:flex;flex-direction:column;gap:3px}.field label{font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase}.field input,.field select{min-height:36px;border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:#fff;color:var(--ink);font:inherit}.field input{min-width:240px}.filters{padding:12px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:8;background:rgba(255,255,255,.96);backdrop-filter:blur(8px)}
 .chart{padding:10px 14px;max-height:660px;overflow:auto}.bar-row{display:grid;grid-template-columns:minmax(170px,260px) 1fr 86px;gap:10px;align-items:center;min-height:28px}.bar-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;border:0;color:var(--teal);text-align:left;padding:0;cursor:pointer;font:12px/1.2 inherit}.bar-track{height:15px;background:#edf1f2;border-radius:3px;position:relative;overflow:hidden}.bar-track.signed:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#9aabb0}.bar{position:absolute;top:2px;bottom:2px;min-width:1px;border-radius:2px;background:var(--teal)}.bar.pos{background:var(--green)}.bar.neg{background:var(--red)}.bar-value{text-align:right;font-variant-numeric:tabular-nums;font-size:11px}.empty-chart{padding:40px;text-align:center;color:var(--muted)}
 .detail{padding:14px 16px}.detail[hidden]{display:none}.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}.mini{background:#f6f9f9;border:1px solid #e2e8ea;border-radius:6px;padding:9px}.mini b{display:block;font-size:16px}.mini span{font-size:10px;color:var(--muted)}.picks{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}.pick{background:#eaf2f4;color:#225a69;border-radius:4px;padding:4px 7px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace}.detail-actions{display:flex;gap:10px;margin-top:12px}
-.results{color:var(--muted);font-size:12px}.table-wrap{overflow:auto;max-height:760px}table{border-collapse:collapse;width:100%;font-size:12px}th{position:sticky;top:61px;z-index:5;background:#eef3f4;color:#53666d;text-align:left}th button{border:0;background:none;color:inherit;font:inherit;font-weight:700;cursor:pointer;padding:0}td,th{padding:8px 9px;border-bottom:1px solid #e7edef;white-space:nowrap}tbody tr:hover{background:#f3f9fa}.strategy-button{border:0;background:none;color:var(--teal);font-weight:700;cursor:pointer;padding:0;text-align:left}.badge{display:inline-block;padding:2px 6px;border-radius:10px;font-size:10px;font-weight:700}.ACTIVE,.READY,.COMPLETE{background:#dcecdf;color:var(--green)}.SHADOW,.PARTIAL{background:#e4eef2;color:var(--teal)}.REJECTED,.ERROR_BLOCKED,.FAILED{background:#f3dddd;color:var(--red)}.NOT_RUN{background:#f4ead2;color:var(--amber)}.ret-pos{color:var(--green);font-weight:700}.ret-neg{color:var(--red);font-weight:700}.preview{max-width:260px;overflow:hidden;text-overflow:ellipsis}.method{color:var(--muted);font-size:12px;margin:12px 2px}.method code{font-size:11px}
+ .results{color:var(--muted);font-size:12px}.table-wrap{overflow:auto;max-height:760px}table{border-collapse:collapse;width:100%;font-size:12px}th{position:sticky;top:61px;z-index:5;background:#eef3f4;color:#53666d;text-align:left}th button{border:0;background:none;color:inherit;font:inherit;font-weight:700;cursor:pointer;padding:0}td,th{padding:8px 9px;border-bottom:1px solid #e7edef;white-space:nowrap}tbody tr:hover{background:#f3f9fa}.strategy-button{border:0;background:none;color:var(--teal);font-weight:700;cursor:pointer;padding:0;text-align:left}.badge{display:inline-block;padding:2px 6px;border-radius:10px;font-size:10px;font-weight:700}.ACTIVE,.READY,.COMPLETE{background:#dcecdf;color:var(--green)}.SHADOW,.PARTIAL{background:#e4eef2;color:var(--teal)}.REJECTED,.ERROR_BLOCKED,.FAILED{background:#f3dddd;color:var(--red)}.NOT_RUN{background:#f4ead2;color:var(--amber)}.ret-pos{color:var(--green);font-weight:700}.ret-neg{color:var(--red);font-weight:700}.preview{max-width:260px;overflow:hidden;text-overflow:ellipsis}.method{color:var(--muted);font-size:12px;margin:12px 2px}.method code{font-size:11px}
+.insights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.insight-panel{background:var(--panel);border:1px solid var(--line);border-radius:9px;margin-top:14px;padding:14px 16px}.insight-panel h2{font-size:17px;margin:0 0 3px}.insight-panel p{color:var(--muted);font-size:12px;margin:3px 0 10px}.funnel{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.funnel-item{background:#eef5f6;padding:10px;text-align:center}.funnel-item b{display:block;font-size:20px;color:var(--teal)}.funnel-item span{font-size:11px;color:var(--muted)}.candidate-history{overflow:auto}.chart-caption{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:5px}.chart-caption span{font-size:11px}.candidate-history svg{display:block;width:100%;min-width:620px;background:#fbfcfc}.history-axis{stroke:#dfe7e9}.history-line{fill:none;stroke:var(--teal);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.history-label{fill:#65767d;font-size:11px}
+@media(max-width:800px){.insights{grid-template-columns:1fr}}
 @media(max-width:800px){.top{padding:16px}.top-inner{display:block}.fresh{text-align:left;margin-top:8px}main{padding:12px}.panel-head{display:block}.chart-controls{margin-top:8px}.field input{min-width:180px}.bar-row{grid-template-columns:130px 1fr 70px}.kpis{grid-template-columns:repeat(2,1fr)}th{top:113px}}
 </style></head><body>
 <header class="top"><div class="top-inner"><div><div class="eyebrow">SHORT ALPHA · CANDIDATE PAPER</div><h1>候选策略横向比较</h1><p>__RUNNABLE_COUNT__ 本可运行独立账本，另含库存记录；保留每策略详细审计报告。</p></div><div class="fresh">交易日 __TRADE_DATE__<br>证据粒度：strategy × trade_date</div></div></header>
 <main><div class="notice"><strong>阅读口径</strong>__NOTICE__ 候选收益均为单策略 standalone paper 收益，不能直接相加，也不代表正式组合收益。</div>
 <section class="kpis">__CARDS__</section>
 <section class="panel"><div class="panel-head"><div><h2>全策略比较图</h2><p id="chart-subtitle">图中始终列出当前筛选范围内的全部策略；尚无该指标的策略显示为“—”。</p></div><div class="chart-controls"><div class="field"><label for="chart-metric">比较指标</label><select id="chart-metric"><option value="net_return" __RETURN_SELECTED__>当日净收益</option><option value="cumulative_return">累计净收益</option><option value="max_drawdown">最大回撤</option><option value="signals" __SIGNALS_SELECTED__>当日信号数</option><option value="fill_ratio">预算成交率（模型价）</option><option value="notional_fill_ratio">实际成交金额/预算</option><option value="capital_usage_sleeve">独立账本资金使用率</option><option value="capital_usage_total">总组合资金使用率</option></select></div></div></div><div id="chart" class="chart" aria-live="polite"></div></section>
+__INSIGHTS__
 <section class="panel"><div class="panel-head"><div><h2>策略筛选与排名</h2><p>搜索、筛选、排序会同时作用于比较图和明细表。</p></div><span id="result-count" class="results"></span></div>
 <div class="filters"><div class="field"><label for="search">策略/选股代码</label><input id="search" type="search" placeholder="例如 small_cap 或 sz.002372"></div><div class="field"><label for="run-state">运行状态</label><select id="run-state"><option value="">全部</option><option>ACTIVE</option><option>SHADOW</option><option>ERROR_BLOCKED</option><option>REJECTED</option></select></div><div class="field"><label for="status">结果状态</label><select id="status"><option value="">全部</option><option>READY</option><option>NO_SIGNAL</option><option>RESEARCH_ONLY</option><option>INVENTORY_ONLY</option><option>NOT_RUN</option><option>DATA_BLOCKED</option><option>FAILED</option></select></div><div class="field"><label for="signal-filter">选股结果</label><select id="signal-filter"><option value="">全部</option><option value="nonzero">有信号</option><option value="zero">零信号</option></select></div><div class="field"><label for="return-filter">当日收益</label><select id="return-filter"><option value="">全部</option><option value="positive">正收益</option><option value="negative">负收益</option><option value="zero">零收益</option><option value="missing">尚无收益</option></select></div><div class="field"><label for="sort">默认排序</label><select id="sort"><option value="net_return:desc" __RETURN_SORT_SELECTED__>独立收益 高→低</option><option value="cumulative_return:desc">累计独立收益 高→低</option><option value="max_drawdown:desc">回撤 小→大</option><option value="signals:desc" __SIGNALS_SORT_SELECTED__>信号数 多→少</option><option value="fill_ratio:desc">预算成交率 高→低</option><option value="notional_fill_ratio:desc">实际金额/预算 高→低</option><option value="capital_usage_total:desc">总组合资金使用 高→低</option><option value="strategy_id:asc">策略名 A→Z</option></select></div></div>
 <div id="strategy-detail" class="detail" hidden></div>
@@ -592,7 +733,8 @@ document.querySelectorAll(".filters input,.filters select").forEach(el=>el.addEv
             .replace("__RETURN_SORT_SELECTED__", "selected" if default_sort.startswith("net_return") else "")
             .replace("__SIGNALS_SORT_SELECTED__", "selected" if default_sort.startswith("signals") else "")
             .replace("__DEFAULT_SORT_KEY__", default_sort.split(":", 1)[0])
-            .replace("__ROWS_JSON__", rows_json))
+            .replace("__ROWS_JSON__", rows_json)
+            .replace("__INSIGHTS__", insight_html))
 
 
 def build_index(
@@ -697,7 +839,20 @@ def build_index(
         "duplicate_selection_groups": sum(len(strategy_ids) > 1 for strategy_ids in fingerprint_groups.values()),
         "duplicate_selection_strategies": sum(len(strategy_ids) for strategy_ids in fingerprint_groups.values() if len(strategy_ids) > 1),
     }
-    payload = {"schema_version": "candidate_index/2.1", "trade_date": trade_date, "book_prefix": book_prefix, "summary": summary, "rows": rows}
+    payload = {
+        "schema_version": "candidate_index/2.1", "trade_date": trade_date, "book_prefix": book_prefix,
+        "summary": summary, "rows": rows,
+        "family_summary": _family_summary(rows),
+        "duplicate_groups": [sorted(strategy_ids) for strategy_ids in fingerprint_groups.values() if len(strategy_ids) > 1],
+        "evidence_funnel": {
+            "configured": len(rows), "runnable": len(runnable_allocations),
+            "complete": sum(row["session_status"] == "COMPLETE" for row in rows),
+            "observed": summary["strategy_observed"], "executed": summary["strategy_executed"],
+            "return_observed": summary["return_observation_strategies"],
+        },
+        "candidate_portfolio": _candidate_portfolio_summary(output_root, trade_date),
+        "previous_delta": _previous_delta(index_root, trade_date, rows),
+    }
     daily_dir = index_root / f"trade_date={trade_date}"
     _write(daily_dir / "index.json", json.dumps(_json_ready(payload), ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     if refresh_reports:

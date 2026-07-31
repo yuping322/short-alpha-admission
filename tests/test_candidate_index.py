@@ -68,10 +68,14 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     assert payload["summary"]["error_count"] == 0
     assert payload["summary"]["artifact_committed"] == 2
     assert payload["summary"]["current_signal_ready"] == 2
+    assert payload["evidence_funnel"]["runnable"] == 2
+    assert payload["family_summary"]
     assert (daily / "index.html").exists()
     assert (daily / "index.json").exists()
     text = (daily / "index.html").read_text(encoding="utf-8")
     assert "alpha" in text and "beta" in text
+    assert "重复选股组" in text
+    assert "候选证据漏斗" in text
     assert "全策略比较图" in text and "策略筛选与排名" in text
     assert "chart-metric" in text and "data-sort" in text
     assert "预算成交率（模型价）" in text

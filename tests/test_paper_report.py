@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from short_alpha_admission.paper_report import generate_paper_session_report
+from short_alpha_admission.paper_report import generate_paper_book_report, generate_paper_session_report
 
 
 def _base_session(tmp_path: Path, *, signals: pd.DataFrame, orders: pd.DataFrame) -> Path:
@@ -121,3 +121,25 @@ def test_report_includes_history_execution_manifest_and_searchable_full_details(
     assert "financial indicator ratios as decimal" in text
     assert "当日选股信号" in text and "sz.000001" in text
     assert "detail-search" in text and "全部 · 1 行" in text
+
+
+def test_book_report_includes_portfolio_equity_and_holdings(tmp_path: Path) -> None:
+    book = tmp_path / "book"
+    (book / "sessions").mkdir(parents=True)
+    pd.DataFrame([
+        {"trade_date": "2026-07-29", "net_return": 0.01},
+        {"trade_date": "2026-07-30", "net_return": -0.005},
+    ]).to_parquet(book / "paper_portfolio_daily_pnl.parquet", index=False)
+    pd.DataFrame([{
+        "strategy_id": "alpha", "stock_code": "000001", "weight": 0.05,
+        "filled_notional": 100.0, "exit_status": "OPEN", "day_index": 1,
+    }]).to_parquet(book / "paper_holdings.parquet", index=False)
+    (book / "manifest.json").write_text(json.dumps({
+        "strategies": [{"strategy_id": "alpha"}],
+    }), encoding="utf-8")
+    report = generate_paper_book_report(book, run_id="book")
+    text = report.read_text(encoding="utf-8")
+    assert "历史组合收益与资金使用" in text
+    assert "独立账本净值走势" in text
+    assert "持仓明细" in text
+    assert "<svg" in text

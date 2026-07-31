@@ -204,22 +204,30 @@ if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON"
     printf '[%s] candidate inventory check failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_index.py" \
-    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
-    --trade-date "$TRADE_DATE" --refresh-reports >> "$LOG_FILE" 2>&1; then
-    printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
-    FAILURE_COUNT=$((FAILURE_COUNT + 1))
-fi
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_portfolio.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate active portfolio aggregation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_index.py" \
+    --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
+    --trade-date "$TRADE_DATE" --refresh-reports >> "$LOG_FILE" 2>&1; then
+    printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
+    FAILURE_COUNT=$((FAILURE_COUNT + 1))
+fi
 if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_review.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate nightly review failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
+    FAILURE_COUNT=$((FAILURE_COUNT + 1))
+fi
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/daily_index.py" \
+    --output-root "${SAA_DAILY_INDEX_ROOT:-$FORMAL_STATE_ROOT/short_alpha_review/daily-index}" \
+    --trade-date "$TRADE_DATE" \
+    --formal-index "${SAA_FORMAL_INDEX_ROOT:-$FORMAL_STATE_ROOT/short_alpha_review/formal-index}" \
+    --candidate-index "$STATE_ROOT/candidate-index" >> "$LOG_FILE" 2>&1; then
+    printf '[%s] unified daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
 
