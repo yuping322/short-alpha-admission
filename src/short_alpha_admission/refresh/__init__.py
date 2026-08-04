@@ -1,6 +1,15 @@
-"""Daily market-data refresh pipeline for forward paper books."""
+"""Stable daily refresh orchestration with lazy source compatibility names."""
+# ruff: noqa: F822
 
 from .orchestrator import DailyRefresh, RefreshResult
-from .sources import AkshareLHBSource, TushareDailySource
+
+
+def __getattr__(name: str):
+    if name in {"AkshareLHBSource", "TushareDailySource"}:
+        from . import sources
+
+        return getattr(sources, name)
+    raise AttributeError(name)
+
 
 __all__ = ["AkshareLHBSource", "DailyRefresh", "RefreshResult", "TushareDailySource"]

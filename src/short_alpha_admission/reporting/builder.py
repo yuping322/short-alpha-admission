@@ -10,8 +10,8 @@ import pandas as pd
 import yaml
 
 from .source import RunSource, records
-from ..review_health import health_check_board
-from ..review_artifacts import review_artifact_filename
+from ..review.health import health_check_board
+from ..review.artifact_names import review_artifact_filename
 
 
 REPORT_VERSION = "review_packet/1.0"
@@ -325,7 +325,7 @@ def _health_view(source: RunSource) -> list[dict[str, Any]]:
     regime = source.optional_parquet("regime_history.parquet")
     if daily.empty:
         return []
-    from ..config import PeriodSpec
+    from ..config.runtime import PeriodSpec
     periods = PeriodSpec(**{
         key: tuple(value) for key, value in (source.manifest.get("periods", {}) or {}).items()
         if key in {"research", "validation", "lockbox"}

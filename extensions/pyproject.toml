@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "short-alpha-admission-extensions"
+version = "0.1.0"
+description = "Frequently changing strategies, data sources and policies for short-alpha-admission"
+requires-python = ">=3.10"
+dependencies = ["short-alpha-admission>=0.1.30,<1.0"]
+
+[project.entry-points."short_alpha_admission.registry"]
+catalog = "short_alpha_admission_extensions.registry:plugin"
+
+[project.entry-points."short_alpha_admission.data_sources"]
+catalog = "short_alpha_admission_extensions.data_sources:plugin"
+
+[project.entry-points."short_alpha_admission.policies"]
+catalog = "short_alpha_admission_extensions.policies:plugin"
+
+[project.entry-points."short_alpha_admission.coordination"]
+catalog = "short_alpha_admission_extensions.coordination:coordinate_signals"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+short_alpha_admission_extensions = ["resources/**/*"]

@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import pandas as pd
+
+from short_alpha_admission.review.core import metrics
+from short_alpha_admission.review.periods import add_period_label
+
+
+def execution_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> pd.DataFrame:
+    if executions.empty:
+        return pd.DataFrame()
+    e = executions.copy()
+    e["period_label"] = e["signal_date"].map(periods.label)
+    rows = []
+    for keys, group in e.groupby(["strategy_id", "strategy_version", "scenario_id", "period_label"], dropna=False):
+        sid, version, scenario, period = keys
+        d = daily[(daily["strategy_id"] == sid) & (daily["strategy_version"] == version)]
+        if "scenario_id" in d:
+            d = d[d["scenario_id"].eq(scenario)]
+        d = add_period_label(d, periods) if not d.empty else d
+        d = d[d["period_label"].eq(period)] if not d.empty else d
+        reject = group.loc[~group["can_enter"], "reject_reason"].value_counts().to_dict()
+        row = {
+            "strategy_id": sid, "strategy_version": version, "scenario_id": scenario, "period_label": period,
+            "signal_count": int(len(group)), "tradable_signal_rate": float(group["can_enter"].mean()),
+            "fill_ratio": float(group["fill_ratio"].fillna(0).mean()),
+            "requested_notional": float(group["requested_notional"].sum()),
+            "filled_notional": float(group["filled_notional"].sum()),
+            "max_capital_usage": float(d["capital_usage"].max()) if not d.empty else 0.0,
+            "mean_open_gap": float(group["open_gap"].mean()),
+            "mean_entry_price": float(group["entry_price"].mean()),
+            "reject_reasons": ";".join(f"{k}={v}" for k, v in sorted(reject.items())),
+        }
+        if not d.empty:
+            row.update({f"pnl_{key}": value for key, value in metrics(d["net_return"]).items()})
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def capacity_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> pd.DataFrame:
+    if executions.empty:
+        return pd.DataFrame()
+    rows = []
+    group_cols = ["strategy_id"] + (["participation_rate"] if "participation_rate" in executions else [])
+    for keys, group in executions.groupby(group_cols, dropna=False):
+        if not isinstance(keys, tuple):
+            keys = (keys,)
+        row = dict(zip(group_cols, keys))
+        row.update({
+            "strategy_count": 1,
+            "signal_count": int(len(group)),
+            "tradable_rate": float(group["can_enter"].mean()),
+            "fill_ratio": float(group["fill_ratio"].fillna(0).mean()),
+            "filled_notional": float(group["filled_notional"].sum()),
+            "evidence_status": "ok" if len(group) > 0 else "insufficient_sample",
+        })
+        rows.append(row)
+    return pd.DataFrame(rows)

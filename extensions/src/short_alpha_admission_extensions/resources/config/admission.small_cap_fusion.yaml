@@ -1,0 +1,65 @@
+schema_version: admission_config/1.1
+data:
+  provider: local_tushare
+  root: data
+  factor_cache_root: data/factor_cache/e5c_embedded_v2
+  strict: true
+run:
+  run_id: small_cap_fusion_admission
+  start: '2021-01-01'
+  end: '2026-07-15'
+strategies:
+- strategy_id: small_cap_fusion
+  version: v1
+  allocation: 0.03
+  enabled: true
+- strategy_id: zhihu_gdhs_small_cap
+  version: v1
+  allocation: 0.03
+  enabled: true
+- strategy_id: small_cap_enhanced
+  version: v1
+  allocation: 0.03
+  enabled: true
+periods:
+  research:
+  - 2021-01-01
+  - 2022-12-31
+  validation:
+  - 2023-01-01
+  - 2024-06-30
+  lockbox:
+  - 2024-07-01
+  - 2026-07-15
+evaluation:
+  sleeve_mode: portfolio
+  benchmark: csi1000
+execution:
+  default_entry: next_vwap
+  scenarios:
+  - next_open
+  - next_vwap
+  - next_close
+  one_way_costs:
+  - 0.0
+  - 0.001
+  - 0.0015
+  - 0.003
+  primary_scenario: next_vwap_15bp_2pct
+  participation_rate: 0.02
+  min_amount_cny: 20000000
+  max_open_gap: 0.07
+  stop_loss_pct: 0.05
+  trailing_stop_pct: 0.05
+  block_st: true
+  block_suspended: true
+  block_limit_locked: true
+  block_b_share: true
+  block_star_board: true
+  renormalize_after_reject: false
+portfolio:
+  capital_base_cny: 10000000
+outputs:
+  root: var/short_alpha_review/runs
+  fingerprint_inputs: true
+mode: admission

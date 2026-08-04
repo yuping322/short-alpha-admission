@@ -1,42 +1,27 @@
+"""Lazy compatibility facade for the optional analysis bridge extension."""
+# ruff: noqa: F822
+
 from __future__ import annotations
 
-from dataclasses import dataclass
+from importlib import import_module
+from pathlib import Path
+
+from short_alpha_admission.plugins.discovery import ensure_extension_path
 
 
-@dataclass(frozen=True)
-class AnalysisV2Info:
-    package_version: str
-    api_version: str
+def _implementation():
+    ensure_extension_path(Path(__file__).resolve().parents[3])
+    return import_module("short_alpha_admission_extensions.integrations.analysis_v2_bridge")
 
 
-def contract_info() -> AnalysisV2Info:
-    """Read the pinned public contract without importing analysis_v2 internals."""
+def __getattr__(name: str):
     try:
-        from analysis_v2.integrations.short_alpha import get_contract_info
-    except ImportError as exc:
-        raise RuntimeError("pinned analysis_v2 wheel is not installed") from exc
-    info = get_contract_info()
-    return AnalysisV2Info(info.package_version, info.api_version)
+        return getattr(_implementation(), name)
+    except AttributeError as exc:
+        raise AttributeError(name) from exc
 
 
-def optional_contract_info() -> AnalysisV2Info | None:
-    try:
-        return contract_info()
-    except RuntimeError:
-        return None
-
-
-def calculate_metrics(values):
-    """Use only the pinned public API for shared metric calculation."""
-    try:
-        from analysis_v2.integrations.short_alpha import calculate_metrics as api_calculate_metrics
-    except ImportError as exc:
-        raise RuntimeError("pinned analysis_v2 wheel is not installed") from exc
-    return api_calculate_metrics(values)
-
-
-def optional_calculate_metrics(values):
-    try:
-        return calculate_metrics(values)
-    except RuntimeError:
-        return None
+__all__ = [
+    "AnalysisV2Info", "calculate_metrics", "contract_info",
+    "optional_calculate_metrics", "optional_contract_info",
+]

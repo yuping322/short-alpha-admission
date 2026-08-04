@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from short_alpha_admission.data.api import require_unique
+
+
+def _exit_tradable(bar: pd.Series, block_limit_down: bool = True, block_suspended: bool = True) -> bool:
+    volume = pd.to_numeric(pd.Series([bar.get("volume")]), errors="coerce").iloc[0]
+    if block_suspended and pd.notna(volume) and volume <= 0:
+        return False
+    down_limit = pd.to_numeric(pd.Series([bar.get("down_limit")]), errors="coerce").iloc[0]
+    close = pd.to_numeric(pd.Series([bar.get("close")]), errors="coerce").iloc[0]
+    return not (block_limit_down and pd.notna(down_limit) and pd.notna(close) and close <= down_limit * 1.001)
+
+
+def _check_stop_loss(
+    close: float,
+    entry_price: float,
+    peak_close: float,
+    stop_loss_pct: float,
+    trailing_stop_pct: float,
+) -> str | None:
+    """Return stop-loss exit status if triggered, None otherwise.
+
+    Parameters
+    ----------
+    close : float
+        Current bar close price.
+    entry_price : float
+        Entry price of the tranche.
+    peak_close : float
+        Highest close seen since entry (inclusive).
+    stop_loss_pct : float
+        Fixed stop-loss threshold as fraction (e.g. 0.05 = 5% drop from entry).
+    trailing_stop_pct : float
+        Trailing stop threshold as fraction (e.g. 0.05 = 5% drop from peak).
+    """
+    if stop_loss_pct > 0 and entry_price > 0:
+        if close <= entry_price * (1.0 - stop_loss_pct):
+            return "stop_loss"
+    if trailing_stop_pct > 0 and peak_close > 0:
+        if close <= peak_close * (1.0 - trailing_stop_pct):
+            return "trailing_stop"
+    return None
+
+
+def daily_pnl(
+    executions: pd.DataFrame,
+    prices: pd.DataFrame,
+    cost: float | None = None,
+    max_exit_delay: int = 5,
+    block_exit_limit_down: bool = True,
+    block_exit_suspended: bool = True,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build a no-leverage rolling-tranche ledger from actual filled orders.
+
+    Stop-loss and trailing-stop are read from the executions DataFrame columns
+    ``stop_loss_pct`` and ``trailing_stop_pct`` (both default to 0.0 = no stop).
+    Values are interpreted as fractions (e.g. 0.05 = 5% drawdown from entry / peak).
+    """
+    if executions.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    p = require_unique(prices.copy(), ["stock_code", "trade_date"], "accounting price panel")
+    p = p.sort_values(["stock_code", "trade_date"])
+    price_by_stock = {
+        code: group.reset_index(drop=True)
+        for code, group in p.groupby("stock_code", sort=False)
+    }
+    holdings: list[dict[str, object]] = []
+    tradable = executions[executions["can_enter"] & executions["filled_weight"].gt(0)].copy()
+    for sequence, (_, order) in enumerate(tradable.iterrows(), start=1):
+        stock_prices = price_by_stock.get(order.stock_code)
+        if stock_prices is None:
+            continue
+        start_index = stock_prices["trade_date"].searchsorted(order.entry_date, side="left")
+        desired_end = start_index + int(order.hold_days)
+        bars = stock_prices.iloc[start_index:desired_end].copy()
+        if len(bars) == 0:
+            continue
+        is_open_at_end = len(bars) < int(order.hold_days)
+        exit_status = "open_at_end" if is_open_at_end else "scheduled"
+        delay = 0
+        while (not is_open_at_end and len(bars) and
+               not _exit_tradable(bars.iloc[-1], block_exit_limit_down, block_exit_suspended) and
+               delay < max_exit_delay):
+            next_index = desired_end + delay
+            if next_index >= len(stock_prices):
+                exit_status = "open_at_end"
+                break
+            bars = stock_prices.iloc[start_index:next_index + 1].copy()
+            delay += 1
+        if exit_status != "open_at_end" and len(bars) and not _exit_tradable(bars.iloc[-1], block_exit_limit_down, block_exit_suspended):
+            exit_status = "forced_exit_after_delay"
+        elif exit_status != "open_at_end" and delay:
+            exit_status = "delayed_exit"
+
+        # ── Read stop-loss parameters from execution output ──
+        stop_loss_pct = float(order.get("stop_loss_pct", 0.0))
+        trailing_stop_pct = float(order.get("trailing_stop_pct", 0.0))
+
+        tranche_id = f"{order.strategy_id}:{order.strategy_version}:{order.signal_date:%Y%m%d}:{order.stock_code}:{sequence}"
+        entry_price = float(order.entry_price)
+        previous_price = entry_price
+        peak_close = entry_price
+        one_way_cost = float(cost) if cost is not None else float(order.entry_cost / order.filled_weight)
+
+        # Keep enough subsequent bars to model a stop observed at a close. A
+        # stop can never fill on that same close: its earliest executable bar
+        # is the following tradable session.
+        scheduled_exit_index = len(bars) - 1
+        extra_end = min(len(stock_prices), len(bars) + max_exit_delay + 1)
+        bars = stock_prices.iloc[start_index:start_index + extra_end].copy()
+        exit_bar_index = scheduled_exit_index
+        exit_override = False
+        stop_trigger_date = pd.NaT
+        stop_exit_reason = ""
+
+        for day_index, (_, bar) in enumerate(bars.iterrows()):
+            close = float(bar.close)
+            peak_close = max(peak_close, close)
+
+            # ── Check stop-loss / trailing-stop ──
+            stop_triggered = _check_stop_loss(close, entry_price, peak_close, stop_loss_pct, trailing_stop_pct)
+            is_last_scheduled = day_index == scheduled_exit_index
+            if stop_triggered and not exit_override and day_index <= scheduled_exit_index:
+                stop_trigger_date = bar.trade_date
+                first_exit = day_index + 1
+                last_exit = min(len(bars) - 1, first_exit + max_exit_delay)
+                executable = next(
+                    (index for index in range(first_exit, last_exit + 1)
+                     if _exit_tradable(bars.iloc[index], block_exit_limit_down, block_exit_suspended)),
+                    None,
+                )
+                if executable is None:
+                    # Do not invent a close at a suspended / limit-down bar.
+                    # The tranche stays open through the available price panel.
+                    exit_status = f"{stop_triggered}_pending_untradable"
+                    exit_bar_index = len(bars) - 1
+                    stop_exit_reason = "no_tradable_bar_within_max_exit_delay"
+                else:
+                    exit_status = stop_triggered if executable == first_exit else f"{stop_triggered}_delayed"
+                    exit_bar_index = executable
+                    stop_exit_reason = "next_tradable_bar"
+                exit_override = True
+
+            # Only exit if this is the exit bar
+            is_exit = is_last_scheduled if not exit_override else (
+                day_index == exit_bar_index and not exit_status.endswith("pending_untradable")
+            )
+
+            gross_return = close / previous_price - 1 if previous_price else np.nan
+            previous_price = close
+            entry_cost = one_way_cost * float(order.filled_weight) if day_index == 0 else 0.0
+            exit_cost = one_way_cost * float(order.filled_weight) if exit_status != "open_at_end" and is_exit else 0.0
+
+            holdings.append(
+                {
+                    "tranche_id": tranche_id,
+                    "strategy_id": order.strategy_id,
+                    "strategy_version": order.strategy_version,
+                    "signal_date": order.signal_date,
+                    "entry_date": order.entry_date,
+                    "exit_date": bars.iloc[exit_bar_index].trade_date,
+                    "exit_status": exit_status,
+                    "stop_trigger_date": stop_trigger_date,
+                    "stop_exit_reason": stop_exit_reason,
+                    "trade_date": bar.trade_date,
+                    "stock_code": order.stock_code,
+                    "weight": float(order.filled_weight),
+                    "requested_notional": float(order.requested_notional),
+                    "filled_notional": float(order.filled_notional),
+                    "entry_requested_notional": float(order.requested_notional) if day_index == 0 else 0.0,
+                    "entry_filled_notional": float(order.filled_notional) if day_index == 0 else 0.0,
+                    "exit_filled_notional": float(order.filled_notional) if exit_status != "open_at_end" and is_exit else 0.0,
+                    "scenario_id": order.get("scenario_id", "default"),
+                    "capital_base_cny": float(order.get("capital_base_cny", 1.0)),
+                    "gross_contribution": gross_return * float(order.filled_weight),
+                    "entry_cost": entry_cost,
+                    "exit_cost": exit_cost,
+                    "net_contribution": gross_return * float(order.filled_weight) - entry_cost - exit_cost,
+                    "day_index": day_index,
+                }
+            )
+
+            # ── If stop-loss triggered, stop processing remaining bars ──
+            if exit_override and (is_exit or day_index == len(bars) - 1):
+                break
+
+    ledger = pd.DataFrame(holdings)
+    if ledger.empty:
+        return pd.DataFrame(), ledger
+    # Allocate capital chronologically.  The old implementation scaled the
+    # whole ledger by its full-history maximum, which leaked future congestion
+    # into earlier NAV.  Here only newly opened tranches are clipped, while
+    # existing fills remain immutable.
+    ledger["capital_scale_factor"] = 1.0
+    ledger["capital_limit_reason"] = ""
+    grouping = ["strategy_id", "strategy_version", "scenario_id"]
+    scale_columns = ["weight", "gross_contribution", "entry_cost", "exit_cost", "net_contribution",
+                     "filled_notional", "entry_filled_notional", "exit_filled_notional"]
+    # Maintain active capital with tranche entry/exit events.  The previous
+    # implementation rebuilt a full DataFrame mask for every date and then
+    # rescanned the entire ledger for every tranche.  On a multi-year,
+    # multi-strategy run that is quadratic in ledger size.  Event accounting
+    # is equivalent: a tranche contributes from entry through exit inclusive,
+    # and is removed before the first date after its exit.
+    for _, scoped in ledger.groupby(grouping, sort=False):
+        scope_index = scoped.index
+        tranche_info = (
+            scoped.sort_values("trade_date")
+            .groupby("tranche_id", sort=False)
+            .agg(entry_date=("entry_date", "first"), exit_date=("exit_date", "last"),
+                 base_weight=("weight", "first"))
+        )
+        tranche_info["entry_date"] = pd.to_datetime(tranche_info["entry_date"])
+        tranche_info["exit_date"] = pd.to_datetime(tranche_info["exit_date"])
+        opening_dates = tranche_info.groupby("entry_date", sort=True).groups
+        expiry_order = sorted(tranche_info.index, key=lambda tid: tranche_info.at[tid, "exit_date"])
+        dates = sorted(pd.to_datetime(scoped["trade_date"]).unique())
+        factors: dict[object, float] = {}
+        active_weight = 0.0
+        expiry_cursor = 0
+        for trade_date in dates:
+            trade_date = pd.Timestamp(trade_date)
+            while expiry_cursor < len(expiry_order):
+                tranche_id = expiry_order[expiry_cursor]
+                if tranche_info.at[tranche_id, "exit_date"] >= trade_date:
+                    break
+                active_weight -= float(tranche_info.at[tranche_id, "base_weight"]) * factors.get(tranche_id, 1.0)
+                expiry_cursor += 1
+            tranche_ids = list(opening_dates.get(trade_date, []))
+            if not tranche_ids:
+                continue
+            requested = sum(float(tranche_info.at[tranche_id, "base_weight"]) for tranche_id in tranche_ids)
+            available = max(0.0, 1.0 - active_weight)
+            factor = min(1.0, available / requested) if requested > 0 else 1.0
+            for tranche_id in tranche_ids:
+                factors[tranche_id] = factor
+            active_weight += requested * factor
+
+        row_factors = ledger.loc[scope_index, "tranche_id"].map(factors).fillna(1.0).astype(float)
+        ledger.loc[scope_index, "capital_scale_factor"] = row_factors.to_numpy()
+        clipped = row_factors.lt(1.0).to_numpy()
+        if clipped.any():
+            clipped_index = scope_index[clipped]
+            ledger.loc[clipped_index, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
+        scaled = ledger.loc[scope_index, scale_columns].mul(row_factors.to_numpy(), axis=0)
+        ledger.loc[scope_index, scale_columns] = scaled.to_numpy()
+    ledger["allocated_weight"] = ledger["weight"]
+    # A few execution paths can contribute more than one active tranche on the
+    # same date after the opening pass (for example, delayed exits overlapping
+    # a new entry).  Enforce the no-leverage invariant chronologically at the
+    # scenario level and propagate the factor across each affected tranche.
+    usage = ledger.groupby([*grouping, "trade_date"], sort=False)["weight"].sum()
+    excess = usage[usage > 1.0]
+    for keys, used in excess.items():
+        *scope_keys, trade_date = keys
+        scope_mask = np.ones(len(ledger), dtype=bool)
+        for column, value in zip(grouping, scope_keys):
+            scope_mask &= ledger[column].eq(value).to_numpy()
+        day_mask = scope_mask & ledger["trade_date"].eq(trade_date).to_numpy()
+        tranche_ids = ledger.loc[day_mask, "tranche_id"].drop_duplicates().tolist()
+        affected = scope_mask & ledger["tranche_id"].isin(tranche_ids).to_numpy()
+        factor = 1.0 / float(used)
+        ledger.loc[affected, "capital_scale_factor"] *= factor
+        ledger.loc[affected, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
+        scaled = ledger.loc[affected, scale_columns].mul(factor)
+        ledger.loc[affected, scale_columns] = scaled.to_numpy()
+    ledger["allocated_weight"] = ledger["weight"]
+    rows: list[dict[str, object]] = []
+    # Keep scenarios independent: each scenario is a separate counterfactual
+    # ledger with its own capital budget.  Merging them here would double-count
+    # weights across scenarios and falsely trip the one-capital-unit guard.
+    for (sid, version, scenario_id, trade_date), group in ledger.groupby(
+        ["strategy_id", "strategy_version", "scenario_id", "trade_date"]
+    ):
+        capital_usage = float(group["weight"].sum())
+        if capital_usage > 1.000001:
+            raise ValueError(f"capital scaling failed for {sid}/{version} on {trade_date.date()}: {capital_usage:.6f}")
+        rows.append(
+            {
+                "strategy_id": sid,
+                "strategy_version": version,
+                "scenario_id": str(scenario_id),
+                "trade_date": trade_date,
+                "gross_return": float(group["gross_contribution"].sum()),
+                "entry_cost_return": float(group["entry_cost"].sum()),
+                "exit_cost_return": float(group["exit_cost"].sum()),
+                "net_return": float(group["net_contribution"].sum()),
+                "benchmark_return": np.nan,
+                "net_excess": np.nan,
+                "capital_usage": capital_usage,
+                "cash_weight": 1.0 - capital_usage,
+                "active_positions": int(group["stock_code"].nunique()),
+                "active_tranches": int(group["tranche_id"].nunique()),
+                "capital_scale_factor": float(group["capital_scale_factor"].min()),
+                "requested_notional": float(group.get("entry_requested_notional", pd.Series(dtype=float)).sum()),
+                "filled_notional": float(group.get("entry_filled_notional", pd.Series(dtype=float)).sum()),
+                "exit_filled_notional": float(group.get("exit_filled_notional", pd.Series(dtype=float)).sum()),
+                "capital_base_cny": float(group.get("capital_base_cny", pd.Series([1.0])).max()),
+            }
+        )
+    daily = pd.DataFrame(rows).sort_values(["strategy_id", "strategy_version", "trade_date"])
+    capital = daily["capital_base_cny"].replace(0, np.nan)
+    daily["entry_turnover"] = (daily["filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    daily["exit_turnover"] = (daily["exit_filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    daily["gross_turnover"] = daily["entry_turnover"] + daily["exit_turnover"]
+    # Retain turnover as a backward-compatible one-way convention.
+    daily["one_way_turnover"] = daily["gross_turnover"] / 2.0
+    daily["turnover"] = daily["one_way_turnover"]
+    daily["nav"] = daily.groupby(["strategy_id", "strategy_version"])["net_return"].transform(lambda x: (1 + x).cumprod())
+    return daily, ledger
+
+
+def calendarize_daily(
+    daily: pd.DataFrame,
+    calendar: pd.DataFrame,
+    benchmark: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Fill inactive trading days so sparse strategies use a real calendar."""
+    if daily.empty or calendar.empty:
+        return daily.copy()
+    dates = pd.DataFrame({"trade_date": pd.to_datetime(calendar["trade_date"]).drop_duplicates().sort_values()})
+    key_columns = ["strategy_id", "strategy_version"]
+    if "scenario_id" in daily.columns:
+        key_columns.append("scenario_id")
+    keys = daily[key_columns].drop_duplicates()
+    grid = keys.assign(_key=1).merge(dates.assign(_key=1), on="_key").drop(columns="_key")
+    out = grid.merge(daily, on=[*key_columns, "trade_date"], how="left")
+    numeric_zero = ["gross_return", "entry_cost_return", "exit_cost_return", "net_return", "net_excess",
+                    "full_benchmark_excess", "capital_matched_excess", "turnover", "requested_notional",
+                    "filled_notional", "exit_filled_notional", "entry_turnover", "exit_turnover",
+                    "gross_turnover", "one_way_turnover"]
+    for col in numeric_zero:
+        if col in out:
+            out[col] = out[col].fillna(0.0)
+    for col in ["capital_usage", "active_positions", "active_tranches"]:
+        if col in out:
+            out[col] = out[col].fillna(0.0)
+    if "cash_weight" in out:
+        out["cash_weight"] = out["cash_weight"].fillna(1.0)
+    if benchmark is not None and not benchmark.empty:
+        b = benchmark[["trade_date", "daily_return"]].copy()
+        b["trade_date"] = pd.to_datetime(b["trade_date"])
+        out = out.drop(columns=["benchmark_return"], errors="ignore").merge(b, on="trade_date", how="left")
+        out = out.rename(columns={"daily_return": "benchmark_return"})
+        out["net_excess"] = out["net_return"] - out["benchmark_return"].fillna(0.0)
+        out["full_benchmark_excess"] = out["net_excess"]
+        out["capital_matched_excess"] = out["net_return"] - out["capital_usage"] * out["benchmark_return"].fillna(0.0)
+    if "capital_base_cny" in out:
+        out["capital_base_cny"] = out["capital_base_cny"].ffill().bfill()
+        capital = out["capital_base_cny"].replace(0, np.nan)
+        out["entry_turnover"] = (out["filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        exits = out["exit_filled_notional"] if "exit_filled_notional" in out else pd.Series(0.0, index=out.index)
+        out["exit_turnover"] = (exits / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        out["gross_turnover"] = out["entry_turnover"] + out["exit_turnover"]
+        out["one_way_turnover"] = out["gross_turnover"] / 2.0
+        out["turnover"] = out["one_way_turnover"]
+    nav_keys = ["strategy_id", "strategy_version"] + (["scenario_id"] if "scenario_id" in out.columns else [])
+    out["nav"] = out.groupby(nav_keys)['net_return'].transform(lambda x: (1 + x).cumprod())
+    return out.sort_values([*nav_keys, "trade_date"]).reset_index(drop=True)

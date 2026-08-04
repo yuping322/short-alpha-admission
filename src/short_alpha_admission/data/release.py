@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+"""Immutable, profile-aware data-release manifests for paper trading."""
+
+import json
+import os
+import hashlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from short_alpha_admission.artifacts.store import write_json
+from short_alpha_admission.config.card_loader import load_card
+from short_alpha_admission.config.runtime import load_config
+from short_alpha_admission.market_data import local_provider_from_config
+from short_alpha_admission.infrastructure.paths import data_release_root
+from short_alpha_admission.plugins.registry import resolve_registry
+from short_alpha_admission.data.health import source_health
+from short_alpha_admission.contracts.status import (
+    PreflightStatus, RunStatus, ReviewDecision, derive_overall_status, validate_stage_state,
+)
+
+
+_MANDATORY_DAILY_DATASETS = (
+    "trade_calendar", "stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow",
+    "benchmark_csi1000", "option_pcr", "e5c_factor_cache",
+)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _text_sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
+    """Verify the pipeline inputs independently of individual strategy cards."""
+    from short_alpha_admission.market_data import DataRequest
+
+    universe = provider.universe("csi1000", date)
+    rows: list[dict[str, object]] = []
+    for dataset_id in _MANDATORY_DAILY_DATASETS:
+        request = DataRequest.build(
+            start=date, end=date,
+            stock_codes=universe if dataset_id in {"stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow"} else None,
+        )
+        try:
+            frame = provider.read(dataset_id, request)
+            if frame.empty:
+                status, reason, coverage = "BLOCK", "mandatory_source_empty", 0.0
+            else:
+                max_date = pd.to_datetime(frame.get("trade_date"), errors="coerce").max()
+                coverage = (
+                    frame["stock_code"].nunique() / len(universe)
+                    if dataset_id in {"stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow"} and universe and "stock_code" in frame
+                    else 1.0
+                )
+                required_columns = {
+                    "stock_daily": ("open", "high", "low", "close", "volume_shares", "amount_cny"),
+                    "stk_limit": ("up_limit", "down_limit"),
+                    "st_flags_pit": ("is_st_pit",),
+                    "daily_basic": ("circ_mv_cny", "turnover_rate_f_pct"),
+                    "moneyflow": ("net_mf_amount_cny",),
+                }.get(dataset_id, ())
+                missing_required = [column for column in required_columns if column not in frame or frame[column].isna().any()]
+                if pd.isna(max_date) or max_date < pd.Timestamp(date):
+                    status, reason = "BLOCK", "mandatory_source_stale"
+                elif coverage < 0.95:
+                    status, reason = "BLOCK", f"mandatory_coverage_below_95pct:{coverage:.3f}"
+                elif missing_required:
+                    status, reason = "BLOCK", "mandatory_required_values_missing:" + ",".join(missing_required)
+                else:
+                    status, reason = "PASS", "current_trade_date_present"
+            rows.append({
+                "strategy_id": "__daily_release__", "dataset_id": dataset_id,
+                "logical_name": dataset_id, "trade_date": date, "status": status,
+                "reason": reason, "row_count": int(len(frame)), "coverage_ratio": coverage,
+            })
+        except Exception as exc:
+            rows.append({
+                "strategy_id": "__daily_release__", "dataset_id": dataset_id,
+                "logical_name": dataset_id, "trade_date": date, "status": "BLOCK",
+                "reason": f"mandatory_read_error:{type(exc).__name__}", "row_count": 0, "coverage_ratio": 0.0,
+            })
+    return pd.DataFrame(rows)
+
+
+def profile_requirements(project_root: Path, profile_path: Path) -> tuple[object, list, list]:
+    config = load_config(profile_path)
+    ids = [item.strategy_id for item in config.allocations if item.is_runnable]
+    specs = resolve_registry(project_root, ids)
+    cards = [load_card(spec.card_path) for spec in specs]
+    return config, specs, cards
+
+
+def verify_release(root: Path, project_root: Path, profile_path: Path, trade_date: str) -> tuple[pd.DataFrame, dict]:
+    config, specs, cards = profile_requirements(project_root, profile_path)
+    provider = local_provider_from_config(root, project_root, config.data)
+    date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
+    # A failed event source should be visible in the release and trigger its
+    # dedicated alert, while unrelated sleeves remain runnable.  The paper
+    # runner evaluates the same health with the default BLOCK and skips only
+    # the affected LHB strategy.
+    health = pd.concat([
+        _mandatory_daily_health(provider, date),
+        source_health(provider, cards, date, event_missing_status="WARN"),
+    ], ignore_index=True)
+    # A DATA_READY receipt must also carry PIT publication evidence for
+    # after-close sources.  Date coverage alone is not enough for an
+    # immutable release that will be used by admission or forward paper.
+    from short_alpha_admission.data.catalog import snapshot_sources
+    pit_rows = []
+    # ``SAA_DATA_ROOT`` can deliberately point outside an immutable release
+    # or isolated candidate worktree.  Snapshot the same root the provider
+    # reads, rather than the source checkout that invoked this command.
+    snapshot_root = provider.data_root.parent
+    for item in snapshot_sources(snapshot_root, cards, date, date, provider=provider):
+        if item.status == "BLOCK":
+            pit_rows.append({
+                "strategy_id": "__daily_release__",
+                "dataset_id": item.logical_name,
+                "logical_name": item.logical_name,
+                "trade_date": date,
+                "status": "BLOCK",
+                "reason": ";".join(item.issues),
+                "row_count": item.file_count,
+            })
+    if pit_rows:
+        health = pd.concat([health, pd.DataFrame(pit_rows)], ignore_index=True)
+    snapshot = provider.snapshot()
+    return health, snapshot
+
+
+def publish_existing_release(root: Path, project_root: Path, profile_path: Path, trade_date: str) -> Path:
+    """Publish a release manifest from already refreshed local sources.
+
+    Data files are never modified here.  This command is the final gate after
+    fetch/normalise work has completed in source staging.
+    """
+    date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
+    health, snapshot = verify_release(root, project_root, profile_path, date)
+    status = "DATA_READY" if not health.empty and not health.status.eq("BLOCK").any() else "DATA_BLOCKED"
+    preflight_status = PreflightStatus.READY.value if status == "DATA_READY" else PreflightStatus.BLOCKED.value
+    profile_path = profile_path.resolve()
+    profile_sha256 = _file_sha256(profile_path)
+    release_root = data_release_root(project_root)
+    # Two profiles may legitimately run against the same T-day market data
+    # (formal and candidate books).  A date-only receipt made the second
+    # publication supersede the first and broke the other book's forward gate.
+    # Keep each immutable evidence receipt in its own profile-hash namespace.
+    date_root = release_root / f"trade_date={date}"
+    final = date_root / f"profile={profile_sha256}"
+    staging = release_root / ".staging" / f"trade_date={date}" / f"profile={profile_sha256}"
+    health_csv = health.to_csv(index=False)
+    health_sha256 = _text_sha256(health_csv)
+    read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
+    read_set_sha256 = _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True))
+    if final.exists():
+        manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
+        same_identity = (
+            manifest.get("schema_version") == "data_release/1.2"
+            and manifest.get("status") == status
+            and manifest.get("profile_sha256") == profile_sha256
+        )
+        existing_health = final / "source_status.csv"
+        same_evidence = (
+            existing_health.exists()
+            and _file_sha256(existing_health) == health_sha256
+        )
+        same_read_set = manifest.get("read_set_sha256") == read_set_sha256
+        if same_identity and same_evidence and same_read_set:
+            return final
+        replace_blocked = (
+            manifest.get("schema_version") == "data_release/1.2"
+            and manifest.get("status") == "DATA_BLOCKED"
+            and status == "DATA_READY"
+        )
+        evidence_changed = same_identity and (not same_evidence or not same_read_set)
+        if manifest.get("schema_version") != "data_release/1.2" or replace_blocked or evidence_changed:
+            # Older daily-refresh runners wrote their mutable receipt into the
+            # immutable release namespace.  A blocked release is also
+            # superseded when a later retry genuinely becomes ready.  A
+            # same-status release is superseded when source evidence changes
+            # (for example LHB WARN -> PASS).  Preserve every prior receipt.
+            suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            recovery = (
+                release_root / ".superseded_release_artifacts"
+                / f"trade_date={date}.profile={profile_sha256[:12]}.{suffix}"
+            )
+            recovery.parent.mkdir(parents=True, exist_ok=True)
+            if recovery.exists():
+                raise FileExistsError(f"superseded release artifact already preserved: {recovery}")
+            final.rename(recovery)
+        else:
+            raise FileExistsError(f"release already exists with another status: {final}")
+    if staging.exists():
+        raise FileExistsError(f"release staging already exists: {staging}")
+    staging.mkdir(parents=True)
+    (staging / "source_status.csv").write_text(health_csv, encoding="utf-8")
+    coverage = pd.DataFrame(snapshot.get("coverage", []))
+    coverage.to_csv(staging / "coverage.csv", index=False)
+    # The release is a content lock, not merely a timestamp.  Paper sessions
+    # record this exact manifest and can reject a changed shared cache.
+    write_json(staging / "read_set_manifest.json", {
+        "schema_version": "data_release_read_set/1.0", "trade_date": date,
+        "source_files": read_set,
+        "read_set_sha256": read_set_sha256,
+    })
+    manifest = {
+        "schema_version": "data_release/1.2",
+        "status": status,
+        "trade_date": date,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "profile_path": str(profile_path),
+        "profile_sha256": profile_sha256,
+        "provider_snapshot": snapshot,
+        "source_status_sha256": health_sha256,
+        "source_count": int(len(health)),
+        "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
+        "read_set_sha256": read_set_sha256,
+        "read_set_file": "read_set_manifest.json",
+        "preflight_status": preflight_status,
+        # A blocked data release is a preflight receipt, not a completed run.
+        # Keep the later stage explicitly absent instead of creating the
+        # illegal BLOCKED + SUCCEEDED combination.
+        "run_status": RunStatus.SUCCEEDED.value if preflight_status == PreflightStatus.READY.value else None,
+        "review_decision": ReviewDecision.NO_DECISION.value if preflight_status == PreflightStatus.READY.value else None,
+        "overall_status": derive_overall_status(
+            preflight_status,
+            RunStatus.SUCCEEDED.value if preflight_status == PreflightStatus.READY.value else None,
+            ReviewDecision.NO_DECISION.value if preflight_status == PreflightStatus.READY.value else None,
+        ),
+    }
+    validate_stage_state(
+        manifest["preflight_status"], manifest["run_status"], manifest["review_decision"],
+        allow_in_progress=True,
+    )
+    write_json(staging / "manifest.json", manifest)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(staging, final)
+    return final

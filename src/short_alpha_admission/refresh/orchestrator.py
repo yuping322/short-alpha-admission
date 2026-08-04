@@ -15,7 +15,7 @@ from .publish import commit_staged_publications, publish_dataset, sha256
 from .sources import DailySource, fetched_at_utc
 from .validate import validate
 from .receipts import append_receipt, receipt_file_lock
-from ..paths import canonical_output_root
+from ..infrastructure.paths import canonical_output_root
 
 
 CORE_DATASETS = (

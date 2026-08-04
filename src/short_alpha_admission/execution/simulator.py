@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from short_alpha_admission.data.api import require_unique
+
+
+@dataclass(frozen=True)
+class ExecutionConfig:
+    one_way_cost: float = 0.0015
+    capital_base_cny: float = 10_000_000.0
+    min_amount_cny: float = 10_000_000.0
+    max_open_gap: float = 0.07
+    participation_rate: float = 0.02
+    entry_model: str = "next_vwap"
+    block_static_st: bool = True
+    block_b_share: bool = False
+    block_star_board: bool = False
+    block_entry_suspended: bool = True
+    block_entry_limit_locked: bool = True
+    max_exit_delay: int = 5
+    block_exit_limit_down: bool = True
+    block_exit_suspended: bool = True
+    scenario_id: str = "default"
+    lot_size: int = 100
+    # ``adv`` estimates a round-trip cost from the signal-date liquidity
+    # percentile. ``fixed`` uses ``fixed_slippage_bps`` as a *one-way* cost.
+    # Keeping the two modes mutually exclusive prevents paper runs from
+    # charging the same synthetic slippage once in price and again in costs.
+    slippage_mode: str = "adv"
+    fixed_slippage_bps: float = 0.0
+    apply_slippage: bool = True
+    stop_loss_pct: float = 0.0
+    trailing_stop_pct: float = 0.0
+
+
+
+def _estimate_slippage_bps(adv_percentile: float) -> int:
+    """Estimate round-trip slippage in bps from ADV liquidity percentile.
+
+    Mirrors the model from ``strategies/_lhb_strategies.py``.
+
+    Parameters
+    ----------
+    adv_percentile : float
+        Liquidity percentile [0, 1]; higher = more liquid.
+    """
+    if adv_percentile >= 0.9:
+        return 15
+    if adv_percentile >= 0.7:
+        return 25
+    if adv_percentile >= 0.5:
+        return 35
+    if adv_percentile >= 0.3:
+        return 50
+    return 80
+
+
+def _next_bar(prices: pd.DataFrame, config: ExecutionConfig | None = None) -> pd.DataFrame:
+    p = require_unique(prices.copy(), ["stock_code", "trade_date"], "execution price panel")
+    p = p.sort_values(["stock_code", "trade_date"])
+    if "amount_cny" not in p and "amount" in p:
+        p["amount_cny"] = p["amount"]
+    grouped = p.groupby("stock_code", group_keys=False)
+    next_columns = {
+        "trade_date": "entry_date",
+        "open": "entry_open",
+        "vwap": "entry_vwap",
+        "close": "entry_close",
+        "amount_cny": "entry_amount_cny",
+        "volume": "entry_volume",
+        "up_limit": "entry_up_limit",
+        "down_limit": "entry_down_limit",
+        "is_st_static": "entry_is_st_static",
+    }
+    for source, target in next_columns.items():
+        if source in p.columns:
+            p[target] = grouped[source].shift(-1)
+        else:
+            p[target] = np.nan
+    p["signal_amount_cny"] = pd.to_numeric(p["amount_cny"], errors="coerce")
+    p["signal_adv20_cny"] = (
+        p.groupby("stock_code", group_keys=False)["amount_cny"]
+        .transform(lambda s: s.shift(1).rolling(20, min_periods=5).mean())
+    )
+    p["capacity_amount_cny"] = p["signal_adv20_cny"].fillna(p["signal_amount_cny"])
+
+    # A full-sample percentile leaks future liquidity into historical fills.
+    # ADV20 itself is lagged above, and this cross-sectional rank only uses
+    # securities observable on the signal date.
+    p["adv_percentile"] = p.groupby("trade_date")["signal_adv20_cny"].rank(pct=True)
+    p["adv_percentile"] = p["adv_percentile"].fillna(0.5)
+
+    # ── Slippage estimate from ADV percentile ──
+    p["slippage_bps"] = p["adv_percentile"].map(_estimate_slippage_bps)
+
+    # ── Capacity-based min_amount: scale with liquidity ──
+    pct = p["adv_percentile"]
+    min_amt = config.min_amount_cny if config is not None else 10_000_000.0
+    p["adaptive_min_amount_cny"] = min_amt * np.where(
+        pct < 0.3, 2.0,
+        np.where(pct < 0.5, 1.5, 1.0)
+    )
+
+    p["open_gap"] = p["entry_open"] / p["close"].replace(0, np.nan) - 1
+    p["entry_is_suspended"] = p["entry_date"].isna() | (p["entry_volume"].notna() & p["entry_volume"].le(0))
+    p["entry_limit_up_locked"] = (
+        p["entry_up_limit"].notna()
+        & p["entry_open"].ge(p["entry_up_limit"] * 0.999)
+    )
+    p["entry_limit_down_locked"] = (
+        p["entry_down_limit"].notna()
+        & p["entry_open"].le(p["entry_down_limit"] * 1.001)
+    )
+    return p[["stock_code", "trade_date", *next_columns.values(), "signal_amount_cny", "signal_adv20_cny",
+               "capacity_amount_cny", "open_gap", "entry_is_suspended", "entry_limit_up_locked", "entry_limit_down_locked",
+               "adv_percentile", "slippage_bps", "adaptive_min_amount_cny"]]
+
+
+def apply_execution(signals: pd.DataFrame, prices: pd.DataFrame, config: ExecutionConfig) -> pd.DataFrame:
+    """Apply T+1 tradability and finite ADV capacity without changing signals."""
+    if signals.empty:
+        return signals.copy()
+    bars = _next_bar(prices, config)
+    out = signals.merge(
+        bars,
+        left_on=["stock_code", "signal_date"],
+        right_on=["stock_code", "trade_date"],
+        how="left",
+        validate="one_to_one",
+    )
+    price_col = {"next_open": "entry_open", "next_vwap": "entry_vwap", "next_close": "entry_close"}.get(
+        config.entry_model
+    )
+    if price_col is None:
+        raise ValueError(f"unsupported entry model: {config.entry_model}")
+    out["entry_price"] = pd.to_numeric(out[price_col], errors="coerce")
+    out["requested_weight"] = out["target_weight"] / out["hold_days"].clip(lower=1)
+    out["requested_notional"] = out["requested_weight"] * config.capital_base_cny
+    out["requested_shares"] = np.floor(
+        out["requested_notional"] / out["entry_price"].replace(0, np.nan) / config.lot_size
+    ) * config.lot_size
+    out["can_enter"] = True
+    out["reject_reason"] = ""
+
+    def reject(mask: pd.Series, reason: str) -> None:
+        active = mask.fillna(False) & out["can_enter"]
+        out.loc[active, "can_enter"] = False
+        out.loc[active, "reject_reason"] = reason
+
+    reject(out["entry_date"].isna() | out["entry_price"].isna(), "PRICE_MISSING")
+    if config.block_entry_suspended:
+        reject(out["entry_is_suspended"], "SUSPENDED")
+    # Tradability must use the selected execution price, not only the opening
+    # price. This matters for next_vwap and next_close at a locked limit.
+    selected_up_locked = out["entry_up_limit"].notna() & out["entry_price"].ge(out["entry_up_limit"] * 0.999)
+    selected_down_locked = out["entry_down_limit"].notna() & out["entry_price"].le(out["entry_down_limit"] * 1.001)
+    if config.block_entry_limit_locked:
+        reject(selected_up_locked, "LIMIT_UP_LOCKED")
+        reject(selected_down_locked, "LIMIT_DOWN_LOCKED")
+    if config.block_static_st:
+        reject(out["entry_is_st_static"].fillna(False), "ST_BLOCKED_STATIC")
+    # ── Board-level filters (方向二) ──
+    if config.block_b_share:
+        stock_code = out["stock_code"].fillna("")
+        reject(stock_code.str.contains(r"\.(?:200|900)\d{3}", na=False), "B_SHARE")
+    if config.block_star_board:
+        stock_code = out["stock_code"].fillna("")
+        reject(stock_code.str.contains(r"\.688\d{3}", na=False), "STAR_BOARD")
+    # ── Direction-aware gap filter (方向二) ──
+    if "side" in out.columns:
+        _is_long = out["side"].str.lower() == "long"
+        _is_short = out["side"].str.lower() == "short"
+        reject(_is_long & (out["open_gap"] < -config.max_open_gap), "GAP_TOO_HIGH")
+        reject(_is_short & (out["open_gap"] > config.max_open_gap), "GAP_TOO_HIGH")
+        reject(~_is_long & ~_is_short & (out["open_gap"].abs() > config.max_open_gap), "GAP_TOO_HIGH")
+    else:
+        reject(out["open_gap"].abs() > config.max_open_gap, "GAP_TOO_HIGH")
+    # ── Signal-level gap-up protection (方向二) ──
+    if "max_open_gap_up" in out.columns:
+        effective = out["max_open_gap_up"].copy()
+        if "tradeability" in out.columns:
+            # Tighten gap threshold for limit-up signal days (tradeability C)
+            tightened = effective.notna() & (out["tradeability"] == "C")
+            effective = effective.where(~tightened, effective * 0.6)
+        reject(effective.notna() & (out["open_gap"] > effective), "GAP_UP_TOO_HIGH")
+
+    # ── Composite gate: gap-up + limit-up combined (方向二) ──
+    # When a stock was limit-up on signal day AND has a large T+1 open gap,
+    # the entry is likely unfillable -> reject immediately
+    if "gap_reject" in out.columns:
+        reject(out["gap_reject"].fillna(False), "GAP_AND_LIMIT_UP_COMPOSITE")
+    # Board-level limit-up check on entry day (buying at limit-up is unfillable)
+    if "entry_limit_up_locked" in out.columns:
+        if "side" in out.columns:
+            _is_long = out["side"].str.lower() == "long"
+            reject(_is_long & out["entry_limit_up_locked"].fillna(False), "ENTRY_LIMIT_UP_LOCKED")
+        else:
+            reject(out["entry_limit_up_locked"].fillna(False), "ENTRY_LIMIT_UP_LOCKED")
+    if "entry_limit_down_locked" in out.columns:
+        if "side" in out.columns:
+            _is_short = out["side"].str.lower() == "short"
+            reject(_is_short & out["entry_limit_down_locked"].fillna(False), "ENTRY_LIMIT_DOWN_LOCKED")
+    reject(out["capacity_amount_cny"].isna(), "AMOUNT_MISSING")
+    # Use adaptive min amount based on liquidity (方向二)
+    effective_min_amount = out.get("adaptive_min_amount_cny", out.get("_adaptive_min_amount"))
+    if effective_min_amount is not None and not effective_min_amount.empty:
+        reject(out["capacity_amount_cny"] < effective_min_amount.fillna(config.min_amount_cny), "AMOUNT_TOO_LOW_LIQUIDITY_ADJUSTED")
+    else:
+        reject(out["capacity_amount_cny"] < config.min_amount_cny, "AMOUNT_TOO_LOW")
+
+    out["capacity_notional"] = pd.to_numeric(out["capacity_amount_cny"], errors="coerce") * config.participation_rate
+    out["capacity_shares"] = np.floor(
+        out["capacity_notional"] / out["entry_price"].replace(0, np.nan) / config.lot_size
+    ) * config.lot_size
+    out["filled_shares"] = np.where(
+        out["can_enter"], np.minimum(out["requested_shares"], out["capacity_shares"]), 0.0
+    )
+    out["filled_notional"] = out["filled_shares"] * out["entry_price"]
+    out["filled_weight"] = out["filled_notional"] / config.capital_base_cny
+    # ``fill_ratio`` is an execution-coverage metric and must remain bounded
+    # by 100%.  Paper fills can later carry an adverse price adjustment, so
+    # actual cash spent belongs in the separate notional ratio instead of
+    # silently changing the meaning of fill coverage.
+    out["share_fill_ratio"] = (
+        out["filled_shares"] / out["requested_shares"].replace(0, np.nan)
+    ).clip(lower=0.0, upper=1.0)
+    out["fill_ratio"] = (
+        out["filled_notional"] / out["requested_notional"].replace(0, np.nan)
+    ).clip(lower=0.0, upper=1.0)
+    out["notional_fill_ratio"] = out["fill_ratio"]
+    reject(out["requested_shares"].le(0), "LOT_TOO_SMALL")
+    out["entry_cost"] = out["filled_weight"] * config.one_way_cost
+    out["exit_cost"] = out["filled_weight"] * config.one_way_cost
+    if config.slippage_mode not in {"adv", "fixed", "none"}:
+        raise ValueError(f"unsupported slippage mode: {config.slippage_mode}")
+    if config.slippage_mode == "fixed":
+        if config.fixed_slippage_bps < 0:
+            raise ValueError("fixed_slippage_bps must be non-negative")
+        # Keep the public column round-trip for compatibility with the ADV
+        # estimator, while fixed_slippage_bps remains explicitly one-way.
+        out["slippage_bps"] = float(config.fixed_slippage_bps) * 2.0
+    if config.apply_slippage and config.slippage_mode != "none":
+        out["entry_cost"] += out["filled_weight"] * (out["slippage_bps"].fillna(35).values / 20000.0)
+        out["exit_cost"] += out["filled_weight"] * (out["slippage_bps"].fillna(35).values / 20000.0)
+
+    # ── Extra fields for accounting layer ──
+    out["stop_loss_pct"] = config.stop_loss_pct
+    out["trailing_stop_pct"] = config.trailing_stop_pct
+
+    out["execution_config"] = (
+        f"{config.entry_model}|cost={config.one_way_cost:.6f}|part={config.participation_rate:.4f}|slippage={config.slippage_mode}"
+    )
+    out["scenario_id"] = config.scenario_id
+    out["capital_base_cny"] = config.capital_base_cny
+    out["entry_model"] = config.entry_model
+    out["one_way_cost"] = config.one_way_cost
+    out["participation_rate"] = config.participation_rate
+    out["lot_size"] = config.lot_size
+    out["execution_status"] = np.where(
+        out["can_enter"], np.where(out["fill_ratio"].ge(0.999), "FILLED", "PARTIAL"), "REJECTED"
+    )
+    return out
