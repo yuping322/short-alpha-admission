@@ -41,6 +41,11 @@ run_status         = SUCCEEDED | FAILED | null
 review_decision    = OK | REJECT | NO_DECISION | null
 ```
 
+这三组值是系统唯一对外的流程状态。配置里仍可能出现 `ACTIVE`、`SHADOW`
+或历史库存标签，它们只是本次 Run 是否纳入组合、是否只做观察的执行标记，
+不是策略生命周期，也不能替代上面的三阶段状态；系统不管理 `RESEARCH`、
+`LIVE` 等系统外或尚未存在的生命周期。
+
 后续阶段没有发生时使用 `null`，不额外制造 `NOT_RUN`、`SKIPPED` 等容易扩散的状态。
 
 ### 2.2 阶段逐级进入
