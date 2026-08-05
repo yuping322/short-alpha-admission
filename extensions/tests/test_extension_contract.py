@@ -1,0 +1,37 @@
+from __future__ import annotations
+
+from importlib import resources
+
+import pandas as pd
+
+from short_alpha_admission_extensions.data_sources import plugin as data_sources
+from short_alpha_admission_extensions.registry import plugin as strategies
+
+
+def test_catalogs_publish_the_core_plugin_api() -> None:
+    assert strategies.plugin_api_version == "1"
+    assert data_sources.plugin_api_version == "1"
+    assert callable(strategies.resolve_registry)
+    assert callable(data_sources.provider_factory)
+
+
+def test_vendor_normalization_is_owned_by_extension() -> None:
+    result = data_sources.normalize("stock_daily", pd.DataFrame({
+        "ts_code": ["000001.SZ"],
+        "trade_date": ["2026-08-04"],
+        "open": [10.0],
+        "high": [11.0],
+        "low": [9.0],
+        "close": [10.5],
+        "vol": [100.0],
+        "amount": [1000.0],
+        "pct_chg": [1.0],
+    }))
+    assert result.loc[0, "stock_code"] == "sz.000001"
+    assert "pct_change" in result
+
+
+def test_extension_resources_are_package_owned() -> None:
+    root = resources.files("short_alpha_admission_extensions") / "resources"
+    assert (root / "config" / "admission.yaml").is_file()
+    assert (root / "strategy_cards").is_dir()

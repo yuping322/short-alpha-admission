@@ -81,6 +81,14 @@ class TestFreshnessRules:
             data_sources = [{"logical_name": "daily_basic", "known_at": "T_after_close"}]
 
         class Provider:
+            carry_forward_sources = set()
+
+            def source_files(self, _name):
+                return sorted(path.rglob("*.parquet"))
+
+            def source_required_columns(self, _name):
+                return {"trade_date"}
+
             def published_at(self, _name):
                 return None
 
@@ -99,6 +107,14 @@ class TestFreshnessRules:
             data_sources = [{"logical_name": "lhb_detail_summary", "known_at": "T_after_close_assumed"}]
 
         class Provider:
+            carry_forward_sources = {"lhb_detail_summary"}
+
+            def source_files(self, _name):
+                return [path / "lhb_detail_full.parquet"]
+
+            def source_required_columns(self, _name):
+                return {"上榜日", "代码"}
+
             def published_at(self, _name):
                 return None
 

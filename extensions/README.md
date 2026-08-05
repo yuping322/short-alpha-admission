@@ -27,6 +27,16 @@ pip install -e .
 pip install -e ./extensions
 ```
 
+## 独立验证
+
+```bash
+cd extensions
+../.venv/bin/python -m pytest -q
+python -m build --wheel
+```
+
+扩展测试独立验证插件 API、数据源字段适配和随 wheel 发布的资源；核心测试不再承担具体供应商映射的正确性。
+
 核心通过 entry point 发现本项目的 registry 和 data-source catalog。未安装 entry point 的源码开发场景由核心提供 checkout fallback，因此测试和本地运行仍可直接使用 `extensions/src`。
 
 如果扩展项目与核心项目不在同一个 checkout，可设置 `SAA_EXTENSIONS_ROOT` 指向扩展项目根目录；核心会从该目录读取 `resources/`，而不会把资源复制回核心项目。

@@ -12,9 +12,9 @@ htmlcov/
 # Runtime state and immutable data releases never belong in source control.
 var/
 output/
-data/
+/data/
 # A local `data -> ../qsearch/data` symlink is an optional deployment mount.
-data
+/data
 **/.staging/
 
 # Local configuration and secrets

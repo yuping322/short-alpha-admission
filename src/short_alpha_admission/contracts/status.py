@@ -50,8 +50,11 @@ def validate_stage_state(
         raise ValueError("FAILED run cannot have a review decision")
     if run_value is None and review_value is not None:
         raise ValueError("review cannot exist before the run stage")
-    if not allow_in_progress and (run_value is None or review_value is None):
-        raise ValueError("final stage state is incomplete")
+    if not allow_in_progress:
+        if run_value is None:
+            raise ValueError("final stage state is incomplete: run did not finish")
+        if run_value == RunStatus.SUCCEEDED.value and review_value is None:
+            raise ValueError("final stage state is incomplete: review did not finish")
 
 
 def derive_overall_status(
@@ -67,7 +70,11 @@ def derive_overall_status(
         return PreflightStatus.BLOCKED.value
     if run_value == RunStatus.FAILED.value:
         return RunStatus.FAILED.value
-    return str(review_value or ReviewDecision.NO_DECISION.value)
+    if run_value is None:
+        return PreflightStatus.READY.value
+    if review_value is None:
+        return RunStatus.SUCCEEDED.value
+    return str(review_value)
 
 
 def review_decision_from_admission(value: object) -> ReviewDecision:

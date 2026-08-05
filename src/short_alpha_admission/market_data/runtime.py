@@ -26,7 +26,7 @@ def local_provider_from_config(root: Path, project_root: Path, data_config: Any)
             factor_cache_root=configured_factor_root or data_config.factor_cache_root,
         )
     return provider_from_config(
-        getattr(config, "provider", "local_tushare"),
+        getattr(config, "provider", "default"),
         root=root,
         project_root=project_root,
         config=config,

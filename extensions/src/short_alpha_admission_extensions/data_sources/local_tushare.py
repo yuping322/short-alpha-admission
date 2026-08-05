@@ -52,6 +52,49 @@ class LocalTushareProvider:
 
     provider_id = "local_tushare"
     api_version = "1.0"
+    carry_forward_sources = {
+        "industry_pit", "industry_pit.sw2021_membership_daily",
+        "universe_csi1000_pit", "universe.csi1000_pit", "st_flags_pit",
+        "fina_indicator", "fina.indicator", "lhb_detail_summary",
+    }
+
+    _SOURCE_LAYOUTS = {
+        "stock_daily": ("stocks", "daily_refresh/stock_daily"),
+        "benchmark_csi1000": ("benchmark/benchmark_csi1000.parquet",),
+        "daily_basic": ("tushare/daily_basic", "daily_refresh/daily_basic"),
+        "daily_basic.turnover_rate_f": ("tushare/daily_basic", "daily_refresh/daily_basic"),
+        "stk_limit": ("tushare/stk_limit", "daily_refresh/stk_limit"),
+        "moneyflow": ("tushare/moneyflow", "daily_refresh/moneyflow"),
+        "lhb_detail_summary": ("tushare/lhb_detail/lhb_detail_full.parquet", "lhb_full.parquet"),
+        "industry_pit": ("industry_pit/sw2021_membership_daily.parquet",),
+        "industry_pit.sw2021_membership_daily": ("industry_pit/sw2021_membership_daily.parquet",),
+        "option_pcr": ("cross_asset/option_pcr.parquet", "option/option_pcr.parquet", "options/option_pcr.parquet"),
+        "stock_basic": ("tushare/stock_basic",),
+        "st_flags_pit": ("tushare/namechange",),
+        "fina_indicator": ("tushare/fina_indicator",),
+        "fina.indicator": ("tushare/fina_indicator",),
+        "gdhs.daily": ("tushare/gdhs_daily_rebuilt.parquet",),
+        "universe.csi1000_pit": ("tushare/index_weight/csi1000_pit.parquet",),
+        "universe_csi1000_pit": ("tushare/index_weight/csi1000_pit.parquet",),
+    }
+
+    _SOURCE_COLUMNS = {
+        "stock_daily": {"trade_date", "close"},
+        "benchmark_csi1000": {"trade_date", "close", "daily_return"},
+        "daily_basic": {"trade_date"},
+        "daily_basic.turnover_rate_f": {"trade_date", "turnover_rate_f"},
+        "stk_limit": {"trade_date"},
+        "moneyflow": {"trade_date"},
+        "fina_indicator": {"stock_code", "pub_date", "stat_date"},
+        "fina.indicator": {"stock_code", "pub_date", "stat_date"},
+        "lhb_detail_summary": {"上榜日", "代码"},
+        "industry_pit": {"trade_date"},
+        "industry_pit.sw2021_membership_daily": {"trade_date"},
+        "option_pcr": {"trade_date", "pcr_volume"},
+        "gdhs.daily": {"trade_date", "source_ann_date", "source_end_date", "gdhs_count_current"},
+        "universe.csi1000_pit": {"snapshot_date", "stock_code", "weight"},
+        "universe_csi1000_pit": {"snapshot_date", "stock_code", "weight"},
+    }
 
     _POLICY_HOURS = {
         "T_PREOPEN": 8,
@@ -81,6 +124,24 @@ class LocalTushareProvider:
     def fetched_at(self, dataset_id: str) -> float | None:
         canonical = canonical_dataset_id(dataset_id)
         return self._fetched_at.get(canonical)
+
+    def source_files(self, logical_name: str) -> list[Path]:
+        if logical_name == "e5c_factor_cache":
+            candidates = [self.factor_cache_root] if self.factor_cache_root else []
+        else:
+            candidates = [self.data_root / item for item in self._SOURCE_LAYOUTS.get(logical_name, ())]
+        matches: list[Path] = []
+        for candidate in candidates:
+            if candidate is None:
+                continue
+            if candidate.is_file():
+                matches.append(candidate)
+            elif candidate.is_dir():
+                matches.extend(sorted(candidate.rglob("*.parquet")))
+        return matches
+
+    def source_required_columns(self, logical_name: str) -> set[str]:
+        return set(self._SOURCE_COLUMNS.get(logical_name, ()))
 
     def published_at(self, dataset_id: str) -> float | None:
         """Read explicit vendor/release publication metadata when supplied.

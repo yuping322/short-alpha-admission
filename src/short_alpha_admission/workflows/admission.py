@@ -24,6 +24,7 @@ from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.data.pit import validate_known_at
 from short_alpha_admission.infrastructure.paths import canonical_output_root, extension_resource, resolve_output_root
 from short_alpha_admission.plugins.registry import StrategySpec, resolve_registry
+from short_alpha_admission.plugins.discovery import PluginCompatibilityError
 from short_alpha_admission.plugins.coordination import coordinate_signals
 from short_alpha_admission.review.core import add_evidence_status, strategy_board_extended
 from short_alpha_admission.review.combination import combination_board
@@ -45,7 +46,12 @@ from short_alpha_admission.contracts.status import (
 from short_alpha_admission.review.trial_census import produce_trial_census_report
 from short_alpha_admission.contracts.runtime import build_runtime_spec, validate_runtime_spec
 from short_alpha_admission.execution.risk import validate_risk_budget, write_risk_budget_violations
-from short_alpha_admission.workflows.preflight import PreflightReport, evaluate_preflight
+from short_alpha_admission.workflows.preflight import (
+    PreflightIssue,
+    PreflightReport,
+    evaluate_preflight,
+    execute_screening,
+)
 
 
 def _enrich_prices(provider: MarketDataProvider, signals: pd.DataFrame, start: str, end: str | None) -> pd.DataFrame:
@@ -415,6 +421,125 @@ def _run_scenarios_for_core(
         pass  # caller collects prices_for_style via price_frames
 
 
+def _setup_issue(exc: Exception) -> PreflightIssue:
+    if isinstance(exc, PluginCompatibilityError):
+        code = "PLUGIN_API_INCOMPATIBLE"
+    elif isinstance(exc, FileNotFoundError):
+        code = "RESOURCE_MISSING"
+    elif isinstance(exc, KeyError):
+        code = "STRATEGY_NOT_REGISTERED"
+    elif isinstance(exc, (ValueError, TypeError)):
+        code = "CONFIG_INVALID"
+    else:
+        code = "PLUGIN_LOAD_FAILED"
+    return PreflightIssue(code=code, message=f"{type(exc).__name__}: {exc}")
+
+
+def _publish_setup_blocked(
+    *,
+    staging: Path,
+    final: Path,
+    run_id: str,
+    start: str | None,
+    end: str | None,
+    exc: Exception,
+) -> Path:
+    """Publish a minimal Preflight receipt when setup cannot be resolved."""
+    issue = _setup_issue(exc)
+    report = PreflightReport(
+        request_id=run_id,
+        strategy_ids=(),
+        checked_at=datetime.now(timezone.utc).isoformat(),
+        checks={"setup": "BLOCK"},
+        warnings=(),
+        blocking_reasons=(issue,),
+        preflight_status=PreflightStatus.BLOCKED.value,
+    )
+    write_json(staging / "preflight_report.json", report.to_dict())
+    manifest = {
+        "schema_version": "admission_manifest/1.1",
+        "run_id": run_id,
+        "start": start,
+        "end": end,
+        "preflight_status": PreflightStatus.BLOCKED.value,
+        "run_status": None,
+        "review_decision": None,
+        "overall_status": PreflightStatus.BLOCKED.value,
+        "preflight_report": "preflight_report.json",
+        "errors": [issue.code, issue.message],
+    }
+    write_json(staging / "manifest.json", manifest)
+    write_json(staging / "run_status.json", {
+        "schema_version": "run_status/1.1",
+        "run_id": run_id,
+        "status": "BLOCKED",
+        "errors": [issue.message],
+        "preflight_status": PreflightStatus.BLOCKED.value,
+        "run_status": None,
+        "review_decision": None,
+        "overall_status": PreflightStatus.BLOCKED.value,
+    })
+    publish_run(staging, final)
+    manifest["artifacts"] = artifact_hashes(final)
+    write_json(final / "manifest.json", manifest)
+    return final
+
+
+def _run_plan(
+    *,
+    config: RunConfig,
+    config_sha256: str,
+    specs: list[StrategySpec],
+    cards: list[Any],
+    snapshots: list[Any],
+    provider: MarketDataProvider,
+    scenario_list: list[ExecutionScenario],
+    project_root: Path,
+    screening: dict[str, Any],
+) -> dict[str, Any]:
+    """Freeze every mutable input before the formal Run starts."""
+    return {
+        "schema_version": "run_plan/1.0",
+        "run_id": config.run_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "strategy_roster": [
+            {
+                "strategy_id": spec.strategy_id,
+                "strategy_version": spec.version,
+                "plugin_distribution": spec.plugin_distribution,
+                "plugin_version": spec.plugin_version,
+                "plugin_api_version": spec.plugin_api_version,
+                "plugin_source_hash": spec.plugin_source_hash,
+                "plugin_entry_point": spec.plugin_entry_point,
+                "card_sha256": card.sha256,
+            }
+            for spec, card in zip(specs, cards)
+        ],
+        "data_source_plugin": dict(getattr(provider, "plugin_metadata", {})),
+        "provider": {
+            "provider_id": provider.provider_id,
+            "api_version": provider.api_version,
+        },
+        "data_snapshot": snapshot_json(snapshots),
+        "screening": screening,
+        "resolved_config": {
+            "schema_version": config.schema_version,
+            "sha256": config_sha256,
+            "start": config.start,
+            "end": config.end,
+            "allocations": [item.__dict__ for item in config.allocations],
+        },
+        "periods": config.periods.__dict__,
+        "execution_scenarios": [item.__dict__ for item in scenario_list],
+        "primary_scenario": config.primary_scenario,
+        "expected_artifacts": [
+            "manifest.json", "run_status.json", "data_snapshot.json",
+            "strategy_board.csv", "decision_table.csv",
+        ],
+        "source_revision": git_state(project_root),
+    }
+
+
 def run_registered(
     root: Path, project_root: Path, strategy_ids: list[str] | None, start: str | None, end: str | None,
     output_root: Path, run_id: str, weights_text: str | None = None, cost: float | None = None,
@@ -423,63 +548,65 @@ def run_registered(
     config_path: Path | None = None, all_scenarios: bool = False,
 ) -> Path:
     output_root = resolve_output_root(project_root, output_root, kind="runs")
-    if config_path is None:
-        roster_path = extension_resource(project_root, "config", "paper_roster_v1.yaml")
-        config_path = roster_path if roster_path.exists() else None
-    config = load_config(config_path, run_id=run_id, start=start, end=end, output_root=output_root,
-                         weights_text=weights_text, cost=cost, capital_base_cny=capital_base_cny,
-                         min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
-        participation_rate=participation_rate) if config_path else _default_config(
-        root, project_root, output_root, run_id, start or "2021-01-01", end, strategy_ids, weights_text,
-        cost if cost is not None else 0.0015,
-        capital_base_cny if capital_base_cny is not None else 10_000_000.0,
-        min_amount_cny if min_amount_cny is not None else 20_000_000.0,
-        max_open_gap if max_open_gap is not None else 0.07,
-        participation_rate if participation_rate is not None else 0.02,
-    )
-    # Freeze both the selected resource file and the resolved CLI overrides.
-    # Hashing only ``config.extra`` would miss changes to the roster, periods,
-    # scenarios or allocations after the resources moved to extensions.
-    config_source_hash = sha256_file(config_path) if config_path and config_path.exists() else ""
-    config_sha256 = hashlib.sha256(json.dumps({
-        "source_hash": config_source_hash,
-        "resolved": config.__dict__,
-    }, sort_keys=True, default=str).encode()).hexdigest()
-    strategy_ids = strategy_ids or [item.strategy_id for item in config.allocations if item.is_runnable]
-    if not strategy_ids:
-        raise ValueError("no ACTIVE or SHADOW strategies are configured")
-    specs = resolve_registry(project_root, strategy_ids)
-    cards = [load_card(spec.card_path) for spec in specs]
-    run_states = {item.strategy_id: item.run_state for item in config.allocations if item.enabled}
-    family_ids = {item.strategy_id: item.family_id or "unclassified" for item in config.allocations}
-    base_allocation = resolve_base_allocations(config, specs, cards)
-    allocations = {sid: item.base_weight for sid, item in base_allocation.items()}
-    # ── Hard-validate card↔spec identity / contract for ALL sleeve modes ──
-    # (Previously nested under the standalone branch; the portfolio path silently
-    # skipped these checks, which is why admission manifests looked PASS even
-    # when registry↔config weights diverged.  Now we always raise.)
-    for spec, card in zip(specs, cards):
-        is_multiplicative = _is_multiplicative(card)
-        allocation = allocations.get(spec.strategy_id, 0.0)
-        state = run_states.get(spec.strategy_id, "ACTIVE")
-        if config.sleeve_mode == "portfolio" and state == "ACTIVE" and allocation <= 0 and not is_multiplicative:
-            raise ValueError(
-                f"selected strategy has no positive portfolio allocation: {spec.strategy_id}"
-            )
-        validate_card_against_runtime(
-            card,
-            strategy_id=spec.strategy_id, version=spec.version,
-            hold_days=spec.hold_days, entry_model=spec.entry_model,
-            role=spec.role,
-            allocation=allocation if (config.sleeve_mode == "portfolio" and state == "ACTIVE" and not is_multiplicative) else None,
+    staging, final = prepare_run(output_root, run_id)
+    try:
+        if config_path is None:
+            roster_path = extension_resource(project_root, "config", "paper_roster_v1.yaml")
+            config_path = roster_path if roster_path.exists() else None
+        config = load_config(
+            config_path, run_id=run_id, start=start, end=end, output_root=output_root,
+            weights_text=weights_text, cost=cost, capital_base_cny=capital_base_cny,
+            min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
+            participation_rate=participation_rate,
+        ) if config_path else _default_config(
+            root, project_root, output_root, run_id, start or "2021-01-01", end,
+            strategy_ids or [], weights_text,
+            cost if cost is not None else 0.0015,
+            capital_base_cny if capital_base_cny is not None else 10_000_000.0,
+            min_amount_cny if min_amount_cny is not None else 20_000_000.0,
+            max_open_gap if max_open_gap is not None else 0.07,
+            participation_rate if participation_rate is not None else 0.02,
         )
-    provider = local_provider_from_config(root, project_root, config.data)
-    calendar, benchmark = _calendar(provider, config.start, config.end, config.benchmark_id)
+        config_source_hash = sha256_file(config_path) if config_path and config_path.exists() else ""
+        config_sha256 = hashlib.sha256(json.dumps({
+            "source_hash": config_source_hash,
+            "resolved": config.__dict__,
+        }, sort_keys=True, default=str).encode()).hexdigest()
+        strategy_ids = strategy_ids or [item.strategy_id for item in config.allocations if item.is_runnable]
+        if not strategy_ids:
+            raise ValueError("no ACTIVE or SHADOW strategies are configured")
+        specs = resolve_registry(project_root, strategy_ids)
+        cards = [load_card(spec.card_path) for spec in specs]
+        run_states = {item.strategy_id: item.run_state for item in config.allocations if item.enabled}
+        family_ids = {item.strategy_id: item.family_id or "unclassified" for item in config.allocations}
+        base_allocation = resolve_base_allocations(config, specs, cards)
+        allocations = {sid: item.base_weight for sid, item in base_allocation.items()}
+        for spec, card in zip(specs, cards):
+            is_multiplicative = _is_multiplicative(card)
+            allocation = allocations.get(spec.strategy_id, 0.0)
+            state = run_states.get(spec.strategy_id, "ACTIVE")
+            if config.sleeve_mode == "portfolio" and state == "ACTIVE" and allocation <= 0 and not is_multiplicative:
+                raise ValueError(
+                    f"selected strategy has no positive portfolio allocation: {spec.strategy_id}"
+                )
+            validate_card_against_runtime(
+                card,
+                strategy_id=spec.strategy_id, version=spec.version,
+                hold_days=spec.hold_days, entry_model=spec.entry_model,
+                role=spec.role,
+                allocation=allocation if (
+                    config.sleeve_mode == "portfolio" and state == "ACTIVE" and not is_multiplicative
+                ) else None,
+            )
+        provider = local_provider_from_config(root, project_root, config.data)
+    except Exception as exc:
+        return _publish_setup_blocked(
+            staging=staging, final=final, run_id=run_id, start=start, end=end, exc=exc,
+        )
 
     # Admission treats regime as an observation. Applying a policy here would
     # make the gate an unreviewed timing strategy during selection.
     daily_activation = pd.DataFrame()
-    staging, final = prepare_run(output_root, config.run_id)
     errors: list[str] = []
     preflight_status = PreflightStatus.READY.value
     # ── Phase 1 containers ──
@@ -565,7 +692,14 @@ def run_registered(
         # ── Stage 1: Preflight gate ─────────────────────────────────
         # Nothing below this point is allowed to build signals or simulate
         # fills until the cheap deterministic checks have passed.
-        screening = config.extra.get("preflight", {}).get("screening")
+        screening_settings = config.extra.get("preflight", {}).get("screening")
+        screening = execute_screening(
+            root=root,
+            specs=specs,
+            provider=provider,
+            settings=screening_settings if isinstance(screening_settings, dict) else None,
+        )
+        write_json(staging / "screening_report.json", screening)
         preflight_report = evaluate_preflight(
             request_id=config.run_id,
             strategy_ids=strategy_ids,
@@ -573,7 +707,8 @@ def run_registered(
             cards=cards,
             config=config,
             snapshots=snapshots,
-            screening=screening if isinstance(screening, dict) else None,
+            provider=provider,
+            screening=screening,
             checked_at=datetime.now(timezone.utc).isoformat(),
         )
         preflight_status = preflight_report.preflight_status
@@ -591,6 +726,21 @@ def run_registered(
                 staging=staging,
                 final=final,
             )
+
+        write_json(staging / "run_plan.json", _run_plan(
+            config=config,
+            config_sha256=config_sha256,
+            specs=specs,
+            cards=cards,
+            snapshots=snapshots,
+            provider=provider,
+            scenario_list=scenario_list,
+            project_root=project_root,
+            screening=screening,
+        ))
+        # These reads belong to Run and happen only after the immutable plan is
+        # written and Preflight has returned READY.
+        calendar, benchmark = _calendar(provider, config.start, config.end, config.benchmark_id)
 
         # ── Build RuntimeSpec for each strategy ──
         runtime_specs = {}
@@ -756,10 +906,6 @@ def run_registered(
                 for row in strategy_rows:
                     if row.get("strategy_id") == target and row.get("engineering_status") == "PASS":
                         row["engineering_status"] = "WARN"
-                errors.append(
-                    f"coordination_warning:{warning.get('exception_type', 'Unknown')}:"
-                    f"{warning.get('message', '')}"
-                )
         if coordination_warnings:
             warnings_frame = pd.DataFrame(coordination_warnings)
             warnings_frame.to_csv(staging / "coordination_warnings.csv", index=False)
@@ -868,6 +1014,8 @@ def run_registered(
 
             print("COLLECTED_ERRORS:", errors, file=_sys.stderr)
             raise RuntimeError("all selected strategies failed")
+        if errors:
+            raise RuntimeError("run incomplete; one or more selected strategies failed")
 
         # ── Build engineering status rows ──
         for spec, card in zip(specs, cards):
@@ -1090,6 +1238,9 @@ def run_registered(
                             if row.get("strategy_id") == sid and row.get("engineering_status") == "PASS":
                                 row["engineering_status"] = "RISK_BLOCKED"
 
+        if errors:
+            raise RuntimeError("run failed mandatory risk validation")
+
         # ── Trial census with signal detail ──
         all_signal_frames: dict[str, pd.DataFrame] = {}
         for spec in specs:
@@ -1238,10 +1389,15 @@ def run_registered(
                         "version": spec.plugin_version,
                         "api_version": spec.plugin_api_version,
                         "source_hash": spec.plugin_source_hash,
+                        "entry_point": spec.plugin_entry_point,
                     }
                     for spec in specs
                 ],
-                "data_source": {"provider_id": provider.provider_id, "api_version": provider.api_version},
+                "data_source": {
+                    **dict(getattr(provider, "plugin_metadata", {})),
+                    "provider_id": provider.provider_id,
+                    "provider_api_version": provider.api_version,
+                },
             },
             "analysis_v2": ({"status": "AVAILABLE", "package_version": contract.package_version,
                               "api_version": contract.api_version, "lock_file": "dependency/analysis_v2.lock.yaml",
@@ -1255,6 +1411,7 @@ def run_registered(
             "accounting_schema_version": "chronological_capital_v2",
             "coordination_warnings": coordination_warnings,
             "preflight_report": "preflight_report.json",
+            "run_plan": "run_plan.json",
             "preflight_status": preflight_status,
             "run_status": workflow_run_status,
             "review_decision": review_decision,

@@ -72,7 +72,18 @@ def test_financial_indicator_alias_is_a_carry_forward_pit_snapshot(tmp_path):
     class AliasCard:
         data_sources = [{"logical_name": "fina.indicator"}]
 
-    snapshot = snapshot_sources(tmp_path, [AliasCard()], "2026-07-23", "2026-07-23")[0]
+    class Provider:
+        carry_forward_sources = {"fina.indicator"}
+
+        def source_files(self, _name):
+            return [path]
+
+        def source_required_columns(self, _name):
+            return {"stock_code", "pub_date", "stat_date"}
+
+    snapshot = snapshot_sources(
+        tmp_path, [AliasCard()], "2026-07-23", "2026-07-23", provider=Provider(),
+    )[0]
 
     assert snapshot.status == "WARN"
     assert "source_ends_before_run" in snapshot.issues

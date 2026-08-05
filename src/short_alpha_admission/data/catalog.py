@@ -174,35 +174,17 @@ def _date_range(paths: list[Path]) -> tuple[str | None, str | None]:
     return str(values.min().date()), str(values.max().date())
 
 
-def _paths_for_source(root: Path, logical_name: str) -> list[Path]:
+def _paths_for_source(root: Path, logical_name: str, provider: object = None) -> list[Path]:
+    resolver = getattr(provider, "source_files", None)
+    if callable(resolver):
+        return [Path(path) for path in resolver(logical_name)]
+    # Core supports a provider-neutral convention for small custom sources.
+    # Vendor layouts belong to the data-source extension and are intentionally
+    # not guessed here.
     data = root / "data"
-    mapping = {
-        "stock_daily": [data / "stocks", data / "daily_refresh" / "stock_daily"],
-        "benchmark_csi1000": [data / "benchmark" / "benchmark_csi1000.parquet"],
-        "daily_basic": [data / "tushare" / "daily_basic", data / "daily_refresh" / "daily_basic"],
-        "daily_basic.turnover_rate_f": [data / "tushare" / "daily_basic", data / "daily_refresh" / "daily_basic"],
-        "stk_limit": [data / "tushare" / "stk_limit", data / "daily_refresh" / "stk_limit"],
-        "moneyflow": [data / "tushare" / "moneyflow", data / "daily_refresh" / "moneyflow"],
-        "lhb_detail_summary": [data / "tushare" / "lhb_detail" / "lhb_detail_full.parquet", data / "lhb_full.parquet"],
-        # ``industry_pit`` is the canonical contract name used by the E5c
-        # card; keep the source-specific alias pointing at the same frozen
-        # SW2021 membership file for compatibility with older cards.
-        "industry_pit": [data / "industry_pit" / "sw2021_membership_daily.parquet"],
-        "industry_pit.sw2021_membership_daily": [data / "industry_pit" / "sw2021_membership_daily.parquet"],
-        "option_pcr": [data / "cross_asset" / "option_pcr.parquet", data / "option" / "option_pcr.parquet", data / "options" / "option_pcr.parquet"],
-        "e5c_factor_cache": [
-            data / "factor_cache" / "e5c_embedded_v2",
-        ],
-        "stock_basic": [data / "tushare" / "stock_basic"],
-        "st_flags_pit": [data / "tushare" / "namechange"],
-        "fina_indicator": [data / "tushare" / "fina_indicator"],
-        "fina.indicator": [data / "tushare" / "fina_indicator"],
-        "gdhs.daily": [data / "tushare" / "gdhs_daily_rebuilt.parquet"],
-        "universe.csi1000_pit": [data / "tushare" / "index_weight" / "csi1000_pit.parquet"],
-        "universe_csi1000_pit": [data / "tushare" / "index_weight" / "csi1000_pit.parquet"],
-    }
+    mapping = [data / logical_name, data / f"{logical_name}.parquet"]
     matches: list[Path] = []
-    for candidate in mapping.get(logical_name, []):
+    for candidate in mapping:
         if candidate.is_file():
             matches.append(candidate)
         elif candidate.is_dir():
@@ -210,24 +192,11 @@ def _paths_for_source(root: Path, logical_name: str) -> list[Path]:
     return matches
 
 
-def _missing_required_columns(paths: list[Path], logical_name: str) -> list[str]:
-    expected = {
-        "stock_daily": {"trade_date", "close"},
-        "benchmark_csi1000": {"trade_date", "close", "daily_return"},
-        "daily_basic": {"trade_date"},
-        "daily_basic.turnover_rate_f": {"trade_date", "turnover_rate_f"},
-        "stk_limit": {"trade_date"},
-        "moneyflow": {"trade_date"},
-        "fina_indicator": {"stock_code", "pub_date", "stat_date"},
-        "fina.indicator": {"stock_code", "pub_date", "stat_date"},
-        "lhb_detail_summary": {"上榜日", "代码"},
-        "industry_pit": {"trade_date"},
-        "industry_pit.sw2021_membership_daily": {"trade_date"},
-        "option_pcr": {"trade_date", "pcr_volume"},
-        "gdhs.daily": {"trade_date", "source_ann_date", "source_end_date", "gdhs_count_current"},
-        "universe.csi1000_pit": {"snapshot_date", "stock_code", "weight"},
-        "universe_csi1000_pit": {"snapshot_date", "stock_code", "weight"},
-    }.get(logical_name)
+def _missing_required_columns(
+    paths: list[Path], logical_name: str, provider: object = None,
+) -> list[str]:
+    contract = getattr(provider, "source_required_columns", None)
+    expected = set(contract(logical_name)) if callable(contract) else set()
     if not expected or not paths:
         return []
     try:
@@ -381,12 +350,12 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
                 source_specs[name] = spec
     snapshots: list[SourceSnapshot] = []
     for name, spec in sorted(source_specs.items()):
-        paths = _paths_for_source(root, name)
+        paths = _paths_for_source(root, name, provider)
         size, fingerprint = _file_fingerprint(paths) if paths else (0, "missing")
         date_min, date_max = _date_range(paths) if paths else (None, None)
         issues: list[str] = []
         status = "PASS"
-        schema_issues = _missing_required_columns(paths, name)
+        schema_issues = _missing_required_columns(paths, name, provider)
         if schema_issues:
             status, issues = "BLOCK", schema_issues
         if not paths:
@@ -395,12 +364,7 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
             # Slow-moving PIT maps and sparse event feeds are intentionally
             # carried forward/empty on quiet dates; they are not stale daily
             # bars and must not be treated as missing current-day rows.
-            carry_forward = {
-                "industry_pit", "industry_pit.sw2021_membership_daily",
-                "universe_csi1000_pit", "universe.csi1000_pit", "st_flags_pit",
-                "fina_indicator", "fina.indicator",
-                "lhb_detail_summary",
-            }
+            carry_forward = set(getattr(provider, "carry_forward_sources", ()))
             status = "WARN" if name in carry_forward else "BLOCK"
             issues = ["source_ends_before_run"]
         elif status == "PASS" and end and date_min and date_min > end:

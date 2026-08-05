@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .discovery import discover, load
+from .discovery import discover, load_catalog
 
 
 def _catalog(project_root: Path):
@@ -13,15 +13,13 @@ def _catalog(project_root: Path):
             "no policy extension is installed; install the sibling extensions project "
             "with `pip install -e ./extensions`"
         )
-    catalogs = [load(entry) for entry in entries]
+    catalogs = [
+        load_catalog(entry, kind="policy", required_methods=("resolve_policy",))
+        for entry in entries
+    ]
     if len(catalogs) != 1:
         raise RuntimeError("multiple policy catalogs are installed")
-    catalog = catalogs[0]
-    if callable(catalog) and not hasattr(catalog, "resolve_policy"):
-        catalog = catalog()
-    if not hasattr(catalog, "resolve_policy"):
-        raise TypeError("policy catalog must expose resolve_policy(policy_id)")
-    return catalog
+    return catalogs[0]
 
 
 def resolve_policy(policy_id: str, *, project_root: Path) -> Any:

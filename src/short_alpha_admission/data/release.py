@@ -18,7 +18,7 @@ from short_alpha_admission.infrastructure.paths import data_release_root
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.data.health import source_health
 from short_alpha_admission.contracts.status import (
-    PreflightStatus, RunStatus, ReviewDecision, derive_overall_status, validate_stage_state,
+    PreflightStatus, derive_overall_status, validate_stage_state,
 )
 
 
@@ -227,16 +227,12 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         "read_set_sha256": read_set_sha256,
         "read_set_file": "read_set_manifest.json",
         "preflight_status": preflight_status,
-        # A blocked data release is a preflight receipt, not a completed run.
-        # Keep the later stage explicitly absent instead of creating the
-        # illegal BLOCKED + SUCCEEDED combination.
-        "run_status": RunStatus.SUCCEEDED.value if preflight_status == PreflightStatus.READY.value else None,
-        "review_decision": ReviewDecision.NO_DECISION.value if preflight_status == PreflightStatus.READY.value else None,
-        "overall_status": derive_overall_status(
-            preflight_status,
-            RunStatus.SUCCEEDED.value if preflight_status == PreflightStatus.READY.value else None,
-            ReviewDecision.NO_DECISION.value if preflight_status == PreflightStatus.READY.value else None,
-        ),
+        # A data release is evidence for Preflight, not a strategy Run or a
+        # Review.  Later stages therefore remain absent regardless of whether
+        # the release itself is ready.
+        "run_status": None,
+        "review_decision": None,
+        "overall_status": derive_overall_status(preflight_status, None, None),
     }
     validate_stage_state(
         manifest["preflight_status"], manifest["run_status"], manifest["review_decision"],

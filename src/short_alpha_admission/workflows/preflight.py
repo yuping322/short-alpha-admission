@@ -10,7 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+import pandas as pd
+
 from short_alpha_admission.contracts.status import PreflightStatus
+from short_alpha_admission.plugins.discovery import CORE_PLUGIN_API_VERSION
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,110 @@ def _screening_issues(screening: Mapping[str, Any] | None) -> tuple[list[Preflig
     )], []
 
 
+def execute_screening(
+    *,
+    root: Path,
+    specs: Iterable[Any],
+    provider: Any,
+    settings: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Run an optional fixed-period, low-cost strategy screen.
+
+    The result is calculated here; a caller-supplied ``status`` is ignored so
+    configuration cannot declare itself PASS.  Screening builds signals over a
+    predeclared short interval and optionally measures a rough close-to-close
+    forward return.  It never creates a formal Review decision.
+    """
+    if not settings or not bool(settings.get("enabled", False)):
+        return {"status": "NOT_RUN", "reason": "screening_disabled"}
+    start = str(settings.get("start", ""))[:10]
+    end = str(settings.get("end", ""))[:10]
+    if not start or not end or start > end:
+        return {"status": "FAIL", "reason": "screening_requires_fixed_start_and_end"}
+
+    from short_alpha_admission.contracts.signals import validate_signals
+    from short_alpha_admission.market_data.contracts import DataRequest
+
+    rows: list[dict[str, Any]] = []
+    returns: list[float] = []
+    try:
+        for spec in specs:
+            if bool(getattr(spec, "uses_market_data_provider", False)):
+                signals, _observations = spec.builder(
+                    Path(root), start, end, data_provider=provider,
+                )
+            else:
+                signals, _observations = spec.builder(Path(root), start, end)
+            signals = signals.copy()
+            if not signals.empty:
+                validate_signals(signals)
+            signal_days = int(signals["signal_date"].nunique()) if "signal_date" in signals else 0
+            row = {
+                "strategy_id": str(spec.strategy_id),
+                "signal_count": int(len(signals)),
+                "signal_days": signal_days,
+                "mean_forward_return": None,
+            }
+            if not signals.empty and {"signal_date", "stock_code"}.issubset(signals):
+                codes = signals["stock_code"].dropna().astype(str).unique().tolist()
+                prices = provider.read(
+                    "stock_daily", DataRequest.build(start=start, end=end, stock_codes=codes),
+                ).copy()
+                if not prices.empty and {"trade_date", "stock_code", "close"}.issubset(prices):
+                    prices["trade_date"] = pd.to_datetime(prices["trade_date"], errors="coerce")
+                    prices["close"] = pd.to_numeric(prices["close"], errors="coerce")
+                    prices = prices.sort_values(["stock_code", "trade_date"])
+                    hold_days = max(1, int(getattr(spec, "hold_days", 1)))
+                    prices["screen_forward_return"] = prices.groupby("stock_code")["close"].transform(
+                        lambda values: values.shift(-hold_days) / values - 1.0
+                    )
+                    signal_keys = signals[["signal_date", "stock_code"]].copy()
+                    signal_keys["signal_date"] = pd.to_datetime(signal_keys["signal_date"], errors="coerce")
+                    measured = signal_keys.merge(
+                        prices[["trade_date", "stock_code", "screen_forward_return"]],
+                        left_on=["signal_date", "stock_code"],
+                        right_on=["trade_date", "stock_code"],
+                        how="left",
+                    )["screen_forward_return"].dropna()
+                    if not measured.empty:
+                        row["mean_forward_return"] = float(measured.mean())
+                        returns.extend(float(value) for value in measured)
+            rows.append(row)
+    except Exception as exc:
+        return {
+            "status": "FAIL",
+            "reason": f"screening_execution_failed:{type(exc).__name__}:{exc}",
+            "period": {"start": start, "end": end},
+            "metrics": rows,
+        }
+
+    total_signals = sum(int(row["signal_count"]) for row in rows)
+    total_days = sum(int(row["signal_days"]) for row in rows)
+    aggregate_return = float(pd.Series(returns).mean()) if returns else None
+    thresholds = dict(settings.get("thresholds") or {})
+    failures: list[str] = []
+    if total_signals < int(thresholds.get("min_signal_count", 1)):
+        failures.append("signal_count_below_minimum")
+    if total_days < int(thresholds.get("min_signal_days", 1)):
+        failures.append("signal_days_below_minimum")
+    if "min_mean_forward_return" in thresholds:
+        minimum = float(thresholds["min_mean_forward_return"])
+        if aggregate_return is None or aggregate_return < minimum:
+            failures.append("mean_forward_return_below_minimum")
+    return {
+        "status": "FAIL" if failures else "PASS",
+        "reason": ";".join(failures) if failures else "screening_thresholds_passed",
+        "period": {"start": start, "end": end},
+        "thresholds": thresholds,
+        "aggregate": {
+            "signal_count": total_signals,
+            "signal_days": total_days,
+            "mean_forward_return": aggregate_return,
+        },
+        "metrics": rows,
+    }
+
+
 def evaluate_preflight(
     *,
     request_id: str,
@@ -80,6 +187,7 @@ def evaluate_preflight(
     cards: Iterable[Any],
     config: Any,
     snapshots: Iterable[Any] = (),
+    provider: Any = None,
     screening: Mapping[str, Any] | None = None,
     checked_at: str,
 ) -> PreflightReport:
@@ -94,6 +202,22 @@ def evaluate_preflight(
     blocking: list[PreflightIssue] = []
     warnings: list[PreflightIssue] = []
     checks: dict[str, str] = {}
+
+    plugin_versions = {
+        str(getattr(spec, "plugin_api_version", ""))
+        for spec in specs_list
+    }
+    if provider is not None:
+        plugin_versions.add(str(getattr(provider, "plugin_api_version", "")))
+    incompatible = sorted(version for version in plugin_versions if version != CORE_PLUGIN_API_VERSION)
+    if incompatible:
+        blocking.append(_issue(
+            "PLUGIN_API_INCOMPATIBLE",
+            f"plugin API versions {incompatible!r} do not match core API {CORE_PLUGIN_API_VERSION}",
+        ))
+        checks["plugin_api"] = "BLOCK"
+    else:
+        checks["plugin_api"] = "PASS"
 
     if not selected:
         blocking.append(_issue("NO_STRATEGIES", "no strategy was selected for this request"))
@@ -185,4 +309,4 @@ def evaluate_preflight(
     )
 
 
-__all__ = ["PreflightIssue", "PreflightReport", "evaluate_preflight"]
+__all__ = ["PreflightIssue", "PreflightReport", "evaluate_preflight", "execute_screening"]

@@ -190,6 +190,11 @@ Preflight 是正式运行前的低成本筛查，回答：
 - screening 结果单独保存，不进入正式 ReviewBundle；
 - 禁止根据 screening 结果临时改参数后在同一请求中重新筛选。
 
+实现约束：启用 screening 时必须在配置中预先给出固定 `start`、`end` 和
+`thresholds`。核心实际调用扩展策略 builder 生成短区间信号，并计算信号数、
+信号日数及可选的粗略持有期收益；配置中的自报 `status` 会被忽略。结果写入
+`screening_report.json` 并冻结进 `run_plan.json`。
+
 ### 4.4 状态
 
 #### `READY`
@@ -969,6 +974,8 @@ reporting   -/-> formal decision calculation
 - CLI 返回非零退出码；
 - 不触发 Review。
 
+CLI 退出码固定为 `2`。
+
 ### 13.2 Run 错误
 
 - 状态设为 `FAILED`；
@@ -976,10 +983,13 @@ reporting   -/-> formal decision calculation
 - CLI 返回非零退出码；
 - 不触发正式 Review。
 
+CLI 退出码固定为 `3`；若异常在 CLI 边界直接传播，任何非零值都视为运行失败。
+
 ### 13.3 Review 错误
 
 - 若证据可信且门槛失败，返回 `REJECT`；
 - 若证据不足或 Review 计算失败，返回 `NO_DECISION`；
+- `NO_DECISION` 的 CLI 退出码固定为 `4`；`OK` 与 `REJECT` 都是已完成的业务结论，退出码为 `0`。
 - `NO_DECISION` 返回非零流程结果或进入明确的人工处理队列；
 - 不得将 `NO_DECISION` 自动转换成 `REJECT`。
 

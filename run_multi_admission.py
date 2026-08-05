@@ -11,7 +11,7 @@ SRC = PROJECT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from short_alpha_admission.runner import run_registered
+from short_alpha_admission.entry.runner import exit_code_for_run, run_registered
 from short_alpha_admission.paths import canonical_output_root
 
 
@@ -32,7 +32,7 @@ def main() -> int:
     parser.add_argument("--all-scenarios", action="store_true")
     args = parser.parse_args()
     ids = [item.strip() for item in args.strategies.split(",") if item.strip()] if args.strategies else None
-    run_registered(
+    result = run_registered(
         root=ROOT, project_root=PROJECT, strategy_ids=ids, start=args.start, end=args.end,
         output_root=Path(args.output_root), run_id=args.run_id, weights_text=args.weights,
         cost=args.cost, capital_base_cny=args.capital_base_cny,
@@ -41,7 +41,7 @@ def main() -> int:
         config_path=Path(args.config) if args.config else None,
         all_scenarios=args.all_scenarios,
     )
-    return 0
+    return exit_code_for_run(result)
 
 
 if __name__ == "__main__":

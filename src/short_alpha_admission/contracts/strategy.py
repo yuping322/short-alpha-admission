@@ -37,6 +37,7 @@ class StrategySpec:
     plugin_version: str = ""
     plugin_api_version: str = "1"
     plugin_source_hash: str = ""
+    plugin_entry_point: str = ""
 
 
 __all__ = ["StrategyBuilder", "StrategySpec"]

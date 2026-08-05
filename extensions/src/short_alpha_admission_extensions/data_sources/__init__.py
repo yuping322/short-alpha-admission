@@ -10,8 +10,11 @@ class DataSourceCatalog:
     plugin_api_version = "1"
     catalog_id = "short_alpha_admission_extensions"
     version = "0.1.0"
+    default_provider_id = "local_tushare"
 
     def provider_factory(self, provider_id: str, *, root: Path, project_root: Path, config: Any):
+        if provider_id == "default":
+            provider_id = self.default_provider_id
         if provider_id != "local_tushare":
             raise KeyError(f"unsupported data provider: {provider_id}")
         configured_data_root = getattr(config, "root", None)
@@ -27,6 +30,26 @@ class DataSourceCatalog:
             strict=bool(getattr(config, "strict", True)),
             factor_cache_root=factor_root,
         )
+
+    @staticmethod
+    def canonical_code(value: object) -> str:
+        from .refresh_normalize import canonical_code
+        return canonical_code(value)
+
+    @staticmethod
+    def normalize(dataset_id: str, frame):
+        from .refresh_normalize import normalize
+        return normalize(dataset_id, frame)
+
+    @staticmethod
+    def validate(dataset_id: str, frame, trade_date: str):
+        from .refresh_validate import validate
+        return validate(dataset_id, frame, trade_date)
+
+    @staticmethod
+    def publish_dataset(data_root: Path, dataset_id: str, incoming, **kwargs):
+        from .refresh_publish import publish_dataset
+        return publish_dataset(data_root, dataset_id, incoming, **kwargs)
 
 
 plugin = DataSourceCatalog()

@@ -79,50 +79,50 @@ class ReadRecord:
 
 CONTRACTS: dict[str, DatasetContract] = {
     "stock_daily": DatasetContract(
-        "stock_daily", "local_tushare/1.0", ("stock_code", "trade_date"),
+        "stock_daily", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "open", "high", "low", "close", "volume_shares", "amount_cny", "vwap"),
         "T_CLOSE", "prices=CNY/share; volume_shares=shares; amount_cny=CNY; vwap=CNY/share", "PASS",
     ),
     "daily_basic": DatasetContract(
-        "daily_basic", "local_tushare/1.0", ("stock_code", "trade_date"),
+        "daily_basic", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "pb", "circ_mv_cny", "turnover_rate_f_pct"),
         "T_AFTER_CLOSE_POLICY", "circ_mv_cny=CNY; turnover_rate_f_pct=percentage points", "PASS",
     ),
     "moneyflow": DatasetContract(
-        "moneyflow", "local_tushare/1.0", ("stock_code", "trade_date"),
+        "moneyflow", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "net_mf_amount_cny", "net_mf_volume_shares"),
         "T_AFTER_CLOSE_POLICY", "net_mf_amount_cny=CNY; net_mf_volume_shares=shares", "PASS",
     ),
     "stk_limit": DatasetContract(
-        "stk_limit", "local_tushare/1.0", ("stock_code", "trade_date"),
+        "stk_limit", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "up_limit", "down_limit"),
         "T_PREOPEN", "prices=CNY/share", "PASS",
     ),
     "stock_basic": DatasetContract(
-        "stock_basic", "local_tushare/1.0", ("stock_code",),
+        "stock_basic", "market_data/1.0", ("stock_code",),
         ("stock_code", "is_st_static"),
         "STATIC_SNAPSHOT", "static security metadata", "WARN",
     ),
     "trade_calendar": DatasetContract(
-        "trade_calendar", "local_tushare/1.0", ("exchange", "trade_date"),
+        "trade_calendar", "market_data/1.0", ("exchange", "trade_date"),
         ("exchange", "trade_date", "is_open"),
         "T_PREOPEN", "calendar flags", "PASS",
     ),
     "benchmark_csi1000": DatasetContract(
-        "benchmark_csi1000", "local_tushare/1.0", ("trade_date",),
+        "benchmark_csi1000", "market_data/1.0", ("trade_date",),
         ("trade_date", "close", "daily_return"),
         "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
     ),
     "industry_pit": DatasetContract(
-        "industry_pit", "local_tushare/1.0", ("stock_code", "trade_date"),
+        "industry_pit", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "industry_l2"), "T_CLOSE", "SW2021 industry membership", "PASS",
     ),
     "option_pcr": DatasetContract(
-        "option_pcr", "local_tushare/1.0", ("trade_date",),
+        "option_pcr", "market_data/1.0", ("trade_date",),
         ("trade_date", "pcr_volume"), "T_AFTER_CLOSE_POLICY", "PCR ratio", "WARN",
     ),
     "lhb_detail_summary": DatasetContract(
-        "lhb_detail_summary", "local_tushare/1.0", ("stock_code", "trade_date", "event_id"),
+        "lhb_detail_summary", "market_data/1.0", ("stock_code", "trade_date", "event_id"),
         ("stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint"),
         "T_AFTER_CLOSE_POLICY", "event amounts=CNY", "WARN",
     ),
@@ -132,17 +132,17 @@ CONTRACTS: dict[str, DatasetContract] = {
         "T_AFTER_CLOSE_POLICY", "factor scores", "WARN",
     ),
     "universe_csi1000": DatasetContract(
-        "universe_csi1000", "local_tushare/1.0", ("stock_code",),
+        "universe_csi1000", "market_data/1.0", ("stock_code",),
         ("stock_code",),
         "SNAPSHOT_ASOF_APPROXIMATE", "constituent snapshot", "WARN",
     ),
     "universe_csi1000_pit": DatasetContract(
-        "universe_csi1000_pit", "local_tushare/1.0", ("snapshot_date", "stock_code"),
+        "universe_csi1000_pit", "market_data/1.0", ("snapshot_date", "stock_code"),
         ("snapshot_date", "stock_code", "weight"),
         "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
     ),
     "gdhs_daily": DatasetContract(
-       "gdhs_daily", "local_tushare/1.1", ("stock_code", "trade_date"),
+       "gdhs_daily", "market_data/1.1", ("stock_code", "trade_date"),
        ("stock_code", "trade_date", "source_ann_date", "source_end_date",
         "gdhs_count_current", "gdhs_change_pct", "holder_number_1q", "gdhs_age_days",
         "top10_source_ann_date", "top10_source_end_date",
@@ -153,7 +153,7 @@ CONTRACTS: dict[str, DatasetContract] = {
        "PASS",
    ),
     "fina_indicator": DatasetContract(
-        "fina_indicator", "local_tushare/1.0", ("stock_code", "stat_date"),
+        "fina_indicator", "market_data/1.0", ("stock_code", "stat_date"),
         ("stock_code", "pub_date", "stat_date", "roe_waa", "netprofit_yoy", "ocf_to_profit"),
         "T_AFTER_CLOSE_POLICY",
         "roe_waa=percentage_points; netprofit_yoy=percentage_points; "
@@ -162,7 +162,7 @@ CONTRACTS: dict[str, DatasetContract] = {
         "WARN",
     ),
    "st_flags_pit": DatasetContract(
-        "st_flags_pit", "local_tushare/1.0", ("stock_code", "trade_date"),
+        "st_flags_pit", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "is_st_pit"),
         "T_AFTER_CLOSE_POLICY",
         "is_st_pit=boolean PIT ST flag from namechange history",

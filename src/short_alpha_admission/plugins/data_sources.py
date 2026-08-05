@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .discovery import discover, load
+from .discovery import discover, load_catalog, plugin_metadata
 
 
 def _catalog(project_root: Path):
@@ -13,10 +13,17 @@ def _catalog(project_root: Path):
             "no data-source extension is installed; install the sibling extensions project "
             "with `pip install -e ./extensions`"
         )
-    catalogs = [load(entry) for entry in entries]
+    catalogs = [
+        load_catalog(
+            entry,
+            kind="data source",
+            required_methods=("provider_factory", "normalize", "validate", "publish_dataset"),
+        )
+        for entry in entries
+    ]
     if len(catalogs) != 1:
         raise RuntimeError("multiple data-source catalogs are installed")
-    return catalogs[0]
+    return catalogs[0], plugin_metadata(entries[0], catalogs[0])
 
 
 def provider_from_config(
@@ -26,11 +33,20 @@ def provider_from_config(
     project_root: Path,
     config: Any,
 ):
-    catalog = _catalog(project_root)
+    catalog, metadata = _catalog(project_root)
     factory = getattr(catalog, "provider_factory", None)
     if not callable(factory):
         raise TypeError("data-source catalog must expose provider_factory")
-    return factory(provider_id, root=Path(root), project_root=Path(project_root), config=config)
+    provider = factory(provider_id, root=Path(root), project_root=Path(project_root), config=config)
+    setattr(provider, "plugin_metadata", metadata)
+    setattr(provider, "plugin_api_version", metadata["api_version"])
+    return provider
 
 
-__all__ = ["provider_from_config"]
+def data_source_catalog(project_root: Path):
+    """Resolve the installed catalog for stable refresh delegation."""
+    catalog, _metadata = _catalog(Path(project_root))
+    return catalog
+
+
+__all__ = ["data_source_catalog", "provider_from_config"]

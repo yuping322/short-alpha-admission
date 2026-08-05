@@ -28,7 +28,6 @@ from short_alpha_admission.paper.report import generate_paper_session_report, ge
 from short_alpha_admission.data.health import source_health as _source_health
 from short_alpha_admission.contracts.status import (
     PreflightStatus,
-    ReviewDecision,
     RunStatus,
     derive_overall_status,
     validate_stage_state,
@@ -993,11 +992,10 @@ def run_paper_daily(
         if session_preflight_status == PreflightStatus.BLOCKED.value
         else RunStatus.SUCCEEDED.value
     )
-    session_review_decision = (
-        None
-        if session_preflight_status == PreflightStatus.BLOCKED.value
-        else ReviewDecision.NO_DECISION.value
-    )
+    # A paper session is a Run receipt.  Formal Review is a separate stage, so
+    # absence of a review is ``null`` rather than the failed-review decision
+    # ``NO_DECISION``.
+    session_review_decision = None
     validate_stage_state(
         session_preflight_status, session_run_status, session_review_decision,
         allow_in_progress=True,

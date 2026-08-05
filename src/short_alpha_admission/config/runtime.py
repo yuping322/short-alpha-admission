@@ -70,7 +70,7 @@ class StrategyAllocation:
 
 @dataclass(frozen=True)
 class DataConfig:
-    provider: str = "local_tushare"
+    provider: str = "default"
     root: str | None = None
     factor_cache_root: str | None = None
     strict: bool = True
@@ -238,7 +238,7 @@ def load_config(path: Path, *, run_id: str | None = None, start: str | None = No
             path.parent.parent, raw.get("outputs", {}).get("root"), kind="runs"
         )),
         data=DataConfig(
-            provider=str(data_raw.get("provider", "local_tushare")),
+            provider=str(data_raw.get("provider", "default")),
             root=str(data_raw["root"]) if data_raw.get("root") is not None else None,
             factor_cache_root=str(data_raw["factor_cache_root"]) if data_raw.get("factor_cache_root") is not None else None,
             strict=bool(data_raw.get("strict", True)),
