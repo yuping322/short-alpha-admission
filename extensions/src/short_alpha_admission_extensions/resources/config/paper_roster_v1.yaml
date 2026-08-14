@@ -4,7 +4,6 @@ mode: paper_replay
 data:
   provider: local_tushare
   root: data
-  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 
 run:
@@ -17,7 +16,7 @@ run:
 strategies:
   - {strategy_id: e5c_e6_gate_60_40, version: d10_e6_gate_60_40, allocation: 0.25, run_state: ACTIVE, family_id: e5c}
   - {strategy_id: f7_f15_resonance_v8, version: v8_improved, allocation: 0.05, run_state: ACTIVE, family_id: e5c_related}
-  - {strategy_id: industry_heat, version: tradable_diffusion_v1, allocation: 0.15, run_state: ACTIVE, family_id: industry_heat}
+  - {strategy_id: industry_heat, version: tradable_diffusion_v1r1, allocation: 0.15, run_state: ACTIVE, family_id: industry_heat}
   - {strategy_id: moneyflow_repair, version: v2_local_tushare, allocation: 0.10, run_state: ACTIVE, family_id: repair}
   - {strategy_id: small_cap_enhanced, version: v1, allocation: 0.06, run_state: ACTIVE, family_id: small_cap}
   - {strategy_id: small_cap_momentum, version: v1, allocation: 0.04, run_state: ACTIVE, family_id: small_cap}

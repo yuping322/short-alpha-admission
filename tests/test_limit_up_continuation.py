@@ -16,7 +16,7 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.limit_up_continuation import (
+from short_alpha_admission_extensions.strategies.limit_up_continuation import (
     STRATEGY_VERSION,
     MIN_STREAK,
     MAX_STREAK,
@@ -183,7 +183,7 @@ class TestBuildLimitUpContinuation:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_limit_up_continuation(
             project_root, "2024-01-15", "2024-01-17", data_provider=mock_provider,
@@ -195,7 +195,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["limit_up_continuation_v1"])

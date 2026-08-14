@@ -7,13 +7,20 @@ kept outside tracked source files and can be relocated with ``SAA_STATE_ROOT``.
 """
 
 import os
-from importlib import resources
 from pathlib import Path
 
 
 def workspace_root(project_root: Path) -> Path:
-    """Return the admission project root (kept for compatibility)."""
+    """Return the resolved admission project root."""
     return project_root.resolve()
+
+
+def resolve_project_path(project_root: Path, value: str | Path) -> Path:
+    """Resolve every user-supplied relative path against ``project_root``."""
+    candidate = Path(value).expanduser()
+    if not candidate.is_absolute():
+        candidate = workspace_root(project_root) / candidate
+    return candidate.resolve()
 
 
 def canonical_output_root(project_root: Path) -> Path:
@@ -30,10 +37,7 @@ def resolve_output_root(project_root: Path, configured: str | Path | None, *, ki
     """
     if configured is None:
         return canonical_output_root(project_root) / kind
-    candidate = Path(configured).expanduser()
-    if not candidate.is_absolute():
-        candidate = workspace_root(project_root) / candidate
-    return candidate.resolve()
+    return resolve_project_path(project_root, configured)
 
 
 def paper_root(project_root: Path) -> Path:
@@ -42,38 +46,3 @@ def paper_root(project_root: Path) -> Path:
 
 def data_release_root(project_root: Path) -> Path:
     return canonical_output_root(project_root) / "data_refresh"
-
-
-def extension_resources_root(project_root: Path) -> Path:
-    """Return the mutable extension resource tree for a source checkout.
-
-    ``SAA_EXTENSIONS_ROOT`` allows a separately checked-out or deployed
-    extension project to be used without modifying the stable core.
-    """
-    configured = os.environ.get("SAA_EXTENSIONS_ROOT")
-    if configured:
-        configured_root = Path(configured).expanduser().resolve()
-        candidate = configured_root / "resources"
-        return candidate if candidate.is_dir() else configured_root
-    project_root = Path(project_root)
-    candidate = project_root / "extensions" / "resources"
-    if candidate.is_dir():
-        return candidate
-    # A wheel installation puts the extension resources inside the extension
-    # package rather than beside the core checkout.  This lookup is optional:
-    # a core-only installation remains importable and simply falls back to its
-    # project root when no extension is installed.
-    try:
-        packaged = resources.files("short_alpha_admission_extensions") / "resources"
-        if packaged.is_dir():
-            return Path(packaged)
-    except (ImportError, ModuleNotFoundError, TypeError, OSError):
-        pass
-    return project_root
-
-
-def extension_resource(project_root: Path, *parts: str) -> Path:
-    """Resolve a strategy/data-source resource outside the stable core."""
-    root = extension_resources_root(project_root)
-    candidate = root.joinpath(*parts)
-    return candidate if candidate.exists() or root != Path(project_root) else Path(project_root).joinpath(*parts)

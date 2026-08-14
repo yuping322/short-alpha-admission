@@ -82,7 +82,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/industry_composite_rotation.py::build_industry_composite_rotation
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/industry_composite_rotation.py::build_industry_composite_rotation
   notes: 'Batch3 Group A flagship. Highest evidence quality of the batch (6.5y,
     IS/OOS both positive, ablation-validated). Two substitutions: SW L2 not L1
     (bottom-20pct instead of bottom-3), netprofit_yoy proxies per-stock EPS growth.

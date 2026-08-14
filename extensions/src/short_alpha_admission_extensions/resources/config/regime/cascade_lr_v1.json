@@ -1,7 +1,7 @@
 {
   "schema_version": "cascade_lr_artifact/1.0",
   "status": "PLACEHOLDER_NOT_FOR_ADMISSION_USE",
-  "notes": "All-zero coefficients -- scores a constant p_td=p_tu=0.5 for every input. This exists so the Cascade feature/scoring pipeline can be exercised and tested end-to-end without fabricating a research result. It must be replaced with a status=FROZEN artifact carrying analysis_v2's real trained logistic-regression weights before ops/regime_check.py's --cascade-config path (require_frozen=True) will accept it. See cascade_model.py module docstring and DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 4.",
+  "notes": "All-zero coefficients -- scores a constant p_td=p_tu=0.5 for every input. This exists so the Cascade feature/scoring pipeline can be exercised and tested end-to-end without fabricating a research result. It must be replaced with a status=FROZEN artifact carrying analysis_v2's real trained logistic-regression weights before ops/regime_check.py's --cascade-config path (require_frozen=True) will accept it. See cascade_model.py module docstring and docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 4.",
   "trained_at": null,
   "training_window": null,
   "source_commit": null,

@@ -49,7 +49,7 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 
 
 STRATEGY_VERSION = "v1"
@@ -87,15 +87,19 @@ def build_lhb_cross_sectional(
     # whenever the vendor did not report a new LHB row, even though its
     # trailing ten-session score should still be observable.
     end_date = pd.Timestamp(end) if end else daily["trade_date"].max()
-    try:
-        calendar = data_provider.read("trade_calendar", DataRequest.build(start=lookback_start, end=str(end_date.date())))
-        calendar_dates = pd.to_datetime(calendar.get("trade_date"), errors="coerce")
-        open_mask = pd.to_numeric(calendar.get("is_open"), errors="coerce").eq(1)
-        all_dates = sorted(calendar_dates.loc[open_mask].dropna().unique())
-    except Exception:
-        all_dates = []
+    calendar = data_provider.read("trade_calendar", DataRequest.build(start=lookback_start, end=str(end_date.date())))
+    required_calendar = {"trade_date", "is_open"}
+    missing_calendar = sorted(required_calendar.difference(calendar.columns))
+    if calendar.empty or missing_calendar:
+        raise ValueError(
+            "lhb_cross_sectional requires a non-empty trade_calendar with "
+            f"columns {sorted(required_calendar)}; missing={missing_calendar}"
+        )
+    calendar_dates = pd.to_datetime(calendar.get("trade_date"), errors="coerce")
+    open_mask = pd.to_numeric(calendar.get("is_open"), errors="coerce").eq(1)
+    all_dates = sorted(calendar_dates.loc[open_mask].dropna().unique())
     if not all_dates:
-        all_dates = list(pd.bdate_range(lookback_start, end_date))
+        raise RuntimeError("LHB cross-sectional strategy requires an exchange trade calendar")
     all_stocks = sorted(daily["stock_code"].unique())
     grid = pd.MultiIndex.from_product([all_stocks, all_dates], names=["stock_code", "trade_date"]).to_frame(index=False)
     panel = grid.merge(daily, on=["stock_code", "trade_date"], how="left")

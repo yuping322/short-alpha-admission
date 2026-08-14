@@ -9,7 +9,6 @@ Output:
 """
 from __future__ import annotations
 
-import sys
 import time
 import os
 from pathlib import Path
@@ -17,17 +16,14 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from short_alpha_admission.strategies.e5c import (
+from short_alpha_admission_extensions.strategies.e5c import (
     _compute_embedded_factors,
     _apply_variant_scoring,
     _industry_neutralise,
     VARIANTS,
 )
-from short_alpha_admission.market_data.local_tushare import LocalTushareProvider, normalize_stock_code
+from short_alpha_admission.data import normalize_stock_code
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
 from short_alpha_admission.market_data.contracts import DataRequest
 
 DATA_ROOT = Path(os.environ.get("SAA_DATA_ROOT", ROOT / "data")).expanduser()

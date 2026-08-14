@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.strategies.limit_up_ecology import (
+from short_alpha_admission_extensions.strategies.limit_up_ecology import (
     is_limit_locked,
     consecutive_limit_up_as_of_yesterday,
     consecutive_limit_up_including_today,

@@ -6,7 +6,7 @@ import pandas as pd
 
 from ops.alert_state import supersede_open_alerts
 from ops.forward_paper_check import build_book_status, build_report, daily_zero_signal_streak, main
-from short_alpha_admission.paper_book import release_manifest
+from short_alpha_admission.paper.book import release_manifest
 
 
 def test_forward_paper_check_reports_lot_rejections_and_active_usage(tmp_path: Path) -> None:
@@ -118,13 +118,27 @@ def test_release_manifest_is_scoped_to_the_frozen_profile(tmp_path: Path) -> Non
     assert selected == formal_manifest
 
 
+def test_release_manifest_does_not_fall_back_to_date_only_receipt(tmp_path: Path) -> None:
+    root = tmp_path / "releases" / "trade_date=2026-07-22"
+    root.mkdir(parents=True)
+    root.joinpath("manifest.json").write_text(
+        json.dumps({"status": "DATA_READY", "profile_sha256": "old-shape"}),
+        encoding="utf-8",
+    )
+
+    digest, selected = release_manifest(tmp_path / "releases", "2026-07-22", "formal-hash")
+
+    assert digest is None
+    assert selected is None
+
+
 def test_forward_paper_book_status_detects_activation_policy_drift(tmp_path: Path) -> None:
     project = tmp_path / "project"
     (project / "src").mkdir(parents=True)
     (project / "src" / "runtime.py").write_text("VERSION = 1\n", encoding="utf-8")
     policy = tmp_path / "policy.yaml"
     policy.write_text("policy_version: p1\n", encoding="utf-8")
-    from short_alpha_admission.paper_book import file_sha256
+    from short_alpha_admission.infrastructure.files import sha256_file
     from short_alpha_admission.artifacts import computation_source_hash, source_tree_hash
     book = tmp_path / "book"
     book.mkdir()
@@ -135,7 +149,7 @@ def test_forward_paper_book_status_detects_activation_policy_drift(tmp_path: Pat
             "computation_source_sha256": computation_source_hash(project / "src"),
         "profile_sha256": "profile",
         "activation_policy_path": str(policy),
-        "activation_policy_sha256": file_sha256(policy),
+        "activation_policy_sha256": sha256_file(policy),
     }), encoding="utf-8")
 
     policy.write_text("policy_version: p2\n", encoding="utf-8")

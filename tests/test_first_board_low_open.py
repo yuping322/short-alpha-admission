@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.first_board_low_open import (
+from short_alpha_admission_extensions.strategies.first_board_low_open import (
     STRATEGY_VERSION,
     build_first_board_low_open,
 )
@@ -181,7 +181,7 @@ class TestBuildFirstBoardLowOpen:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_first_board_low_open(
             project_root, "2023-04-06", "2023-04-17", data_provider=mock_provider,

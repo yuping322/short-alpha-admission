@@ -84,7 +84,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/oversold_rebound.py::build_oversold_rebound
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/oversold_rebound.py::build_oversold_rebound
   notes: 'Batch3 onboarding candidate, R-02 in the terminal strategy audit. Must
     be correlation-checked against panic_rebound_v1 and the existing reversal family
     (cgo_disposition, broken_board_reversal, moneyflow_repair) before any weight

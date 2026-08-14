@@ -14,4 +14,4 @@
 
 策略模块只负责构造固定版本信号和观测字段。执行、收益、benchmark、组合、评测和准入决策由公共模块完成。
 
-新策略在外部项目完成研究，冻结后按 [STRATEGY_IMPORT_GUIDE.md](../../../docs/guides/STRATEGY_IMPORT_GUIDE.md) 迁入。迁入后的最小正式文件是策略模块、strategy card、approved profile 和固定小型测试 fixture；外部研究目录不进入本项目。
+新策略在外部项目完成研究，冻结后按 [STRATEGY_IMPORT_GUIDE.md](../../../../docs/guides/STRATEGY_IMPORT_GUIDE.md) 迁入。迁入后的最小正式文件是策略模块、strategy card、approved profile 和固定小型测试 fixture；外部研究目录不进入本项目。

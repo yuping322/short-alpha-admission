@@ -1,6 +1,6 @@
-# Research Completion Matrix
+# Research Completion Matrix（历史证据）
 
-> Document status: dated research evidence. It is not a substitute for the current runtime status or an approval decision.
+> Document status: dated research evidence. It is not a substitute for the current runtime status or an approval decision. Paths and book IDs in this file refer to the historical evidence package; current paths are documented in `docs/operations/CURRENT_STATE.md`.
 
 This matrix is the human-readable boundary for the current four-strategy
 research package. It deliberately separates engineering completion from
@@ -30,7 +30,7 @@ research evidence completion.
 - Derived review: `output/short_alpha_review/longitudinal/unified_four_strategy_long_v1_20260718c_enhanced/`
 - Formal forward book: `output/short_alpha_review/paper/forward_paper_daily_v6/`
 - Broad candidate book: `output/short_alpha_review/paper/forward_paper_candidates_v1/`
-- Forward policy: `config/regime/activation_policy.forward_holdout_v1.yaml`
+- Forward policy: `extensions/src/short_alpha_admission_extensions/resources/config/regime/activation_policy.forward_holdout_v1.yaml`
 - Latest observed regime: `2026-07-17`, `STRESS / 风险收缩`
 
 ## Admission Rule

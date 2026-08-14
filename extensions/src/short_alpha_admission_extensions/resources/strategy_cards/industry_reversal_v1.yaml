@@ -76,7 +76,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/industry_reversal.py::build_industry_reversal
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/industry_reversal.py::build_industry_reversal
   notes: 'Batch3 Group A. First industry-level orthogonal sleeve. max_industry_weight
     intentionally loose (0.50) because this strategy deliberately concentrates in
     the weakest industries by construction. SW L2 aggregation because the project

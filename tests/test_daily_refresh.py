@@ -6,20 +6,267 @@ from types import SimpleNamespace
 import sys
 
 import pandas as pd
+import pytest
 
 from short_alpha_admission.refresh.orchestrator import DailyRefresh
-from short_alpha_admission.refresh.normalize import normalize
-from short_alpha_admission.refresh.sources import (
+from short_alpha_admission_extensions.data_sources.refresh_normalize import normalize
+from short_alpha_admission.refresh.sources import RoutedSource
+from short_alpha_admission_extensions.data_sources.refresh_sources import (
     AksharePCRSource,
-    EmbeddedE5CFactorSource,
-    RoutedSource,
     TushareDailySource,
 )
-from short_alpha_admission.refresh.validate import validate
-from short_alpha_admission.refresh.publish import _merge, commit_staged_publications, publish_dataset
-from short_alpha_admission.market_data import DataRequest, LocalTushareProvider
+from short_alpha_admission_extensions.data_sources.refresh_validate import validate
+from short_alpha_admission.refresh.publish import commit_staged_publications
+from short_alpha_admission_extensions.data_sources.refresh_publish import _merge, publish_dataset
+from short_alpha_admission.market_data import DataRequest
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
 from short_alpha_admission.refresh.receipts import receipt_for
-from ops.daily_refresh import _record_lhb_alert
+from short_alpha_admission_extensions.commands.data_refresh import (
+    _completed_open_dates,
+    _missing_receipt_dates,
+    _profile_slow_pit_datasets,
+    _refresh_missing_namechange,
+    _refresh_stock_basic,
+    _record_lhb_alert,
+    _raw_receipt_is_current,
+    refresh_fina_indicator,
+    _stock_codes_for_refresh_dates,
+)
+
+
+def test_backfill_completed_dates_excludes_same_day_before_after_close(tmp_path: Path) -> None:
+    calendar = tmp_path / "tushare" / "trade_cal"
+    calendar.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": pd.to_datetime(["2026-08-11", "2026-08-12", "2026-08-13"]),
+        "is_open": [1, 1, 1],
+    }).to_parquet(calendar / "all.parquet", index=False)
+
+    dates = _completed_open_dates(
+        tmp_path, "2026-08-13", now=pd.Timestamp("2026-08-13 11:30", tz="Asia/Shanghai"),
+    )
+
+    assert dates == ["2026-08-11", "2026-08-12"]
+
+
+def test_backfill_missing_dates_requires_every_selected_receipt(tmp_path: Path) -> None:
+    ledger = {
+        "schema_version": "source_receipts/2.0",
+        "datasets": {
+            "stock_daily": {"latest": {"trade_date": "2026-08-12", "status": "PASS"}, "by_trade_date": {
+                "2026-08-11": [{"trade_date": "2026-08-11", "status": "PASS"}],
+                "2026-08-12": [{"trade_date": "2026-08-12", "status": "PASS"}],
+            }},
+            "daily_basic": {"latest": {"trade_date": "2026-08-11", "status": "PASS"}, "by_trade_date": {
+                "2026-08-11": [{"trade_date": "2026-08-11", "status": "PASS"}],
+            }},
+        },
+    }
+    (tmp_path / "source_publish_times.json").write_text(json.dumps(ledger), encoding="utf-8")
+
+    missing = _missing_receipt_dates(
+        tmp_path, ["2026-08-11", "2026-08-12"], ("stock_daily", "daily_basic"),
+    )
+
+    assert missing == ["2026-08-12"]
+
+
+def test_backfill_does_not_rebuild_dates_before_receipt_ledger_cutover(tmp_path: Path) -> None:
+    ledger = {
+        "schema_version": "source_receipts/2.0",
+        "datasets": {
+            "stock_daily": {
+                "latest": {"trade_date": "2026-08-07", "status": "PASS"},
+                "by_trade_date": {"2026-08-07": [{"trade_date": "2026-08-07", "status": "PASS"}]},
+            },
+        },
+    }
+    (tmp_path / "source_publish_times.json").write_text(json.dumps(ledger), encoding="utf-8")
+
+    missing = _missing_receipt_dates(
+        tmp_path, ["2000-01-04", "2026-08-07", "2026-08-10"], ("stock_daily",),
+    )
+
+    assert missing == ["2026-08-10"]
+
+
+def test_backfill_detects_a_hole_behind_latest_receipt(tmp_path: Path) -> None:
+    ledger = {
+        "schema_version": "source_receipts/2.0",
+        "datasets": {
+            "stock_daily": {
+                "latest": {"trade_date": "2026-08-12", "status": "PASS"},
+                "by_trade_date": {
+                    "2026-08-10": [{"trade_date": "2026-08-10", "status": "PASS"}],
+                    "2026-08-12": [{"trade_date": "2026-08-12", "status": "PASS"}],
+                },
+            },
+            "daily_basic": {
+                "latest": {"trade_date": "2026-08-12", "status": "PASS"},
+                "by_trade_date": {
+                    "2026-08-10": [{"trade_date": "2026-08-10", "status": "PASS"}],
+                    "2026-08-11": [{"trade_date": "2026-08-11", "status": "PASS"}],
+                    "2026-08-12": [{"trade_date": "2026-08-12", "status": "PASS"}],
+                },
+            },
+        },
+    }
+    (tmp_path / "source_publish_times.json").write_text(json.dumps(ledger), encoding="utf-8")
+
+    assert _missing_receipt_dates(
+        tmp_path,
+        ["2026-08-10", "2026-08-11", "2026-08-12"],
+        ("stock_daily", "daily_basic"),
+    ) == ["2026-08-11"]
+
+
+def test_backfill_uses_global_ledger_cutover_for_a_selected_late_dataset(tmp_path: Path) -> None:
+    ledger = {
+        "schema_version": "source_receipts/2.0",
+        "datasets": {
+            "stock_daily": {"by_trade_date": {
+                "2026-08-10": [{"trade_date": "2026-08-10", "status": "PASS"}],
+            }},
+            "industry_pit": {"by_trade_date": {
+                "2026-08-12": [{"trade_date": "2026-08-12", "status": "PASS"}],
+            }},
+        },
+    }
+    (tmp_path / "source_publish_times.json").write_text(json.dumps(ledger), encoding="utf-8")
+
+    assert _missing_receipt_dates(
+        tmp_path, ["2026-08-10", "2026-08-11", "2026-08-12"], ("industry_pit",),
+    ) == ["2026-08-10", "2026-08-11"]
+
+
+def test_backfill_empty_ledger_requires_an_explicit_bootstrap_boundary(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="backfill receipt ledger is empty"):
+        _missing_receipt_dates(tmp_path, ["2000-01-04", "2026-08-12"], ("stock_daily",))
+
+    assert _missing_receipt_dates(
+        tmp_path, ["2000-01-04", "2026-08-12"], ("stock_daily",),
+        backfill_start="2026-08-12",
+    ) == ["2026-08-12"]
+
+
+def test_candidate_profile_declares_both_slow_pit_refreshes() -> None:
+    project = Path(__file__).resolve().parents[1]
+    profile = (
+        project / "extensions" / "src" / "short_alpha_admission_extensions" /
+        "resources" / "profiles" / "forward_paper_candidates_v2.yaml"
+    )
+
+    assert _profile_slow_pit_datasets(project, profile) == {"gdhs_daily", "fina_indicator"}
+
+
+def test_refresh_stock_basic_and_missing_namechange_cover_new_listing(tmp_path: Path) -> None:
+    class Pro:
+        def stock_basic(self, **kwargs):
+            if kwargs["list_status"] != "L":
+                return pd.DataFrame()
+            return pd.DataFrame({
+                "ts_code": ["301707.SZ"], "name": ["新股"], "list_status": ["L"],
+                "list_date": ["20260810"],
+            })
+
+        def namechange(self, **_kwargs):
+            return pd.DataFrame({
+                "ts_code": ["301707.SZ"], "name": ["新股"],
+                "start_date": ["20260810"], "end_date": [None],
+                "ann_date": ["20260810"],
+            })
+
+    daily = tmp_path / "daily_refresh" / "stock_daily"
+    daily.mkdir(parents=True)
+    pd.DataFrame({"stock_code": ["sz.301707"]}).to_parquet(
+        daily / "trade_date=2026-08-10.parquet", index=False,
+    )
+
+    master = _refresh_stock_basic(Pro(), tmp_path)
+    codes = _stock_codes_for_refresh_dates(tmp_path, ["2026-08-10"], master)
+    repaired = _refresh_missing_namechange(Pro(), tmp_path, codes)
+
+    assert master["stock_code"].tolist() == ["sz.301707"]
+    assert repaired == 1
+    history = tmp_path / "tushare" / "namechange" / "sz_301707.parquet"
+    assert history.is_file()
+    assert pd.read_parquet(history).loc[0, "stock_code"] == "sz.301707"
+
+
+def test_missing_namechange_is_fail_closed(tmp_path: Path) -> None:
+    class Pro:
+        def namechange(self, **_kwargs):
+            return pd.DataFrame()
+
+    with pytest.raises(RuntimeError, match="sz.301707:empty_response"):
+        _refresh_missing_namechange(Pro(), tmp_path, ["sz.301707"])
+
+
+def test_namechange_missing_vendor_ann_date_uses_effective_start_date(tmp_path: Path) -> None:
+    class Pro:
+        def namechange(self, **_kwargs):
+            return pd.DataFrame({
+                "ts_code": ["689009.SH"], "name": ["九号公司-UWD"],
+                "start_date": ["20201029"], "end_date": ["20210418"],
+                "ann_date": [None],
+            })
+
+    assert _refresh_missing_namechange(Pro(), tmp_path, ["sh.689009"]) == 1
+    frame = pd.read_parquet(tmp_path / "tushare" / "namechange" / "sh_689009.parquet")
+    assert frame.loc[0, "ann_date"] == "20201029"
+    assert bool(frame.loc[0, "ann_date_imputed"]) is True
+
+
+def test_fina_indicator_refresh_is_atomic_and_records_observation(tmp_path: Path) -> None:
+    master = tmp_path / "tushare" / "stock_basic"
+    master.mkdir(parents=True)
+    pd.DataFrame({
+        "stock_code": ["sz.000001"], "list_date": ["19910403"], "delist_date": [None],
+    }).to_parquet(master / "static.parquet", index=False)
+
+    class Pro:
+        def fina_indicator(self, **kwargs):
+            assert kwargs["ts_code"] == "000001.SZ"
+            return pd.DataFrame({
+                "ts_code": ["000001.SZ"], "ann_date": ["20260430"],
+                "end_date": ["20260331"], "roe_waa": [3.0],
+            })
+
+    payload = refresh_fina_indicator(
+        Pro(), tmp_path, "2026-08-12", sleep_seconds=0,
+    )
+
+    path = tmp_path / "tushare" / "fina_indicator" / "sz_000001.parquet"
+    assert payload["complete"] is True
+    assert path.is_file()
+    assert pd.read_parquet(path).loc[0, "stock_code"] == "sz.000001"
+    assert _raw_receipt_is_current(
+        tmp_path / "tushare" / "fina_indicator_refresh_receipt.json", "2026-08-12",
+    )
+
+
+def test_fina_indicator_refresh_does_not_promote_partial_batch(tmp_path: Path) -> None:
+    master = tmp_path / "tushare" / "stock_basic"
+    master.mkdir(parents=True)
+    pd.DataFrame({
+        "stock_code": ["sz.000001", "sz.000002"],
+        "list_date": ["19910403", "19910403"], "delist_date": [None, None],
+    }).to_parquet(master / "static.parquet", index=False)
+
+    class Pro:
+        def fina_indicator(self, **kwargs):
+            if kwargs["ts_code"] == "000002.SZ":
+                raise ConnectionError("offline")
+            return pd.DataFrame({
+                "ts_code": [kwargs["ts_code"]], "ann_date": ["20260430"],
+                "end_date": ["20260331"],
+            })
+
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        refresh_fina_indicator(Pro(), tmp_path, "2026-08-12", sleep_seconds=0)
+
+    assert not (tmp_path / "tushare" / "fina_indicator" / "sz_000001.parquet").exists()
+    assert not (tmp_path / "tushare" / "fina_indicator_refresh_receipt.json").exists()
 
 
 class FakeTushare:
@@ -56,40 +303,23 @@ class FakeTushare:
         raise KeyError(dataset_id)
 
 
-def test_akshare_pcr_uses_current_tushare_option_tape_when_sse_schema_breaks(monkeypatch) -> None:
+def test_akshare_pcr_schema_failure_is_not_hidden_by_another_vendor(monkeypatch) -> None:
     def broken_sse(**_kwargs):
         raise KeyError("SSE aggregate payload schema changed")
 
-    class OptionTape:
-        def opt_daily(self, **_kwargs) -> pd.DataFrame:
-            return pd.DataFrame({"ts_code": ["10000001.SH", "10000002.SH", "10000003.SH"], "vol": [100.0, 40.0, 60.0]})
-
-        def opt_basic(self, **_kwargs) -> pd.DataFrame:
-            return pd.DataFrame({"ts_code": ["10000001.SH", "10000002.SH", "10000003.SH"], "call_put": ["C", "P", "P"]})
-
     monkeypatch.setitem(sys.modules, "akshare", SimpleNamespace(option_daily_stats_sse=broken_sse))
-    result = AksharePCRSource(tushare_pro=OptionTape()).fetch("option_pcr", "2026-07-21")
-    assert result.loc[0, "option_symbol"] == "SSE_ALL"
-    assert result.loc[0, "call_volume"] == 100.0
-    assert result.loc[0, "put_volume"] == 100.0
-    assert result.loc[0, "pcr_volume"] == 1.0
+    with pytest.raises(KeyError, match="schema changed"):
+        AksharePCRSource().fetch("option_pcr", "2026-07-21")
 
 
-def test_pcr_fallback_returns_empty_for_changed_tushare_schema(monkeypatch) -> None:
-    class BrokenOptionTape:
-        def opt_daily(self, **_kwargs) -> pd.DataFrame:
-            return pd.DataFrame({"contract": ["10000001.SH"]})
-
-        def opt_basic(self, **_kwargs) -> pd.DataFrame:
-            return pd.DataFrame({"ts_code": ["10000001.SH"]})
-
+def test_pcr_empty_vendor_response_remains_empty(monkeypatch) -> None:
     monkeypatch.setitem(
         sys.modules,
         "akshare",
         SimpleNamespace(option_daily_stats_sse=lambda **_kwargs: pd.DataFrame()),
     )
 
-    result = AksharePCRSource(tushare_pro=BrokenOptionTape()).fetch("option_pcr", "2026-07-21")
+    result = AksharePCRSource().fetch("option_pcr", "2026-07-21")
 
     assert result.empty
 
@@ -158,7 +388,7 @@ def test_lhb_failure_degrades_only_its_sleeve_and_does_not_publish_fake_receipt(
     assert "lhb_detail_summary" not in receipts
 
 
-def test_calendar_fallback_blocks_without_a_confirmed_future_session(tmp_path: Path) -> None:
+def test_empty_calendar_blocks_without_deriving_it_from_stock_data(tmp_path: Path) -> None:
     class NoCalendar(FakeTushare):
         def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
             return pd.DataFrame() if dataset_id == "trade_calendar" else super().fetch(dataset_id, trade_date)
@@ -166,7 +396,7 @@ def test_calendar_fallback_blocks_without_a_confirmed_future_session(tmp_path: P
     calendar = result.source_status[result.source_status.dataset_id.eq("trade_calendar")].iloc[0]
     assert result.status == "DATA_BLOCKED"
     assert calendar.status == "BLOCK"
-    assert calendar.reason == "future_open_session_missing"
+    assert calendar.reason == "empty_source_response"
 
 
 def test_tushare_calendar_fetch_includes_a_future_scheduling_horizon() -> None:
@@ -214,7 +444,7 @@ def test_calendar_validation_requires_current_and_future_open_sessions() -> None
     assert validate("trade_calendar", with_future, "2026-07-29").status == "PASS"
 
 
-def test_extended_release_publishes_pcr_and_project_owned_e5c_artifact(tmp_path: Path) -> None:
+def test_extended_release_publishes_pcr(tmp_path: Path) -> None:
     class Extended(FakeTushare):
         def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
             if dataset_id == "option_pcr":
@@ -223,14 +453,13 @@ def test_extended_release_publishes_pcr_and_project_owned_e5c_artifact(tmp_path:
     source = RoutedSource({
         "trade_calendar": Extended(), "stock_daily": Extended(), "stk_limit": Extended(),
         "daily_basic": Extended(), "moneyflow": Extended(), "benchmark_csi1000": Extended(),
-        "option_pcr": Extended(), "e5c_factor_cache": EmbeddedE5CFactorSource(tmp_path),
+        "option_pcr": Extended(),
     })
     result = DailyRefresh(tmp_path, source).run(
-        "2026-07-17", datasets=("trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow", "benchmark_csi1000", "option_pcr", "e5c_factor_cache"), publish=True,
+        "2026-07-17", datasets=("trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow", "benchmark_csi1000", "option_pcr"), publish=True,
     )
     assert result.status == "DATA_READY"
     assert (tmp_path / "data" / "cross_asset" / "option_pcr.parquet").exists()
-    assert (tmp_path / "data" / "factor_cache" / "e5c_embedded_v2" / "2026" / "2026-07-17" / "factors.parquet").exists()
     assert result.source_status.status.eq("PASS").all()
 
 
@@ -298,12 +527,12 @@ def test_lhb_confirmed_empty_response_keeps_release_ready_and_records_receipt(tm
                 return pd.DataFrame()
             return super().fetch(dataset_id, trade_date)
 
-    # Seed both a legacy row and a non-empty same-day overlay.  The confirmed
+    # Seed both a base row and a non-empty same-day overlay. The confirmed
     # empty retry must suppress both instead of leaking a ghost signal.
-    legacy_dir = tmp_path / "data" / "tushare" / "lhb_detail"
-    legacy_dir.mkdir(parents=True)
+    base_dir = tmp_path / "data" / "tushare" / "lhb_detail"
+    base_dir.mkdir(parents=True)
     FakeTushare().fetch("lhb_detail_summary", "2026-07-17").to_parquet(
-        legacy_dir / "lhb_detail_2026.parquet", index=False,
+        base_dir / "lhb_detail_full.parquet", index=False,
     )
     DailyRefresh(tmp_path, FakeTushare()).run(
         "2026-07-17", datasets=("lhb_detail_summary",), publish=True,
@@ -336,7 +565,7 @@ def test_lhb_alert_transitions_from_open_to_recovered(tmp_path: Path, monkeypatc
         "reason": "event_source_unconfirmed_or_stale", "row_count": 0,
     }]).to_csv(status_path, index=False)
 
-    _record_lhb_alert(release, "2026-07-17")
+    _record_lhb_alert(tmp_path, release, "2026-07-17")
     alert_path = alert_dir / "lhb_data_20260717.json"
     assert json.loads(alert_path.read_text(encoding="utf-8"))["status"] == "OPEN"
 
@@ -344,16 +573,16 @@ def test_lhb_alert_transitions_from_open_to_recovered(tmp_path: Path, monkeypatc
         "dataset_id": "lhb_detail_summary", "status": "PASS",
         "reason": "current_trade_date_present", "row_count": 12,
     }]).to_csv(status_path, index=False)
-    _record_lhb_alert(release, "2026-07-17")
+    _record_lhb_alert(tmp_path, release, "2026-07-17")
     assert json.loads(alert_path.read_text(encoding="utf-8"))["status"] == "RECOVERED"
 
 
-def test_local_provider_prefers_a_daily_overlay_over_a_legacy_stock_file(tmp_path: Path) -> None:
-    legacy = tmp_path / "data" / "stocks"
-    legacy.mkdir(parents=True)
+def test_local_provider_prefers_a_daily_overlay_over_the_base_stock_panel(tmp_path: Path) -> None:
+    base = tmp_path / "data" / "stocks"
+    base.mkdir(parents=True)
     pd.DataFrame({"stock_code": ["sh.600000"], "trade_date": [pd.Timestamp("2026-07-17")],
                   "open": [10.0], "high": [10.0], "low": [10.0], "close": [10.0],
-                  "volume": [1.0], "amount": [1.0]}).to_parquet(legacy / "sh_600000.parquet", index=False)
+                  "volume": [1.0], "amount": [1.0]}).to_parquet(base / "stock_daily_full.parquet", index=False)
     overlay = tmp_path / "data" / "daily_refresh" / "stock_daily"
     overlay.mkdir(parents=True)
     pd.DataFrame({"stock_code": ["sh.600000"], "trade_date": [pd.Timestamp("2026-07-17")],

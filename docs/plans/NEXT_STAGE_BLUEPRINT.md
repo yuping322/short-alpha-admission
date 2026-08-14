@@ -1,6 +1,8 @@
 # 下一阶段职责、研究清单与工程路线
 
-> 文档状态：计划与备忘。当前执行顺序以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 和本阶段实施计划为准。
+> 文档状态：历史计划与备忘，不是当前实现清单。当前执行顺序、状态和入口以
+> [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 与
+> [THREE_STAGE_ARCHITECTURE.md](../architecture/THREE_STAGE_ARCHITECTURE.md) 为准。
 
 盘点日期：`2026-07-13`。
 

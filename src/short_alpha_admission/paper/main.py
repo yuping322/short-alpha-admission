@@ -17,10 +17,11 @@ from short_alpha_admission.config.card_loader import load_card
 from short_alpha_admission.config.runtime import load_config
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
 from short_alpha_admission.market_data import DataRequest, local_provider_from_config
-from short_alpha_admission.market_data.contracts import canonical_dataset_id
 from short_alpha_admission.plugins.registry import resolve_registry
-from short_alpha_admission.infrastructure.paths import data_release_root, extension_resource
-from short_alpha_admission.paper.book import release_manifest, require_book, file_sha256
+from short_alpha_admission.infrastructure.paths import data_release_root
+from short_alpha_admission.plugins.resources import extension_resource
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.paper.book import release_manifest, require_book
 from short_alpha_admission.paper.evidence import evidence_class_for_timestamp
 from short_alpha_admission.artifacts.store import source_tree_hash
 from short_alpha_admission.contracts.signals import validate_signals
@@ -34,17 +35,9 @@ from short_alpha_admission.contracts.status import (
 )
 
 
-def _hash(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _artifact_hashes(root: Path) -> dict[str, str]:
     return {
-        str(path.relative_to(root)): _hash(path)
+        str(path.relative_to(root)): sha256_file(path)
         for path in sorted(root.rglob("*"))
         if path.is_file() and path.name != "manifest.json"
     }
@@ -53,7 +46,7 @@ def _artifact_hashes(root: Path) -> dict[str, str]:
 def _release_read_set_mismatches(project_root: Path, profile_sha256: str, date: str, provider, release: dict | None) -> list[str]:
     """Verify that the shared cache still matches the immutable release lock."""
     if not release or release.get("schema_version") != "data_release/1.2":
-        return ["release_read_set_missing_or_legacy"]
+        return ["release_read_set_missing_or_invalid"]
     name = str(release.get("read_set_file", "read_set_manifest.json"))
     path = data_release_root(project_root) / f"trade_date={date}" / f"profile={profile_sha256}" / name
     if not path.exists():
@@ -79,13 +72,12 @@ def _release_read_set_mismatches(project_root: Path, profile_sha256: str, date: 
         file_path = candidate if candidate.is_absolute() else provider_root / candidate
         if not file_path.is_file():
             mismatches.append(f"missing:{item['path']}")
-        elif _hash(file_path) != str(item["sha256"]):
+        elif sha256_file(file_path) != str(item["sha256"]):
             mismatches.append(f"hash_changed:{item['path']}")
     return mismatches
 
 
 _STATIC_DATASETS = {"stock_basic", "universe_csi1000"}
-_EVENT_DATASETS = {"lhb_detail_summary"}
 _PIT_ASOF_DATASETS = {
     "fina_indicator": "pub_date",
     "universe_csi1000_pit": "snapshot_date",
@@ -104,10 +96,7 @@ def _prices(provider, signals: pd.DataFrame, start: str, end: str | None) -> pd.
     # Entry eligibility is point-in-time.  A static name snapshot cannot
     # prove that a symbol was not ST on the execution date, so fail closed
     # instead of silently substituting it when PIT coverage is incomplete.
-    try:
-        st_pit = provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
-    except Exception as exc:
-        raise RuntimeError("paper session requires point-in-time ST flags") from exc
+    st_pit = provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
     required_st_columns = {"stock_code", "trade_date", "is_st_pit"}
     if st_pit.empty or not required_st_columns.issubset(st_pit.columns):
         raise RuntimeError("paper session requires complete point-in-time ST flags")
@@ -164,9 +153,7 @@ def _apply_paper_fill_price(executions: pd.DataFrame, one_way_slippage_bps: floa
 
 def _default_profile(project_root: Path) -> Path:
     # The paper and admission CLIs must share the same default universe.
-    # Legacy profiles remain available only when passed explicitly.
-    preferred = extension_resource(project_root, "config", "paper_roster_v1.yaml")
-    return preferred if preferred.exists() else project_root / "config" / "admission.yaml"
+    return extension_resource("config", "paper_roster_v1.yaml")
 
 
 def _paper_context(project_root: Path, specs, weights_text: str | None, profile_path: Path | None = None):
@@ -175,7 +162,7 @@ def _paper_context(project_root: Path, specs, weights_text: str | None, profile_
         raise FileNotFoundError(f"paper profile is required: {config_path}")
     if weights_text:
         raise ValueError("paper weights are frozen by the profile; create a new profile instead of --weights")
-    config = load_config(config_path)
+    config = load_config(config_path, project_root=project_root)
     states = {item.strategy_id: item.run_state for item in config.allocations}
     cards = [load_card(spec.card_path) for spec in specs]
     base = resolve_base_allocations(config, specs, cards)
@@ -363,6 +350,104 @@ def _prior_fills(book: Path) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+def _chain_session_nav(book: Path, daily: pd.DataFrame, trade_date: str) -> pd.DataFrame:
+    """Chain today's NAV from the last immutable session for each sleeve.
+
+    ``daily_pnl`` rebuilds accounting from the available fill history.  As new
+    fills arrive, capital scaling can legitimately change that reconstruction,
+    so its in-memory cumulative NAV is not an immutable book ledger.  A paper
+    book must instead carry yesterday's recorded closing NAV forward and apply
+    only today's recorded return.
+    """
+    if daily.empty:
+        return daily
+    out = daily.copy()
+    key_columns = ["strategy_id", "strategy_version"]
+    if "scenario_id" in out.columns:
+        key_columns.append("scenario_id")
+    previous: dict[tuple[object, ...], float] = {}
+    target = pd.Timestamp(trade_date)
+    sessions = sorted((book / "sessions").glob("trade_date=*"), reverse=True)
+    for session in sessions:
+        try:
+            session_date = pd.Timestamp(session.name.removeprefix("trade_date="))
+        except ValueError:
+            continue
+        if session_date >= target or not (session / "manifest.json").is_file():
+            continue
+        path = session / "daily_pnl.parquet"
+        if not path.is_file():
+            continue
+        frame = pd.read_parquet(path)
+        if frame.empty or not set([*key_columns, "nav"]).issubset(frame.columns):
+            continue
+        frame = frame.sort_values("trade_date")
+        for _, row in frame.groupby(key_columns, dropna=False).tail(1).iterrows():
+            key = tuple(row[column] for column in key_columns)
+            previous.setdefault(key, float(row["nav"]))
+
+    def chained(row: pd.Series) -> float:
+        key = tuple(row[column] for column in key_columns)
+        prior_nav = previous.get(key, 1.0)
+        return prior_nav * (1.0 + float(row["net_return"]))
+
+    out["nav"] = out.apply(chained, axis=1)
+    return out
+
+
+def _signal_expectation(spec, card) -> str:
+    """Normalize the card's rebalance contract for status/alert consumers."""
+    explicit = spec.metadata.get("signal_expectation")
+    if explicit:
+        return str(explicit)
+    raw = str((card.raw.get("signal_definition") or {}).get("rebalance", "daily")).lower()
+    if "weekly" in raw:
+        return "weekly"
+    if "event" in raw:
+        return "event"
+    if "30d" in raw or "30-day" in raw or "30 day" in raw:
+        return "30d"
+    if "monthly" in raw:
+        return "monthly"
+    return "daily"
+
+
+def _zero_signal_diagnostic(
+    observations: pd.DataFrame | None,
+    trade_date: str,
+    signal_expectation: str = "daily",
+) -> str:
+    """Explain an empty current-date result when a builder emits gate diagnostics."""
+    expectation = str(signal_expectation).lower()
+    current_date = pd.Timestamp(trade_date)
+    if expectation == "weekly" and current_date.weekday() != 0:
+        return "rebalance_not_due:weekly"
+    if expectation == "monthly" and current_date.day > 7:
+        return "rebalance_not_due:monthly"
+    if expectation == "30d":
+        return "rebalance_not_due:30d"
+    if observations is None or observations.empty or "gate_open" not in observations:
+        return "no_current_trade_date_signal"
+    current = observations.loc[
+        pd.to_datetime(observations["trade_date"], errors="coerce").eq(pd.Timestamp(trade_date))
+    ]
+    if current.empty:
+        return "no_current_trade_date_signal"
+    row = current.iloc[-1]
+    failed_gates = [
+        name for name, column in (
+            ("limit_hot", "gate_limit_hot"),
+            ("trend_recovery", "gate_trend_recovery"),
+            ("pcr_below_mean", "gate_pcr_below_mean"),
+        )
+        if column in row and not bool(row[column])
+    ]
+    return (
+        "industry_gate_closed:" + ",".join(failed_gates)
+        if failed_gates else "industry_gate_open_no_executable_candidates"
+    )
+
+
 def _settle_pending_orders(
     provider,
     pending: pd.DataFrame,
@@ -436,19 +521,16 @@ def _write_rollup(book: Path, *, run_id: str, strategies: list[str]) -> None:
     health = pd.read_parquet(health_path) if health_path.exists() else pd.DataFrame()
 
     # ── Paper vs model deviation attribution ──
-    try:
-        pnl_path = book / "paper_daily_pnl.parquet"
-        fills_path = book / "paper_fill_log.parquet"
-        if pnl_path.exists() and fills_path.exists():
-            paper_pnl_agg = pd.read_parquet(pnl_path)
-            fills_agg = pd.read_parquet(fills_path)
-            if not paper_pnl_agg.empty:
-                from .reconcile import paper_deviation_attribution
-                attribution = paper_deviation_attribution(paper_pnl_agg, paper_fills=fills_agg)
-                if not attribution.empty:
-                    attribution.to_csv(book / "paper_vs_backtest_attribution.csv", index=False)
-    except Exception:
-        pass
+    pnl_path = book / "paper_daily_pnl.parquet"
+    fills_path = book / "paper_fill_log.parquet"
+    if pnl_path.exists() and fills_path.exists():
+        paper_pnl_agg = pd.read_parquet(pnl_path)
+        fills_agg = pd.read_parquet(fills_path)
+        if not paper_pnl_agg.empty:
+            from .reconcile import paper_deviation_attribution
+            attribution = paper_deviation_attribution(paper_pnl_agg, paper_fills=fills_agg)
+            if not attribution.empty:
+                attribution.to_csv(book / "paper_vs_backtest_attribution.csv", index=False)
 
     summary = {
         "session_count": len(sessions),
@@ -461,7 +543,6 @@ def _write_rollup(book: Path, *, run_id: str, strategies: list[str]) -> None:
         "run_id": run_id,
         "mode": "forward_shadow_paper",
         "strategies": [{"strategy_id": strategy_id} for strategy_id in strategies],
-        "live_order_routing": False,
         "summary": summary,
         "artifacts": _artifact_hashes(book),
     })
@@ -484,11 +565,11 @@ def paper_preflight(
     health = _source_health(provider, cards, date)
     if require_release:
         release_hash, release = release_manifest(
-            data_release_root(project_root), date, file_sha256(effective_profile),
+            data_release_root(project_root), date, sha256_file(effective_profile),
         )
         health = health.copy()
         health["release_id"] = release_hash
-        profile_match = bool(release and release.get("profile_sha256") == file_sha256(effective_profile))
+        profile_match = bool(release and release.get("profile_sha256") == sha256_file(effective_profile))
         if not release_hash or not release or release.get("status") != "DATA_READY" or not profile_match:
             health.loc[:, "status"] = "BLOCK"
             health.loc[:, "reason"] = "data_release_missing_not_ready_or_profile_mismatch"
@@ -598,20 +679,16 @@ def run_paper_session(
                         "card_sha256": card.sha256}
                        for s, card in zip(specs, cards)],
         "profile_path": str(Path(profile_path or _default_profile(project_root)).resolve()),
-        "profile_sha256": file_sha256(Path(profile_path or _default_profile(project_root)).resolve()),
+        "profile_sha256": sha256_file(Path(profile_path or _default_profile(project_root)).resolve()),
         "runtime_source_sha256": source_tree_hash(project_root / "src"),
         "data_snapshot_sha256": provider.snapshot().get("snapshot_sha256"),
         "weights": weights,
         "execution": {"one_way_cost": cost, "paper_slippage_bps": paper_slippage_bps,
                        "participation_rate": participation_rate, "capital_base_cny": capital_base_cny},
-        "live_order_routing": False,
         "artifacts": _artifact_hashes(out),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
-    try:
-        generate_paper_book_report(out, run_id=run_id)
-    except Exception as exc:
-        print(f"[paper] WARNING: book HTML report failed: {exc}", file=__import__("sys").stderr)
+    generate_paper_book_report(out, run_id=run_id)
     return out
 
 
@@ -689,7 +766,7 @@ def run_paper_daily(
                 "paper trade_date skips required exchange sessions: " + ",".join(missing_sessions)
             )
     release_hash, release = release_manifest(
-        data_release_root(project_root), date, file_sha256(resolved_profile),
+        data_release_root(project_root), date, sha256_file(resolved_profile),
     )
     regime_check_dir = regime_check_dir.expanduser().resolve() if regime_check_dir else None
     regime_manifest = regime_check_dir / "manifest.json" if regime_check_dir else None
@@ -701,20 +778,30 @@ def run_paper_daily(
             regime_payload = json.loads(regime_manifest.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"regime check manifest is invalid: {regime_manifest}") from exc
-    regime_manifest_hash = _hash(regime_manifest) if regime_manifest else None
+    regime_manifest_hash = sha256_file(regime_manifest) if regime_manifest else None
     if book_kind.upper() == "FORWARD":
         if regime_payload.get("status") == "BLOCK":
             raise RuntimeError("forward paper refuses a BLOCK regime data-health result")
         if not release_hash or not release or release.get("status") != "DATA_READY":
             raise RuntimeError("forward paper requires a DATA_READY release for the signal date")
         read_set_mismatches = _release_read_set_mismatches(
-            project_root, file_sha256(resolved_profile), date, provider, release,
+            project_root, sha256_file(resolved_profile), date, provider, release,
         )
         if read_set_mismatches:
             raise RuntimeError("forward paper data release content lock failed: " + ";".join(read_set_mismatches[:10]))
         first_eligible = book_contract.get("first_eligible_trade_date")
         if first_eligible and date < str(first_eligible)[:10]:
             raise RuntimeError("forward session predates the frozen book cutover")
+    # Preflight is a hard gate.  Do not create a session staging directory,
+    # build signals, or write paper artifacts when any required source is
+    # blocked.  The caller can use ``paper_preflight`` to persist the
+    # diagnostic health board separately.
+    health = _source_health(provider, cards, date)
+    if not health.empty and health.status.eq("BLOCK").any():
+        reasons = ";".join(
+            health.loc[health.status.eq("BLOCK"), "reason"].astype(str).drop_duplicates().tolist()
+        )
+        raise RuntimeError(f"paper preflight BLOCKED: {reasons or 'required source is blocked'}")
     config_payload = {
         "trade_date": date, "history_start": history_start, "strategies": [{"strategy_id": s.strategy_id} for s in specs],
         "weights": weights, "one_way_cost": cost, "paper_slippage_bps": paper_slippage_bps,
@@ -733,7 +820,7 @@ def run_paper_daily(
         "regime_check_manifest_sha256": regime_manifest_hash,
         "regime_health_status": regime_payload.get("status"),
         "activation_application": "OBSERVE_ONLY",
-        "activation_policy_sha256": file_sha256(activation_policy_path.resolve()) if activation_policy_path else None,
+        "activation_policy_sha256": sha256_file(activation_policy_path.resolve()) if activation_policy_path else None,
     }
     config_hash = hashlib.sha256(json.dumps(config_payload, sort_keys=True).encode()).hexdigest()
     computation_contract = {
@@ -795,12 +882,14 @@ def run_paper_daily(
     holding_frames: list[pd.DataFrame] = []
     research_signal_frames: list[pd.DataFrame] = []
     research_observation_frames: list[pd.DataFrame] = []
-    health = _source_health(provider, cards, date)
     health.to_parquet(session / "data_health.parquet", index=False)
     blocked = set(health.loc[health.status.eq("BLOCK"), "strategy_id"].unique()) if not health.empty else set()
+    card_by_strategy = {spec.strategy_id: card for spec, card in zip(specs, cards)}
     strategy_status: list[dict[str, object]] = []
     for spec in specs:
         run_state = states.get(spec.strategy_id, "ACTIVE")
+        card = card_by_strategy[spec.strategy_id]
+        signal_expectation = _signal_expectation(spec, card)
         if run_state not in {"ACTIVE", "SHADOW"}:
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state,
                                     "status": "NOT_RUN", "reason": f"inventory_state:{run_state}",
@@ -815,14 +904,30 @@ def run_paper_daily(
             continue
         try:
             signals_all, observations = spec.builder(root, history_start, date, data_provider=provider)
+        except ModuleNotFoundError:
+            raise
         except Exception as exc:
+            detail = " ".join(str(exc).split())
+            if len(detail) > 500:
+                detail = detail[:497] + "..."
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "FAILED",
-                                    "reason": f"builder_error:{type(exc).__name__}",
+                                    "reason": f"builder_error:{type(exc).__name__}:{detail}",
                                     "history_signal_count": 0, "current_signal_count": 0,
                                     "planned_order_count": 0, "zero_signal_reason_code": "builder_error"})
             continue
         evaluation_mode = str(spec.metadata.get("evaluation_mode", "portfolio_candidate"))
-        if evaluation_mode == "factor_research":
+        if observations is not None and not observations.empty:
+            current_observations = observations.copy()
+            if "trade_date" in current_observations:
+                current_observations = current_observations[
+                    pd.to_datetime(current_observations["trade_date"], errors="coerce").eq(pd.Timestamp(date))
+                ]
+            if not current_observations.empty:
+                current_observations["evaluation_mode"] = evaluation_mode
+                research_observation_frames.append(current_observations)
+        card_zero_weight = card.max_portfolio_weight is not None and card.max_portfolio_weight <= 1e-9
+        observation_only = evaluation_mode == "factor_research" or card_zero_weight
+        if observation_only:
             if not signals_all.empty:
                 signals_all = signals_all.copy()
                 validate_signals(signals_all)
@@ -830,26 +935,24 @@ def run_paper_daily(
                 if not current_research.empty:
                     current_research["evaluation_mode"] = evaluation_mode
                     research_signal_frames.append(current_research)
-            if observations is not None and not observations.empty:
-                current_observations = observations.copy()
-                if "trade_date" in current_observations:
-                    current_observations = current_observations[
-                        pd.to_datetime(current_observations["trade_date"], errors="coerce").eq(pd.Timestamp(date))
-                    ]
-                if not current_observations.empty:
-                    current_observations["evaluation_mode"] = evaluation_mode
-                    research_observation_frames.append(current_observations)
+            reason = (
+                "card_max_portfolio_weight_zero"
+                if card_zero_weight else "observation_mode_no_paper_orders"
+            )
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state,
-                                    "status": "RESEARCH_ONLY", "reason": "factor_research_no_paper_orders",
+                                    "status": "OBSERVATION_ONLY", "reason": reason,
                                     "history_signal_count": int(len(signals_all)),
                                     "current_signal_count": int(len(current_research)) if not signals_all.empty else 0,
-                                    "planned_order_count": 0, "zero_signal_reason_code": "research_only"})
+                                    "planned_order_count": 0, "zero_signal_reason_code": "observation_only"})
             continue
         if signals_all.empty:
+            diagnostic_reason = _zero_signal_diagnostic(observations, date, signal_expectation)
+            if diagnostic_reason == "no_current_trade_date_signal":
+                diagnostic_reason = "builder_generated_no_signals"
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "NO_SIGNAL",
-                                    "reason": "builder_generated_no_signals", "history_signal_count": 0,
+                                    "reason": diagnostic_reason, "history_signal_count": 0,
                                     "current_signal_count": 0, "planned_order_count": 0,
-                                    "zero_signal_reason_code": "builder_generated_no_signals"})
+                                    "zero_signal_reason_code": diagnostic_reason})
             continue
         entry_model = configured_entry_model or spec.entry_model
         signals_all = signals_all.copy()
@@ -860,10 +963,11 @@ def run_paper_daily(
         history_signal_count = int(len(signals_all))
         current_signal_count = int(len(current_signals))
         if current_signals.empty:
+            diagnostic_reason = _zero_signal_diagnostic(observations, date, signal_expectation)
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "NO_SIGNAL",
-                                    "reason": "no_current_trade_date_signal", "history_signal_count": history_signal_count,
+                                    "reason": diagnostic_reason, "history_signal_count": history_signal_count,
                                     "current_signal_count": 0, "planned_order_count": 0,
-                                    "zero_signal_reason_code": "no_current_trade_date_signal"})
+                                    "zero_signal_reason_code": diagnostic_reason})
             continue
         current_signals["portfolio_weight"] = weights[spec.strategy_id] if run_state == "ACTIVE" else 0.0
         current_signals["paper_status"] = "PENDING_T_PLUS_1"
@@ -902,6 +1006,7 @@ def run_paper_daily(
         if not holdings.empty:
             holdings["run_state"] = holdings["strategy_id"].map(states).fillna("ACTIVE")
         if not daily.empty:
+            daily = _chain_session_nav(root_out, daily, date)
             pnl_frames.append(daily)
         if not holdings.empty:
             holding_frames.append(holdings)
@@ -912,10 +1017,7 @@ def run_paper_daily(
         pd.DataFrame().to_parquet(session / "signals.parquet", index=False)
         pd.DataFrame().to_parquet(session / "planned_orders.parquet", index=False)
     expectations = {
-        spec.strategy_id: str(spec.metadata.get(
-            "signal_expectation",
-            "event" if any(canonical_dataset_id(str(item.get("logical_name", ""))) in _EVENT_DATASETS for item in load_card(spec.card_path).data_sources) else "daily",
-        ))
+        spec.strategy_id: _signal_expectation(spec, card_by_strategy[spec.strategy_id])
         for spec in specs
     }
     for row in strategy_status:
@@ -955,11 +1057,11 @@ def run_paper_daily(
     summary.to_csv(session / "deviation_summary.csv", index=False)
     pd.DataFrame(strategy_status).to_csv(session / "strategy_status.csv", index=False)
     has_runnable = any(
-        row.get("run_state") in {"ACTIVE", "SHADOW"} and row.get("status") != "RESEARCH_ONLY"
+        row.get("run_state") in {"ACTIVE", "SHADOW"} and row.get("status") != "OBSERVATION_ONLY"
         for row in strategy_status
     )
     has_active = any(
-        row.get("run_state") == "ACTIVE" and row.get("status") != "RESEARCH_ONLY"
+        row.get("run_state") == "ACTIVE" and row.get("status") != "OBSERVATION_ONLY"
         for row in strategy_status
     )
     completed_strategy = any(
@@ -1040,7 +1142,6 @@ def run_paper_daily(
         "book_kind": book_kind.upper(), "data_release_id": release_hash,
         "computation_contract_hash": computation_contract_hash,
         "previous_session": previous_state.get("last_session"),
-        "live_order_routing": False, "created_at": created_at,
         "evidence_class": evidence_class_for_timestamp(date, created_at, book_kind=book_kind),
         "accounting_schema_version": "chronological_capital_v2",
         "execution_contract": {"slippage_mode": "fixed", "fixed_one_way_slippage_bps": paper_slippage_bps,
@@ -1072,14 +1173,8 @@ def run_paper_daily(
     session.replace(session_final)
     write_json(state, state_dict)
     _write_rollup(root_out, run_id=run_id, strategies=[spec.strategy_id for spec in specs])
-    try:
-        generate_paper_session_report(session_final, run_id=run_id)
-    except Exception as exc:
-        print(f"[paper] WARNING: session HTML report failed: {exc}", file=__import__("sys").stderr)
-    try:
-        generate_paper_book_report(root_out, run_id=run_id)
-    except Exception as exc:
-        print(f"[paper] WARNING: book HTML report failed: {exc}", file=__import__("sys").stderr)
+    generate_paper_session_report(session_final, run_id=run_id)
+    generate_paper_book_report(root_out, run_id=run_id)
     return session_final
 
 
@@ -1119,37 +1214,3 @@ def estimate_model_return(paper_return: float, model_price: float, paper_price: 
         return paper_return
     price_ratio = paper_price / model_price - 1.0
     return paper_return / (1.0 + price_ratio) if not np.isnan(paper_return) else paper_return
-
-
-def reconcile_and_write(
-    state_path: str,
-    pending: pd.DataFrame,
-    fills: pd.DataFrame,
-    today_str: str,
-    session: Path,
-) -> None:
-    """Run pending reconciliation and write state updates."""
-    from .reconcile import reconcile_pending, clear_matched_pending
-    state = Path(state_path)
-    state_dict = {}
-    if state.exists():
-        import json
-        try:
-            state_dict = json.loads(state.read_text(encoding="utf-8"))
-        except Exception:
-            state_dict = {}
-    # Reconcile
-    if not pending.empty:
-        broken = reconcile_pending(pending, fills, today_str)
-        if not broken.empty:
-            broken.to_csv(session / "broken_pending_orders.csv", index=False)
-    # Build fill key set for clearing
-    fill_keys = set()
-    if not fills.empty:
-        for _, frow in fills.iterrows():
-            fill_keys.add((str(frow.get("strategy_id", "")), str(frow.get("stock_code", ""))))
-    if fill_keys:
-        state_dict = clear_matched_pending(state_dict, fill_keys)
-    # Write
-    import json
-    state.write_text(json.dumps(state_dict, indent=2, ensure_ascii=False), encoding="utf-8")

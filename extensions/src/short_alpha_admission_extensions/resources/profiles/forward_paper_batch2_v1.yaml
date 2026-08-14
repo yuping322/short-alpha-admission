@@ -1,16 +1,15 @@
 schema_version: admission_config/1.1
 mode: paper_daily
 
-# Batch2 onboarding evidence book (STRATEGY_ONBOARDING_PLAN_20260720.md /
-# DEVELOPMENT_PLAN_BATCH2_20260720.md, waves 1 and 2). Deliberately
-# separate from forward_paper_daily_v6 (formal roster) and
-# forward_paper_candidates_v1 (existing extended candidates) -- this
+# Batch2 onboarding evidence book (docs/archive/onboarding/STRATEGY_ONBOARDING_PLAN_20260720.md /
+# docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md, waves 1 and 2). Deliberately
+# separate from forward_paper_daily_v7 (formal roster) and
+# forward_paper_candidates_v2 (existing extended candidates) -- this
 # book only holds the batch2 representatives so their evidence never
 # mixes with either existing ledger.
 data:
   provider: local_tushare
   root: data
-  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 
 run: {run_id: forward_paper_batch2_v1, start: 2021-01-01, end: null}
@@ -22,12 +21,12 @@ strategies:
   - {strategy_id: pv_short_cycle_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: pv_short_cycle}
   - {strategy_id: micro_cap_core_v1, version: v1, allocation: 0.0, run_state: SHADOW, family_id: micro_cap_core}
   # Existing sleeve carried as a same-book comparison baseline. Its
-  # ACTIVE weight in forward_paper_candidates_v1 is unaffected by this
+  # ACTIVE weight in forward_paper_candidates_v2 is unaffected by this
   # book -- this row only produces a directly comparable admission run.
   - {strategy_id: moneyflow_repair, version: v2_local_tushare, allocation: 0.0, run_state: SHADOW, family_id: moneyflow_legacy}
   # Already-registered comparison points, carried SHADOW for correlation
   # checks against pv_short_cycle_v1 (same alpha-source family concern,
-  # see DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2).
+  # see docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2).
   - {strategy_id: rolling_ic_fusion_v5_clean, version: v5_clean_v1, allocation: 0.0, run_state: SHADOW, family_id: rolling_ic}
   - {strategy_id: pure_small_mv, version: v1, allocation: 0.0, run_state: SHADOW, family_id: pure_small_cap}
   # Wave 2 -- higher-friction / higher-risk candidates (Tier 2/3 in the
@@ -44,7 +43,7 @@ strategies:
   # ARCHIVED, not SHADOW: cascade_regime_v1 fails closed on the shipped
   # placeholder Cascade model artifact (see its strategy card and
   # cascade_model.py) and cannot execute at all until a real
-  # status=FROZEN artifact replaces config/regime/cascade_lr_v1.json.
+  # status=FROZEN artifact replaces resources/config/regime/cascade_lr_v1.json.
   # Listing it ARCHIVED keeps it visible in this book's intent without
   # letting a run of this profile abort on its guaranteed exception.
   - {strategy_id: cascade_regime_v1, version: v1, allocation: 0.0, run_state: ARCHIVED, family_id: cascade_regime}

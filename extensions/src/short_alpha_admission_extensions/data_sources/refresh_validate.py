@@ -19,9 +19,9 @@ KEYS = {
     "daily_basic": ["stock_code", "trade_date"],
     "moneyflow": ["stock_code", "trade_date"],
     "benchmark_csi1000": ["trade_date"],
+    "benchmark_zz500": ["trade_date"],
     "trade_calendar": ["exchange", "trade_date"],
     "option_pcr": ["trade_date", "option_symbol"],
-    "e5c_factor_cache": ["stock_code", "trade_date"],
     "industry_pit": ["stock_code", "trade_date"],
     "lhb_detail_summary": ["stock_code", "trade_date", "event_id"],
 }
@@ -57,14 +57,10 @@ def validate(dataset_id: str, frame: pd.DataFrame, trade_date: str) -> Validatio
     if dataset_id == "stk_limit":
         if (pd.to_numeric(frame["up_limit"], errors="coerce") <= pd.to_numeric(frame["down_limit"], errors="coerce")).any():
             return Validation("BLOCK", "invalid_price_limits", len(frame), frame["stock_code"].nunique())
-    if dataset_id == "benchmark_csi1000" and not pd.to_numeric(frame["daily_return"], errors="coerce").notna().all():
+    if dataset_id in {"benchmark_csi1000", "benchmark_zz500"} and not pd.to_numeric(frame["daily_return"], errors="coerce").notna().all():
         return Validation("BLOCK", "invalid_benchmark_return", len(frame), 0)
     if dataset_id == "option_pcr" and not pd.to_numeric(frame["pcr_volume"], errors="coerce").notna().any():
         return Validation("BLOCK", "invalid_pcr_volume", len(frame), 0)
-    if dataset_id == "e5c_factor_cache":
-        expected = {"factor_basis_mom_ic", "factor_basis_mtrend_lowvol", "factor_basis_ic_sma20"}
-        if expected - set(frame.columns):
-            return Validation("BLOCK", "missing_e5c_factor_columns", len(frame), frame["stock_code"].nunique())
     if dataset_id == "industry_pit" and frame.get("industry_l2", pd.Series(dtype=str)).isna().any():
         return Validation("BLOCK", "missing_industry_membership", len(frame), frame["stock_code"].nunique())
     return Validation("PASS", "validated", len(frame), int(frame["stock_code"].nunique()) if "stock_code" in frame else 0)

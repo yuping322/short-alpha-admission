@@ -14,7 +14,7 @@ mirroring analysis_v2's documented override rule (P(TD) > 0.75 -> cash;
 
 This strategy calls ``load_cascade_model(..., require_frozen=True)``.
 The only coefficient artifact shipped with this project
-(`config/regime/cascade_lr_v1.json`) is an explicit
+(`resources/config/regime/cascade_lr_v1.json`) is an explicit
 ``PLACEHOLDER_NOT_FOR_ADMISSION_USE`` (all-zero coefficients) -- so
 this strategy **cannot currently run** and will raise
 ``CascadeModelError`` on any admission attempt. This is intentional,
@@ -58,9 +58,10 @@ import pandas as pd
 
 from short_alpha_admission_extensions.research.cascade_features import compute_cascade_features
 from short_alpha_admission_extensions.research.cascade_model import load_cascade_model
+from short_alpha_admission_extensions.resource_catalog import resource_path
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 
 
 STRATEGY_VERSION = "v1"
@@ -71,7 +72,7 @@ MOMENTUM_WINDOW = 20
 VOL_WINDOW = 20
 CASCADE_OVERRIDE_THRESHOLD = 0.75
 
-DEFAULT_CASCADE_CONFIG = Path(__file__).resolve().parents[4] / "config" / "regime" / "cascade_lr_v1.json"
+DEFAULT_CASCADE_CONFIG = resource_path("config", "regime", "cascade_lr_v1.json")
 
 
 def _compute_base_score(panel: pd.DataFrame) -> pd.Series:

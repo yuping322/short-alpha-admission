@@ -6,8 +6,10 @@ not import paper execution code.
 """
 from __future__ import annotations
 
+import json
 import pandas as pd
 
+from short_alpha_admission.data import normalize_stock_code
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.contracts import canonical_dataset_id
 
@@ -20,11 +22,49 @@ _PIT_ASOF_DATASETS = {
 }
 
 
+def _raw_refresh_health(provider, dataset_id: str, date: str) -> tuple[str, str] | None:
+    """Validate the observation receipt behind a materialized slow PIT panel."""
+    receipt_names = {
+        "gdhs_daily": "gdhs_refresh_receipt.json",
+        "fina_indicator": "fina_indicator_refresh_receipt.json",
+    }
+    if dataset_id not in receipt_names:
+        return None
+    data_root = getattr(provider, "data_root", None)
+    if data_root is None:
+        # Abstract/in-memory providers have no local raw-cache boundary.  The
+        # receipt requirement applies to the production local-data provider.
+        return None
+    path = data_root / "tushare" / receipt_names[dataset_id]
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        observed = pd.Timestamp(payload["observed_at"])
+        if observed.tzinfo is not None:
+            observed = observed.tz_convert("Asia/Shanghai").tz_localize(None)
+    except (OSError, KeyError, ValueError, json.JSONDecodeError):
+        return "BLOCK", f"{dataset_id}_raw_refresh_receipt_missing_or_invalid"
+    complete = (
+        payload.get("holdernumber_complete") is True
+        and payload.get("top10_complete") is True
+        if dataset_id == "gdhs_daily" else payload.get("complete") is True
+    )
+    if payload.get("status") != "PASS" or not complete:
+        return "BLOCK", f"{dataset_id}_raw_refresh_incomplete"
+    if observed.normalize() < pd.Timestamp(date).normalize():
+        return "BLOCK", f"{dataset_id}_raw_refresh_stale"
+    return "PASS", f"{dataset_id}_raw_observed_at:{observed.isoformat()}"
+
+
 def source_health(provider, cards, date: str, *, event_missing_status: str = "BLOCK") -> pd.DataFrame:
     """Check every source needed by the supplied cards for one trade date."""
     as_of = pd.Timestamp(date)
-    codes = provider.universe("csi1000", date)
     rows: list[dict[str, object]] = []
+    universe_error: str | None = None
+    try:
+        codes = provider.universe("csi1000", date)
+    except Exception as exc:
+        codes = []
+        universe_error = f"universe_read_error:{type(exc).__name__}"
 
     def event_receipt(dataset_id: str) -> dict[str, object] | None:
         lookup = getattr(provider, "publication_receipt", None)
@@ -51,7 +91,7 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                 end=date,
                 stock_codes=codes if dataset_id in {
                     "stock_daily", "daily_basic", "moneyflow", "stk_limit",
-                    "industry_pit", "fina_indicator",
+                    "industry_pit", "fina_indicator", "st_flags_pit",
                 } else None,
             )
             try:
@@ -88,31 +128,74 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                             available = available.loc[
                                 pd.to_datetime(available[date_column], errors="coerce").eq(latest)
                             ]
-                    covered = available["stock_code"].nunique() if "stock_code" in available else 0
-                    coverage = covered / len(codes) if codes else 0.0
+                    required_codes = {
+                        normalize_stock_code(code) for code in codes if normalize_stock_code(code)
+                    }
+                    available_codes = {
+                        normalize_stock_code(code)
+                        for code in available.get("stock_code", pd.Series(dtype=str)).dropna()
+                        if normalize_stock_code(code)
+                    }
+                    # Counting rows alone can report 100% when the source
+                    # contains a different 1,000-stock snapshot.  Coverage
+                    # is the intersection with the exact runtime universe.
+                    covered = len(required_codes & available_codes)
+                    coverage = covered / len(required_codes) if required_codes else 0.0
                     if not len(available):
                         status, reason = "BLOCK", "no_pit_rows_as_of_trade_date"
                     elif coverage < 0.95:
                         status, reason = "BLOCK", f"pit_coverage_below_95pct:{coverage:.3f}"
                     else:
                         status, reason = "PASS", f"pit_asof_coverage:{coverage:.3f}"
+                        if refresh_health := _raw_refresh_health(provider, dataset_id, date):
+                            status, reason = refresh_health
                 elif frame.empty:
                     status, reason = "BLOCK", "no_rows_for_trade_date"
                 else:
                     max_date = pd.to_datetime(frame["trade_date"], errors="coerce").max()
                     status = "PASS" if pd.notna(max_date) and max_date >= as_of else "BLOCK"
                     reason = "current_trade_date_present" if status == "PASS" else "source_stale"
+                    if status == "PASS" and (refresh_health := _raw_refresh_health(provider, dataset_id, date)):
+                        status, reason = refresh_health
                 rows.append({
                     "strategy_id": card.strategy_id, "dataset_id": dataset_id,
                     "logical_name": logical, "trade_date": date, "status": status,
                     "reason": reason, "row_count": int(len(frame)),
                 })
+            except ModuleNotFoundError:
+                raise
             except Exception as exc:
                 rows.append({
                     "strategy_id": card.strategy_id, "dataset_id": dataset_id,
                     "logical_name": logical, "trade_date": date, "status": "BLOCK",
                     "reason": f"read_error:{type(exc).__name__}", "row_count": 0,
                 })
+    if universe_error:
+        rows.append({
+            "strategy_id": "__universe__", "dataset_id": "universe_csi1000",
+            "logical_name": "universe.csi1000", "trade_date": date,
+            "status": "BLOCK", "reason": universe_error, "row_count": 0,
+        })
+    else:
+        # Local providers record the exact source used by universe().  A
+        # static fallback is useful for ad-hoc research, but it is not valid
+        # evidence for a paper/release run and must be visible as a hard gate.
+        try:
+            snapshot_reads = provider.snapshot().get("reads", [])
+        except (AttributeError, TypeError, ValueError):
+            snapshot_reads = []
+        universe_reads = [
+            read for read in snapshot_reads
+            if str(read.get("dataset_id", "")) == "universe_csi1000"
+        ]
+        issues = [str(issue) for read in universe_reads for issue in (read.get("issues") or [])]
+        if any(issue.startswith("universe_snapshot_asof_approximate") for issue in issues):
+            rows.append({
+                "strategy_id": "__universe__", "dataset_id": "universe_csi1000",
+                "logical_name": "universe.csi1000", "trade_date": date,
+                "status": "BLOCK", "reason": "static_universe_is_not_pit_authoritative",
+                "row_count": len(codes),
+            })
     return pd.DataFrame(rows)
 
 

@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.limit_up_leader import (
+from short_alpha_admission_extensions.strategies.limit_up_leader import (
     STRATEGY_VERSION,
     build_limit_up_leader,
 )
@@ -175,7 +175,7 @@ class TestGeneral:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         provider = _provider_for(_make_panel(), _make_benchmark(rising=True))
         signals, _ = build_limit_up_leader(

@@ -10,11 +10,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from short_alpha_admission.data import normalize_stock_code
 from short_alpha_admission.artifacts.store import write_json
 from short_alpha_admission.config.card_loader import load_card
 from short_alpha_admission.config.runtime import load_config
 from short_alpha_admission.market_data import local_provider_from_config
 from short_alpha_admission.infrastructure.paths import data_release_root
+from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.data.health import source_health
 from short_alpha_admission.contracts.status import (
@@ -24,16 +26,8 @@ from short_alpha_admission.contracts.status import (
 
 _MANDATORY_DAILY_DATASETS = (
     "trade_calendar", "stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow",
-    "benchmark_csi1000", "option_pcr", "e5c_factor_cache",
+    "benchmark_csi1000", "option_pcr",
 )
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _text_sha256(value: str) -> str:
@@ -57,11 +51,18 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
                 status, reason, coverage = "BLOCK", "mandatory_source_empty", 0.0
             else:
                 max_date = pd.to_datetime(frame.get("trade_date"), errors="coerce").max()
-                coverage = (
-                    frame["stock_code"].nunique() / len(universe)
-                    if dataset_id in {"stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow"} and universe and "stock_code" in frame
-                    else 1.0
-                )
+                if dataset_id in {"stock_daily", "stk_limit", "st_flags_pit", "daily_basic", "moneyflow"} and universe and "stock_code" in frame:
+                    required_codes = {
+                        normalize_stock_code(code) for code in universe if normalize_stock_code(code)
+                    }
+                    available_codes = {
+                        normalize_stock_code(code)
+                        for code in frame["stock_code"].dropna()
+                        if normalize_stock_code(code)
+                    }
+                    coverage = len(required_codes & available_codes) / len(required_codes) if required_codes else 0.0
+                else:
+                    coverage = 1.0
                 required_columns = {
                     "stock_daily": ("open", "high", "low", "close", "volume_shares", "amount_cny"),
                     "stk_limit": ("up_limit", "down_limit"),
@@ -83,6 +84,8 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
                 "logical_name": dataset_id, "trade_date": date, "status": status,
                 "reason": reason, "row_count": int(len(frame)), "coverage_ratio": coverage,
             })
+        except ModuleNotFoundError:
+            raise
         except Exception as exc:
             rows.append({
                 "strategy_id": "__daily_release__", "dataset_id": dataset_id,
@@ -93,7 +96,7 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
 
 
 def profile_requirements(project_root: Path, profile_path: Path) -> tuple[object, list, list]:
-    config = load_config(profile_path)
+    config = load_config(profile_path, project_root=project_root)
     ids = [item.strategy_id for item in config.allocations if item.is_runnable]
     specs = resolve_registry(project_root, ids)
     cards = [load_card(spec.card_path) for spec in specs]
@@ -149,7 +152,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     status = "DATA_READY" if not health.empty and not health.status.eq("BLOCK").any() else "DATA_BLOCKED"
     preflight_status = PreflightStatus.READY.value if status == "DATA_READY" else PreflightStatus.BLOCKED.value
     profile_path = profile_path.resolve()
-    profile_sha256 = _file_sha256(profile_path)
+    profile_sha256 = sha256_file(profile_path)
     release_root = data_release_root(project_root)
     # Two profiles may legitimately run against the same T-day market data
     # (formal and candidate books).  A date-only receipt made the second
@@ -172,7 +175,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         existing_health = final / "source_status.csv"
         same_evidence = (
             existing_health.exists()
-            and _file_sha256(existing_health) == health_sha256
+            and sha256_file(existing_health) == health_sha256
         )
         same_read_set = manifest.get("read_set_sha256") == read_set_sha256
         if same_identity and same_evidence and same_read_set:
@@ -183,12 +186,10 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
             and status == "DATA_READY"
         )
         evidence_changed = same_identity and (not same_evidence or not same_read_set)
-        if manifest.get("schema_version") != "data_release/1.2" or replace_blocked or evidence_changed:
-            # Older daily-refresh runners wrote their mutable receipt into the
-            # immutable release namespace.  A blocked release is also
-            # superseded when a later retry genuinely becomes ready.  A
-            # same-status release is superseded when source evidence changes
-            # (for example LHB WARN -> PASS).  Preserve every prior receipt.
+        if replace_blocked or evidence_changed:
+            # A blocked release is superseded when a later retry genuinely
+            # becomes ready. A same-status release is superseded when source
+            # evidence changes (for example LHB WARN -> PASS).
             suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             recovery = (
                 release_root / ".superseded_release_artifacts"

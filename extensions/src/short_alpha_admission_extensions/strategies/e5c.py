@@ -16,13 +16,12 @@ Regime-aware gating (方向二) and industry neutralisation are wired but
 optional — they require ``variant`` and ``regime`` to be plumbed from the runner.
 
 Execution parameters (方向三) are controlled through the registry entry in
-``registry.py`` and ``config/admission.yaml``.
+``registry.py`` and the selected packaged profile.
 """
 
 from __future__ import annotations
 import warnings
 
-from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -31,9 +30,11 @@ import pandas as pd
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 from .tradable_universe import TradableUniversePolicy, apply_tradable_universe
 from .small_cap_universe import apply_universe_history, load_universe
+from .factor_utils import attach_complete_industry, merge_required_features
+from .strategy_utils import calendar_lookback_date
 
 # ── Constants ──────────────────────────────────────────────────────────────
 
@@ -447,21 +448,43 @@ VARIANTS: dict[str, dict] = {
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 
-def _lookback_date(start: str, lookback_days: int = _WARMUP_LOOKBACK) -> str:
-    """Compute warmup start as calendar days before *start*."""
-    dt = pd.Timestamp(start)
-    return (dt - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+_DAILY_BASIC_FACTOR_COLUMNS = {
+    "pb_inv": "pb",
+    "ps_inv": "ps",
+    "pe_inv": "pe",
+    "turnover_reverse": "turnover_rate_f_pct",
+}
+
+
+def _required_daily_basic_columns(variant_ids: set[str]) -> list[str]:
+    factor_names: set[str] = set()
+    for variant_id in variant_ids:
+        cfg = VARIANTS.get(variant_id)
+        if cfg is None:
+            raise ValueError(f"Unknown variant {variant_id!r}. Options: {sorted(VARIANTS)}")
+        factor_names.update(cfg["gate_factors"])
+        factor_names.update(cfg["alpha_factors"])
+        factor_names.update(cfg["extra_factors"])
+    return sorted(
+        raw_column
+        for factor_name, raw_column in _DAILY_BASIC_FACTOR_COLUMNS.items()
+        if factor_name in factor_names
+    )
 
 
 def _load_raw_data(
-    data_provider: MarketDataProvider, start: str, end: str | None,
+    data_provider: MarketDataProvider,
+    start: str,
+    end: str | None,
+    *,
+    required_basic_columns: list[str],
 ) -> pd.DataFrame:
     """Load daily OHLCV and fundamentals with warmup lookback.
 
     Returns a sorted DataFrame with columns from ``stock_daily`` and
     ``daily_basic`` for the period [warmup_start, end].
     """
-    lb_start = _lookback_date(start)
+    lb_start = calendar_lookback_date(start, _WARMUP_LOOKBACK)
     # E5c used to rank the entire local cache while health gates validated
     # CSI1000.  Read the declared PIT universe from the outset instead.
     codes, _ = load_universe(data_provider, "csi1000", lb_start, end)
@@ -471,12 +494,15 @@ def _load_raw_data(
     if daily.empty:
         return pd.DataFrame()
 
-    basic = data_provider.read("daily_basic", request)
-    if not basic.empty:
-        keep = [c for c in ["stock_code", "trade_date", "pb", "circ_mv_cny",
-                             "turnover_rate_f_pct", "ps", "pe"] if c in basic.columns]
-        daily = daily.merge(basic[keep], on=["stock_code", "trade_date"],
-                            how="left", validate="one_to_one")
+    if required_basic_columns:
+        basic = data_provider.read("daily_basic", request)
+        daily = merge_required_features(
+            daily,
+            basic,
+            required_basic_columns,
+            dataset_id="daily_basic",
+            coverage="complete_keys",
+        )
 
     return daily.sort_values(["stock_code", "trade_date"])
 
@@ -653,35 +679,43 @@ def _recompute_cross_sectional_factors(panel: pd.DataFrame) -> pd.DataFrame:
 # ── Scoring ────────────────────────────────────────────────────────────────
 
 
+def _zscore_factor_by_date(panel: pd.DataFrame, column: str) -> pd.Series:
+    return panel.groupby("trade_date", group_keys=False)[column].transform(
+        lambda series: zscore(series.fillna(0)),
+    )
+
+
 def _apply_variant_scoring(panel: pd.DataFrame, variant: str) -> pd.Series:
     """Compute composite score from gate / alpha / extra factors."""
     cfg = VARIANTS.get(variant)
     if cfg is None:
         raise ValueError(f"Unknown variant {variant!r}. Options: {sorted(VARIANTS)}")
+    if panel.empty:
+        return pd.Series(dtype=float, index=panel.index)
 
-    def _zscore_col(df: pd.DataFrame, col: str) -> pd.Series:
-        return df.groupby("trade_date", group_keys=False)[col].transform(
-            lambda s: zscore(s.fillna(0)),
-        )
+    required = [*cfg["gate_factors"], *cfg["alpha_factors"], *cfg["extra_factors"]]
+    missing = sorted(set(required).difference(panel.columns))
+    if missing:
+        raise ValueError(f"variant {variant!r} requires factor columns: {missing}")
 
     # Gate score
-    gate_factors = [f for f in cfg["gate_factors"] if f in panel.columns]
+    gate_factors = cfg["gate_factors"]
     gate_score = (
-        pd.concat([_zscore_col(panel, f) for f in gate_factors], axis=1).mean(axis=1)
+        pd.concat([_zscore_factor_by_date(panel, f) for f in gate_factors], axis=1).mean(axis=1)
         if gate_factors else pd.Series(0.0, index=panel.index)
     )
 
     # Alpha score
-    alpha_factors = [f for f in cfg["alpha_factors"] if f in panel.columns]
+    alpha_factors = cfg["alpha_factors"]
     alpha_score = (
-        pd.concat([_zscore_col(panel, f) for f in alpha_factors], axis=1).mean(axis=1)
+        pd.concat([_zscore_factor_by_date(panel, f) for f in alpha_factors], axis=1).mean(axis=1)
         if alpha_factors else pd.Series(0.0, index=panel.index)
     )
 
     # Extra score
-    extra_factors = [f for f in cfg["extra_factors"] if f in panel.columns]
+    extra_factors = cfg["extra_factors"]
     extra_score = (
-        pd.concat([_zscore_col(panel, f) for f in extra_factors], axis=1).mean(axis=1)
+        pd.concat([_zscore_factor_by_date(panel, f) for f in extra_factors], axis=1).mean(axis=1)
         if extra_factors else pd.Series(0.0, index=panel.index)
     )
 
@@ -698,13 +732,12 @@ def _industry_neutralise(panel: pd.DataFrame,
                          columns: list[str] | None = None) -> pd.DataFrame:
     """Within-industry z-score for factor columns.
 
-    Requires an ``industry_l2`` column (loaded from ``industry_pit``).
-    Falls through silently if the column is missing.
+    Requires an ``industry_l2`` column loaded from ``industry_pit``.
     If ``columns`` is provided, only those columns are neutralised; otherwise
     all ``factor_``-prefixed columns are neutralised.
     """
     if industry_col not in panel.columns:
-        return panel
+        raise ValueError(f"industry neutralisation requires {industry_col}")
 
     factor_cols = columns if columns is not None else [c for c in panel.columns if c.startswith("factor_")]
     if not factor_cols:
@@ -766,7 +799,17 @@ def build_e5c(
 
     if evaluation_mode not in {"factor_research", "standalone_execution", "portfolio_candidate"}:
         raise ValueError("unsupported E5c evaluation_mode")
-    panel = _load_raw_data(data_provider, start, end)
+    if resolved_variant is None or regime_map is not None:
+        possible_variants = {*_REGIME_VARIANT_MAP.values(), "e5c"}
+    else:
+        possible_variants = {resolved_variant}
+    required_basic_columns = _required_daily_basic_columns(possible_variants)
+    panel = _load_raw_data(
+        data_provider,
+        start,
+        end,
+        required_basic_columns=required_basic_columns,
+    )
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
@@ -776,7 +819,9 @@ def build_e5c(
     # but selection/ranking must still be restricted to the membership known
     # on each individual signal date.  Otherwise a later index entrant leaks
     # into an earlier research cross-section.
-    _, universe_history = load_universe(data_provider, "csi1000", _lookback_date(start), end)
+    _, universe_history = load_universe(
+        data_provider, "csi1000", calendar_lookback_date(start, _WARMUP_LOOKBACK), end,
+    )
     panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -787,7 +832,7 @@ def build_e5c(
         # Ranking and execution must agree on the signal-date eligible pool.
         # Research stays cross-sectional by design and never emits orders.
         policy = tradable_policy or TradableUniversePolicy()
-        eligibility_start = _lookback_date(start)
+        eligibility_start = calendar_lookback_date(start, _WARMUP_LOOKBACK)
         panel, eligibility_audit = apply_tradable_universe(
             panel, data_provider, eligibility_start, end, policy=policy,
         )
@@ -795,24 +840,39 @@ def build_e5c(
             return pd.DataFrame(), pd.DataFrame()
 
     # ─ Auto-detect regime and resolve variant (方向二 fix) ─
-    # Without an explicit regime, _resolve_regime_variant always returns
-    # the default fallback.  We detect the regime from panel data first,
-    # then route to the per-regime optimal variant.
+    # Without an explicit regime, detect it from the panel before routing to
+    # the per-regime variant defined by the strategy contract.
     if resolved_variant is None:
-        _detected = regime_detect_fallback(panel)
+        _detected = detect_regime(panel)
         resolved_variant = _resolve_regime_variant(variant, _detected)
         regime = _detected   # used later for signal tagging (line 814)
 
-    # Industry neutralisation (方向二) — factor-level within-industry z-score
-    if resolved_variant == "industry_neutral" or enforce_industry:
-        _load_industry(panel, data_provider, start, end)
-        panel = _industry_neutralise(panel)
+    if capacity_adaptation:
+        if "amount_cny" not in panel.columns:
+            raise ValueError("capacity adaptation requires stock_daily.amount_cny")
+        panel["trailing_avg_amount_20d"] = panel.groupby("stock_code")[
+            "amount_cny"
+        ].transform(lambda x: x.rolling(20, min_periods=5).mean())
 
     # Limit to signal dates (warmup data is discarded)
     start_dt = pd.Timestamp(start)
     panel = panel[panel["trade_date"] >= start_dt].copy()
+    if capacity_adaptation:
+        # A newly listed name can be in the PIT universe before it accumulates
+        # the minimum five observations required by the liquidity estimate.
+        # Fail that name closed before ranking; one ineligible candidate must
+        # not abort the otherwise evidenced strategy cross-section.
+        panel = panel.loc[panel["trailing_avg_amount_20d"].notna()].copy()
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
+
+    # Industry neutralisation (方向二) — factor-level within-industry z-score.
+    # Only signal-date rows require membership; warmup observations are not
+    # candidates and must not turn sparse historical membership into a false
+    # coverage failure.
+    if resolved_variant == "industry_neutral" or enforce_industry:
+        panel = _load_industry(panel, data_provider, start, end)
+        panel = _industry_neutralise(panel)
 
     if regime_map is not None:
         # Per-date variant scoring based on regime_map
@@ -868,24 +928,17 @@ def build_e5c(
 
     # Capacity adaptation (方向三)
     if capacity_adaptation:
-        if "amount_cny" in panel.columns:
-            trailing_avg = panel.groupby("stock_code")["amount_cny"].transform(
-                lambda x: x.rolling(20, min_periods=5).mean(),
-            )
-            panel["trailing_avg_amount_20d"] = trailing_avg
-            selected["trailing_avg_amount_20d"] = panel.loc[selected.index, "trailing_avg_amount_20d"]
         selected = _apply_capacity_adaptation(selected)
 
     # Industry constraints (方向三)
     if enforce_industry:
-        _load_industry(selected, data_provider, start, end)
         selected = _enforce_industry_constraints(selected)
 
    # PIT: factors use trailing data → known at T_close
-    selected["known_at"] = data_provider.known_at(
-        ["stock_daily", "daily_basic"],
-        selected["trade_date"],
-    )
+    source_ids = ["stock_daily"]
+    if required_basic_columns:
+        source_ids.append("daily_basic")
+    selected["known_at"] = data_provider.known_at(source_ids, selected["trade_date"])
 
     # Normalise to signal board
     artifact = f"embedded_e5c_v2_variant_{resolved_variant}"
@@ -927,7 +980,7 @@ def build_e5c(
     if regime:
         signals["regime"] = regime
     elif variant == "e5c":
-        regime_detected = regime_detect_fallback(panel)
+        regime_detected = detect_regime(panel)
         signals["regime"] = regime_detected
 
     # Observations
@@ -1032,24 +1085,15 @@ def _resolve_regime_variant(variant: str, regime: str | None) -> str:
 
 
 def _load_industry(panel: pd.DataFrame, data_provider: MarketDataProvider,
-                   start: str, end: str | None) -> None:
-    """Load industry membership and merge into *panel* in-place."""
+                   start: str, end: str | None) -> pd.DataFrame:
+    """Load complete signal-date industry membership."""
     if "industry_l2" in panel.columns:
-        return
+        if panel["industry_l2"].isna().any():
+            raise ValueError("industry_l2 coverage is incomplete")
+        return panel
     request = DataRequest.build(start=start, end=end)
     ind = data_provider.read("industry_pit", request)
-    if ind.empty:
-        return
-    # Only keep dates that are already in the panel
-    panel_dates = set(panel["trade_date"].unique())
-    ind = ind[ind["trade_date"].isin(panel_dates)].copy()
-    if ind.empty:
-       return
-    merged = panel.merge(
-        ind[["stock_code", "trade_date", "industry_l2"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-    )
-    panel["industry_l2"] = merged["industry_l2"].values
+    return attach_complete_industry(panel, ind)
 
 
 # ── Capacity adaptation 方向三 ────────────────────────────────────────────
@@ -1065,11 +1109,13 @@ def _apply_capacity_adaptation(selected: pd.DataFrame) -> pd.DataFrame:
     if selected.empty:
         return selected
     if "trailing_avg_amount_20d" not in selected.columns:
-        return selected
+        raise ValueError("capacity adaptation requires trailing_avg_amount_20d")
+    if selected["trailing_avg_amount_20d"].isna().any():
+        raise ValueError("capacity adaptation has insufficient liquidity history")
 
     adapted = selected.copy()
 
-    # Use transform instead of groupby().apply() for pandas 3.x compat
+    # ``transform`` preserves the input index across supported pandas versions.
     median_amt = adapted.groupby("trade_date")["trailing_avg_amount_20d"].transform("median")
     below_median = adapted["trailing_avg_amount_20d"] < median_amt
     adapted["target_weight"] = adapted["target_weight"].where(
@@ -1092,7 +1138,7 @@ def _enforce_industry_constraints(
     if selected.empty:
         return selected
     if "industry_l2" not in selected.columns:
-        return selected
+        raise ValueError("industry constraints require industry_l2")
 
     constrained = selected.copy()
 
@@ -1274,15 +1320,15 @@ def compute_cross_strategy_synergy(
     return result
 
 
-# ── Regime detection fallback (方向四) ──────────────────────────────────
+# ── Regime detection (方向四) ───────────────────────────────────────────
 
 
-def regime_detect_fallback(panel: pd.DataFrame) -> str:
+def detect_regime(panel: pd.DataFrame) -> str:
     """Auto-detect market regime from a panel of close prices.
 
     Uses cross-sectional volatility, average daily returns, and
-    recent trend to classify the regime. Falls back to RISK_ON when
-    the input is insufficient.
+    recent trend to classify the regime. Insufficient input is classified as
+    RISK_ON by the strategy contract.
 
     Returns one of RISK_ON, RISK_ON_DIFFUSION, RISK_ON_CONCENTRATED,
     STRESS, NEUTRAL_ROTATION, REPAIR_WINDOW.
@@ -1488,24 +1534,26 @@ def _apply_variant_scoring_with_regime(
     cfg = VARIANTS.get(variant)
     if cfg is None:
         raise ValueError(f"Unknown variant {variant!r}. Options: {sorted(VARIANTS)}")
+    if panel.empty:
+        return pd.Series(dtype=float, index=panel.index)
+
+    required = [*cfg["gate_factors"], *cfg["alpha_factors"], *cfg["extra_factors"]]
+    missing = sorted(set(required).difference(panel.columns))
+    if missing:
+        raise ValueError(f"variant {variant!r} requires factor columns: {missing}")
 
     weights = _resolve_regime_weights(cfg, regime)
 
-    def _zscore_col(df: pd.DataFrame, col: str) -> pd.Series:
-        return df.groupby("trade_date", group_keys=False)[col].transform(
-            lambda s: zscore(s.fillna(0)),
-        )
-
-    gate_score = panel[[c for c in cfg["gate_factors"] if c in panel.columns]].apply(
-        lambda col: _zscore_col(panel, col.name)
+    gate_score = panel[cfg["gate_factors"]].apply(
+        lambda col: _zscore_factor_by_date(panel, col.name)
     ).mean(axis=1).fillna(0) if cfg["gate_factors"] else pd.Series(0, index=panel.index)
 
-    alpha_score = panel[[c for c in cfg["alpha_factors"] if c in panel.columns]].apply(
-        lambda col: _zscore_col(panel, col.name)
+    alpha_score = panel[cfg["alpha_factors"]].apply(
+        lambda col: _zscore_factor_by_date(panel, col.name)
     ).mean(axis=1).fillna(0) if cfg["alpha_factors"] else pd.Series(0, index=panel.index)
 
-    extra_score = panel[[c for c in cfg["extra_factors"] if c in panel.columns]].apply(
-        lambda col: _zscore_col(panel, col.name)
+    extra_score = panel[cfg["extra_factors"]].apply(
+        lambda col: _zscore_factor_by_date(panel, col.name)
     ).mean(axis=1).fillna(0) if cfg["extra_factors"] else pd.Series(0, index=panel.index)
 
     composite = (
@@ -1536,8 +1584,8 @@ def compute_cross_strategy_weights(
     industry_heat_signals : pd.DataFrame or None
         Industry heat signal board for conditional override.
     double_gate_mode : str
-        One of e5c_filter (use e5c universe, moneyflow-confirmed stocks boosted),
-        intersection (only stocks in both), or union (all stocks blended).
+        Either ``e5c_filter`` (use the E5c universe and boost
+        moneyflow-confirmed stocks) or ``intersection`` (only stocks in both).
 
     Returns
     -------
@@ -1546,6 +1594,8 @@ def compute_cross_strategy_weights(
     """
     if e5c_signals.empty:
         return pd.DataFrame()
+    if double_gate_mode not in {"e5c_filter", "intersection"}:
+        raise ValueError(f"unsupported double_gate_mode: {double_gate_mode}")
 
     combined = e5c_signals.copy()
 

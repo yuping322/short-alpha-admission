@@ -1,8 +1,22 @@
-# Market Data Provider Debt — 绕过统一接口的待修清单
+# Market Data Provider Debt — 历史绕过统一接口清单
+
+> 文档状态：历史债务盘点（2026-07-24）。本文记录当时发现的问题和修复方向，
+> 不代表当前代码仍存在这些问题，也不是当前数据接口的路径清单。当前实现和
+> 当前待办以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准。
+
+当前生产实现位于扩展包：
+`extensions/src/short_alpha_admission_extensions/data_sources/local_tushare.py`；
+核心只保留数据契约和 provider 接口：
+`src/short_alpha_admission/market_data/`。本文中的旧路径（如
+`src/short_alpha_admission/data.py`、`run_admission.py`）均为盘点时的历史路径。
+
+当前处理结果：benchmark 读取、PIT/ST 文件 mtime 和 daily-refresh overlay
+mtime 已收口到 Provider；旧的 `focused_d3_v2` 实现及其直接 parquet 数据 API
+已经删除，PIT ST 缺失也不再降级到静态快照。其余条目仅保留为历史审计背景。
 
 ## 背景
 
-`MarketDataProvider`（`src/short_alpha_admission/market_data/provider.py`，`typing.Protocol`）是项目对行情/基本面数据访问的统一边界，`LocalTushareProvider`（`src/short_alpha_admission/market_data/local_tushare.py`）是其唯一生产实现。统一接口承担：
+`MarketDataProvider`（`src/short_alpha_admission/market_data/provider.py`，`typing.Protocol`）是项目对行情/基本面数据访问的统一边界，`LocalTushareProvider`（`extensions/src/short_alpha_admission_extensions/data_sources/local_tushare.py`）是扩展包中的唯一生产实现。统一接口承担：
 
 - `contract_for` / `validate_contract` 数据契约校验
 - `ReadRecord` 与 `_paths` 上报

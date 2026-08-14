@@ -22,27 +22,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 from .small_cap_universe import apply_universe_history, load_universe
 
 
 STRATEGY_VERSION = "v1"
-
-
-def _rolling_price_volume_corr(panel: pd.DataFrame, window: int = 20) -> pd.Series:
-    """Return -ts_corr(close, volume, 20) as a price-volume divergence signal."""
-    pieces = []
-    for _, group in panel.groupby("stock_code", sort=False):
-        corr = group["close"].rolling(window, min_periods=10).corr(group["volume_shares"])
-        pieces.append(corr)
-    result = pd.concat(pieces).reindex(panel.index) if pieces else pd.Series(index=panel.index, dtype=float)
-    return result
 
 
 def build_small_cap_quality_flow_fusion(
@@ -90,31 +80,23 @@ def build_small_cap_quality_flow_fusion(
 
     # Load daily_basic: circ_mv_cny, pb, turnover_rate_f_pct
     basic = data_provider.read("daily_basic", request)
-    panel = panel.merge(
-        basic[["stock_code", "trade_date", "circ_mv_cny", "pb", "turnover_rate_f_pct"]],
-        on=["stock_code", "trade_date"],
-        how="left",
-        validate="one_to_one",
+    panel = merge_required_features(
+        panel, basic, ["circ_mv_cny", "pb", "turnover_rate_f_pct"],
+        dataset_id="daily_basic",
     )
 
     # Load moneyflow: net_mf_volume_shares
     mf = data_provider.read("moneyflow", request)
-    if not mf.empty and "net_mf_volume_shares" in mf.columns:
-        panel = panel.merge(
-            mf[["stock_code", "trade_date", "net_mf_volume_shares"]],
-            on=["stock_code", "trade_date"],
-            how="left",
-            validate="one_to_one",
-        )
-    else:
-        panel["net_mf_volume_shares"] = np.nan
+    panel = merge_required_features(
+        panel, mf, ["net_mf_volume_shares"], dataset_id="moneyflow",
+    )
 
     # --- Components (all z-scored cross-sectionally daily) ---
     # small: -circ_mv_cny
     panel["small_raw"] = -pd.to_numeric(panel["circ_mv_cny"], errors="coerce")
 
     # flow: net_mf_volume_shares (raw, not separated by sign)
-    panel["flow_raw"] = pd.to_numeric(panel["net_mf_volume_shares"], errors="coerce").fillna(0.0)
+    panel["flow_raw"] = pd.to_numeric(panel["net_mf_volume_shares"], errors="coerce")
 
     # value: -pb (lower PB = cheaper)
     panel["value_raw"] = -pd.to_numeric(panel["pb"], errors="coerce")

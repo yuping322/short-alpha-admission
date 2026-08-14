@@ -1,7 +1,7 @@
-# 已批准参数档案
+# 运行档案
 
-这里最终只保存通过统一终审的有限参数档案，不保存参数搜索结果。
+这里只保存仍由 CLI、生产编排或当前研究流程使用的版本化运行档案，不保存参数搜索结果或被新版本替代的 roster。
 
-每个策略一个 YAML，包含 profile ID、完整参数、适用/禁用 regime、证据 run、容量、风险限制、批准时间和状态。
+正式日更使用 `forward_paper_daily_v7.yaml`，候选全量审查使用 `forward_paper_candidates_v2.yaml`；batch2、batch3 和 four-strategy 文件是仍在当前研究/观察流程使用的隔离账本。
 
-当前四个策略尚未达到 `admission_validated`，因此本目录暂不创建 approved profile。`config/regime/activation_policy.example.yaml` 中的 profile 名称只是待审设计引用，不能用于生产启用。
+被替代的 v1/v2/v6 roster 不随包发布；其历史结论只保留在 `docs/archive/`。

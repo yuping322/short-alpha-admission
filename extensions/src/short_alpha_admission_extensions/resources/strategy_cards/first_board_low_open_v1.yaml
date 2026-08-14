@@ -86,7 +86,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/first_board_low_open.py::build_first_board_low_open
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/first_board_low_open.py::build_first_board_low_open
   notes: 'Batch3 onboarding candidate, D-01 in the terminal strategy audit. Same-day-to-T+1
     execution shift is the single biggest open question for this strategy -- it
     should be the first thing checked once real data is available, since the source

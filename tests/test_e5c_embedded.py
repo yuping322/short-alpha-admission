@@ -2,14 +2,14 @@
 
 Covers:
 - VARIANTS configuration validity
-- All public functions (_lookback_date, _compute_embedded_factors,
-  _apply_variant_scoring, _resolve_regime_variant, regime_detect_fallback,
+- All public functions (_compute_embedded_factors,
+  _apply_variant_scoring, _resolve_regime_variant, detect_regime,
   _industry_neutralise, _load_industry)
 - build_e5c with mock provider
 - PIT compliance
 - Edge cases (empty / single-stock / missing columns data)
 - Cross-strategy coordination (compute_signal_overlap, merge_strategy_signals)
-- Regime auto-detection (regime_detect_fallback)
+- Regime auto-detection (detect_regime)
 """
 
 from __future__ import annotations
@@ -23,7 +23,8 @@ import pytest
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.data import zscore
-from short_alpha_admission.strategies.e5c import (
+from short_alpha_admission_extensions.strategies.strategy_utils import calendar_lookback_date
+from short_alpha_admission_extensions.strategies.e5c import (
     VARIANTS,
     _REGIME_VARIANT_MAP,
     _REGIME_GATE_WEIGHT_MAP,
@@ -35,7 +36,6 @@ from short_alpha_admission.strategies.e5c import (
     _enforce_industry_constraints,
     _industry_neutralise,
     _load_industry,
-    _lookback_date,
     _resolve_regime_weights,
     _resolve_regime_variant,
     build_e5c,
@@ -46,7 +46,7 @@ from short_alpha_admission.strategies.e5c import (
     compute_signal_overlap,
     merge_strategy_signals,
     merge_strategy_signals_diluted,
-    regime_detect_fallback,
+    detect_regime,
 )
 
 # ── Fixtures ────────────────────────────────────────────────────────────────
@@ -117,7 +117,7 @@ def mock_provider(synthetic_panel: pd.DataFrame) -> MarketDataProvider:
                     df = df[df["trade_date"] <= pd.Timestamp(request.end)]
                 return df
             elif dataset_id in ("daily_basic",):
-                cols = ["stock_code", "trade_date", "pb", "ps",
+                cols = ["stock_code", "trade_date", "pb", "ps", "pe",
                         "circ_mv_cny", "turnover_rate_f_pct"]
                 df = self._panel[cols].copy()
                 if request.start:
@@ -197,20 +197,20 @@ class TestVariants:
                 assert f in valid_extra,                     f"{vid}: unknown extra factor {f}"
 
 
-# ── Tests: _lookback_date ──────────────────────────────────────────────────
+# ── Tests: calendar_lookback_date ──────────────────────────────────────────
 
 
 class TestLookbackDate:
     def test_default_lookback(self) -> None:
-        result = _lookback_date("2024-06-15")
+        result = calendar_lookback_date("2024-06-15", 80)
         assert result == "2024-03-27", f"Got {result}"  # 80 calendar days
 
     def test_custom_lookback(self) -> None:
-        result = _lookback_date("2024-06-15", lookback_days=10)
+        result = calendar_lookback_date("2024-06-15", 10)
         assert result == "2024-06-05", f"Got {result}"
 
     def test_year_boundary(self) -> None:
-        result = _lookback_date("2024-01-05", lookback_days=10)
+        result = calendar_lookback_date("2024-01-05", 10)
         assert result == "2023-12-26", f"Got {result}"
 
 
@@ -617,11 +617,10 @@ class TestIndustryNeutralise:
                 # Allow some tolerance for small groups
                 assert abs(mean_val) < 0.1, f"{col} in {industry}: mean={mean_val}"
 
-    def test_no_industry_col_returns_original(self, synthetic_panel: pd.DataFrame) -> None:
+    def test_no_industry_col_fails_closed(self, synthetic_panel: pd.DataFrame) -> None:
         panel = _compute_embedded_factors(synthetic_panel)
-        result = _industry_neutralise(panel)
-        # Without industry column, should return equal data
-        assert result.equals(panel)
+        with pytest.raises(ValueError, match="requires industry_l2"):
+            _industry_neutralise(panel)
 
 
 # ── Tests: _load_industry ──────────────────────────────────────────────────
@@ -630,18 +629,19 @@ class TestIndustryNeutralise:
 class TestLoadIndustry:
     def test_adds_industry_l2_column(self, synthetic_panel: pd.DataFrame, mock_provider: MarketDataProvider) -> None:
         panel = synthetic_panel.iloc[:10].copy()  # small subset
-        _load_industry(panel, mock_provider, "2024-01-01", "2024-02-01")
+        panel = _load_industry(panel, mock_provider, "2024-01-01", "2024-02-01")
         assert "industry_l2" in panel.columns
         assert panel["industry_l2"].notna().sum() > 0
 
-    def test_returns_panel_on_empty_provider(self, synthetic_panel: pd.DataFrame) -> None:
+    def test_empty_provider_fails_closed(self, synthetic_panel: pd.DataFrame) -> None:
         class EmptyProvider(MarketDataProvider):
             def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
                 return pd.DataFrame()
             def known_at(self, dataset_ids: list[str], dates: pd.Series) -> pd.Series:
                 return dates
         panel = synthetic_panel.iloc[:5].copy()
-        _load_industry(panel, EmptyProvider(), "2024-01-01", "2024-02-01")
+        with pytest.raises(ValueError, match="industry_pit is required"):
+            _load_industry(panel, EmptyProvider(), "2024-01-01", "2024-02-01")
 
 
 # ── Tests: build_e5c (integration with mock provider) ──────────────────────
@@ -826,7 +826,7 @@ class TestEdgeCases:
 
         signals, observations = build_e5c(
             Path("/tmp"), "2024-03-01", "2024-04-30",
-            data_provider=SingleStockProvider(), top_pct=0.25,
+            data_provider=SingleStockProvider(), top_pct=0.25, variant="e2_gate",
         )
         # With 1 stock, top_pct=0.25 means it's always selected
         assert not signals.empty
@@ -865,7 +865,7 @@ class TestEdgeCases:
 
         signals, observations = build_e5c(
             Path("/tmp"), "2024-03-01", "2024-04-30",
-            data_provider=NoVwapProvider(),
+            data_provider=NoVwapProvider(), variant="e2_gate",
         )
         # Should not crash, signals might be higher variance without vwap ratio
         assert not signals.empty
@@ -949,7 +949,7 @@ class TestExecutionParameters:
         assert "regime" not in signals.columns or signals["regime"].isna().all()
 
 
-# ── Tests: regime_detect_fallback (方向四) ───────────────────────────────
+# ── Tests: detect_regime (方向四) ───────────────────────────────
 
 
 
@@ -981,14 +981,14 @@ class TestCapacityAndIndustry:
         assert result.empty
 
     def test_capacity_adaptation_missing_column(self) -> None:
-        """Missing trailing_avg_amount_20d should return unchanged."""
+        """Missing liquidity evidence must not silently retain equal weights."""
         selected = pd.DataFrame({
             "trade_date": ["2024-03-01"] * 3,
             "stock_code": ["s1", "s2", "s3"],
             "target_weight": [1.0 / 3] * 3,
         })
-        result = _apply_capacity_adaptation(selected)
-        assert result["target_weight"].iloc[0] == pytest.approx(1.0 / 3)
+        with pytest.raises(ValueError, match="requires trailing_avg_amount_20d"):
+            _apply_capacity_adaptation(selected)
 
     def test_capacity_renormalization_after_adaptation(self) -> None:
         """After adaptation, per-date weights should sum to 1."""
@@ -1038,14 +1038,14 @@ class TestCapacityAndIndustry:
         assert result.empty
 
     def test_industry_constraint_missing_column(self) -> None:
-        """Missing industry_l2 should return unchanged."""
+        """Missing industry evidence must not silently bypass the cap."""
         selected = pd.DataFrame({
             "trade_date": ["2024-03-01"] * 2,
             "stock_code": ["s1", "s2"],
             "target_weight": [0.5, 0.5],
         })
-        result = _enforce_industry_constraints(selected)
-        assert result["target_weight"].iloc[0] == pytest.approx(0.5)
+        with pytest.raises(ValueError, match="require industry_l2"):
+            _enforce_industry_constraints(selected)
 
     def test_industry_constraint_multiple_dates(self) -> None:
         """Each date should be capped independently."""
@@ -1077,6 +1077,38 @@ class TestCapacityAndIndustry:
         # Weights should sum to ~1 per date
         weight_sums = signals.groupby("signal_date")["target_weight"].sum()
         assert weight_sums.between(0.99, 1.01).all()
+
+    def test_build_e5c_capacity_excludes_names_without_liquidity_history(
+        self, mock_provider: MarketDataProvider,
+    ) -> None:
+        """An immature name fails closed without aborting the full strategy."""
+        original_read = mock_provider.read
+        last_dates: list[pd.Timestamp] = []
+
+        def read_with_immature_name(dataset_id: str, request: DataRequest) -> pd.DataFrame:
+            result = original_read(dataset_id, request)
+            if dataset_id == "stock_daily" and not result.empty:
+                last_dates[:] = sorted(result["trade_date"].unique())[-2:]
+                result = result.loc[
+                    ~(
+                        result["stock_code"].eq("stock_0")
+                        & result["trade_date"].lt(last_dates[0])
+                    )
+                ].copy()
+            return result
+
+        mock_provider.read = read_with_immature_name  # type: ignore[method-assign]
+        signals, _ = build_e5c(
+            Path("/tmp"), "2024-03-01", "2024-04-30",
+            data_provider=mock_provider,
+            capacity_adaptation=True,
+        )
+
+        assert not signals.empty
+        assert not (
+            signals["stock_code"].eq("stock_0")
+            & signals["signal_date"].isin(last_dates)
+        ).any()
 
     @pytest.mark.usefixtures("synthetic_panel")
     def test_build_e5c_with_industry_constraint(self, mock_provider: MarketDataProvider) -> None:
@@ -1143,14 +1175,14 @@ class TestCapacityAndIndustry:
                 f"Unmapped date got variant {first_unmapped}"
 
 class TestRegimeDetectFallback:
-    """Cover all code paths in regime_detect_fallback()."""
+    """Cover all code paths in detect_regime()."""
 
     def test_empty_panel_returns_risk_on(self) -> None:
-        assert regime_detect_fallback(pd.DataFrame()) == "RISK_ON"
+        assert detect_regime(pd.DataFrame()) == "RISK_ON"
 
     def test_missing_close_column_returns_risk_on(self) -> None:
         df = pd.DataFrame({"stock_code": ["a"], "trade_date": ["2024-01-01"]})
-        assert regime_detect_fallback(df) == "RISK_ON"
+        assert detect_regime(df) == "RISK_ON"
 
     def test_risk_on_rising_market(self) -> None:
         """Consistent positive trend with moderate vol → RISK_ON."""
@@ -1165,7 +1197,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         # Enhanced regime detection may return RISK_ON_DIFFUSION (sub-class of RISK_ON)
         # when the rally has broad participation and low cross-sectional dispersion.
         assert result in ("RISK_ON", "RISK_ON_DIFFUSION"), f"Expected RISK_ON or RISK_ON_DIFFUSION, got {result}"
@@ -1186,7 +1218,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         assert result == "STRESS", f"Expected STRESS, got {result}"
 
     def test_stress_market_decline(self) -> None:
@@ -1205,7 +1237,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         assert result == "STRESS", f"Expected STRESS, got {result}"
 
     def test_neutral_rotation(self) -> None:
@@ -1224,7 +1256,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         assert result == "NEUTRAL_ROTATION", f"Expected NEUTRAL_ROTATION, got {result}"
 
 
@@ -1236,7 +1268,7 @@ class TestRegimeDetectFallback:
             for d in dates:
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": 100.0})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         assert result == "RISK_ON", f"Expected RISK_ON for short panel, got {result}"
 
 
@@ -1257,7 +1289,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         assert result == "RISK_ON_DIFFUSION", f"Expected RISK_ON_DIFFUSION, got {result}"
 
     def test_risk_on_concentrated(self) -> None:
@@ -1284,7 +1316,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         assert result == "RISK_ON_CONCENTRATED", f"Expected RISK_ON_CONCENTRATED, got {result}"
 
     def test_repair_window(self) -> None:
@@ -1309,7 +1341,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        result = regime_detect_fallback(panel)
+        result = detect_regime(panel)
         assert result == "REPAIR_WINDOW", f"Expected REPAIR_WINDOW, got {result}"
 
     def test_regime_deterministic_with_seed(self) -> None:
@@ -1325,7 +1357,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel = pd.DataFrame(rows)
-        r1 = regime_detect_fallback(panel)
+        r1 = detect_regime(panel)
         np.random.seed(999)
         rows2 = []
         for s in range(n_stocks):
@@ -1335,7 +1367,7 @@ class TestRegimeDetectFallback:
                 p = p * (1 + ret)
                 rows2.append({"stock_code": f"s{s}", "trade_date": d, "close": p})
         panel2 = pd.DataFrame(rows2)
-        r2 = regime_detect_fallback(panel2)
+        r2 = detect_regime(panel2)
         assert r1 == r2, f"Determinism broken: {r1} vs {r2}"
 
 
@@ -2155,10 +2187,13 @@ class TestCrossStrategyWeights:
             sums = result.groupby("signal_date")["target_weight"].sum()
             assert (sums - 1.0).abs().max() < 1e-10
 
-    def test_union_mode_all_stocks(self, e5c_signals: pd.DataFrame, moneyflow_signals: pd.DataFrame) -> None:
-        """Union mode not yet implemented; e5c_filter is the fallback."""
-        result = compute_cross_strategy_weights(e5c_signals, moneyflow_signals, double_gate_mode="e5c_filter")
-        assert not result.empty
+    def test_unknown_mode_fails_closed(
+        self, e5c_signals: pd.DataFrame, moneyflow_signals: pd.DataFrame,
+    ) -> None:
+        with pytest.raises(ValueError, match="unsupported double_gate_mode"):
+            compute_cross_strategy_weights(
+                e5c_signals, moneyflow_signals, double_gate_mode="union",
+            )
 
 
 # ── Tests: compute_regime_dynamic_weight (方向四) ─────────────────────────

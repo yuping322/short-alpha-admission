@@ -43,7 +43,7 @@ data:
   - logical_name: industry_pit
     known_at: T_close
   point_in_time_risks:
-  - industry_pit_coverage_gaps_fallback_to_market_wide_demean
+  - industry_membership_must_be_complete
 evidence:
   external_project: quantgpt+analysis_v2
   external_evidence_id: quantgpt_oos_validation_v3+jk2bt_team_coin
@@ -76,9 +76,9 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/pv_short_cycle.py::build_pv_short_cycle
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/pv_short_cycle.py::build_pv_short_cycle
   notes: 'Batch2 onboarding wave 1 candidate. QuantGPT trial census is
     explicitly incomplete -- the underlying mining engine explores a
     very large expression space; DSR/PBO/FDR must not be reported as
     precisely corrected against that search history. Compare against
-    rolling_ic_fusion_v5_clean per DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2.'
+    rolling_ic_fusion_v5_clean per docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2.'

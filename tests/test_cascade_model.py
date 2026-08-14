@@ -13,15 +13,18 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from short_alpha_admission.cascade_features import FEATURE_COLUMNS
-from short_alpha_admission.cascade_model import (
+from short_alpha_admission_extensions.research.cascade_features import FEATURE_COLUMNS
+from short_alpha_admission_extensions.research.cascade_model import (
     CascadeModelError,
     load_cascade_model,
 )
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-PLACEHOLDER_PATH = PROJECT_ROOT / "config" / "regime" / "cascade_lr_v1.json"
+PLACEHOLDER_PATH = (
+    PROJECT_ROOT / "extensions" / "src" / "short_alpha_admission_extensions"
+    / "resources" / "config" / "regime" / "cascade_lr_v1.json"
+)
 
 
 def _write_artifact(tmp_path: Path, **overrides) -> Path:

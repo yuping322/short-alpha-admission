@@ -27,37 +27,21 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import (
+    flow_technical_factor,
+    merge_required_features,
+    rolling_price_volume_correlation,
+    select_top,
+    zscore_components,
+)
 from .gdhs_factors import gdhs_score
 from .small_cap_universe import apply_universe_history, load_universe
 
 
 STRATEGY_VERSION = "v1"
-
-
-def _zscore_components(panel: pd.DataFrame, components: dict[str, pd.Series]) -> pd.DataFrame:
-    """Apply daily cross-sectional z-score to each component and compute the equal-weight score."""
-    for name, values in components.items():
-        panel[name] = values.groupby(panel.trade_date, group_keys=False).transform(zscore)
-    panel["score"] = panel[list(components)].mean(axis=1)
-    return panel
-
-
-def _select_top(panel: pd.DataFrame, top_n: int) -> pd.DataFrame:
-    """Sort by date+score descending and keep top N per day."""
-    panel = panel.dropna(subset=["score"])
-    selected = (
-        panel.sort_values(["trade_date", "score"], ascending=[True, False])
-        .groupby("trade_date", group_keys=False)
-        .head(top_n)
-        .copy()
-    )
-    selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
-    return selected
 
 
 def build_small_cap_enhanced(
@@ -110,13 +94,12 @@ def build_small_cap_enhanced(
 
     # Rolling price-volume correlation for flow_tech component
     panel["ret_1d"] = g["close"].pct_change()
-    panel["pv_corr20"] = _rolling_price_volume_correlation(panel)
+    panel["pv_corr20"] = rolling_price_volume_correlation(panel)
 
     # Load daily_basic
     db = data_provider.read("daily_basic", request)
-    panel = panel.merge(
-        db[["stock_code", "trade_date", "circ_mv_cny", "turnover_rate_f_pct"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny", "turnover_rate_f_pct"], dataset_id="daily_basic",
     )
     panel["turnover"] = pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
 
@@ -126,29 +109,18 @@ def build_small_cap_enhanced(
 
     # Load moneyflow for flow_tech component
     mf = data_provider.read("moneyflow", request)
-    if not mf.empty and "net_mf_amount_cny" in mf.columns:
-        panel = panel.merge(
-            mf[["stock_code", "trade_date", "net_mf_amount_cny", "net_mf_volume_shares"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-        # Normalised net flow intensity: net_mf_amount / amount_cny
-        amount = pd.to_numeric(panel["amount_cny"], errors="coerce").replace(0, np.nan)
-        panel["flow_intensity"] = pd.to_numeric(panel["net_mf_amount_cny"], errors="coerce") / amount
-    else:
-        panel["flow_intensity"] = np.nan
-        panel["net_mf_volume_shares"] = np.nan
+    panel = merge_required_features(
+        panel, mf, ["net_mf_amount_cny"], dataset_id="moneyflow",
+    )
+    amount = pd.to_numeric(panel["amount_cny"], errors="coerce").replace(0, np.nan)
+    panel["flow_intensity"] = pd.to_numeric(panel["net_mf_amount_cny"], errors="coerce") / amount
 
     # Load GDHS data
     gdhs = data_provider.read("gdhs.daily", request)
-    if not gdhs.empty:
-        panel = panel.merge(
-            gdhs[["stock_code", "trade_date", "gdhs_count_current",
-                  "top10_herfindahl", "gdhs_change_pct"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["gdhs_count_current"] = np.nan
-        panel["top10_herfindahl"] = np.nan
+    panel = merge_required_features(
+        panel, gdhs, ["gdhs_count_current", "top10_herfindahl", "gdhs_change_pct"],
+        dataset_id="gdhs.daily", coverage="available",
+    )
 
     # Component definitions
     gdhs_composite = gdhs_score(panel)
@@ -157,11 +129,11 @@ def build_small_cap_enhanced(
         "lowTO": panel["lowTO_5d"],
         "narrow": panel["narrow_5d"],
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
-        "flow_tech": _flow_technical(panel),
+        "flow_tech": flow_technical_factor(panel),
     }
-    panel = _zscore_components(panel, components)
+    panel = zscore_components(panel, components, require_complete=True)
     panel = apply_universe_history(panel, universe_history)
-    selected = _select_top(panel, top_n)
+    selected = select_top(panel, top_n)
 
     # Known-at
     sources = ["stock_daily", "daily_basic", "moneyflow", "gdhs.daily"]
@@ -186,30 +158,3 @@ def build_small_cap_enhanced(
     daily["strategy_version"] = STRATEGY_VERSION
     daily["source_quality"] = "research_derived"
     return signals, daily
-
-
-def _flow_technical(panel: pd.DataFrame) -> pd.Series:
-    """Composite flow_tech factor: flow_intensity + anti_price_volume_corr.
-
-    Higher values = strong net moneyflow + negative price-volume correlation
-    (price down on high volume = smart money accumulation).
-    """
-    flow = pd.to_numeric(panel.get("flow_intensity"), errors="coerce")
-    pv = panel.get("pv_corr20")
-    # Fallback: if one component is NaN, use the other; if both NaN, score is 0
-    has_flow = flow.notna()
-    has_pv = pv.notna()
-    result = pd.Series(0.0, index=panel.index)
-    both = has_flow & has_pv
-    result[both] = (flow[both] + (-pv[both])) / 2.0  # equal weight
-    result[has_flow & ~has_pv] = flow[has_flow & ~has_pv]
-    result[~has_flow & has_pv] = -pv[~has_flow & has_pv]
-    return result
-
-
-def _rolling_price_volume_correlation(panel: pd.DataFrame) -> pd.Series:
-    """Return an index-aligned rolling correlation."""
-    pieces = []
-    for _, group in panel.groupby("stock_code", sort=False):
-        pieces.append(group["close"].rolling(20, min_periods=10).corr(group["volume_shares"]))
-    return pd.concat(pieces).reindex(panel.index) if pieces else pd.Series(index=panel.index, dtype=float)

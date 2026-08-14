@@ -6,7 +6,7 @@ global_hard_blocks:
 - market_data_incomplete
 - regime_unknown_without_support
 - execution_health_failed
-- live_kill_switch
+- manual_observation_disabled
 strategies:
   e5c:
     current_production_eligible: false

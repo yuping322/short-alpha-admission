@@ -6,12 +6,14 @@ from .evidence import *
 from .main import *
 from .main import (
     _apply_paper_fill_price,
+    _chain_session_nav,
     _ensure_state_from_session,
     _missing_open_sessions,
     _next_trade_date,
     _paper_execution_config,
     _prices,
     _source_health,
+    _zero_signal_diagnostic,
     _write_rollup,
 )
 from .reconcile import *

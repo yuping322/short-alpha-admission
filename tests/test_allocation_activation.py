@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import pandas as pd
 import pytest
 
-from short_alpha_admission.allocation import allocation_ledger, resolve_base_allocations
+from short_alpha_admission.control.allocation import allocation_ledger, resolve_base_allocations
 from short_alpha_admission.config import (
     DataConfig,
     ExecutionScenario,
@@ -13,7 +13,7 @@ from short_alpha_admission.config import (
     RunConfig,
     StrategyAllocation,
 )
-from short_alpha_admission.regime import activation_plan
+from short_alpha_admission_extensions.policies.regime import activation_plan
 
 
 @dataclass(frozen=True)
@@ -67,3 +67,27 @@ def test_activation_requires_promote_and_production_eligibility() -> None:
     enabled = activation_plan(snapshot, decisions, policy)
     assert enabled.loc[0, "enabled"]
     assert enabled.loc[0, "weight_multiplier"] == 1.2
+
+
+def test_activation_accepts_three_stage_review_decision_and_blocks_no_decision() -> None:
+    snapshot = {"trade_date": "2026-07-17", "status": "RISK_ON_DIFFUSION"}
+    policy = {
+        "minimum_admission_status": "Promote",
+        "strategies": {"alpha": {"current_production_eligible": True, "rules": {
+            "RISK_ON_DIFFUSION": {"enabled": True, "weight_multiplier": 1.0}
+        }}},
+    }
+    ok = activation_plan(
+        snapshot,
+        pd.DataFrame([{"strategy_id": "alpha", "strategy_version": "v1", "review_decision": "OK"}]),
+        policy,
+    )
+    assert bool(ok.loc[0, "enabled"])
+
+    no_decision = activation_plan(
+        snapshot,
+        pd.DataFrame([{"strategy_id": "alpha", "strategy_version": "v1", "review_decision": "NO_DECISION"}]),
+        policy,
+    )
+    assert not bool(no_decision.loc[0, "enabled"])
+    assert "admission_not_validated" in no_decision.loc[0, "hard_blocks"]

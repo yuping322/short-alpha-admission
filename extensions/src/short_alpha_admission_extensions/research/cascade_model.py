@@ -2,7 +2,7 @@
 
 Loads a **frozen coefficient snapshot** for the CSI300-style regime-
 transition predictor and scores it against ``cascade_features.py``
-output. Per DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 4, this project
+output. Per docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 4, this project
 does not train the model -- it only loads and scores a coefficient
 artifact produced elsewhere (analysis_v2), so that no admission or
 regime-check run can silently retrain-and-use in the same step.
@@ -14,7 +14,7 @@ research environment and were not available to hand off into this
 repository as part of this onboarding batch. Shipping fabricated
 numbers under the Cascade name would misrepresent a real research
 result. Instead, this module ships
-``config/regime/cascade_lr_v1.json`` as an explicit **placeholder**
+``resources/config/regime/cascade_lr_v1.json`` as an explicit **placeholder**
 (``status: "PLACEHOLDER_NOT_FOR_ADMISSION_USE"``, all-zero
 coefficients, which score a constant 0.5 for every input). Loading it
 works end-to-end so the pipeline can be exercised and tested, but

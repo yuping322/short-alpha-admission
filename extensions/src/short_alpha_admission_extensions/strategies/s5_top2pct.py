@@ -44,7 +44,8 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 
 
 STRATEGY_VERSION = "v1"
@@ -78,7 +79,7 @@ def _compute_f7_high_52w(panel: pd.DataFrame) -> pd.Series:
     return panel["close"] / max_high.replace(0.0, np.nan)
 
 
-def _compute_momentum(panel: pd.DataFrame, window: int) -> pd.Series:
+def _compute_horizon_momentum(panel: pd.DataFrame, window: int) -> pd.Series:
     return panel.groupby("stock_code", group_keys=False)["close"].transform(
         lambda x: x.pct_change(window),
     )
@@ -114,20 +115,15 @@ def build_s5_top2pct(
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
 
     moneyflow = data_provider.read("moneyflow", request)
-    if not moneyflow.empty:
-        panel = panel.merge(
-            moneyflow[["stock_code", "trade_date", "buy_lg_vol", "sell_lg_vol"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["buy_lg_vol"] = np.nan
-        panel["sell_lg_vol"] = np.nan
+    panel = merge_required_features(
+        panel, moneyflow, ["buy_lg_vol", "sell_lg_vol"], dataset_id="moneyflow",
+    )
 
     factor_cols = {
         "f15_moneyflow": _compute_f15_moneyflow(panel),
         "f7_high_52w": _compute_f7_high_52w(panel),
-        "f2_mom_10": _compute_momentum(panel, 10),
-        "f1_mom_5": _compute_momentum(panel, 5),
+        "f2_mom_10": _compute_horizon_momentum(panel, 10),
+        "f1_mom_5": _compute_horizon_momentum(panel, 5),
         "f3_lowvol_20": _compute_f3_lowvol(panel),
     }
     for name, values in factor_cols.items():

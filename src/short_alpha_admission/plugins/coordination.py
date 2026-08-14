@@ -12,7 +12,7 @@ def coordinate_signals(
     staging: Path,
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """Delegate optional cross-strategy rules to the installed extension."""
-    entries = discover("short_alpha_admission.coordination", project_root=project_root)
+    entries = discover("short_alpha_admission.coordination")
     if not entries:
         return core_signals, []
     if len(entries) != 1:

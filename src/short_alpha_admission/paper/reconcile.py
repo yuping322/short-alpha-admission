@@ -134,27 +134,3 @@ def reconcile_pending(
     if not result.empty:
         result["reconciled_status"] = "BROKEN_PENDING"
     return result
-
-
-def upgrade_state_with_pending(state: dict, pending_rows: list[dict]) -> dict:
-    """Upgrade state.json to include pending_t_plus_1 tracking."""
-    new_state = dict(state)
-    new_state["schema_version"] = "paper_state/1.1"
-    existing_pending = new_state.get("pending_t_plus_1", [])
-    existing_pending.extend(pending_rows)
-    new_state["pending_t_plus_1"] = existing_pending
-    return new_state
-
-
-def clear_matched_pending(state: dict, filled_keys: set[tuple[str, str]]) -> dict:
-    """Remove pending rows that have been filled."""
-    pending = state.get("pending_t_plus_1", [])
-    if not pending:
-        return state
-    remaining = [
-        p for p in pending
-        if (p.get("strategy_id", ""), p.get("stock_code", "")) not in filled_keys
-    ]
-    new_state = dict(state)
-    new_state["pending_t_plus_1"] = remaining
-    return new_state

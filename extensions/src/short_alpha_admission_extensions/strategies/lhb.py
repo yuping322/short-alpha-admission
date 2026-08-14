@@ -9,7 +9,7 @@ import re
 from short_alpha_admission.data import require_unique
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 
 # ── Best reason codes (price deviation) ──────────────────────
 _BEST_REASONS = [
@@ -21,31 +21,6 @@ _BEST_REASONS = [
 
 
 # ── Research-grade inst_buy from raw text (方向1) ──────────
-_INST_BUY_KEYWORDS = ["机构买入", "机构专用", "机构"]
-
-
-def _parse_inst_buy_text(events: pd.DataFrame) -> pd.Series:
-    """Parse the raw 解读 column for institution-buy keywords.
-
-    Returns a boolean Series where True means the raw text contains
-    institution-buy indicators. Falls back to inst_hint if available.
-    """
-    if "解读" not in events.columns and "reason_detail" not in events.columns:
-        if "inst_hint" in events.columns:
-            return events["inst_hint"].fillna(False).astype(bool)
-        return pd.Series(False, index=events.index)
-    text_col = "解读" if "解读" in events.columns else "reason_detail"
-    return events[text_col].fillna("").astype(str).apply(
-        lambda t: any(kw in t for kw in _INST_BUY_KEYWORDS)
-    )
-
-
-def _apply_inst_buy_text_filter(events: pd.DataFrame) -> pd.DataFrame:
-    """Filter events where raw 解读 text contains institution-buy keywords."""
-    mask = _parse_inst_buy_text(events)
-    return events[mask].copy()
-
-
 # ── Board classification ─────────────────────────────────────
 
 
@@ -345,90 +320,6 @@ def _aggregate_events(events: pd.DataFrame) -> pd.DataFrame:
         else:
             agg_rules[col] = "first"
     return events.groupby(["trade_date", "stock_code"], as_index=False).agg(agg_rules)
-
-
-def _union_variant_results(frames: list[pd.DataFrame]) -> pd.DataFrame:
-    """Union multiple variant DataFrames, keeping the first occurrence on duplicates."""
-    if not frames:
-        return pd.DataFrame()
-    result = pd.concat(frames, ignore_index=True)
-    if "trade_date" in result.columns and "stock_code" in result.columns:
-        result = result.drop_duplicates(subset=["trade_date", "stock_code"], keep="first")
-    return result
-_NEGLECT_HI_VARIANTS = {
-    "inst_buy_pos": "inst_buy_pos_neglect_hi",
-    "net_buy_pos": "net_buy_pos_neglect_hi",
-    "best_reasons": "best_reasons_neglect_hi",
-}
-
-
-
-
-def build_lhb_overlay_with_presets(
-    root: Path,
-    start: str,
-    end: str | None,
-    preset_names: list[str] | None = None,
-    entry_model: str = "next_vwap",
-    max_open_gap_up: float | None = 0.05,
-    hold_days: int = 3,
-    top_n: int | None = None,
-    grade_filter: str | None = None,
-    *,
-    data_provider: MarketDataProvider,
-) -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
-    """Build multiple LHB overlay variants in one call (方向1).
-
-    Parameters
-    ----------
-    preset_names : list[str] | None
-        List of preset names from ``_FILTER_PRESETS``. If None, uses a
-        default set covering all research-grade filters from the original study.
-
-    Returns
-    -------
-    dict[str, tuple[pd.DataFrame, pd.DataFrame]]
-        Mapping of variant name to (signals, daily) tuples.
-    """
-    if preset_names is None:
-        preset_names = [
-            "net_buy_pos", "net_buy_ratio_10", "best_reasons",
-            "inst_buy_enhanced", "s_grade", "inst_buy_pos_neglect_hi",
-            "net_buy_pos_neglect_hi", "best_reasons_neglect_hi",
-            "gap_controlled_5pct", "multi_vote_any_two",
-        ]
-    results = {}
-    for pname in preset_names:
-        signals, daily = build_lhb_overlay(
-            root, start, end, variant=pname,
-            entry_model=entry_model, max_open_gap_up=max_open_gap_up,
-            hold_days=hold_days, top_n=top_n, grade_filter=grade_filter,
-            data_provider=data_provider,
-        )
-        results[pname] = (signals, daily)
-    return results
-
-
-def list_research_presets() -> dict[str, dict[str, object]]:
-    """Return presets matching the original research filters (方向1).
-
-    Maps each research-grade filter concept to the concrete preset name(s)
-    that implement it in the admission system.
-    """
-    return {
-        "净买额>0 (research baseline)": {"preset": "net_buy_pos", "source": "全线研究"},
-        "净买占比>10% + 净买>0": {"preset": "net_buy_ratio_10", "source": "_lhb_strategies.py"},
-        "最佳涨幅偏离值原因 + 净买>0": {"preset": "best_reasons", "source": "_lhb_strategies.py"},
-        "机构买入 + 净买>0": {"preset": "inst_buy_enhanced", "source": "lhb_event_strategy.py"},
-        "S级(最佳原因+净买占比>10%+净买>0)": {"preset": "s_grade", "source": "lhb_live_signals.py"},
-        "机构+净买>0+高忽视(低换手)": {"preset": "inst_buy_pos_neglect_hi", "source": "lhb_live_signals.py"},
-        "净买>0+高忽视": {"preset": "net_buy_pos_neglect_hi", "source": "研究组合"},
-        "最佳原因+净买>0+低拥挤": {"preset": "best_reasons_neglect_hi", "source": "研究组合"},
-        "净买>0+当日涨幅<5%": {"preset": "gap_controlled_5pct", "source": "修复入场偏差"},
-        "至少2个条件(净买>0/最佳原因/机构买入)": {"preset": "multi_vote_any_two", "source": "研究组合"},
-        "至少1个条件(净买>0/最佳原因/机构买入)": {"preset": "multi_vote_at_least_one", "source": "研究组合"},
-        "连续3日上榜+净买>0": {"preset": "triple_day", "source": "lhb_triple_day_probe"},
-    }
 
 
 def _apply_research_grade_filter(events: pd.DataFrame, grade_level: str = "S") -> pd.DataFrame:
@@ -767,7 +658,7 @@ def build_lhb_overlay_variants(root: Path, start: str, end: str | None = None,
                                entry_model: str = "next_vwap",
                                max_open_gap_up: float | None = 0.05,
                                hold_days: int = 3) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Alias: variant-aware LHB overlay builder."""
+    """Registered variant-aware LHB overlay strategy."""
     return _rebrand_signals(
         "lhb_overlay_variants", "vendor_event_v2",
         build_lhb_overlay(root, start, end, data_provider=data_provider, variant=variant,
@@ -780,7 +671,7 @@ def build_lhb_enhancement_variants(root: Path, start: str, end: str | None = Non
                                    variant: str = "inst_buy_enhanced",
                                    entry_model: str = "next_vwap",
                                    hold_days: int = 3) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Alias: variant-aware LHB enhancement builder."""
+    """Registered variant-aware LHB enhancement strategy."""
     return _rebrand_signals(
         "lhb_enhancement_variants", "vendor_event_v2",
         build_lhb_enhancement(root, start, end, data_provider=data_provider, variant=variant,
@@ -788,39 +679,6 @@ def build_lhb_enhancement_variants(root: Path, start: str, end: str | None = Non
     )
 
 
-def build_lhb_research(
-    root: Path,
-    start: str,
-    end: str | None,
-    variant: str = "inst_buy_enhanced",
-    top_n: int = 3,
-    *,
-    data_provider: MarketDataProvider,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Build an overlay mimicking original research conditions.
-
-    Research methodology (from strategies/_lhb_strategies.py):
-    - Top-N selection per signal day (default 3, matching the study's Top-1/3)
-    - hold_days=5 (matching 5 calendar day holding period)
-    - entry_model="next_open" (T+1 open, not VWAP)
-    - No max_open_gap_up rejection (research didn't use hard gap-up rejection)
-    - Uses inst_buy_enhanced variant (closest to research's inst_buy filter)
-
-    This is intended for validation and signal-quality comparison, not for
-    live overlay allocation. See strategy_cards/lhb_research.yaml.
-    """
-    return _rebrand_signals(
-        "lhb_research", "vendor_event_v1",
-        build_lhb_overlay(
-            root, start, end,
-            variant=variant,
-            entry_model="next_open",
-            max_open_gap_up=None,
-            hold_days=5,
-            top_n=top_n,
-            data_provider=data_provider,
-        ),
-    )
 def build_lhb_inst_buy_top30(root: Path, start: str, end: str | None = None,
                              *, data_provider=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     return _rebrand_signals(

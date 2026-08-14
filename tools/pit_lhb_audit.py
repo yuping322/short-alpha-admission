@@ -13,7 +13,7 @@ PIT 发布时刻审计 — 龙虎榜数据可用性验证
   output/trial_census/pit_audit_lhb.csv  — 时序审计日志
   stdout 打印本日验证结果
 
-集成到 daily_paper_pipeline.sh:
+集成到 ops/bin/daily_paper_pipeline.sh:
   # 在 Step 1 (data update) 之后, Step 2 之前:
   cd "$PROJECT"
   "$VENV_P/bin/python3" -u tools/pit_lhb_audit.py >> "$LOG_FILE" 2>&1
@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import csv
 import argparse
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,12 +31,9 @@ import pandas as pd
 # ── Path setup ──────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ROOT = PROJECT_ROOT
-SRC = PROJECT_ROOT / "src"
-sys.path.insert(0, str(SRC))
-
-from short_alpha_admission.market_data.local_tushare import LocalTushareProvider
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
 from short_alpha_admission.market_data.contracts import DataRequest
-from short_alpha_admission.data_catalog import (
+from short_alpha_admission.data.catalog import (
     verify_publish_time_assumption,
     SourceSnapshot,
 )
@@ -51,18 +47,6 @@ MARKET_CLOSE_TZ = "Asia/Shanghai"
 REQUIRED_PROOF_POINTS = 20  # 积累 20+ 个数据点后可认定
 
 
-def _get_market_close_today() -> datetime:
-    """Return today's market close datetime in CST."""
-    import pytz
-
-    tz = pytz.timezone(MARKET_CLOSE_TZ)
-    now_local = datetime.now(tz)
-    close_dt = tz.localize(
-        datetime(now_local.year, now_local.month, now_local.day, MARKET_CLOSE_HOUR, 0, 0)
-    )
-    return close_dt
-
-
 def _load_existing_log() -> list[dict]:
     """Load existing PIT audit log entries."""
     if not AUDIT_LOG.exists():
@@ -70,7 +54,7 @@ def _load_existing_log() -> list[dict]:
     try:
         df = pd.read_csv(AUDIT_LOG)
         return df.to_dict("records")
-    except (pd.errors.EmptyDataError, Exception):
+    except pd.errors.EmptyDataError:
         return []
 
 
@@ -219,4 +203,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

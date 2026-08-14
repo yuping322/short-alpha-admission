@@ -4,9 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from short_alpha_admission.paper_book import init_book, require_book
-from short_alpha_admission import paper_book
-from short_alpha_admission.paths import canonical_output_root, resolve_output_root
+from short_alpha_admission.paper.book import init_book, require_book
+import short_alpha_admission.paper.book as paper_book
+from short_alpha_admission.infrastructure.paths import (
+    canonical_output_root,
+    resolve_output_root,
+    resolve_project_path,
+)
 
 
 EXECUTION = {"one_way_cost": 0.0015, "paper_slippage_bps": 5.0, "capital_base_cny": 10_000_000.0,
@@ -26,6 +30,7 @@ def test_relative_output_paths_are_project_relative(tmp_path: Path) -> None:
     project.mkdir()
     assert canonical_output_root(project) == project / "var" / "short_alpha_review"
     assert resolve_output_root(project, "var/short_alpha_review/runs") == project / "var" / "short_alpha_review" / "runs"
+    assert resolve_project_path(project, "profiles/paper.yaml") == project / "profiles" / "paper.yaml"
 
 
 def test_forward_book_must_be_frozen_and_profile_cannot_change(tmp_path: Path, fake_alpha_card) -> None:
@@ -46,19 +51,23 @@ def test_forward_book_must_be_frozen_and_profile_cannot_change(tmp_path: Path, f
         require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)
 
 
-def test_forward_book_rejects_runtime_source_change(tmp_path: Path, fake_alpha_card) -> None:
+def test_forward_book_identity_uses_installed_package_not_checkout_source(tmp_path: Path, fake_alpha_card) -> None:
     project = tmp_path / "project"
     source = project / "src"
     source.mkdir(parents=True)
-    (source / "paper.py").write_text("VERSION = 1\n", encoding="utf-8")
+    paper = source / "short_alpha_admission" / "paper"
+    paper.mkdir(parents=True)
+    (paper / "main.py").write_text("VERSION = 1\n", encoding="utf-8")
     profile = tmp_path / "profile.yaml"
     profile.write_text("strategies: []\n", encoding="utf-8")
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
               book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", execution_contract=EXECUTION)
-    (source / "paper.py").write_text("VERSION = 2\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="computation changed"):
-        require_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"], require_forward=True)
+    (paper / "main.py").write_text("VERSION = 2\n", encoding="utf-8")
+    assert require_book(
+        book, project_root=project, profile_path=profile,
+        strategy_ids=["alpha"], require_forward=True,
+    )["book_kind"] == "FORWARD"
 
 
 def test_forward_book_rejects_activation_policy_change(tmp_path: Path, fake_alpha_card) -> None:

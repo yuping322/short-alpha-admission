@@ -49,7 +49,8 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 from .limit_up_ecology import is_limit_locked
 
 
@@ -105,14 +106,9 @@ def build_first_board_low_open(
         )
 
     limits = data_provider.read("stk_limit", request)
-    if not limits.empty:
-        panel = panel.merge(
-            limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
-            on=["stock_code", "trade_date"], how="left",
-        )
-    else:
-        panel["up_limit"] = np.nan
-        panel["down_limit"] = np.nan
+    panel = merge_required_features(
+        panel, limits, ["up_limit", "down_limit"], dataset_id="stk_limit",
+    )
 
     locked = is_limit_locked(panel)
     # NOTE: shifting a bool Series upcasts it to float64 (NaN needs a float

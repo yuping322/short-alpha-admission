@@ -42,7 +42,7 @@ data:
   - known_at: T_close
     logical_name: industry_pit
   point_in_time_risks:
-  - factor_cache_producer_version
+  - embedded_factor_formula_version
   - current_proxy_formula
 evidence:
   experiment_family: e5c
@@ -99,7 +99,7 @@ admission:
   minimum_decision: Watch
   requested_role: Core
 ownership:
-  code_entrypoint: src/short_alpha_admission/strategies/e5c.py::build_e5c(variant='e6_alpha_boost')
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/e5c.py::build_e5c(variant='e6_alpha_boost')
   created_at: 2026-07-12 12:00:00+08:00
   notes: Auto-split per-variant card from base e5c.yaml. Uses build_e5c(variant=...).
   owner: short_alpha_research

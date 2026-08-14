@@ -1,20 +1,18 @@
 schema_version: admission_config/1.1
 mode: paper_daily
 
-# This profile is the paper counterpart of
-# config/admission.four_strategy_long_v1.yaml. Keep the roster and versions
-# identical when comparing paper results with the research baseline.
+# Frozen four-strategy research comparison roster. Keep its strategy versions
+# aligned with the corresponding admission experiment when comparing results.
 data:
   provider: local_tushare
   root: data
-  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 
 run: {run_id: research_four_strategy_v1, start: 2021-01-01, end: null}
 
 strategies:
   - {strategy_id: e5c, version: d10_v2_top30, allocation: 0.35, run_state: ACTIVE, family_id: e5c}
-  - {strategy_id: industry_heat, version: tradable_diffusion_v1, allocation: 0.20, run_state: ACTIVE, family_id: industry_heat}
+  - {strategy_id: industry_heat, version: tradable_diffusion_v1r1, allocation: 0.20, run_state: ACTIVE, family_id: industry_heat}
   - {strategy_id: moneyflow_repair, version: v2_local_tushare, allocation: 0.15, run_state: ACTIVE, family_id: moneyflow_repair}
   - {strategy_id: lhb_overlay, version: vendor_event_v1, allocation: 0.05, run_state: ACTIVE, family_id: lhb}
 

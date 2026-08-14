@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from short_alpha_admission.config.card_loader import StrategyCard
@@ -36,10 +37,6 @@ FRESHNESS_RULES = {
     "daily_basic": {"required_gap_calendar_days": 5, "block_if_older_than": 10},
     "moneyflow": {"required_gap_calendar_days": 5, "block_if_older_than": 10},
     "benchmark_csi1000": {"required_gap_calendar_days": 3, "block_if_older_than": 7},
-    # E5c is an input cache rather than a raw market feed: it must be fresh
-    # enough for an ACTIVE strategy to run, and its fingerprint is captured in
-    # the declared source snapshot.
-    "e5c_factor_cache": {"required_gap_calendar_days": 5, "block_if_older_than": 10},
     "option_pcr": {"required_gap_calendar_days": 5, "block_if_older_than": 10},
     "st_flags_pit": {"required_gap_calendar_days": 14, "block_if_older_than": 45},
     "universe_csi1000_pit": {"required_gap_calendar_days": 120, "block_if_older_than": 190},
@@ -71,6 +68,8 @@ def check_freshness(
         block_older = int(rule.get("block_if_older_than", 10))
         try:
             data = provider.read(source_name, DataRequest.build())
+        except ModuleNotFoundError:
+            raise
         except Exception:
             rows.append({
                 "logical_source": source_name, "status": "BLOCK",
@@ -166,7 +165,7 @@ def _date_range(paths: list[Path]) -> tuple[str | None, str | None]:
                 stats = parquet.metadata.row_group(group_index).column(index).statistics
                 if stats is not None and stats.has_min_max:
                     values.extend(pd.to_datetime([stats.min, stats.max], errors="coerce").dropna().tolist())
-        except Exception:
+        except (OSError, ValueError, TypeError, pa.ArrowException):
             continue
     if not values:
         return None, None
@@ -201,11 +200,37 @@ def _missing_required_columns(
         return []
     try:
         columns = set(pq.ParquetFile(paths[0]).schema.names)
-    except Exception:
+    except (OSError, ValueError, TypeError, pa.ArrowException):
         return [f"schema_unreadable:{paths[0].name}"]
     if logical_name == "daily_basic.turnover_rate_f" and ("turnover_rate_f" in columns or "turnover_rate" in columns):
         expected = expected - {"turnover_rate_f"}
     return [f"missing_column:{column}" for column in sorted(expected - columns)]
+
+
+def _source_coverage_issues(
+    logical_name: str,
+    start: str,
+    end: str | None,
+    spec: dict[str, object],
+    provider: object = None,
+) -> list[str]:
+    """Ask a provider to validate source coverage that file presence cannot prove.
+
+    Partitioned PIT sources may contain thousands of valid files while still
+    missing one security required by the requested universe.  The catalog is
+    provider-neutral, so the concrete coverage rule remains with the provider.
+    Any coverage-check error is blocking: preflight must not become READY when
+    it could not establish that the runtime inputs are complete.
+    """
+    validator = getattr(provider, "source_coverage_issues", None)
+    if not callable(validator):
+        return []
+    try:
+        return [str(issue) for issue in validator(logical_name, start, end, spec)]
+    except ModuleNotFoundError:
+        raise
+    except Exception as exc:
+        return [f"coverage_check_failed:{type(exc).__name__}:{exc}"]
 
 
 
@@ -225,6 +250,8 @@ def _pit_timestamp_check(name: str, known_at: str | None, provider: object) -> t
         return ["pit_publish_timestamp_unavailable"], None
     try:
         ts = provider.published_at(name)
+    except ModuleNotFoundError:
+        raise
     except Exception:
         return ["pit_publish_timestamp_unavailable"], None
     if ts is None:
@@ -360,6 +387,10 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
             status, issues = "BLOCK", schema_issues
         if not paths:
             status, issues = "BLOCK", ["source_missing"]
+        coverage_issues = _source_coverage_issues(name, start, end, spec, provider)
+        if coverage_issues:
+            status = "BLOCK"
+            issues.extend(coverage_issues)
         elif status == "PASS" and date_max and end and date_max < start:
             # Slow-moving PIT maps and sparse event feeds are intentionally
             # carried forward/empty on quiet dates; they are not stale daily

@@ -50,7 +50,8 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 
 
 STRATEGY_VERSION = "v1"
@@ -118,14 +119,10 @@ def build_ma_consolidation_breakout(
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
 
     db = data_provider.read("daily_basic", request)
-    if not db.empty:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "circ_mv_cny", "pe"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["circ_mv_cny"] = np.nan
-        panel["pe"] = np.nan
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny", "pe"], dataset_id="daily_basic",
+        coverage="available",
+    )
 
     high30, low30 = _rolling_high_low(panel, RANGE_WINDOW)
     panel["high30"] = high30

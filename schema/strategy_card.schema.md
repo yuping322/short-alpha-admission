@@ -2,7 +2,12 @@
 
 ## 1. 作用
 
-Strategy card 是迁入后正式策略定义的唯一登记源。公式、入选规则、持有期或 gate 语义改变时必须产生新版本；仅改变成本压测、运行日期或输出目录不产生新策略版本。
+Strategy card 是迁入后正式策略定义的登记源。公式、入选规则、持有期或 gate 语义改变时必须产生新版本；仅改变成本压测、运行日期或输出目录不产生新策略版本。
+
+本文件中的 `status`、`minimum_decision` 和 `requested_role` 是 card 的治理/证据元数据，
+不是运行状态。运行状态只写入 Run manifest：事先 `READY/BLOCKED`、事中
+`SUCCEEDED/FAILED`、事后 `OK/REJECT/NO_DECISION`。外部研究完成前不进入本项目运行，
+也不会产生 `RESEARCH` 或 `LIVE` 阶段。
 
 主键：`strategy_id + version`。进入 `import_validation` 后该版本不可修改，只能派生新版本。
 
@@ -100,13 +105,13 @@ ownership:
 ## 4. Enum
 
 - admission.requested_role: `Core/Window/Overlay/None`；
-- admission.minimum_decision: `Promote/Watch`；
+- admission.minimum_decision: 历史复核元数据，当前建议使用 `Watch` 或 `Reject`；
 - evidence.trial_census_status: `complete/partial/missing`；
-- status: `imported/import_validation/admission_validated/rejected/paper/shadow/small_live/scale/degrade/retired`；
+- status: card 治理元数据（历史值可能为 `imported/import_validation/admission_validated/rejected/paper/shadow/retired`），不参与三阶段状态机；
 - side: 第一版 `long`；
 - overlay semantics: `none/additive/replacement/filter`；
 - decision time: `T_intraday/T_close/T_after_close/T_plus_1_preopen/T_plus_1_auction/T_plus_1_open/event_after_close`；
-- source quality: `external_unverified/proxy/external_research/import_validated/admission_validated/paper/live`。
+- source quality: `external_unverified/proxy/external_research/import_validated/admission_validated/paper_observed`；当前系统没有 `live` 值。
 
 ## 5. 版本和锁定规则
 
@@ -133,17 +138,11 @@ no_true_daily_pnl, no_tradability, no_lockbox, no_trial_census
 
 允许扩展，但需要同时给中文解释和可监控指标。
 
-## 7. 状态流转
+## 7. 运行状态与 card 元数据
 
-```text
-imported -> import_validation -> admission_validated
-import_validation -> rejected
-admission_validated -> paper
-paper -> shadow -> small_live -> scale
-paper|shadow|small_live|scale -> degrade -> retired
-```
-
-`Promote/Watch/Reject/DataBlocked` 是一次评审结果，不等同生命周期 status。DataBlocked 保持当前 status，但写 blocker。
+Card 本身不推进运行状态，也不提供 live 生命周期。每次运行由 Preflight、Run、Review
+三个阶段分别写入状态；`Promote/Watch/Reject/DataBlocked` 只允许出现在兼容的
+`decision_table` 证据明细中，不能写入运行总状态。
 
 `Gate` 不属于普通持仓 requested role。纯开关使用独立 `gate_id + gate_version` 登记并进入 `gate_review_board`；策略引用或修改 gate 时，策略版本仍必须更新。`Watch` 是评审结论，不是策略角色。
 

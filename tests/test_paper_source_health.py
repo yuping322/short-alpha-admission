@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from short_alpha_admission.data_catalog import snapshot_sources
+from short_alpha_admission.data.catalog import snapshot_sources
 from short_alpha_admission.paper import _source_health
 
 
@@ -58,6 +58,47 @@ def test_universe_pit_source_uses_latest_snapshot_date_without_trade_date():
     row = health.iloc[0]
     assert row["status"] == "PASS"
     assert row["reason"] == "pit_asof_coverage:1.000"
+
+
+def test_universe_pit_health_uses_code_intersection_not_row_count():
+    class MismatchedUniverseProvider(_UniverseProvider):
+        def read(self, dataset_id, request):
+            if dataset_id != "universe_csi1000_pit":
+                return super().read(dataset_id, request)
+            return pd.DataFrame({
+                "stock_code": [f"sz.{i:06d}" for i in range(20)],
+                "snapshot_date": [pd.Timestamp("2026-06-30")] * 20,
+                "weight": [0.05] * 20,
+            })
+
+    health = _source_health(MismatchedUniverseProvider(), [_UniverseCard()], "2026-07-17")
+
+    row = health.iloc[0]
+    assert row["status"] == "BLOCK"
+    assert row["reason"] == "pit_coverage_below_95pct:0.000"
+
+
+class _StCard:
+    strategy_id = "e5c"
+    data_sources = [{"logical_name": "st_flags_pit"}]
+
+
+class _StProvider(_Provider):
+    def read(self, dataset_id, request):
+        assert dataset_id == "st_flags_pit"
+        assert list(request.stock_codes) == self.codes
+        return pd.DataFrame({
+            "stock_code": self.codes,
+            "trade_date": pd.to_datetime(["2026-07-17"] * len(self.codes)),
+            "is_st_pit": [False] * len(self.codes),
+        })
+
+
+def test_st_flags_health_check_passes_explicit_universe_codes():
+    health = _source_health(_StProvider(), [_StCard()], "2026-07-17")
+    row = health.iloc[0]
+    assert row["status"] == "PASS"
+    assert row["reason"] == "current_trade_date_present"
 
 
 def test_financial_indicator_alias_is_a_carry_forward_pit_snapshot(tmp_path):

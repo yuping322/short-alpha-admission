@@ -1,8 +1,4 @@
-"""Stable runtime configuration contracts and loaders.
-
-The implementation lives in this package; the package-level exports preserve
-the historical ``short_alpha_admission.config`` import surface.
-"""
+"""Stable runtime configuration contracts and loaders."""
 # ruff: noqa: F401,F403
 
 from .card_loader import StrategyCard, load_card, validate_card_against_runtime

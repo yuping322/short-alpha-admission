@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,13 +40,11 @@ from scipy.stats import norm
 # ── Path setup ──────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ROOT = PROJECT_ROOT
-SRC = PROJECT_ROOT / "src"
 OUTPUT_DIR = PROJECT_ROOT / "var" / "short_alpha_review"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-sys.path.insert(0, str(SRC))
 
-from short_alpha_admission.market_data.local_tushare import LocalTushareProvider
-from short_alpha_admission.strategies.lhb import build_lhb_overlay, build_lhb_enhancement
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
+from short_alpha_admission_extensions.strategies.lhb import build_lhb_overlay, build_lhb_enhancement
 
 # ── Config ─────────────────────────────────────────────────
 START = "2021-01-01"   # 涵盖 research + validation + current
@@ -670,4 +667,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

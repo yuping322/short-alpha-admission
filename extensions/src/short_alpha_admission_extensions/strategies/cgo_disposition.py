@@ -43,7 +43,8 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 
 
 STRATEGY_VERSION = "v1"
@@ -135,13 +136,9 @@ def build_cgo_disposition(
         return pd.DataFrame(), pd.DataFrame()
 
     db = data_provider.read("daily_basic", request)
-    if not db.empty:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "turnover_rate_f_pct"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["turnover_rate_f_pct"] = np.nan
+    panel = merge_required_features(
+        panel, db, ["turnover_rate_f_pct"], dataset_id="daily_basic",
+    )
 
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     panel["cgo"] = _compute_cgo(panel)
@@ -154,13 +151,11 @@ def build_cgo_disposition(
     # Price-limit-locked names are unenterable; drop before ranking so a
     # locked-limit stock never displaces a tradable candidate.
     limits = data_provider.read("stk_limit", request)
-    if not limits.empty:
-        panel = panel.merge(
-            limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
-            on=["stock_code", "trade_date"], how="left",
-        )
-        locked = panel["close"].sub(panel["up_limit"]).abs().lt(1e-6) | panel["close"].sub(panel["down_limit"]).abs().lt(1e-6)
-        panel = panel[~locked.fillna(False)]
+    panel = merge_required_features(
+        panel, limits, ["up_limit", "down_limit"], dataset_id="stk_limit",
+    )
+    locked = panel["close"].sub(panel["up_limit"]).abs().lt(1e-6) | panel["close"].sub(panel["down_limit"]).abs().lt(1e-6)
+    panel = panel[~locked]
 
     panel = panel.dropna(subset=["score"])
     selected = (

@@ -1,13 +1,13 @@
 # 系统架构图
 
-> 文档状态：目标架构。它定义模块边界和数据流；当前已实现范围以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准。
+> 文档状态：稳定架构与当前边界。它定义模块边界和数据流；具体运行结果以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准。
 
 ## 1. 总体架构
 
 ```mermaid
 flowchart TD
-  X["External Final Import Package"] --> Y["Import Validation"]
-  Y --> A["Formal Strategy Implementation"]
+  X["External Final Import Package"] --> Y["Preflight"]
+  Y --> A["Extension Strategy Plugin"]
   A --> B["Strategy Card Registry"]
   B --> C["Formal Strategy Layer"]
   C --> D["Unified signal_board"]
@@ -29,10 +29,8 @@ flowchart TD
   L --> N
   M --> N
 
-  N --> O["Decision + Admission Role"]
-  O --> P["Paper / Shadow / Small Live / Scale"]
-  P --> Q["Live Decay Monitor"]
-  Q --> R["Degrade / Kill / Retired"]
+  N --> O["Review: OK / REJECT / NO_DECISION"]
+  O --> P["Paper observation or return"]
 
   S["Daily Market Data"] --> T["Regime Snapshot"]
   T --> U["Activation Policy"]
@@ -72,7 +70,7 @@ flowchart LR
     O3["review csv boards"]
     O4["decision_table"]
     O5["decision_memo"]
-    O6["strategy lifecycle status"]
+    O6["review_decision"]
     O7["regime_snapshot"]
     O8["activation_plan"]
   end
@@ -111,7 +109,7 @@ flowchart LR
 
 | module | 迁移来源 |
 |---|---|
-| `strategies/e5c.py` | `analysis_v2/data_cache/factors` + E5c 重建配置 |
+| `strategies/e5c.py` | `MarketDataProvider` 行情/基本面契约 + 扩展内嵌 E5c 因子 |
 | `strategies/industry_heat_regime.py` | 正式原始行情、PIT 行业、limit 和 PCR 数据 |
 | `strategies/moneyflow.py` | `data/stocks` + `data/tushare/moneyflow` |
 | `strategies/lhb.py` | `data/tushare/lhb_detail` / `data/lhb_full.parquet` |
@@ -164,10 +162,9 @@ flowchart LR
 
 职责：
 
-- 把 review boards 变成策略标签；
-- 记录失败原因；
-- 记录准入状态；
-- 生成 memo。
+- 把 review boards 变成 `OK/REJECT/NO_DECISION`；
+- 记录证据不足和失败原因；
+- 生成 decision table 和 review memo，不负责 live 启停。
 
 ### 3.7 Regime Layer
 
@@ -178,11 +175,11 @@ flowchart LR
 - 不根据某个策略最近赚亏反向修改市场标签；
 - 数据不足时输出 `UNKNOWN`，不猜测。
 
-### 3.8 Activation Layer
+### 3.8 Activation Layer（paper 观察）
 
 职责：
 
-- 检查策略 admission/lifecycle 状态；
+- 检查本次运行的策略和 profile；
 - 根据当前 regime 选择有限的 approved parameter profile；
 - 输出启停、权重倍率、profile、原因和 hard block；
 - 不搜索参数、不修改 profile、不自动扩大仓位。
@@ -208,12 +205,13 @@ flowchart LR
 - 必须有 daily PnL；
 - 必须有 lockbox。
 
-### Live Readiness Mode
+### Paper Observation Mode
 
 用途：
 
-- Paper / Shadow / Small Capital 前检查；
-- 强制输出 fill ratio、滑点、容量、降级规则。
+- 生成历史回放或 forward paper 账本；
+- 输出 fill ratio、滑点、容量和数据健康证据；
+- 不连接券商，不产生 live 订单。
 
 ### Daily Activation Mode
 
@@ -229,19 +227,17 @@ flowchart LR
 当前通用入口：
 
 ```text
-run_multi_admission.py
-run_paper.py
+short-alpha-admission run
+short-alpha-admission paper
 ```
 
-`scripts/short_alpha_review.py` 是冻结的第一版历史研究/终审混合入口，只作为 legacy reference。
-
-后续不是推倒重写，而是逐步把它内部函数拆成：
+历史研究/终审混合入口已经删除；当前实现只保留分层后的正式链路：
 
 ```text
 adapter -> schema -> execution -> accounting -> review -> decision
 ```
 
-每拆一层，都要保证旧产物仍能生成。
+旧入口和旧产物生成兼容不再属于架构边界。
 
 ## 6. 一次 Admission Run 的时序
 
@@ -297,9 +293,7 @@ sequenceDiagram
 flowchart LR
   A["short_alpha_admission domain"] --> B["AnalysisV2Bridge interface"]
   B --> C["Pinned analysis_v2 wheel/commit"]
-  B --> D["Local fallback implementation"]
   C --> E["Contract tests"]
-  D --> E
   E --> A
 ```
 
@@ -307,26 +301,25 @@ flowchart LR
 
 ## 9. 失败和降级路径
 
-| 故障 | Import validation | Admission mode | Live readiness |
+| 故障 | Preflight | Run | Review |
 |---|---|---|---|
-| strategy card 缺字段 | 失败 | 失败 | 失败 |
-| 部分信号 schema 错误 | 落 rejection 表，可继续 | 超过阈值失败 | 任一关键错误失败 |
-| analysis_v2 不可用 | 可用明确声明的 fallback | 仅已验证 fallback 可继续 | 失败或固定 wheel 恢复 |
-| T+1 VWAP 缺失 | 可降级 next_open 并标记 | 按 card 规则失败/降级 | 失败 |
-| limit 数据缺失 | 输出 DataBlocked | 失败 | 失败 |
-| lockbox 为空 | 可输出 Watch | 失败 | 失败 |
-| benchmark 缺失 | 只报绝对收益 | Core/Window 不得 Promote | 失败 |
-| 某策略失败 | 其余策略继续，整体 partial | 该策略失败，整体生成报告 | 失败策略不能上线 |
+| strategy card 缺字段 | `BLOCKED` | 不开始 | 不生成正式结论 |
+| 部分信号 schema 错误 | 允许配置的 screening 失败 | `FAILED` | 不生成正式结论 |
+| analysis_v2 不可用 | `BLOCKED` | 不开始 | 不生成正式结论 |
+| T+1 VWAP 缺失 | `BLOCKED` 或按 profile 拒绝 | `FAILED` | `NO_DECISION` |
+| limit 数据缺失 | `BLOCKED` | 不开始 | 不生成正式结论 |
+| 证据不足 | `READY` | `SUCCEEDED` | `NO_DECISION` |
+| 结果未达门槛 | `READY` | `SUCCEEDED` | `REJECT` |
 
 ## 10. 模式权限矩阵
 
-| 能力 | Import validation | Admission | Live readiness |
+| 能力 | 外部迁入材料 | Preflight/Run | Review/Paper |
 |---|---:|---:|---:|
 | proxy source | 允许 | 只允许作为辅助证据 | 禁止 |
 | vendor forward return | 允许但强制标红 | 禁止作为收益输入 | 禁止 |
-| fallback metrics | 允许 | contract 验证后允许 | 固定版本 |
+| 本地替代 metrics | 禁止 | 禁止 | 禁止 |
 | 修改 lockbox 定义 | 新研究版本可改 | 本次运行禁止 | 禁止 |
-| 自动 Promote | 禁止 | 规则可给建议，需记录审批 | 禁止绕过审批 |
+| 自动形成 `OK` | 禁止 | 禁止 | 禁止绕过人工复核 |
 | latest 输入 | 允许探索 | 必须解析为明确 run ID | 禁止 |
 
 ## 11. 可观测和可复现性

@@ -113,6 +113,11 @@ CONTRACTS: dict[str, DatasetContract] = {
         ("trade_date", "close", "daily_return"),
         "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
     ),
+    "benchmark_zz500": DatasetContract(
+        "benchmark_zz500", "market_data/1.0", ("trade_date",),
+        ("trade_date", "close", "daily_return"),
+        "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
+    ),
     "industry_pit": DatasetContract(
         "industry_pit", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "industry_l2"), "T_CLOSE", "SW2021 industry membership", "PASS",
@@ -126,15 +131,10 @@ CONTRACTS: dict[str, DatasetContract] = {
         ("stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint"),
         "T_AFTER_CLOSE_POLICY", "event amounts=CNY", "WARN",
     ),
-    "e5c_factor_cache": DatasetContract(
-        "e5c_factor_cache", "local_artifact/1.0", ("stock_code", "trade_date"),
-        ("stock_code", "trade_date", "factor_basis_mom_ic", "factor_basis_mtrend_lowvol", "factor_basis_ic_sma20"),
-        "T_AFTER_CLOSE_POLICY", "factor scores", "WARN",
-    ),
     "universe_csi1000": DatasetContract(
         "universe_csi1000", "market_data/1.0", ("stock_code",),
         ("stock_code",),
-        "SNAPSHOT_ASOF_APPROXIMATE", "constituent snapshot", "WARN",
+        "T_AFTER_CLOSE_POLICY", "PIT constituent snapshot", "PASS",
     ),
     "universe_csi1000_pit": DatasetContract(
         "universe_csi1000_pit", "market_data/1.0", ("snapshot_date", "stock_code"),
@@ -179,6 +179,7 @@ ALIASES = {
     "equity.security_snapshot": "stock_basic",
     "market.trade_calendar": "trade_calendar",
     "index.csi1000_daily": "benchmark_csi1000",
+    "index.csi500_daily": "benchmark_zz500",
     "universe.csi1000": "universe_csi1000",
     "universe.csi1000_pit": "universe_csi1000_pit",
    "equity.st_flags_pit": "st_flags_pit",
@@ -187,7 +188,6 @@ ALIASES = {
    "daily_basic.turnover_rate_f": "daily_basic",
     "industry_pit.sw2021_membership_daily": "industry_pit",
     "event.lhb": "lhb_detail_summary",
-    "factor.e5c": "e5c_factor_cache",
 }
 
 

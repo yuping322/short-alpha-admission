@@ -86,7 +86,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/micro_cap_core.py::build_micro_cap_core
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/micro_cap_core.py::build_micro_cap_core
   notes: 'Batch2 onboarding wave 1 candidate. Deliberately not a migration
     of any single JQ strategy file -- see AMMUNITION_SOURCING_PLAN_20260720.md
     for why the ~60 variants collapse to one independent alpha source.

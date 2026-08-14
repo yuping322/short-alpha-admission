@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.max_lottery_demand import (
+from short_alpha_admission_extensions.strategies.max_lottery_demand import (
     STRATEGY_VERSION,
     build_max_lottery_demand,
 )
@@ -59,6 +59,11 @@ def mock_provider(synthetic_panel: pd.DataFrame) -> MarketDataProvider:
                 cols = ["stock_code", "trade_date", "open", "high", "low", "close",
                         "volume_shares", "amount_cny", "vwap"]
                 return p[cols].copy()
+            if dataset_id == "stk_limit":
+                limits = p[["stock_code", "trade_date", "close"]].copy()
+                limits["up_limit"] = limits["close"] * 1.1
+                limits["down_limit"] = limits["close"] * 0.9
+                return limits.drop(columns="close")
             return pd.DataFrame()
 
         def known_at(self, dataset_ids, dates):
@@ -130,10 +135,31 @@ class TestBuildMaxLotteryDemand:
         assert signals.empty
         assert daily.empty
 
+    def test_missing_limit_prices_fail_closed(self, synthetic_panel, project_root):
+        class MissingLimitProvider(MarketDataProvider):
+            def universe(self, pool, as_of=None):
+                return list(synthetic_panel["stock_code"].unique())
+
+            def read(self, dataset_id, request):
+                if dataset_id == "stock_daily":
+                    return synthetic_panel.copy()
+                return pd.DataFrame()
+
+            def known_at(self, dataset_ids, dates):
+                return pd.Series(dtype=str)
+
+        with pytest.raises(ValueError, match="stk_limit is required"):
+            build_max_lottery_demand(
+                project_root,
+                "2023-01-23",
+                "2023-02-01",
+                data_provider=MissingLimitProvider(),
+            )
+
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_max_lottery_demand(
             project_root, "2023-01-23", "2023-02-01", data_provider=mock_provider,

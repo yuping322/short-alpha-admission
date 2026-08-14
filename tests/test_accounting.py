@@ -1,6 +1,6 @@
 import pandas as pd
 
-from short_alpha_admission.accounting import daily_pnl
+from short_alpha_admission.execution.accounting import daily_pnl
 
 
 def test_daily_pnl_keeps_scenario_capital_budgets_independent():

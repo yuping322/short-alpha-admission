@@ -1,6 +1,6 @@
 # Daily Refresh And Forward Paper Design
 
-> Document status: target operational design. Confirm current commands and readiness gates in [CURRENT_STATE.md](../operations/CURRENT_STATE.md).
+> Document status: current operational design. Confirm the latest runtime facts and book IDs in [CURRENT_STATE.md](../operations/CURRENT_STATE.md).
 
 ## Purpose
 
@@ -9,10 +9,10 @@ release confirms all of its required `T` data.  The pipeline is deliberately
 paper-only: it creates simulated T+1 orders and never calls a broker.
 
 The mandatory daily inputs are `stock_daily`, `stk_limit`, PIT `st_flags_pit`,
-`daily_basic`, `moneyflow`, CSI1000 benchmark, trade calendar, PCR, and the
-E5c base-factor cache.  LHB is event-driven (`WARN` when there is no event); industry
-membership is a slow-moving PIT mapping that is carried forward from its last
-known effective date and is not a daily vendor gate.
+`daily_basic`, `moneyflow`, CSI1000 benchmark, trade calendar, and PCR.  PIT
+industry membership is refreshed from its provider-owned source when requested;
+it is a slow-moving mapping rather than a daily vendor gate.  LHB is
+event-driven (`WARN` when there is no event).
 
 ## Runtime Shape
 
@@ -20,15 +20,15 @@ known effective date and is not a daily vendor gate.
 Tushare + AkShare
         |
         v
-run_daily_refresh.py
+short-alpha-admission data-refresh
   fetch -> normalize -> validate -> stage -> publish overlays
         |
         v
-ops/daily_refresh.py
+short-alpha-admission data-refresh
   profile-aware source gate -> immutable DATA_READY release
         |
         v
-run_paper.py --book-kind FORWARD
+short-alpha-admission paper --book-kind FORWARD
   frozen-book gate -> T signals -> simulated T+1 orders
 ```
 
@@ -38,8 +38,8 @@ There are two different receipts on purpose:
 |---|---|---|---|
 | Operational refresh receipt | `var/short_alpha_review/daily_refresh_runs/trade_date=T/` | retryable | per-source staging, validation, publish progress |
 | Formal data release | `var/short_alpha_review/data_refresh/trade_date=T/` | immutable | profile, source snapshot and `DATA_READY` decision used by forward paper |
-| Formal paper session | `var/short_alpha_review/paper/forward_paper_daily_v6/sessions/trade_date=T/` | immutable | four-strategy status, signals, orders, fills and PnL |
-| Candidate paper session | `var/short_alpha_review/paper/forward_paper_candidates_v1/sessions/trade_date=T/` | immutable | 11 runnable strategies; 6 definitions archived pending feeds |
+| Formal paper session | `var/short_alpha_review/paper/forward_paper_daily_v7_standalone_v1/sessions/trade_date=T/` | immutable | selected paper roster status, signals, orders, fills and PnL |
+| Candidate paper session | `var/short_alpha_review/paper/forward_paper_candidates_v2_standalone_v1/sessions/trade_date=T/` | immutable | explicit candidate inventory; zero-weight entries remain observable only |
 | Rolling review | `var/short_alpha_review/longitudinal/rolling/<book_id>/trade_date=T/` | versioned | fixed baseline, paper sessions and forward gate evidence |
 
 Keeping the first two paths separate prevents an interrupted download receipt
@@ -57,7 +57,6 @@ from masquerading as a release.
 | CSI1000 | Tushare `index_daily` | benchmark aggregate | one valid T row |
 | calendar | Tushare `trade_cal` | calendar aggregate | if vendor lags but all-market daily data exists, a provenance-tagged open-day row is derived |
 | PCR | AkShare SSE options | PCR aggregate | non-null `pcr_volume` |
-| E5c cache | project-owned embedded E5c formula | `data/factor_cache/e5c_embedded_v2/YYYY/T/factors.parquet` | three required factor columns and unique stock-date keys |
 
 Daily overlays are immutable per date and take precedence over legacy per-stock
 history in `LocalTushareProvider`.  This avoids rewriting thousands of large
@@ -65,36 +64,24 @@ historical files every evening.  The provider only suppresses a legacy row
 when an overlay has the same primary key; legacy duplicate keys remain visible
 to contract validation.
 
-## E5c Ownership
-
-`analysis_v2` is optional research infrastructure, not a daily production
-dependency.  The cache is calculated from the strategy's existing embedded
-formula using canonical historical prices plus the staged T-day prices.  It is
-written in a compatibility schema (`date`, `symbol`, three base factors), then
-read by the local provider as canonical `trade_date`, `stock_code` fields.
-
-This fixes the previous CLI/documentation mismatch without silently changing
-the E5c strategy formula.  The factor producer version is encoded in the
-cache root (`e5c_embedded_v2`).
-
 ## Operations
 
 The single operator command is:
 
 ```bash
-env PYTHONPATH=src .venv/bin/python \
-  ops/daily_refresh.py refresh \
+.venv/bin/short-alpha-admission data-refresh refresh \
   --trade-date YYYY-MM-DD \
-  --profile config/strategy_profiles/forward_paper_daily_v6.yaml
+  --with-extended
 ```
 
-It invokes the unified staged refresh with PCR and E5c, then publishes the
-profile-aware release.  A non-`DATA_READY` refresh exits before paper can run.
+It invokes the unified staged refresh with PCR and the explicitly requested PIT
+industry overlay, then publishes the profile-aware release.  A non-`DATA_READY`
+refresh exits before paper can run.
 
 `tools/run_formal_cron.sh [YYYY-MM-DD]` is the stable scheduler entrypoint. Its
 job guard bounds total runtime, persists terminal state, detects a previous
 reboot/interruption, and invokes `ops/formal_schedule.py` to backfill missing
-open sessions oldest-first. Each `daily_paper_pipeline.sh` child takes the
+open sessions oldest-first. Each `ops/bin/daily_paper_pipeline.sh` child takes the
 book lock, bounds refresh attempts, performs the read-only `regime_check`, and
 appends one formal session. Candidate books use the separate guarded
 `tools/run_candidate_cron.sh`; one strategy failure does not prevent remaining
@@ -106,13 +93,11 @@ paper book plus the forward gate evidence board. A retry for the same trade date
 may rebuild this derived directory with explicit `--overwrite`; it never
 overwrites the fixed baseline directory.
 
-`forward_paper_daily_v6` is the frozen formal forward-paper book. Its first
-eligible signal date is `2026-07-20` and it contains the four current
-strategies (`e5c`, `industry_heat`, `lhb_overlay`, `moneyflow_repair`). The
-separate `forward_paper_candidates_v1` profile records 17 paper-roster entries,
-of which 11 are runnable and 6 are archived pending current-date data feeds.
-Neither is a production book or can place real orders. Earlier
-v5/v18 books remain read-only and cannot be appended to.
+`forward_paper_daily_v7_standalone_v1` is the default formal forward-paper
+book and `forward_paper_candidates_v2_standalone_v1` is the default candidate
+book. Both are paper-only and use the profile explicitly passed by the
+pipeline; neither can place real orders. Earlier books remain read-only and
+cannot be appended to.
 
 ## Failure Rules
 
@@ -136,11 +121,10 @@ v5/v18 books remain read-only and cannot be appended to.
 
 ## Verified Evidence
 
-For `2026-07-17`, the unified release passed all eight daily datasets, PCR and
-the 5,522-row E5c cache.  The profile-aware formal release was `DATA_READY`,
+For `2026-07-17`, the unified release passed all mandatory daily datasets and
+PCR.  The profile-aware formal release was `DATA_READY`,
 the forward preflight had zero blocking rows, and the four-strategy rehearsal
 workflow was written successfully.  The current frozen forward book starts on
 `2026-07-20`; it has no forward session as of this design date.  Unit coverage
-verifies complete publish, blocked publish, calendar fallback, project-owned
-E5c output, overlay precedence, legacy date normalization and industry PIT
-carry-forward.
+verifies complete publish, blocked publish, calendar handling, overlay
+precedence, date normalization and industry PIT carry-forward.

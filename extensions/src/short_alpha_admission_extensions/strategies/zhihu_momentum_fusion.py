@@ -22,37 +22,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import lagged_momentum_20d, merge_required_features, select_top, zscore_components
 from .gdhs_factors import gdhs_score
 
 
 STRATEGY_VERSION = "v1"
-
-
-def _select_top(panel: pd.DataFrame, top_n: int) -> pd.DataFrame:
-    panel = panel.dropna(subset=["score"])
-    selected = (
-        panel.sort_values(["trade_date", "score"], ascending=[True, False])
-        .groupby("trade_date", group_keys=False)
-        .head(top_n)
-        .copy()
-    )
-    selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
-    return selected
-
-
-def _momentum_20d(panel: pd.DataFrame) -> pd.Series:
-    """20-day PIT momentum: cumulative return from t-21 to t-1.
-    Skips the most recent day (t) to avoid forward-looking bias.
-    """
-    momentum = panel.groupby("stock_code", group_keys=False)["close"].transform(
-        lambda s: s.shift(1) / s.shift(21).replace(0, np.nan) - 1.0
-    )
-    return momentum.fillna(0.0)
 
 
 def build_zhihu_momentum_fusion(
@@ -91,9 +68,8 @@ def build_zhihu_momentum_fusion(
     panel["narrow_5d"] = -panel["narrow_5d"]
 
     db = data_provider.read("daily_basic", request)
-    panel = panel.merge(
-        db[["stock_code", "trade_date", "circ_mv_cny", "turnover_rate_f_pct"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny", "turnover_rate_f_pct"], dataset_id="daily_basic",
     )
     panel["turnover"] = pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
     g2 = panel.groupby("stock_code", group_keys=False)
@@ -101,20 +77,14 @@ def build_zhihu_momentum_fusion(
 
     # Factor 1: GDHS composite
     gdhs = data_provider.read("gdhs.daily", request)
-    if not gdhs.empty:
-        panel = panel.merge(
-            gdhs[["stock_code", "trade_date", "gdhs_count_current",
-                  "top10_herfindahl", "gdhs_change_pct"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["gdhs_count_current"] = np.nan
-        panel["top10_herfindahl"] = np.nan
-        panel["gdhs_change_pct"] = np.nan
+    panel = merge_required_features(
+        panel, gdhs, ["gdhs_count_current", "top10_herfindahl", "gdhs_change_pct"],
+        dataset_id="gdhs.daily", coverage="available",
+    )
     gdhs_composite = gdhs_score(panel)
 
     # Factor 5: Momentum 20d (PIT, t-21 to t-1)
-    panel["momentum_20d"] = _momentum_20d(panel)
+    panel["momentum_20d"] = lagged_momentum_20d(panel, fill_value=0.0)
 
     # Composite score: 5-factor equal-weight
     components = {
@@ -124,23 +94,12 @@ def build_zhihu_momentum_fusion(
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
         "momentum": panel["momentum_20d"],
     }
-    for name, values in components.items():
-        panel[name] = values.groupby(panel["trade_date"], group_keys=False).transform(zscore)
-    panel["score"] = panel[list(components)].mean(axis=1)
+    panel = zscore_components(panel, components, require_complete=True)
 
     # Selection: Top N per day
-    panel = panel.dropna(subset=["score"])
-    selected = (
-        panel.sort_values(["trade_date", "score"], ascending=[True, False])
-        .groupby("trade_date", group_keys=False)
-        .head(top_n)
-        .copy()
-    )
+    selected = select_top(panel, top_n)
     if selected.empty:
         return pd.DataFrame(), pd.DataFrame()
-
-    selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
 
     # Known-at
     sources = ["stock_daily", "daily_basic", "gdhs.daily"]

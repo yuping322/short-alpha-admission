@@ -25,6 +25,15 @@ catalog = "short_alpha_admission_extensions.policies:plugin"
 [project.entry-points."short_alpha_admission.coordination"]
 catalog = "short_alpha_admission_extensions.coordination:coordinate_signals"
 
+[project.entry-points."short_alpha_admission.integrations"]
+catalog = "short_alpha_admission_extensions.integrations:plugin"
+
+[project.entry-points."short_alpha_admission.commands"]
+data-refresh = "short_alpha_admission_extensions.commands.data_refresh:main"
+
+[project.entry-points."short_alpha_admission.resources"]
+catalog = "short_alpha_admission_extensions.resource_catalog:plugin"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
@@ -36,4 +45,3 @@ short_alpha_admission_extensions = ["resources/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["../src", "src"]

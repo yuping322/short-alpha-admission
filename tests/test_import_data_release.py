@@ -9,13 +9,13 @@ def test_import_manifest_uses_provider_layout_and_includes_financial_pit(tmp_pat
     source = tmp_path / "source"
     destination = tmp_path / "destination"
     (source / "stocks").mkdir(parents=True)
-    (source / "stocks" / "sh_600000.parquet").write_bytes(b"stock")
+    (source / "stocks" / "stock_daily_full.parquet").write_bytes(b"stock")
     (source / "tushare" / "fina_indicator").mkdir(parents=True)
     (source / "tushare" / "fina_indicator" / "sh_600000.parquet").write_bytes(b"fina")
 
     manifest = run_import(source, destination, {"stock_daily", "fina_indicator"}, dry_run=True)
     rows = {row["dataset_id"]: row for row in manifest["datasets"]}
-    assert rows["stock_daily"]["relative_path"] == "stocks"
+    assert rows["stock_daily"]["relative_path"] == "stocks/stock_daily_full.parquet"
     assert rows["stock_daily"]["found_in_source"] is True
     assert rows["fina_indicator"]["found_in_source"] is True
 

@@ -50,7 +50,8 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 
 
 STRATEGY_VERSION = "v1"
@@ -88,13 +89,11 @@ def build_max_lottery_demand(
     )
 
     limits = data_provider.read("stk_limit", request)
-    if not limits.empty:
-        panel = panel.merge(
-            limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
-            on=["stock_code", "trade_date"], how="left",
-        )
-        locked = panel["close"].sub(panel["up_limit"]).abs().lt(1e-6)
-        panel = panel[~locked.fillna(False)]
+    panel = merge_required_features(
+        panel, limits, ["up_limit", "down_limit"], dataset_id="stk_limit",
+    )
+    locked = panel["close"].sub(panel["up_limit"]).abs().lt(1e-6)
+    panel = panel[~locked]
 
     panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
     panel["score"] = panel["max_return_20d"]

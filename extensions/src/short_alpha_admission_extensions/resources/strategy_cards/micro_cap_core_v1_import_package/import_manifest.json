@@ -28,7 +28,7 @@
     "Scope a financial-data pipeline (national-nine-articles-style screen) for a v2 card once available"
   ],
   "known_issues": [
-    "This is NOT a migration of any single JQ strategy file. ~60 community variants were reviewed and found to share one underlying size factor with differing risk-control overlays; only the size factor is imported here (see AMMUNITION_SOURCING_PLAN_20260720.md and STRATEGY_ONBOARDING_PLAN_20260720.md Phase 3).",
+    "This is NOT a migration of any single JQ strategy file. ~60 community variants were reviewed and found to share one underlying size factor with differing risk-control overlays; only the size factor is imported here (see docs/archive/research/SOURCING_CLOSURE_20260720.md and docs/archive/onboarding/STRATEGY_ONBOARDING_PLAN_20260720.md Phase 3).",
     "LocalTushareProvider.universe() only implements 'csi1000' -- this strategy runs on CSI1000, not the all-A universe most JQ originals assumed. This is a data-engineering gap, not a design choice.",
     "The 'listing < 365 days' filter is approximated from observed history within the read window, not a true list_date field (unavailable in the current data contract).",
     "No fundamental/audit screen is implemented (v1 explicitly excludes it, pending a financial data pipeline).",

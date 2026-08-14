@@ -25,14 +25,14 @@ def _session(root: Path, prefix: str, strategy: str, date: str, *, release: str 
 def test_candidate_portfolio_aggregates_active_shards_and_checks_contracts(tmp_path: Path, monkeypatch) -> None:
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")
-    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _: SimpleNamespace(allocations=(
-        SimpleNamespace(strategy_id="a", participates_in_portfolio=True),
-        SimpleNamespace(strategy_id="b", participates_in_portfolio=True),
-        SimpleNamespace(strategy_id="shadow", participates_in_portfolio=False),
+    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="a", participates_in_portfolio=True, allocation=1.0),
+        SimpleNamespace(strategy_id="b", participates_in_portfolio=True, allocation=1.0),
+        SimpleNamespace(strategy_id="shadow", participates_in_portfolio=False, allocation=0.0),
     )))
     _session(tmp_path, "book", "a", "2026-07-28")
     _session(tmp_path, "book", "b", "2026-07-28")
-    destination = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=tmp_path / "portfolio")
+    destination = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", project_root=tmp_path, destination=tmp_path / "portfolio")
     manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "COMPLETE"
     assert pd.read_parquet(destination / "portfolio_daily_pnl.parquet").loc[0, "net_return"] == 0.002
@@ -42,13 +42,13 @@ def test_candidate_portfolio_aggregates_active_shards_and_checks_contracts(tmp_p
 def test_candidate_portfolio_rejects_mixed_data_releases(tmp_path: Path, monkeypatch) -> None:
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")
-    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _: SimpleNamespace(allocations=(
-        SimpleNamespace(strategy_id="a", participates_in_portfolio=True),
-        SimpleNamespace(strategy_id="b", participates_in_portfolio=True),
+    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="a", participates_in_portfolio=True, allocation=1.0),
+        SimpleNamespace(strategy_id="b", participates_in_portfolio=True, allocation=1.0),
     )))
     _session(tmp_path, "book", "a", "2026-07-28", release="one")
     _session(tmp_path, "book", "b", "2026-07-28", release="two")
-    destination = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=tmp_path / "portfolio")
+    destination = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", project_root=tmp_path, destination=tmp_path / "portfolio")
     manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "PARTIAL"
     assert "inconsistent_data_release_id" in manifest["errors"]
@@ -57,13 +57,13 @@ def test_candidate_portfolio_rejects_mixed_data_releases(tmp_path: Path, monkeyp
 def test_candidate_portfolio_scales_holdings_by_active_allocation(tmp_path: Path, monkeypatch) -> None:
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")
-    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _: SimpleNamespace(allocations=(
+    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(
         SimpleNamespace(strategy_id="a", participates_in_portfolio=True, allocation=0.25),
         SimpleNamespace(strategy_id="b", participates_in_portfolio=True, allocation=0.10),
     )))
     _session(tmp_path, "book", "a", "2026-07-28")
     _session(tmp_path, "book", "b", "2026-07-28")
-    destination = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=tmp_path / "portfolio")
+    destination = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", project_root=tmp_path, destination=tmp_path / "portfolio")
     holding = pd.read_parquet(destination / "holdings.parquet").iloc[0]
     assert holding["weight"] == 0.035
     sleeve = pd.read_parquet(destination / "holdings_by_strategy.parquet")
@@ -74,20 +74,20 @@ def test_candidate_portfolio_scales_holdings_by_active_allocation(tmp_path: Path
 def test_candidate_portfolio_recovers_a_partial_same_date_attempt(tmp_path: Path, monkeypatch) -> None:
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")
-    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _: SimpleNamespace(allocations=(
-        SimpleNamespace(strategy_id="a", participates_in_portfolio=True),
-        SimpleNamespace(strategy_id="b", participates_in_portfolio=True),
+    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="a", participates_in_portfolio=True, allocation=1.0),
+        SimpleNamespace(strategy_id="b", participates_in_portfolio=True, allocation=1.0),
     )))
     _session(tmp_path, "book", "a", "2026-07-28", release="one")
     _session(tmp_path, "book", "b", "2026-07-28", release="two")
     destination = tmp_path / "portfolio"
-    first = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=destination)
+    first = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", project_root=tmp_path, destination=destination)
     assert json.loads((first / "manifest.json").read_text(encoding="utf-8"))["status"] == "PARTIAL"
     manifest_path = tmp_path / "book_b" / "sessions" / "trade_date=2026-07-28" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["data_release_id"] = "one"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    second = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", destination=destination)
+    second = candidate_portfolio.build_candidate_portfolio(tmp_path, "book", profile, "2026-07-28", project_root=tmp_path, destination=destination)
     assert second == destination
     assert json.loads((second / "manifest.json").read_text(encoding="utf-8"))["status"] == "COMPLETE"
     assert list((tmp_path / ".superseded_candidate_portfolios").glob("portfolio.*"))

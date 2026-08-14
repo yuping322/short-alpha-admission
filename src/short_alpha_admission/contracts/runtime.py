@@ -26,7 +26,6 @@ class RuntimeSpec:
 def build_runtime_spec(
     card: object,
     config_allocation: float,
-    registry_default_weight: float,
     sleeve_mode: str = "portfolio",
 ) -> RuntimeSpec:
     """Build a runtime spec from immutable strategy metadata and run config.
@@ -53,8 +52,7 @@ def build_runtime_spec(
     max_single_name_weight = risk_budget.get("max_single_name_weight")
     max_industry_weight = risk_budget.get("max_industry_weight")
 
-    # Config allocation is the only runtime source of truth. Keep the registry
-    # argument for backwards-compatible callers, but intentionally ignore it.
+    # Config allocation is the only runtime source of truth.
     if sleeve_mode != "standalone":
         if config_allocation < 0:
             raise ValueError(

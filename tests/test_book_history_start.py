@@ -1,16 +1,11 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
-OPS = Path(__file__).resolve().parents[1] / "ops"
-if str(OPS) not in sys.path:
-    sys.path.insert(0, str(OPS))
-
-from book_history_start import resolve_history_start
+from ops.book_history_start import resolve_history_start
 
 
 def test_new_book_uses_default_history_start(tmp_path: Path) -> None:

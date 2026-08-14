@@ -29,10 +29,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import rolling_price_volume_correlation, select_top, zscore_components
 
 
 STRATEGY_VERSION = "v2_local_tushare"
@@ -40,36 +40,6 @@ STRUCTURE_VERSION = "v1"
 MONEYFLOW_CONFIRM_VERSION = "v1"
 FLOW_NETMF_TECH_VERSION = "v1"
 FLOW_CALM_FLOW_TURN_VERSION = "v1"
-
-
-def _rolling_price_volume_correlation(panel: pd.DataFrame) -> pd.Series:
-    """Return an index-aligned rolling correlation without groupby.apply shape changes."""
-    pieces = []
-    for _, group in panel.groupby("stock_code", sort=False):
-        pieces.append(group["close"].rolling(20, min_periods=10).corr(group["volume_shares"]))
-    return pd.concat(pieces).reindex(panel.index) if pieces else pd.Series(index=panel.index, dtype=float)
-
-
-def _zscore_components(panel: pd.DataFrame, components: dict[str, pd.Series]) -> pd.DataFrame:
-    """Apply daily cross-sectional z-score to each component and compute the equal-weight score."""
-    for name, values in components.items():
-        panel[name] = values.groupby(panel.trade_date, group_keys=False).transform(zscore)
-    panel["score"] = panel[list(components)].mean(axis=1)
-    return panel
-
-
-def _select_top(panel: pd.DataFrame, top_n: int) -> pd.DataFrame:
-    """Sort by date+score descending and keep top N per day."""
-    panel = panel.dropna(subset=["score"])
-    selected = (
-        panel.sort_values(["trade_date", "score"], ascending=[True, False])
-        .groupby("trade_date", group_keys=False)
-        .head(top_n)
-        .copy()
-    )
-    selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
-    return selected
 
 
 def build_moneyflow_repair(
@@ -95,7 +65,7 @@ def build_moneyflow_repair(
     g = panel.groupby("stock_code", group_keys=False)
     panel["ret_1d"] = g.close.pct_change()
     panel["vol20"] = g.ret_1d.transform(lambda s: s.rolling(20, min_periods=10).std())
-    panel["pv_corr20"] = _rolling_price_volume_correlation(panel)
+    panel["pv_corr20"] = rolling_price_volume_correlation(panel)
     db = data_provider.read("daily_basic", request)
     panel = panel.merge(
         db[["stock_code", "trade_date", "pb", "circ_mv_cny", "turnover_rate_f_pct"]],
@@ -116,9 +86,9 @@ def build_moneyflow_repair(
         "lowturn": -panel.turnover,
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
     }
-    panel = _zscore_components(panel, components)
+    panel = zscore_components(panel, components)
     # Future returns belong to the shared accounting layer, never to signal construction.
-    selected = _select_top(panel, top_n)
+    selected = select_top(panel, top_n)
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "daily_basic", "moneyflow"], selected["trade_date"]
     )
@@ -167,7 +137,7 @@ def build_structure_repair(
     g = panel.groupby("stock_code", group_keys=False)
     panel["ret_1d"] = g.close.pct_change()
     panel["vol20"] = g.ret_1d.transform(lambda s: s.rolling(20, min_periods=10).std())
-    panel["pv_corr20"] = _rolling_price_volume_correlation(panel)
+    panel["pv_corr20"] = rolling_price_volume_correlation(panel)
     db = data_provider.read("daily_basic", request)
     panel = panel.merge(
         db[["stock_code", "trade_date", "pb", "circ_mv_cny", "turnover_rate_f_pct"]],
@@ -182,8 +152,8 @@ def build_structure_repair(
         "lowturn": -panel.turnover,
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
     }
-    panel = _zscore_components(panel, components)
-    selected = _select_top(panel, top_n)
+    panel = zscore_components(panel, components)
+    selected = select_top(panel, top_n)
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "daily_basic"], selected["trade_date"]
     )
@@ -241,8 +211,8 @@ def build_moneyflow_confirm(
     components = {
         "flow": panel.flow,
     }
-    panel = _zscore_components(panel, components)
-    selected = _select_top(panel, top_n)
+    panel = zscore_components(panel, components)
+    selected = select_top(panel, top_n)
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "moneyflow"], selected["trade_date"]
     )
@@ -290,7 +260,7 @@ def build_flow_netmf_tech(
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
-    panel["pv_corr20"] = _rolling_price_volume_correlation(panel)
+    panel["pv_corr20"] = rolling_price_volume_correlation(panel)
     mf = data_provider.read("moneyflow", request)
     panel = panel.merge(
         mf[["stock_code", "trade_date", "net_mf_volume_shares"]],
@@ -300,8 +270,8 @@ def build_flow_netmf_tech(
         "flow": pd.to_numeric(panel["net_mf_volume_shares"], errors="coerce"),
         "anti_corr": -panel.pv_corr20,
     }
-    panel = _zscore_components(panel, components)
-    selected = _select_top(panel, top_n)
+    panel = zscore_components(panel, components)
+    selected = select_top(panel, top_n)
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "moneyflow"], selected["trade_date"]
     )
@@ -370,8 +340,8 @@ def build_flow_calm_flow_turn(
         "lowcrowd": -panel.turnover,
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
     }
-    panel = _zscore_components(panel, components)
-    selected = _select_top(panel, top_n)
+    panel = zscore_components(panel, components)
+    selected = select_top(panel, top_n)
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "daily_basic", "moneyflow"], selected["trade_date"]
     )

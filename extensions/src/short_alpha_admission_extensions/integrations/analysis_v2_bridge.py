@@ -9,12 +9,18 @@ class AnalysisV2Info:
     api_version: str
 
 
+class OptionalDependencyMissing(RuntimeError):
+    pass
+
+
 def contract_info() -> AnalysisV2Info:
     """Read the pinned public contract without importing analysis_v2 internals."""
     try:
         from analysis_v2.integrations.short_alpha import get_contract_info
-    except ImportError as exc:
-        raise RuntimeError("pinned analysis_v2 wheel is not installed") from exc
+    except ModuleNotFoundError as exc:
+        if exc.name != "analysis_v2":
+            raise
+        raise OptionalDependencyMissing("pinned analysis_v2 wheel is not installed") from exc
     info = get_contract_info()
     return AnalysisV2Info(info.package_version, info.api_version)
 
@@ -22,7 +28,7 @@ def contract_info() -> AnalysisV2Info:
 def optional_contract_info() -> AnalysisV2Info | None:
     try:
         return contract_info()
-    except RuntimeError:
+    except OptionalDependencyMissing:
         return None
 
 
@@ -30,13 +36,15 @@ def calculate_metrics(values):
     """Use only the pinned public API for shared metric calculation."""
     try:
         from analysis_v2.integrations.short_alpha import calculate_metrics as api_calculate_metrics
-    except ImportError as exc:
-        raise RuntimeError("pinned analysis_v2 wheel is not installed") from exc
+    except ModuleNotFoundError as exc:
+        if exc.name != "analysis_v2":
+            raise
+        raise OptionalDependencyMissing("pinned analysis_v2 wheel is not installed") from exc
     return api_calculate_metrics(values)
 
 
 def optional_calculate_metrics(values):
     try:
         return calculate_metrics(values)
-    except RuntimeError:
+    except OptionalDependencyMissing:
         return None

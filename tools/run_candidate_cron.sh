@@ -25,12 +25,13 @@ TRADE_DATE="${1:-$(date +%F)}"
 LOG_FILE="$STATE_ROOT/logs/candidate_main_${TRADE_DATE//-/}.log"
 mkdir -p "$STATE_ROOT/logs" "$STATE_ROOT/alerts" "$STATE_ROOT/scheduler"
 
-exec "$PYTHON" -u "$CONTROL_PROJECT/ops/job_guard.py" \
+cd "$CONTROL_PROJECT"
+exec "$PYTHON" -u -m ops.job_guard \
     --job candidate --trade-date "$TRADE_DATE" \
     --state-file "$STATE_ROOT/scheduler/candidate.json" \
     --alert-dir "$STATE_ROOT/alerts" --log-file "$LOG_FILE" \
     --timeout "${SAA_CANDIDATE_JOB_TIMEOUT_SECONDS:-21600}" -- \
-    "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_schedule.py" \
+    "$PYTHON" -u -m ops.candidate_schedule \
     --output-root "$STATE_ROOT/paper" --book-prefix "$BOOK_ID" \
     --calendar "$DATA_ROOT/tushare/trade_cal/all.parquet" \
     --runner "$CONTROL_PROJECT/tools/run_candidate_main.sh" --trade-date "$TRADE_DATE"

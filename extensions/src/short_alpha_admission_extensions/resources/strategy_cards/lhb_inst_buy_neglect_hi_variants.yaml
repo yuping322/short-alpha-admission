@@ -77,7 +77,7 @@ admission:
   minimum_decision: Watch
   requested_role: Overlay
 ownership:
-  code_entrypoint: src/short_alpha_admission/strategies/lhb.py::build_lhb_inst_buy_neglect_hi_variants
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/lhb.py::build_lhb_inst_buy_neglect_hi_variants
   created_at: 2026-07-14 12:00:00+08:00
   notes: 'v2 variant wrapper around inst_buy_neglect_hi. Rewrites strategy_id/version
     to vendor_event_v2 for runtime isolation.

@@ -1,9 +1,9 @@
 """Tests for F7+F15 resonance strategy (f7_f15_resonance.py).
 
 Covers:
-- _lookback_date warmup computation
+- calendar_lookback_date warmup computation
 - build_f7_f15_resonance (pure baseline): resonance condition, Top N, weights
-- build_f7_f15_resonance_v8 (MA200 timing): signal filtering, benchmark unavailable
+- build_f7_f15_resonance_v8 (MA200 timing): signal filtering, required benchmark
 - Edge cases: empty data, missing moneyflow, no resonance, single stock
 - Registry integration: card validates, spec fields are correct
 """
@@ -19,11 +19,11 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.registry import build_registry, resolve_registry
-from short_alpha_admission.strategies.f7_f15_resonance import (
+from short_alpha_admission.plugins.registry import build_registry, resolve_registry
+from short_alpha_admission_extensions.strategies.strategy_utils import calendar_lookback_date
+from short_alpha_admission_extensions.strategies.f7_f15_resonance import (
     STRATEGY_VERSION,
     V8_VERSION,
-    _lookback_date,
     build_f7_f15_resonance,
     build_f7_f15_resonance_v8,
 )
@@ -251,27 +251,27 @@ def project_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-# ── Tests: _lookback_date ─────────────────────────────────────────────────
+# ── Tests: calendar_lookback_date ─────────────────────────────────────────
 
 
 class TestLookbackDate:
     def test_default_lookback(self):
-        result = _lookback_date("2025-01-15")
+        result = calendar_lookback_date("2025-01-15", 365)
         expected = (datetime(2025, 1, 15) - timedelta(days=365)).strftime("%Y-%m-%d")
         assert result == expected, f"{result} != {expected}"
 
     def test_custom_lookback(self):
-        result = _lookback_date("2025-01-15", lookback_days=100)
+        result = calendar_lookback_date("2025-01-15", 100)
         expected = (datetime(2025, 1, 15) - timedelta(days=100)).strftime("%Y-%m-%d")
         assert result == expected
 
     def test_leap_year(self):
-        result = _lookback_date("2024-03-01")
+        result = calendar_lookback_date("2024-03-01", 365)
         expected = (datetime(2024, 3, 1) - timedelta(days=365)).strftime("%Y-%m-%d")
         assert result == expected  # 2024 is leap, 366 days, but timedelta handles it
 
     def test_year_boundary(self):
-        result = _lookback_date("2025-01-01")
+        result = calendar_lookback_date("2025-01-01", 365)
         expected = (datetime(2025, 1, 1) - timedelta(days=365)).strftime("%Y-%m-%d")
         assert result == expected
 
@@ -372,17 +372,16 @@ class TestBuildF7F15Resonance:
         assert signals.empty
         assert daily.empty
 
-    def test_missing_moneyflow_returns_empty(self, mock_provider_factory, project_root):
-        """Verify that without moneyflow data there's no valid F15 → empty results."""
+    def test_missing_moneyflow_fails_closed(self, mock_provider_factory, project_root):
+        """A required F15 feed cannot silently become a neutral signal."""
         panel = _make_panel(f7_positive_ratio=0.4, f15_positive_ratio=0.0)
         # No moneyflow data at all
         provider = mock_provider_factory(panel, moneyflow=None)
-        signals, daily = build_f7_f15_resonance(
-            project_root, "2024-01-01", "2025-01-01",
-            data_provider=provider,
-        )
-        # When moneyflow is completely empty, F15 defaults to 0.5 → zscore ~0 → no resonance
-        assert signals.empty or len(signals) < 5
+        with pytest.raises(ValueError, match="moneyflow is required"):
+            build_f7_f15_resonance(
+                project_root, "2024-01-01", "2025-01-01",
+                data_provider=provider,
+            )
 
     def test_resonance_weights_sum_to_one(self, mock_provider, project_root):
         """Verify that on every signal date, weights sum to ~1."""
@@ -446,19 +445,17 @@ class TestBuildF7F15ResonanceV8:
             assert "skipped_by_ma200" in daily.columns
 
     def test_v8_benchmark_unavailable(self, mock_provider_factory, project_root):
-        """When CSI1000 benchmark is unavailable, v8 falls back gracefully."""
+        """The timing strategy cannot run without its benchmark evidence."""
         panel = _make_panel(f7_positive_ratio=0.4, f15_positive_ratio=0.4)
         mf = _make_moneyflow(panel, f15_positive_ratio=0.4)
         # No benchmark data
         provider = mock_provider_factory(panel, moneyflow=mf, benchmark=None)
 
-        signals, daily = build_f7_f15_resonance_v8(
-            project_root, "2024-01-01", "2025-01-01",
-            data_provider=provider,
-        )
-        # Without benchmark, v8 returns baseline with v8_warning flag
-        if not signals.empty:
-            assert "v8_warning" in signals.columns or signals.empty
+        with pytest.raises(ValueError, match="benchmark_csi1000 is required"):
+            build_f7_f15_resonance_v8(
+                project_root, "2024-01-01", "2025-01-01",
+                data_provider=provider,
+            )
 
     def test_v8_schema_compliance(self, mock_provider, project_root):
         """Verify v8 signals have expected columns."""
@@ -604,11 +601,13 @@ class TestV8LowBetaFilter:
             n_stocks=5, n_days=420,
             f7_positive_ratio=0.5, f15_positive_ratio=0.5,
         )
-        # Remove pct_change to test fallback
+        # Remove pct_change to verify canonical derivation from close.
         panel_no_pct = panel.drop(columns=["pct_change"])
-        provider = mock_provider_factory(panel_no_pct)
+        mf = _make_moneyflow(panel, f15_positive_ratio=0.5)
+        bm = _make_benchmark(panel, above_ma200=True)
+        provider = mock_provider_factory(panel_no_pct, moneyflow=mf, benchmark=bm)
         signals, daily = build_f7_f15_resonance_v8(
             project_root, "2024-01-01", "2025-01-01",
             data_provider=provider,
         )
-        # Should still work (fallback to no beta filter)
+        # The beta filter still runs using returns derived from close.

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from short_alpha_admission.paper_report import generate_paper_book_report, generate_paper_session_report
+from short_alpha_admission.paper.report import generate_paper_book_report, generate_paper_session_report
 
 
 def _base_session(tmp_path: Path, *, signals: pd.DataFrame, orders: pd.DataFrame) -> Path:
@@ -85,7 +85,7 @@ def test_report_includes_history_execution_manifest_and_searchable_full_details(
         "entry_date": "2026-07-27", "execution_status": "PARTIAL", "can_enter": True,
         "requested_notional": 100_000.0, "filled_notional": 50_000.0,
         "requested_shares": 10_000, "filled_shares": 5_000,
-        "paper_fill_price": 10.0, "fill_ratio": 0.5, "reject_reason": "",
+        "model_entry_price": 10.0, "paper_fill_price": 10.0, "fill_ratio": 0.5, "reject_reason": "",
     }]).to_parquet(session / "fills.parquet", index=False)
     pd.DataFrame([{
         "strategy_id": "alpha", "stock_code": "sz.000001", "trade_date": "2026-07-27",
@@ -143,3 +143,78 @@ def test_book_report_includes_portfolio_equity_and_holdings(tmp_path: Path) -> N
     assert "独立账本净值走势" in text
     assert "持仓明细" in text
     assert "<svg" in text
+
+
+def test_book_report_compacts_empty_strategy_sections(tmp_path: Path) -> None:
+    book = tmp_path / "book"
+    session = _base_session(book, signals=pd.DataFrame(), orders=pd.DataFrame())
+    status = pd.read_csv(session / "strategy_status.csv")
+    status.loc[0, "status"] = "NO_SIGNAL"
+    status["reason"] = status["reason"].astype(object)
+    status.loc[0, "reason"] = "industry_gate_closed"
+    status.to_csv(session / "strategy_status.csv", index=False)
+    (book / "manifest.json").write_text(
+        json.dumps({"strategies": [{"strategy_id": "alpha"}]}), encoding="utf-8",
+    )
+
+    text = generate_paper_book_report(book, run_id="book").read_text(encoding="utf-8")
+
+    assert "当日选股信号" not in text
+    assert "T+1 计划单 / Planned T+1 Entries" not in text
+    assert "成交明细" not in text
+    assert "当前策略状态" in text
+    assert "NO_SIGNAL" in text
+    assert "industry_gate_closed" in text
+    assert '<div class="empty">' not in text
+
+
+def test_book_report_does_not_invent_session_rows_from_portfolio_pnl(tmp_path: Path) -> None:
+    book = tmp_path / "book"
+    (book / "sessions").mkdir(parents=True)
+    pd.DataFrame([{
+        "strategy_id": "alpha", "trade_date": "2026-07-29", "net_return": 0.01,
+        "capital_usage": 0.1,
+    }]).to_parquet(book / "paper_daily_pnl.parquet", index=False)
+    (book / "manifest.json").write_text(
+        json.dumps({"strategies": [{"strategy_id": "alpha"}]}), encoding="utf-8",
+    )
+
+    text = generate_paper_book_report(book, run_id="book").read_text(encoding="utf-8")
+
+    assert "Daily Summary" not in text
+
+
+def test_candidate_rehearsal_report_flags_consolidated_book_topology(tmp_path: Path) -> None:
+    book = tmp_path / "candidate_inventory_2026-07-29"
+    session = _base_session(book, signals=pd.DataFrame(), orders=pd.DataFrame())
+    status = pd.read_csv(session / "strategy_status.csv")
+    status.loc[len(status)] = {"strategy_id": "beta", "run_state": "SHADOW", "status": "READY", "reason": ""}
+    status.to_csv(session / "strategy_status.csv", index=False)
+    (book / "manifest.json").write_text(json.dumps({
+        "book_kind": "REHEARSAL", "strategies": [{"strategy_id": "alpha"}, {"strategy_id": "beta"}],
+    }), encoding="utf-8")
+
+    text = generate_paper_book_report(book, run_id="candidate_inventory").read_text(encoding="utf-8")
+
+    assert "候选盘拓扑错误" in text
+    assert "一策略一 book" in text
+
+
+def test_report_displays_research_signals_and_gate_observations(tmp_path: Path) -> None:
+    session = _base_session(tmp_path, signals=pd.DataFrame(), orders=pd.DataFrame())
+    pd.DataFrame([{
+        "strategy_id": "alpha", "stock_code": "sh.600000", "signal_date": "2026-07-27",
+        "score": 1.0, "evaluation_mode": "factor_research",
+    }]).to_parquet(session / "research_signals.parquet", index=False)
+    pd.DataFrame([{
+        "strategy_id": "alpha", "trade_date": "2026-07-27", "gate_open": False,
+        "gate_limit_hot": True, "gate_trend_recovery": True,
+        "gate_pcr_below_mean": False, "pcr_z20": 0.84, "n_candidates": 0,
+    }]).to_parquet(session / "research_observations.parquet", index=False)
+
+    text = generate_paper_session_report(session, run_id="book_alpha").read_text(encoding="utf-8")
+
+    assert "本交易日仅生成研究观察信号" in text
+    assert "研究观察信号" in text
+    assert "研究诊断 / Gate Observations" in text
+    assert "pcr_z20" in text

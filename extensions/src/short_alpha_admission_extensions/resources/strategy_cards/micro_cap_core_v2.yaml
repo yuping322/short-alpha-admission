@@ -90,7 +90,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/micro_cap_core.py::build_micro_cap_core_v2
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/micro_cap_core.py::build_micro_cap_core_v2
   notes: 'Batch2 wave-3 candidate -- an optimization/refinement of
     micro_cap_core_v1 (same alpha source: market-cap size), not a new
     independent alpha source. Shares build_micro_cap_core with v1 via

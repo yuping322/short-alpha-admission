@@ -17,7 +17,9 @@ TARGET="$RELEASE_ROOT/$VERSION"
 BOOTSTRAP_PYTHON="${SAA_BOOTSTRAP_PYTHON:-$PROJECT/.venv/bin/python}"
 
 if [ ! -x "$BOOTSTRAP_PYTHON" ]; then
-    BOOTSTRAP_PYTHON="${SAA_BOOTSTRAP_PYTHON_FALLBACK:-python3}"
+    echo "bootstrap Python is not executable: $BOOTSTRAP_PYTHON" >&2
+    echo "set SAA_BOOTSTRAP_PYTHON explicitly or create $PROJECT/.venv" >&2
+    exit 2
 fi
 "$BOOTSTRAP_PYTHON" - <<'PY'
 import sys
@@ -44,9 +46,10 @@ trap cleanup EXIT
 mkdir -p "$STAGING/source"
 git -C "$PROJECT" archive "$SHA" | tar -x -C "$STAGING/source"
 "$BOOTSTRAP_PYTHON" -m venv "$STAGING/venv"
-"$STAGING/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir "$STAGING/source[ops]"
+"$STAGING/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir \
+    "$STAGING/source" "$STAGING/source/extensions[ops]"
 
-SOURCE_HASH="$(shasum -a 256 "$STAGING/source/daily_paper_pipeline.sh" | awk '{print $1}')"
+SOURCE_HASH="$(shasum -a 256 "$STAGING/source/ops/bin/daily_paper_pipeline.sh" | awk '{print $1}')"
 cat > "$STAGING/release-manifest.json" <<EOF
 {
   "release_version": "$VERSION",
@@ -72,12 +75,14 @@ trap - EXIT
 # console-script shebangs pointing at that old path, so reinstall the local
 # package from the final immutable source directory after the move.  Runtime
 # jobs call venv/bin/python directly, but the public CLI must work too.
-"$TARGET/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir --no-deps --force-reinstall "$TARGET/source"
+"$TARGET/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir --no-deps --force-reinstall \
+    "$TARGET/source" "$TARGET/source/extensions"
 
 "$TARGET/venv/bin/python" - <<PY
 import importlib.metadata as metadata
 import short_alpha_admission
 assert metadata.version("short-alpha-admission") == "$VERSION"
+assert metadata.version("short-alpha-admission-extensions")
 assert short_alpha_admission.__version__ == "$VERSION"
 assert "/source/src/" not in short_alpha_admission.__file__
 PY
@@ -86,4 +91,5 @@ if [ "$CLI_VERSION" != "short-alpha-admission $VERSION" ]; then
     echo "runtime CLI reports '$CLI_VERSION', expected 'short-alpha-admission $VERSION'" >&2
     exit 2
 fi
+"$TARGET/venv/bin/short-alpha-admission" --project-root "$TARGET/source" data-refresh --help >/dev/null
 echo "$TARGET"

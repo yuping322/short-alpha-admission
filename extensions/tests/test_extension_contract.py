@@ -33,5 +33,8 @@ def test_vendor_normalization_is_owned_by_extension() -> None:
 
 def test_extension_resources_are_package_owned() -> None:
     root = resources.files("short_alpha_admission_extensions") / "resources"
-    assert (root / "config" / "admission.yaml").is_file()
+    # The extension owns the current default roster.  Older admission.yaml
+    # files were removed when mutable profiles/configuration were separated
+    # from the stable runtime package.
+    assert (root / "config" / "paper_roster_v1.yaml").is_file()
     assert (root / "strategy_cards").is_dir()

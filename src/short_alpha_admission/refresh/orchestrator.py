@@ -10,12 +10,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from .normalize import normalize
-from .publish import commit_staged_publications, publish_dataset, sha256
+from short_alpha_admission.infrastructure.files import sha256_file
+
+from .publish import commit_staged_publications
 from .sources import DailySource, fetched_at_utc
-from .validate import validate
 from .receipts import append_receipt, receipt_file_lock
 from ..infrastructure.paths import canonical_output_root
+from ..plugins.data_sources import data_source_catalog
 
 
 CORE_DATASETS = (
@@ -24,8 +25,8 @@ CORE_DATASETS = (
 )
 # Industry membership is a slow-moving PIT mapping.  The provider carries the
 # latest known mapping forward with its effective date, so it is deliberately
-# not a daily source gate.  PCR and E5c are true daily paper inputs.
-EXTENDED_DATASETS = ("option_pcr", "e5c_factor_cache")
+# not a daily source gate. PCR is a daily paper input.
+EXTENDED_DATASETS = ("option_pcr", "benchmark_zz500", "industry_pit")
 EVENT_DATASETS = {"lhb_detail_summary"}
 
 
@@ -40,10 +41,11 @@ class RefreshResult:
 class DailyRefresh:
     """Refresh a date as an auditable release with per-sleeve event isolation."""
 
-    def __init__(self, root: Path, source: DailySource, output_root: Path | None = None) -> None:
+    def __init__(self, root: Path, source: DailySource, output_root: Path | None = None, *, catalog=None) -> None:
         self.root = Path(root)
         self.data_root = self.root / "data"
         self.source = source
+        self.catalog = catalog or data_source_catalog()
         # Keep mutable operational receipts separate from immutable,
         # profile-aware releases published by data_release.py.
         self.output_root = output_root or canonical_output_root(self.root) / "daily_refresh_runs"
@@ -104,7 +106,7 @@ class DailyRefresh:
             started = fetched_at_utc()
             try:
                 raw = self.source.fetch(dataset_id, date)
-                normalized = normalize(dataset_id, raw)
+                normalized = self.catalog.normalize(dataset_id, raw)
                 if dataset_id in EVENT_DATASETS:
                     # Keep source lineage with every event row.  This is set
                     # before the staging hash is calculated so the receipt and
@@ -122,7 +124,7 @@ class DailyRefresh:
                     import hashlib
                     normalized["source_payload_sha256"] = hashlib.sha256(fingerprint).hexdigest()
                 normalized.to_parquet(stage / f"{dataset_id}.parquet", index=False)
-                check = validate(dataset_id, normalized, date)
+                check = self.catalog.validate(dataset_id, normalized, date)
                 # A confirmed empty event response is authoritative too.  Keep
                 # its canonical zero-row schema so publication can replace an
                 # older same-day overlay with an explicit empty tombstone.  A
@@ -134,51 +136,14 @@ class DailyRefresh:
                 rows.append({"dataset_id": dataset_id, "status": check.status, "reason": check.reason,
                              "row_count": check.row_count, "symbol_count": check.symbol_count,
                              "started_at": started, "finished_at": fetched_at_utc(),
-                             "staged_sha256": sha256(stage / f"{dataset_id}.parquet")})
+                             "staged_sha256": sha256_file(stage / f"{dataset_id}.parquet")})
+            except ModuleNotFoundError:
+                raise
             except Exception as exc:
                 rows.append({"dataset_id": dataset_id, "status": "BLOCK", "reason": f"fetch_error:{type(exc).__name__}",
                              "row_count": 0, "symbol_count": 0, "started_at": started,
                              "finished_at": fetched_at_utc(), "staged_sha256": None})
         board = pd.DataFrame(rows)
-        # Some vendor calendar endpoints are published later than the daily
-        # market tables.  A non-empty all-market daily response is direct
-        # evidence that T was open, so it may repair only that one calendar row.
-        # The provenance remains explicit; a missing stock response never gets
-        # this fallback.
-        calendar_row = board.index[board.dataset_id.eq("trade_calendar") & board.status.eq("BLOCK")]
-        stock_ready = not staged.get("stock_daily", pd.DataFrame()).empty
-        if len(calendar_row) and stock_ready:
-            existing_path = self.data_root / "tushare" / "trade_cal" / "all.parquet"
-            previous = pd.NaT
-            if existing_path.exists():
-                existing = pd.read_parquet(existing_path)
-                if {"trade_date", "is_open"}.issubset(existing.columns):
-                    existing["trade_date"] = pd.to_datetime(existing["trade_date"], errors="coerce")
-                    opens = pd.to_datetime(existing.loc[pd.to_numeric(existing.is_open, errors="coerce").eq(1), "trade_date"], errors="coerce")
-                    previous = opens[opens.lt(pd.Timestamp(date))].max()
-            if pd.isna(previous):
-                previous = pd.Timestamp(date) - pd.offsets.BDay(1)
-            derived = pd.DataFrame({"exchange": ["SSE"], "trade_date": [pd.Timestamp(date)],
-                                    "is_open": [1], "pretrade_date": [previous]})
-            if existing_path.exists() and {"exchange", "trade_date", "is_open"}.issubset(existing.columns):
-                horizon = pd.Timestamp(date) + pd.Timedelta(days=21)
-                future = existing.loc[
-                    existing["trade_date"].gt(pd.Timestamp(date)) & existing["trade_date"].le(horizon),
-                    [column for column in derived.columns if column in existing.columns],
-                ]
-                derived = pd.concat([derived, future], ignore_index=True).drop_duplicates(
-                    ["exchange", "trade_date"], keep="last"
-                )
-            staged["trade_calendar"] = derived
-            derived.to_parquet(stage / "trade_calendar.parquet", index=False)
-            check = validate("trade_calendar", derived, date)
-            row = calendar_row[0]
-            board.loc[row, ["status", "reason", "row_count", "symbol_count", "staged_sha256"]] = [
-                check.status,
-                "derived_open_from_stock_daily" if check.status == "PASS" else check.reason,
-                check.row_count, check.symbol_count,
-                sha256(stage / "trade_calendar.parquet"),
-            ]
         # Sparse event feeds have their own paper sleeve gate.  Their failure
         # must be visible and must block that sleeve, but must not prevent
         # unrelated, healthy datasets from being atomically published.
@@ -188,7 +153,7 @@ class DailyRefresh:
         if ready and publish:
             publish_stage = stage / "publish"
             for dataset_id, frame in staged.items():
-                published[dataset_id] = publish_dataset(
+                published[dataset_id] = self.catalog.publish_dataset(
                     self.data_root, dataset_id, frame, stage_root=publish_stage,
                     trade_date=date,
                 )

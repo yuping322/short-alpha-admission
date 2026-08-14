@@ -2,8 +2,8 @@
 from __future__ import annotations
 from pathlib import Path
 import pytest
-from short_alpha_admission.strategies.sue_pead import build_sue_pead, STRATEGY_VERSION
-from short_alpha_admission.pit import validate_known_at
+from short_alpha_admission_extensions.strategies.sue_pead import build_sue_pead, STRATEGY_VERSION
+from short_alpha_admission.data.pit import validate_known_at
 from tests._batch3_fixtures import Batch3Provider, EmptyProvider
 
 
@@ -35,9 +35,8 @@ class TestBuild:
 
     def test_fail_closed_on_missing_fundamentals(self, project_root):
         prov = Batch3Provider(with_fina=False)
-        sig, daily = build_sue_pead(project_root, "2024-01-01", "2024-06-30", data_provider=prov)
-        # No fundamental data -> netprofit_yoy NaN -> score NaN -> excluded.
-        assert sig.empty
+        with pytest.raises(ValueError, match="fina_indicator is required"):
+            build_sue_pead(project_root, "2024-01-01", "2024-06-30", data_provider=prov)
 
 
 class TestPIT:
@@ -49,7 +48,7 @@ class TestPIT:
 
 class TestRegistry:
     def test_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
         specs = resolve_registry(Path(__file__).resolve().parent.parent, strategy_ids=["sue_pead_v1"])
         assert len(specs) == 1 and specs[0].card_path.exists()
         assert specs[0].hold_days == 20

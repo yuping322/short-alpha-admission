@@ -2,15 +2,20 @@
 
 ## Purpose
 
-The formal book records forward observations for the new profile
-`config/strategy_profiles/forward_paper_daily_v7.yaml` and book
-`forward_paper_daily_v7_0_1_13`. A separate
+The formal book records forward observations for the installed profile
+`forward_paper_daily_v7.yaml` (owned by the extension resource catalog) and book
+`forward_paper_daily_v7_standalone_v1`. A separate
 `forward_paper_candidates_v2` inventory records all 104 unique registry entries:
 five candidate ACTIVE sleeves, 97 SHADOW sleeves, one ERROR_BLOCKED row, and
 one REJECTED row. Neither book routes live orders.
 It is not broker routing, not a live account, and not a place to optimize a
 strategy after each bad day.  A session is created only after T-day data has
 arrived; the resulting signal is a T+1 planned order.
+
+Paper profile labels such as `ACTIVE`, `SHADOW`, `ERROR_BLOCKED` and `REJECTED`
+are inventory/observation labels only. They do not replace the runtime contract:
+preflight `READY/BLOCKED`, run `SUCCEEDED/FAILED`, and review
+`OK/REJECT/NO_DECISION`.
 
 The new formal baseline is defined by the frozen paper profile:
 
@@ -38,7 +43,7 @@ Create a new book only after all of the following are true:
    `var/short_alpha_review/data_refresh/`.
 2. The preflight command returns no `BLOCK` rows.
 3. The book was frozen before the first eligible signal date using
-   `run_paper.py --paper-init --book-kind FORWARD`.
+   `short-alpha-admission paper --paper-init --book-kind FORWARD`.
 4. The command is run after data is genuinely available, not after a later
    backfill has revealed the day.
 
@@ -51,12 +56,11 @@ observations.
 After the market closes and data updates complete, run the freshness gate:
 
 ```bash
-.venv/bin/python ops/daily_refresh.py verify --trade-date YYYY-MM-DD
+.venv/bin/short-alpha-admission data-refresh verify --trade-date YYYY-MM-DD
 
-.venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
-  --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
+.venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v7_0_1_13 --book-kind FORWARD --check-only
+  --run-id forward_paper_daily_v7_standalone_v1 --book-kind FORWARD --check-only
 ```
 
 `BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
@@ -67,10 +71,9 @@ old LHB file is never treated as proof that today's source was checked.
 When the preflight passes, create the session:
 
 ```bash
-.venv/bin/python run_paper.py --trade-date YYYY-MM-DD \
-  --profile config/strategy_profiles/forward_paper_daily_v7.yaml \
+.venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_0_1_13 --book-kind FORWARD
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_standalone_v1 --book-kind FORWARD
 ```
 
 The command is idempotent for the same date and frozen configuration.  It
@@ -83,7 +86,7 @@ repairs from the newest committed session rather than from partial files.
 ## Book Layout
 
 ```text
-var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13/
+var/short_alpha_review/paper/forward_paper_daily_v7_standalone_v1/
   state.json
   manifest.json
   sessions/trade_date=YYYY-MM-DD/
@@ -110,7 +113,7 @@ Files below `sessions/` are immutable daily evidence. The T+1 fill is computed
 from the preceding session's stored `planned_orders.parquet`, never from a
 rebuilt historical signal. The root-level parquet
 files are rebuilt only by concatenating those sessions.  `manifest.json`
-contains hashes so the book can be used as the paper input to `run_review.py`.
+contains hashes so the book can be used as the paper input to `short-alpha-admission review`.
 The frozen contract includes profile, computation source, every Strategy Card,
 activation-policy, frozen `history_start`, the released data read set, capital,
 cost/slippage, participation and order-size assumptions.
@@ -214,8 +217,8 @@ current holdings, capital usage, and whether a session completed.
 For the current book's first settlement on `2026-07-28`:
 
 ```bash
-.venv/bin/python ops/forward_paper_check.py \
-  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_0_1_13 \
+.venv/bin/python -m ops.forward_paper_check \
+  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_standalone_v1 \
   --trade-date 2026-07-28
 ```
 

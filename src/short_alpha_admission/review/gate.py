@@ -165,8 +165,8 @@ def activation_gate_board(strategy_daily: pd.DataFrame, activation_daily: pd.Dat
     if strategy_daily.empty:
         return pd.DataFrame()
     if activation_daily.empty:
-        # Keep the artifact present for legacy runs that predate activation
-        # plans. An explicit not_applicable board is safer than an empty CSV.
+        # Activation evidence is not required for every research profile. Keep
+        # an explicit not-applicable board instead of writing an ambiguous CSV.
         return _skeleton_board(strategy_daily, periods)
     daily = strategy_daily.copy()
     daily["trade_date"] = pd.to_datetime(daily["trade_date"])
@@ -232,8 +232,8 @@ def research_activation_plan(
     """Build a historical, research-only activation plan from regime history.
 
     This deliberately ignores admission and production eligibility. Those
-    controls are required for live activation, but would make every historical
-    row disabled while the strategies are still under review. The output is a
+    controls are evaluated by the paper observation policy, but would make
+    every historical row disabled while the strategies are still under review. The output is a
     counterfactual policy path for gate audit only and is never fed back into
     the source strategy PnL.
     """

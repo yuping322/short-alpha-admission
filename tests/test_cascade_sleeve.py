@@ -16,11 +16,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from short_alpha_admission.cascade_features import FEATURE_COLUMNS
-from short_alpha_admission.cascade_model import CascadeModelError
+from short_alpha_admission_extensions.research.cascade_features import FEATURE_COLUMNS
+from short_alpha_admission_extensions.research.cascade_model import CascadeModelError
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.cascade_sleeve import (
+from short_alpha_admission_extensions.strategies.cascade_sleeve import (
     STRATEGY_VERSION,
     DEFAULT_CASCADE_CONFIG,
     build_cascade_sleeve,
@@ -218,7 +218,7 @@ class TestBuildWithFrozenTestArtifact:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         config = _write_frozen_artifact(project_root, td_coef_scale=0.0)
         signals, _ = build_cascade_sleeve(
@@ -232,7 +232,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["cascade_regime_v1"])
@@ -244,7 +244,7 @@ class TestRegistryIntegration:
         """The registry-wired builder (no explicit cascade_config override)
         must exercise the same fail-closed path a real admission attempt
         would hit."""
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["cascade_regime_v1"])

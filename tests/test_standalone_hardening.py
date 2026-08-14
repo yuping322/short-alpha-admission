@@ -4,22 +4,50 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pandas as pd
-
 from short_alpha_admission.paper import estimate_model_return
-from short_alpha_admission.runner import _legacy_diff
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_legacy_diff_uses_its_explicit_project_root(tmp_path: Path) -> None:
-    _legacy_diff(
-        tmp_path,
-        tmp_path,
-        pd.DataFrame(columns=["signal_date", "stock_code"]),
-        "e5c",
-    )
+def test_removed_compatibility_paths_do_not_reappear() -> None:
+    removed_paths = [
+        "config",
+        "strategy_cards",
+        "extensions/resources",
+        "src/short_alpha_admission/strategies",
+        "src/short_alpha_admission/decision",
+        "src/short_alpha_admission/data/market",
+        "src/short_alpha_admission/market_data/local_tushare.py",
+        "src/short_alpha_admission/control/activation.py",
+        "src/short_alpha_admission/control/regime.py",
+        "src/short_alpha_admission/control/rotation.py",
+        "src/short_alpha_admission/data/pit_st.py",
+        "src/short_alpha_admission/entry",
+        "src/short_alpha_admission/runner.py",
+        "src/short_alpha_admission/schema.py",
+        "ops/daily_refresh.py",
+        "extensions/src/short_alpha_admission_extensions/resources/strategy_cards/legacy",
+        "tools/freeze_legacy_baseline.py",
+        "tools/verify_legacy_baseline.py",
+        "tools/migrate_output_roots.py",
+    ]
+    assert [path for path in removed_paths if (PROJECT_ROOT / path).exists()] == []
+
+
+def test_repository_root_contains_only_canonical_entry_documents() -> None:
+    assert list(PROJECT_ROOT.glob("*.py")) == []
+    assert list(PROJECT_ROOT.glob("*.sh")) == []
+    assert sorted(path.name for path in PROJECT_ROOT.glob("*.md")) == ["AGENTS.md", "README.md"]
+    required_entrypoints = [
+        "src/short_alpha_admission/commands/admission.py",
+        "src/short_alpha_admission/commands/paper.py",
+        "src/short_alpha_admission/commands/review.py",
+        "ops/bin/daily_paper_pipeline.sh",
+        "tools/data/pull_csi1000_membership.py",
+        "tools/data/pull_namechange_data.py",
+    ]
+    assert [path for path in required_entrypoints if not (PROJECT_ROOT / path).is_file()] == []
 
 
 def test_estimate_model_return_does_not_require_an_implicit_import() -> None:

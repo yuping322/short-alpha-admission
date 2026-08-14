@@ -22,25 +22,25 @@ from short_alpha_admission.review import (
     _weak_period_regime_tags,
     add_evidence_status,
 )
-from short_alpha_admission.review_periods import period_board, yearly_board
-from short_alpha_admission.review_overlap import (
+from short_alpha_admission.review.periods import period_board, yearly_board
+from short_alpha_admission.review.overlap import (
     overlap_risk_board,
     pnl_overlap,
     holding_overlap,
 )
-from short_alpha_admission.review_combination import (
+from short_alpha_admission.review.combination import (
     combination_board,
     add_one_board,
 )
-from short_alpha_admission.review_execution import (
+from short_alpha_admission.review.execution_quality import (
     execution_board,
     capacity_board,
 )
-from short_alpha_admission.review_gate import gate_board
-from short_alpha_admission.review_style import style_attribution
-from short_alpha_admission.decision import decision_table
+from short_alpha_admission.review.gate import gate_board
+from short_alpha_admission.review.style import style_attribution
+from short_alpha_admission.review.decision import decision_table
 from short_alpha_admission.config import PeriodSpec
-from short_alpha_admission.review_artifacts import review_artifact_filename
+from short_alpha_admission.review.artifact_names import review_artifact_filename
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────

@@ -36,7 +36,7 @@ import pandas as pd
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 from .industry_signals import (
     attach_industry,
     industry_cum_return,
@@ -96,7 +96,9 @@ def build_industry_composite_rotation(
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     panel = attach_industry(panel, data_provider, request)
-    panel = merge_quality_into_panel(panel, data_provider, request)
+    panel = merge_quality_into_panel(
+        panel, data_provider, request, required_columns=("netprofit_yoy",),
+    )
 
     # Layer 1: industry composite_3f -> keep the bottom pct of industries.
     comp = _industry_composite_3f(panel)
@@ -113,7 +115,7 @@ def build_industry_composite_rotation(
     yoy = pd.to_numeric(panel.get("netprofit_yoy"), errors="coerce")
     panel["_yoy_rank"] = yoy.groupby(panel["trade_date"], group_keys=False).rank(pct=True)
     panel["_rev_rank"] = (-ret20).groupby(panel["trade_date"], group_keys=False).rank(pct=True)
-    panel["score"] = 0.5 * panel["_yoy_rank"].fillna(0.5) + 0.5 * panel["_rev_rank"].fillna(0.5)
+    panel["score"] = 0.5 * panel["_yoy_rank"] + 0.5 * panel["_rev_rank"]
 
     panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
     panel = panel[panel["is_target_industry"].fillna(False) & (panel["industry_l2"] != "UNKNOWN")]

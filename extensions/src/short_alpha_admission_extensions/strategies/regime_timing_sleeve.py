@@ -28,7 +28,8 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 from .market_regime_signals import bull_bear_regime, universe_turnover_by_date
 
 
@@ -74,18 +75,14 @@ def build_regime_timing_sleeve(
 
     benchmark = data_provider.read("benchmark_csi1000", request)
     if benchmark.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        raise ValueError("benchmark_csi1000 is required for regime_timing_sleeve_v1")
 
     # Universe-level turnover proxy (needs daily_basic).
     db = data_provider.read("daily_basic", request)
-    if db is not None and not db.empty and "turnover_rate_f_pct" in db.columns:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "turnover_rate_f_pct"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-        turnover_by_date = universe_turnover_by_date(panel)
-    else:
-        turnover_by_date = None
+    panel = merge_required_features(
+        panel, db, ["turnover_rate_f_pct"], dataset_id="daily_basic",
+    )
+    turnover_by_date = universe_turnover_by_date(panel)
 
     regime = bull_bear_regime(benchmark, turnover_by_date)
     regime["trade_date"] = pd.to_datetime(regime["trade_date"])

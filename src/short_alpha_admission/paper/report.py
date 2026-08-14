@@ -50,7 +50,7 @@ def _num(value: Any, digits: int = 2) -> str:
 
 
 def _with_fill_ratios(fills: pd.DataFrame) -> pd.DataFrame:
-    """Normalize legacy and current fills to explicit bounded/cash ratios."""
+    """Normalize canonical fills to explicit bounded/cash ratios."""
     if fills.empty:
         return fills.copy()
     out = fills.copy()
@@ -68,14 +68,10 @@ def _with_fill_ratios(fills: pd.DataFrame) -> pd.DataFrame:
     filled_shares = pd.to_numeric(
         out.get("filled_shares", pd.Series(0.0, index=out.index)), errors="coerce"
     ).fillna(0.0)
-    model_price_column = "model_entry_price" if "model_entry_price" in out else "entry_price"
-    if model_price_column in out and "filled_shares" in out:
-        model_price = pd.to_numeric(out[model_price_column], errors="coerce")
-        model_filled_notional = (filled_shares * model_price).fillna(0.0)
-    else:
-        model_filled_notional = filled_notional.where(
-            requested_notional.isna() | filled_notional.le(requested_notional), requested_notional
-        )
+    if "model_entry_price" not in out:
+        raise ValueError("canonical fills require model_entry_price")
+    model_price = pd.to_numeric(out["model_entry_price"], errors="coerce")
+    model_filled_notional = (filled_shares * model_price).fillna(0.0)
     model_filled_notional = model_filled_notional.clip(lower=0.0).where(
         requested_notional.isna() | model_filled_notional.le(requested_notional), requested_notional
     )
@@ -292,13 +288,17 @@ def _status_section(status_df: pd.DataFrame) -> str:
             _esc(str(r.get("strategy_id", ""))),
             _status_badge(str(r.get("run_state", "UNKNOWN"))),
             _status_badge(st),
+            _esc(r.get("signal_expectation", "daily")),
+            _num(r.get("current_signal_count", 0), 0),
+            _num(r.get("planned_order_count", 0), 0),
             _esc(r.get("reason", "")),
         ])
     ready = int(status_df.status.eq("READY").sum()) if "status" in status_df else 0
     blocked = int(status_df.status.eq("DATA_BLOCKED").sum()) if "status" in status_df else 0
     nosig = int(status_df.status.eq("NO_SIGNAL").sum()) if "status" in status_df else 0
-    return f"""<div class="section"><div class="section-title">Strategy Status<span class="sub">READY={ready} BLOCKED={blocked} NO_SIGNAL={nosig}</span></div>
-{_table(["Strategy","Run State","Status","Reason"], rows)}</div>"""
+    observed = int(status_df.status.eq("OBSERVATION_ONLY").sum()) if "status" in status_df else 0
+    return f"""<div class="section"><div class="section-title">Strategy Status<span class="sub">READY={ready} BLOCKED={blocked} NO_SIGNAL={nosig} OBSERVATION_ONLY={observed}</span></div>
+{_table(["Strategy","Run State","Status","Cadence","Current Signals","T+1 Orders","Reason"], rows)}</div>"""
 
 
 def _performance_metrics(history: pd.DataFrame) -> dict[str, Any]:
@@ -377,7 +377,8 @@ def _summary_cards(summary: dict[str, Any]) -> str:
         ("Run State", _esc(summary.get("run_state", "--"))),
         ("Status", _esc(summary.get("strategy_status", "--"))),
         ("Strategies", _num(summary.get("strategy_count", 0), 0)),
-        ("Signals", _num(summary.get("signal_count", 0), 0)),
+        ("Paper Signals", _num(summary.get("signal_count", 0), 0)),
+        ("Research Signals", _num(summary.get("research_signal_count", 0), 0)),
         ("Planned T+1", _num(summary.get("planned_order_count", 0), 0)),
         ("Fills", _num(summary.get("fill_count", 0), 0)),
         ("Budget Fill Ratio (Model Price)", _pct(summary.get("fill_ratio"))),
@@ -530,9 +531,15 @@ def _fills_section(fills: pd.DataFrame, limit: int | None = None) -> str:
 {_table(cols, rows)}</div>"""
 
 
-def _signals_section(signals: pd.DataFrame, limit: int | None = None) -> str:
+def _signals_section(
+    signals: pd.DataFrame,
+    limit: int | None = None,
+    *,
+    title: str = "当日选股信号",
+    empty_note: str = "策略本交易日筛选结果为 0，没有选股信号。",
+) -> str:
     if signals.empty:
-        return _empty_section("当日选股信号", "策略本交易日筛选结果为 0，没有选股信号。")
+        return _empty_section(title, empty_note)
     show_cols = ["stock_code", "strategy_id", "strategy_version", "signal_date", "score", "rank_pct",
                   "target_weight", "hold_days", "entry_model", "known_at", "source_quality",
                   "beta_tag", "alpha_tag", "capacity_tag", "pct_change", "turnover_rate_f_pct",
@@ -557,7 +564,38 @@ def _signals_section(signals: pd.DataFrame, limit: int | None = None) -> str:
                 row.append(_esc(str(v)))
         rows.append(row)
     label = f"前 {limit}" if limit is not None else "全部"
-    return f"""<div class="section"><div class="section-title">当日选股信号<span class="sub">{label} · {len(signals):,} 行，按 score 降序</span></div>
+    return f"""<div class="section"><div class="section-title">{_esc(title)}<span class="sub">{label} · {len(signals):,} 行，按 score 降序</span></div>
+{_table(cols, rows)}</div>"""
+
+
+def _observations_section(observations: pd.DataFrame) -> str:
+    if observations.empty:
+        return _empty_section("研究诊断 / Gate Observations", "本策略没有记录研究诊断行。")
+    preferred = [
+        "strategy_id", "trade_date", "strategy_version", "gate_open",
+        "gate_limit_hot", "gate_trend_recovery", "gate_pcr_below_mean",
+        "limit_hot", "market_trend_recovery", "pcr_z20", "n_candidates",
+        "n_names", "n_industries", "n_universe", "n_top_industry", "source_quality",
+    ]
+    cols = [column for column in preferred if column in observations.columns]
+    if not cols:
+        cols = list(observations.columns[:10])
+    rows = []
+    ordered = observations.sort_values("trade_date") if "trade_date" in observations else observations
+    for _, row in ordered.iterrows():
+        cells = []
+        for column in cols:
+            value = row[column]
+            if column in {"pcr_z20", "market_ret_20", "market_ret_5", "market_ret_20_change_5"}:
+                cells.append(_num(value, 4))
+            elif column.startswith("gate_") or column in {"limit_hot", "market_trend_recovery"}:
+                cells.append(_status_badge("OPEN" if bool(value) else "CLOSED"))
+            elif column.startswith("n_"):
+                cells.append(_num(value, 0))
+            else:
+                cells.append(_date(value) if column == "trade_date" else _esc(value))
+        rows.append(cells)
+    return f"""<div class="section"><div class="section-title">研究诊断 / Gate Observations<span class="sub">{len(observations):,} 行</span></div>
 {_table(cols, rows)}</div>"""
 
 
@@ -598,14 +636,21 @@ def _planned_orders_section(planned_orders: pd.DataFrame, limit: int | None = No
 
 def _session_notice(
     signals: pd.DataFrame,
+    research_signals: pd.DataFrame,
     planned_orders: pd.DataFrame,
     fills: pd.DataFrame,
     manifest: dict[str, Any],
 ) -> str:
-    if signals.empty and planned_orders.empty:
+    if signals.empty and research_signals.empty and planned_orders.empty:
         return (
             '<div class="notice warn"><strong>本交易日没有生成信号</strong>'
             '任务已完成，但策略筛选结果为 0；因此计划单、成交、持仓和收益为空是预期结果，不代表流水线失败。</div>'
+        )
+    if signals.empty and not research_signals.empty and planned_orders.empty:
+        return (
+            '<div class="notice"><strong>本交易日仅生成研究观察信号</strong>'
+            f'当前有 {len(research_signals):,} 行研究/零权重信号；它们不会生成计划单。'
+            '页面中的可交易信号为空是 evaluation_mode 或风险预算设置导致的预期结果。</div>'
         )
     if fills.empty and not planned_orders.empty:
         entry_dates = []
@@ -620,6 +665,61 @@ def _session_notice(
             '当前 fills、持仓和 PnL 为 0 是预期结果。</div>'
         )
     return ""
+
+
+def _book_notice(
+    session_dirs: list[Path],
+    planned_orders: pd.DataFrame,
+    fills: pd.DataFrame,
+    status_df: pd.DataFrame,
+    *,
+    book_name: str = "",
+    manifest: dict[str, Any] | None = None,
+) -> str:
+    if not session_dirs:
+        return '<div class="notice warn"><strong>尚无已提交 session</strong>当前账本没有可展示的不可变 session 产物。</div>'
+    observation_only = int(status_df.get("status", pd.Series(dtype=str)).eq("OBSERVATION_ONLY").sum())
+    strategy_count = int(status_df["strategy_id"].nunique()) if "strategy_id" in status_df else 0
+    book_kind = (manifest or {}).get("book_kind")
+    if not book_kind:
+        for session_dir in session_dirs:
+            session_manifest = session_dir / "manifest.json"
+            if not session_manifest.is_file():
+                continue
+            try:
+                book_kind = json.loads(session_manifest.read_text(encoding="utf-8")).get("book_kind")
+            except (OSError, json.JSONDecodeError):
+                pass
+            if book_kind:
+                break
+    if (
+        "candidate" in book_name.lower()
+        and strategy_count > 1
+        and book_kind == "REHEARSAL"
+    ):
+        return (
+            '<div class="notice warn"><strong>候选盘拓扑错误</strong>'
+            f'当前目录是 REHEARSAL 合并账本，包含 {strategy_count:,} 个策略；'
+            '它只能用于诊断，不能作为候选盘索引或正式 FORWARD 结果。'
+            '请按“一策略一 book”重新运行。</div>'
+        )
+    if not fills.empty:
+        return (
+            '<div class="notice"><strong>账本生命周期口径</strong>'
+            'fills、持仓和 PnL 来自上一 session 的 T+1 计划单；当日 signals / planned orders 是新生成候选。'
+            f'{" 当前含 " + str(observation_only) + " 个仅观察策略。" if observation_only else ""}</div>'
+        )
+    if not planned_orders.empty:
+        return (
+            '<div class="notice"><strong>本账本有待结算 T+1 计划单</strong>'
+            f'当前 {len(planned_orders):,} 笔计划单尚未形成成交；首日或结算日前 fills、持仓和 PnL 为空是预期结果。'
+            f'{" 当前含 " + str(observation_only) + " 个仅观察策略。" if observation_only else ""}</div>'
+        )
+    return (
+        '<div class="notice warn"><strong>当前无可交易计划单</strong>'
+        f'本账本 {len(session_dirs):,} 个 session 没有留下待结算订单；请结合 Strategy Status 区分 NO_SIGNAL、OBSERVATION_ONLY 和 NOT_RUN。'
+        '</div>'
+    )
 
 
 def _manifest_section(manifest: dict[str, Any], evidence_class: str) -> str:
@@ -639,7 +739,6 @@ def _manifest_section(manifest: dict[str, Any], evidence_class: str) -> str:
         ("Execution Contract", json.dumps(execution, ensure_ascii=False, sort_keys=True)),
         ("Regime Application", regime.get("application")),
         ("Regime Health", regime.get("health_status")),
-        ("Live Order Routing", manifest.get("live_order_routing")),
     ]
     rows = [[_esc(label), f'<span class="wrap-text">{_esc(value)}</span>'] for label, value in fields if value not in (None, "")]
     artifacts = manifest.get("artifacts") or {}
@@ -660,10 +759,15 @@ def _strategy_detail_section(
     sid: str,
     pnl: pd.DataFrame,
     signals: pd.DataFrame,
+    research_signals: pd.DataFrame,
+    observations: pd.DataFrame,
     planned_orders: pd.DataFrame,
     fills: pd.DataFrame,
     holdings: pd.DataFrame,
     data_health: pd.DataFrame,
+    *,
+    status_row: dict[str, Any] | None = None,
+    compact_empty: bool = False,
 ) -> str:
     parts = []
     s_pnl = pnl[pnl["strategy_id"].eq(sid)] if "strategy_id" in pnl else pnl
@@ -671,16 +775,48 @@ def _strategy_detail_section(
         total_ret = float(s_pnl["net_return"].sum()) if "net_return" in s_pnl else 0.0
         cls = "pos" if total_ret > 0 else ("neg" if total_ret < 0 else "")
         parts.append(f'<div class="card" style="margin-bottom:12px;"><div class="label">Cumulative Net Return</div><div class="value {cls}">{_pct(total_ret, 4)}</div></div>')
-    parts.append(_pnl_section(s_pnl))
+    if not compact_empty or not s_pnl.empty:
+        parts.append(_pnl_section(s_pnl))
     s_signals = signals[signals["strategy_id"].eq(sid)] if "strategy_id" in signals else signals
-    parts.append(_signals_section(s_signals))
+    if not compact_empty or not s_signals.empty:
+        parts.append(_signals_section(s_signals))
+    s_research = research_signals[research_signals["strategy_id"].eq(sid)] if "strategy_id" in research_signals else research_signals
+    if not compact_empty or not s_research.empty:
+        parts.append(_signals_section(
+            s_research, title="研究观察信号",
+            empty_note="本策略没有零权重/研究观察信号；这不等同于可交易信号为 0。",
+        ))
+    s_observations = observations[observations["strategy_id"].eq(sid)] if "strategy_id" in observations else observations
+    if not compact_empty or not s_observations.empty:
+        parts.append(_observations_section(s_observations))
     s_orders = planned_orders[planned_orders["strategy_id"].eq(sid)] if "strategy_id" in planned_orders else planned_orders
-    parts.append(_planned_orders_section(s_orders))
+    if not compact_empty or not s_orders.empty:
+        parts.append(_planned_orders_section(s_orders))
     s_fills = fills[fills["strategy_id"].eq(sid)] if "strategy_id" in fills else fills
-    parts.append(_execution_summary_section(s_fills))
-    parts.append(_fills_section(s_fills))
+    if not compact_empty or not s_fills.empty:
+        parts.append(_execution_summary_section(s_fills))
+        parts.append(_fills_section(s_fills))
     s_holdings = holdings[holdings["strategy_id"].eq(sid)] if "strategy_id" in holdings else holdings
-    parts.append(_holdings_section(s_holdings))
+    if not compact_empty or not s_holdings.empty:
+        parts.append(_holdings_section(s_holdings))
+    if compact_empty:
+        has_data = any(not frame.empty for frame in (
+            s_pnl, s_signals, s_research, s_observations, s_orders, s_fills, s_holdings,
+        ))
+        if not has_data:
+            status = str((status_row or {}).get("status") or "NO_DATA")
+            reason = str((status_row or {}).get("reason") or "未记录策略状态")
+            cadence = str((status_row or {}).get("signal_expectation") or "daily")
+            parts.append(
+                '<div class="notice"><strong>当前策略状态</strong>'
+                f'{_status_badge(status)} 当前没有可展示的数据区块；'
+                f'原因：{_esc(reason)}；信号周期：{_esc(cadence)}。</div>'
+            )
+        elif s_fills.empty and s_holdings.empty and s_pnl.empty:
+            parts.append(
+                '<div class="notice"><strong>策略生命周期</strong>'
+                '当前已有信号/研究观察或计划单，但尚未形成成交、持仓或可结算 PnL。</div>'
+            )
     return f"""<div id="{_esc(sid)}" class="strat-section">
 <h2>{_esc(sid)}</h2>
 {" ".join(parts)}</div>"""
@@ -692,6 +828,8 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     status_df = pd.DataFrame()
     summary_row: dict[str, Any] = {}
     signals = pd.DataFrame()
+    research_signals = pd.DataFrame()
+    research_observations = pd.DataFrame()
     planned_orders = pd.DataFrame()
     fills = pd.DataFrame()
     holdings = pd.DataFrame()
@@ -710,6 +848,12 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     sigp = session_dir / "signals.parquet"
     if sigp.exists():
         signals = pd.read_parquet(sigp)
+    rsp = session_dir / "research_signals.parquet"
+    if rsp.exists():
+        research_signals = pd.read_parquet(rsp)
+    rop = session_dir / "research_observations.parquet"
+    if rop.exists():
+        research_observations = pd.read_parquet(rop)
     pop = session_dir / "planned_orders.parquet"
     if pop.exists():
         planned_orders = pd.read_parquet(pop)
@@ -737,7 +881,9 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         list(status_df["strategy_id"].unique() if "strategy_id" in status_df else []) +
         list(pnl["strategy_id"].unique() if "strategy_id" in pnl else []) +
         list(signals["strategy_id"].unique() if "strategy_id" in signals else []) +
-        list(planned_orders["strategy_id"].unique() if "strategy_id" in planned_orders else [])
+        list(planned_orders["strategy_id"].unique() if "strategy_id" in planned_orders else []) +
+        list(research_signals["strategy_id"].unique() if "strategy_id" in research_signals else []) +
+        list(research_observations["strategy_id"].unique() if "strategy_id" in research_observations else [])
     )) or ["unknown"]
     book_dir = session_dir.parent.parent
     portfolio_history = pd.DataFrame()
@@ -765,6 +911,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     summary_row.update({
         "strategy_count": len([sid for sid in strategy_ids if sid != "unknown"]),
         "signal_count": len(signals),
+        "research_signal_count": len(research_signals),
         "planned_order_count": len(planned_orders),
         "fill_count": len(fills),
         "holding_count": len(holdings),
@@ -772,7 +919,10 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         "share_fill_ratio": share_fill_ratio,
         "notional_fill_ratio": notional_fill_ratio,
         "rejected_count": int(execution.eq("REJECTED").sum()),
-        "data_warn_count": int(health.get("status", pd.Series(dtype=str)).eq("WARN").sum()),
+        "data_warn_count": int(health.get("status", pd.Series(dtype=str)).eq("WARN").sum()) + sum(
+            str(read.get("status", "")).upper() == "WARN" or bool(read.get("issues"))
+            for read in ((manifest.get("data_snapshot") or {}).get("reads") or [])
+        ),
         "run_state": ", ".join(sorted(status_df.get("run_state", pd.Series(dtype=str)).dropna().astype(str).unique())) or "--",
         "strategy_status": ", ".join(sorted(status_df.get("status", pd.Series(dtype=str)).dropna().astype(str).unique())) or manifest.get("status", "--"),
         "today_net_return": float(pd.to_numeric(current_performance["net_return"], errors="coerce").sum())
@@ -783,7 +933,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     evidence_class = session_evidence_class(session_dir)
     sections = []
     sections.append(_summary_cards(summary_row))
-    sections.append(_session_notice(signals, planned_orders, fills, manifest))
+    sections.append(_session_notice(signals, research_signals, planned_orders, fills, manifest))
     sections.append(_equity_chart(history))
     if not history.empty:
         sections.append(_pnl_section(history, title="历史日收益与资金使用"))
@@ -794,7 +944,10 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
     for sid in strategy_ids:
         if sid == "unknown":
             continue
-        sections.append(_strategy_detail_section(sid, pnl, signals, planned_orders, fills, holdings, health))
+        sections.append(_strategy_detail_section(
+            sid, pnl, signals, research_signals, research_observations,
+            planned_orders, fills, holdings, health,
+        ))
     # Per-strategy PnL summary
     if not pnl.empty and "strategy_id" in pnl.columns:
         strat_pnl = pnl.groupby("strategy_id").agg(net_return=("net_return", "sum")).reset_index()
@@ -841,6 +994,37 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
             data[key] = pd.read_parquet(p)
         else:
             data[key] = pd.DataFrame()
+    data["research_signals"] = pd.DataFrame()
+    data["research_observations"] = pd.DataFrame()
+    status_frames: list[pd.DataFrame] = []
+    manifest_warn_count = 0
+    for session_dir in session_dirs:
+        status_path = session_dir / "strategy_status.csv"
+        if status_path.exists():
+            try:
+                status_frames.append(pd.read_csv(status_path))
+            except (OSError, ValueError):
+                pass
+        for artifact, key in (("research_signals.parquet", "research_signals"), ("research_observations.parquet", "research_observations")):
+            path = session_dir / artifact
+            if path.exists():
+                try:
+                    frame = pd.read_parquet(path)
+                    if not frame.empty:
+                        data[key] = pd.concat([data[key], frame], ignore_index=True)
+                except (OSError, ValueError):
+                    pass
+        session_manifest = session_dir / "manifest.json"
+        if session_manifest.exists():
+            try:
+                payload = json.loads(session_manifest.read_text(encoding="utf-8"))
+                manifest_warn_count += sum(
+                    str(read.get("status", "")).upper() == "WARN" or bool(read.get("issues"))
+                    for read in ((payload.get("data_snapshot") or {}).get("reads") or [])
+                )
+            except (OSError, json.JSONDecodeError):
+                pass
+    status_df = pd.concat(status_frames, ignore_index=True) if status_frames else pd.DataFrame()
     summary: dict[str, Any] = {}
     rp = book_dir / "paper_rollup_summary.csv"
     if rp.exists():
@@ -851,7 +1035,13 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
     mp = book_dir / "manifest.json"
     if mp.exists():
         manifest = json.loads(mp.read_text(encoding="utf-8"))
-    strategy_ids = [s["strategy_id"] for s in manifest.get("strategies", [])]
+    strategy_ids = sorted(set(
+        [s["strategy_id"] for s in manifest.get("strategies", [])]
+        + (status_df["strategy_id"].astype(str).tolist() if "strategy_id" in status_df else [])
+        + (data["signals"]["strategy_id"].astype(str).tolist() if "strategy_id" in data["signals"] else [])
+        + (data["research_signals"]["strategy_id"].astype(str).tolist() if "strategy_id" in data["research_signals"] else [])
+        + (data["research_observations"]["strategy_id"].astype(str).tolist() if "strategy_id" in data["research_observations"] else [])
+    ))
     portfolio_history = pd.DataFrame()
     portfolio_path = book_dir / "paper_portfolio_daily_pnl.parquet"
     if portfolio_path.exists():
@@ -862,7 +1052,23 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
 <div class="card"><div class="label">Sessions</div><div class="value">{len(session_dirs)}</div></div>
 <div class="card"><div class="label">Last Trade Date</div><div class="value">{_esc(summary.get("last_trade_date", "--"))}</div></div>
 <div class="card"><div class="label">Strategies</div><div class="value">{len(strategy_ids)}</div></div>
+<div class="card"><div class="label">Paper Signals</div><div class="value">{len(data.get("signals", pd.DataFrame()))}</div></div>
+<div class="card"><div class="label">Research Signals</div><div class="value">{len(data.get("research_signals", pd.DataFrame()))}</div></div>
 </div>""")
+    sections.append(_book_notice(
+        session_dirs,
+        data.get("planned_orders", pd.DataFrame()),
+        data.get("fills", pd.DataFrame()),
+        status_df,
+        book_name=book_dir.name,
+        manifest=manifest,
+    ))
+    if manifest_warn_count:
+        sections.append(
+            f'<div class="notice warn"><strong>数据源警告 {manifest_warn_count:,} 条</strong>'
+            '以下警告来自各 session manifest 的实际读取记录；不能只看 rollup 的 PASS 行。</div>'
+        )
+    sections.append(_status_section(status_df))
     if "health" in data and not data["health"].empty:
         sections.append(_health_section(data["health"]))
     if not history.empty:
@@ -872,15 +1078,23 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
         sections.append(_execution_summary_section(data["fills"]))
     if "holdings" in data and not data["holdings"].empty:
         sections.append(_holdings_section(data["holdings"], limit=100))
+    status_rows: dict[str, dict[str, Any]] = {}
+    if not status_df.empty and "strategy_id" in status_df:
+        for _, row in status_df.drop_duplicates("strategy_id", keep="last").iterrows():
+            status_rows[str(row["strategy_id"])] = row.to_dict()
     for sid in strategy_ids:
         sections.append(_strategy_detail_section(
             sid,
             data.get("pnl", pd.DataFrame()),
             data.get("signals", pd.DataFrame()),
+            data.get("research_signals", pd.DataFrame()),
+            data.get("research_observations", pd.DataFrame()),
             data.get("planned_orders", pd.DataFrame()),
             data.get("fills", pd.DataFrame()),
             data.get("holdings", pd.DataFrame()),
             data.get("health", pd.DataFrame()),
+            status_row=status_rows.get(sid),
+            compact_empty=True,
         ))
     session_summaries = []
     for sd in session_dirs:
@@ -897,28 +1111,6 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
             _num(summ.get("simulated_order_count", 0), 0),
             _pct(summ.get("fill_ratio", 0)),
         ])
-    # -- Fallback: build daily summary from pnl parquet when no session dirs --
-    if not session_summaries and "pnl" in data and not data["pnl"].empty:
-        pnl_df = data["pnl"]
-        if "trade_date" in pnl_df:
-            daily = pnl_df.groupby("trade_date").agg(
-                total_net_return=("net_return", "sum"),
-                total_gross_return=("gross_return", "sum"),
-                active_positions=("active_positions", "sum"),
-            ).reset_index()
-            vol_col = "capital_usage" if "capital_usage" in pnl_df.columns else None
-            if vol_col:
-                vol = pnl_df.groupby("trade_date")["capital_usage"].mean().reset_index()
-                daily = daily.merge(vol, on="trade_date", how="left")
-            for _, r in daily.iterrows():
-                net_cls = "pos" if r["total_net_return"] > 0 else ("neg" if r["total_net_return"] < 0 else "")
-                session_summaries.append([
-                    _esc(str(r["trade_date"])),
-                    '<span class="value ' + net_cls + '">' + _pct(r["total_net_return"], 4) + '</span>',
-                    _num(r.get("active_positions", 0), 0),
-                    _pct(r.get("capital_usage", 0)) if vol_col else "--",
-                ])
-
     if session_summaries:
         sections.append(f"""<div class="section"><div class="section-title">Daily Summary</div>
 {_table(["Date","Signals","Sim. Orders","Fill Ratio"], session_summaries)}</div>""")

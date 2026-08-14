@@ -2,27 +2,14 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
 import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
-SRC = PROJECT / "src"
-import sys
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
 from short_alpha_admission.review import metrics
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from short_alpha_admission.infrastructure.files import sha256_file
 
 
 def summarize(run_dir: Path, output_dir: Path, config_path: Path | None = None) -> Path:
@@ -63,15 +50,15 @@ def summarize(run_dir: Path, output_dir: Path, config_path: Path | None = None) 
         "source_run_dir": str(run_dir),
         "source_run_status": (json.loads((run_dir / "run_status.json").read_text())
                                if (run_dir / "run_status.json").exists() else {"status": "scenario_only"}),
-        "source_manifest_sha256": _sha256(run_dir / "manifest.json") if (run_dir / "manifest.json").exists() else None,
+        "source_manifest_sha256": sha256_file(run_dir / "manifest.json") if (run_dir / "manifest.json").exists() else None,
         "config_path": str(config_path.resolve()) if config_path else None,
-        "config_sha256": _sha256(config_path.resolve()) if config_path and config_path.exists() else None,
-        "declared_data_snapshot_sha256": (_sha256(run_dir / "data_declared_snapshot.json")
+        "config_sha256": sha256_file(config_path.resolve()) if config_path and config_path.exists() else None,
+        "declared_data_snapshot_sha256": (sha256_file(run_dir / "data_declared_snapshot.json")
                                           if (run_dir / "data_declared_snapshot.json").exists() else None),
         "scenario_file_count": len(scenario_files),
         "scenario_artifacts_status": "complete" if len(rows) == len(scenario_files) else "partial",
         "full_runner_postprocess": False,
-        "artifacts": {"cost_sensitivity_board.csv": _sha256(output_dir / "cost_sensitivity_board.csv")},
+        "artifacts": {"cost_sensitivity_board.csv": sha256_file(output_dir / "cost_sensitivity_board.csv")},
     }
     (output_dir / "manifest.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
     return output_dir

@@ -80,9 +80,9 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/cgo_disposition.py::build_cgo_disposition
-  notes: 'Batch2 onboarding wave 1 candidate. Frozen formula per STRATEGY_ONBOARDING_PLAN_20260720.md
-    and DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 1. D10 variant registered
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/cgo_disposition.py::build_cgo_disposition
+  notes: 'Batch2 onboarding wave 1 candidate. Frozen formula per docs/archive/onboarding/STRATEGY_ONBOARDING_PLAN_20260720.md
+    and docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 1. D10 variant registered
     separately as cgo_disposition_v1_d10 sharing the same builder with hold_days=10.
 
     Sign convention: factor = -CGO (low CGO / underwater stocks preferred),

@@ -6,7 +6,6 @@ Item 1b — Risk Budget Executor.
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 from pathlib import Path
 
@@ -15,11 +14,7 @@ import pandas as pd
 import pytest
 
 _HERE = Path(__file__).resolve().parent.parent
-_SRC = _HERE / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
-
-from short_alpha_admission.risk import validate_risk_budget, write_risk_budget_violations
+from short_alpha_admission.execution.risk import validate_risk_budget, write_risk_budget_violations
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────

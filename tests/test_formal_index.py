@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from ops import formal_index
 
@@ -71,3 +72,21 @@ def test_formal_index_builds_daily_dashboard(tmp_path: Path) -> None:
     assert "模型到 Paper 的收益偏差" in text
     assert "<svg" in text
     assert (index_root / "latest.html").exists()
+
+
+def test_formal_index_rejects_corrupt_session_artifact(tmp_path: Path) -> None:
+    output, index_root = _make_formal_book(tmp_path)
+    session = output / "formal_book" / "sessions" / "trade_date=2026-07-30"
+    (session / "fills.parquet").write_text("not parquet", encoding="utf-8")
+
+    with pytest.raises(Exception):
+        formal_index.build_index(output, "formal_book", "2026-07-30", index_root=index_root)
+
+
+def test_formal_index_rejects_non_object_manifest(tmp_path: Path) -> None:
+    output, index_root = _make_formal_book(tmp_path)
+    session = output / "formal_book" / "sessions" / "trade_date=2026-07-30"
+    (session / "manifest.json").write_text("[]", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="expected a JSON object"):
+        formal_index.build_index(output, "formal_book", "2026-07-30", index_root=index_root)

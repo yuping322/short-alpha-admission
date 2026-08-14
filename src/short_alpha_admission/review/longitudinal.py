@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import html
 import json
 import shutil
@@ -12,6 +11,7 @@ import pandas as pd
 import yaml
 
 from short_alpha_admission.config.runtime import PeriodSpec
+from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.review.core import add_evidence_status, strategy_board, strategy_board_extended
 from short_alpha_admission.review.disposition import strategy_disposition_board
 from short_alpha_admission.review.health import health_check_board
@@ -47,20 +47,6 @@ def _read_run(path: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dic
     daily_path = path / "all_strategy_daily_pnl.parquet"
     execution_path = path / "all_execution_board.parquet"
     holdings_path = path / "portfolio_holdings.parquet"
-    legacy_reference = False
-    if not daily_path.exists():
-        daily_candidates = sorted(path.glob("**/daily_strategy_pnl.parquet"))
-        if len(daily_candidates) == 1:
-            daily_path = daily_candidates[0]
-            legacy_reference = True
-    if not execution_path.exists():
-        execution_candidates = sorted(path.glob("**/execution_board.parquet"))
-        if len(execution_candidates) == 1:
-            execution_path = execution_candidates[0]
-    if not holdings_path.exists():
-        holding_candidates = sorted(path.glob("**/holdings.parquet"))
-        if len(holding_candidates) == 1:
-            holdings_path = holding_candidates[0]
     if not daily_path.exists():
         raise FileNotFoundError(f"all_strategy_daily_pnl.parquet is missing: {path}")
     daily = pd.read_parquet(daily_path)
@@ -68,23 +54,19 @@ def _read_run(path: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dic
     holdings = pd.read_parquet(holdings_path) if holdings_path.exists() else pd.DataFrame()
     daily["trade_date"] = pd.to_datetime(daily["trade_date"])
     if "scenario_id" not in daily:
-        entry_model = "legacy"
-        if not executions.empty and "entry_model" in executions:
-            values = executions["entry_model"].dropna().astype(str).unique()
-            if len(values) == 1:
-                entry_model = values[0]
-        daily["scenario_id"] = f"legacy_{entry_model}"
+        raise ValueError(f"scenario_id is required in canonical daily PnL: {daily_path}")
     if not executions.empty:
         if "scenario_id" not in executions:
-            executions["scenario_id"] = daily["scenario_id"].iloc[0]
+            raise ValueError(f"scenario_id is required in canonical execution board: {execution_path}")
         for column in ("signal_date", "entry_date", "trade_date"):
             if column in executions:
                 executions[column] = pd.to_datetime(executions[column])
     if not holdings.empty and "trade_date" in holdings:
         holdings["trade_date"] = pd.to_datetime(holdings["trade_date"])
     daily["source_run_id"] = str(manifest.get("run_id", path.name))
-    manifest["source_quality"] = "legacy_reference" if legacy_reference else manifest.get("source_quality", "current_run")
-    manifest.setdefault("primary_scenario", str(daily["scenario_id"].iloc[0]))
+    manifest["source_quality"] = manifest.get("source_quality", "current_run")
+    if not manifest.get("primary_scenario"):
+        raise ValueError(f"primary_scenario is required in canonical manifest: {path}")
     if not executions.empty:
         executions["source_run_id"] = str(manifest.get("run_id", path.name))
     if not holdings.empty:
@@ -192,9 +174,8 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
             for sid, group in primary.groupby("strategy_id")
             if "strategy_version" in group and group["strategy_version"].notna().any()
         }
-        from short_alpha_admission.infrastructure.paths import extension_resource
+        from short_alpha_admission.plugins.resources import extension_resource
         default_policy = extension_resource(
-            Path(__file__).resolve().parents[3],
             "config", "regime", "activation_policy.research_four_strategy_v1.yaml",
         )
         policy_path = (activation_policy_path or default_policy).expanduser().resolve()
@@ -263,7 +244,7 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
     source_rows = []
     for path, manifest in zip(runs, manifests):
         source_rows.append({"run_id": manifest.get("run_id", path.name), "path": str(path),
-                            "manifest_sha256": hashlib.sha256((path / "manifest.json").read_bytes()).hexdigest(),
+                            "manifest_sha256": sha256_file(path / "manifest.json"),
                             "start": manifest.get("start"), "end": manifest.get("end"),
                             "market_data_snapshot_sha256": manifest.get("market_data", {}).get("snapshot_sha256"),
                             "source_quality": manifest.get("source_quality", "current_run")})
@@ -355,7 +336,7 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
     }
     for file in output_dir.iterdir():
         if file.is_file() and file.name != "manifest.json":
-            payload["artifacts"][file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+            payload["artifacts"][file.name] = sha256_file(file)
     (output_dir / "manifest.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
     _write_html(
         output_dir, payload, pd.DataFrame(coverage), health, lhb, gate,
@@ -366,7 +347,7 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
     # report payload. Rewrite only the artifact index afterwards so the fixed
     # manifest records the actual final HTML bytes instead of a stale hash.
     payload["artifacts"] = {
-        file.name: hashlib.sha256(file.read_bytes()).hexdigest()
+        file.name: sha256_file(file)
         for file in output_dir.iterdir()
         if file.is_file() and file.name != "manifest.json"
     }

@@ -5,9 +5,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.market_data import DataContractError, DataRequest, LocalTushareProvider
+from short_alpha_admission.market_data import DataContractError, DataRequest
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
 from short_alpha_admission.market_data.contracts import contract_for
-from short_alpha_admission.market_data.local_tushare import normalize_stock_code
+from short_alpha_admission.data import normalize_stock_code
 
 
 def _write_fixture(root: Path, *, duplicate_price: bool = False) -> None:
@@ -27,19 +28,19 @@ def _write_fixture(root: Path, *, duplicate_price: bool = False) -> None:
         "open": [100.0] * len(dates), "high": [102.0] * len(dates), "low": [99.0] * len(dates),
         "close": [101.0] * len(dates), "volume": [100.0] * len(dates), "amount": [1000.0] * len(dates),
         "vwap": [10.0] * len(dates), "pct_change": [1.0] * len(dates),
-    }).to_parquet(root / "data" / "stocks" / "sh_600000.parquet", index=False)
+    }).to_parquet(root / "data" / "stocks" / "stock_daily_full.parquet", index=False)
     pd.DataFrame({
         "stock_code": ["sh.600000", "sh.600000"], "trade_date": dates[:2], "pb": [1.0, 1.1],
         "circ_mv": [100.0, 110.0], "turnover_rate_f": [2.5, 2.6],
-    }).to_parquet(root / "data" / "tushare" / "daily_basic" / "sh_600000.parquet", index=False)
+    }).to_parquet(root / "data" / "tushare" / "daily_basic" / "all_daily_basic.parquet", index=False)
     pd.DataFrame({
         "stock_code": ["sh.600000", "sh.600000"], "trade_date": dates[:2],
         "net_mf_amount": [20.0, -10.0], "net_mf_vol": [30.0, -15.0],
-    }).to_parquet(root / "data" / "tushare" / "moneyflow" / "sh_600000.parquet", index=False)
+    }).to_parquet(root / "data" / "tushare" / "moneyflow" / "moneyflow_full.parquet", index=False)
     pd.DataFrame({
         "stock_code": ["sh.600000", "sh.600000"], "trade_date": dates[:2],
         "up_limit": [111.0, 112.0], "down_limit": [91.0, 90.0],
-    }).to_parquet(root / "data" / "tushare" / "stk_limit" / "sh_600000.parquet", index=False)
+    }).to_parquet(root / "data" / "tushare" / "stk_limit" / "stk_limit_full.parquet", index=False)
     pd.DataFrame({"stock_code": ["sh.600000"], "name": ["浦发银行"], "list_date": ["1999-11-10"]}).to_parquet(
         root / "data" / "tushare" / "stock_basic" / "static.parquet", index=False
     )
@@ -74,6 +75,28 @@ def test_provider_normalizes_units_and_records_sources(tmp_path: Path) -> None:
     assert snapshot["provider_id"] == "local_tushare"
     assert snapshot["source_files"]
     assert snapshot["snapshot_sha256"]
+
+
+def test_provider_prefers_authoritative_pit_universe_over_static_snapshot(tmp_path: Path) -> None:
+    _write_fixture(tmp_path)
+    index_dir = tmp_path / "data" / "tushare" / "index_weight"
+    index_dir.mkdir(parents=True)
+    codes = ["sh.600000"] + [f"sz.{i:06d}" for i in range(1, 1000)]
+    pd.DataFrame({
+        "snapshot_date": [pd.Timestamp("2025-01-01")] * len(codes),
+        "stock_code": codes,
+        "weight": [0.1] * len(codes),
+    }).to_parquet(index_dir / "csi1000_pit.parquet", index=False)
+
+    provider = LocalTushareProvider(tmp_path)
+    universe = provider.universe("csi1000", "2025-01-15")
+
+    assert len(universe) == 1000
+    assert "sh.600000" in universe
+    read = [item for item in provider.snapshot()["reads"] if item["dataset_id"] == "universe_csi1000"][-1]
+    assert not read["issues"]
+    assert read["status"] == "PASS"
+    assert read["date_min"] == "2025-01-01"
 
 
 def test_fina_indicator_contract_uses_field_specific_units() -> None:
@@ -119,16 +142,125 @@ def test_industry_point_request_carries_last_known_membership_forward(tmp_path: 
     assert result.iloc[0].industry_source_trade_date == pd.Timestamp("2026-07-13")
 
 
-def test_stk_limit_prefers_local_aggregate_when_available(tmp_path: Path) -> None:
+def test_industry_range_request_carries_last_known_membership_to_open_dates(tmp_path: Path) -> None:
+    directory = tmp_path / "data" / "industry_pit"
+    directory.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": [pd.Timestamp("2026-07-13")], "stock_code": ["600000.SH"],
+        "ts_code": ["600000.SH"], "industry": ["银行"], "l2_name": ["银行"],
+    }).to_parquet(directory / "sw2021_membership_daily.parquet", index=False)
+    calendar_dir = tmp_path / "data" / "tushare" / "trade_cal"
+    calendar_dir.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": pd.to_datetime(["2026-07-14", "2026-07-15", "2026-07-16"]),
+        "is_open": [1, 0, 1],
+    }).to_parquet(calendar_dir / "all.parquet", index=False)
+
+    provider = LocalTushareProvider(tmp_path)
+    result = provider.read("industry_pit", DataRequest.build(
+        "2026-07-14", "2026-07-16", ["sh.600000"],
+    ))
+
+    assert result["trade_date"].tolist() == [
+        pd.Timestamp("2026-07-14"), pd.Timestamp("2026-07-16"),
+    ]
+    assert result["industry_l2"].tolist() == ["银行", "银行"]
+
+
+def test_industry_range_request_fills_gap_between_base_and_overlay(tmp_path: Path) -> None:
+    directory = tmp_path / "data" / "industry_pit"
+    directory.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": [pd.Timestamp("2026-07-13")], "stock_code": ["600000.SH"],
+        "ts_code": ["600000.SH"], "industry": ["银行"], "l2_name": ["银行"],
+    }).to_parquet(directory / "sw2021_membership_daily.parquet", index=False)
+    overlay = tmp_path / "data" / "daily_refresh" / "industry_pit"
+    overlay.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": [pd.Timestamp("2026-07-17")], "stock_code": ["sh.600000"],
+        "industry_l2": ["股份制银行"],
+    }).to_parquet(overlay / "trade_date=2026-07-17.parquet", index=False)
+    calendar = tmp_path / "data" / "tushare" / "trade_cal"
+    calendar.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": pd.to_datetime(["2026-07-14", "2026-07-15", "2026-07-16", "2026-07-17"]),
+        "is_open": [1, 1, 1, 1],
+    }).to_parquet(calendar / "all.parquet", index=False)
+
+    result = LocalTushareProvider(tmp_path).read(
+        "industry_pit", DataRequest.build("2026-07-14", "2026-07-17", ["sh.600000"]),
+    )
+
+    assert result["trade_date"].tolist() == list(pd.bdate_range("2026-07-14", "2026-07-17"))
+    assert result["industry_l2"].tolist() == ["银行", "银行", "银行", "股份制银行"]
+
+
+def test_industry_range_request_fills_per_stock_membership_gap(tmp_path: Path) -> None:
+    directory = tmp_path / "data" / "industry_pit"
+    directory.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": pd.to_datetime([
+            "2026-07-13", "2026-07-14", "2026-07-15",
+            "2026-07-13", "2026-07-15",
+        ]),
+        "stock_code": ["600000.SH", "600000.SH", "600000.SH", "000001.SZ", "000001.SZ"],
+        "ts_code": ["600000.SH", "600000.SH", "600000.SH", "000001.SZ", "000001.SZ"],
+        "industry": ["银行", "银行", "银行", "券商", "券商"],
+        "l2_name": ["银行", "银行", "银行", "券商", "券商"],
+    }).to_parquet(directory / "sw2021_membership_daily.parquet", index=False)
+    calendar_dir = tmp_path / "data" / "tushare" / "trade_cal"
+    calendar_dir.mkdir(parents=True)
+    pd.DataFrame({
+        "trade_date": pd.to_datetime(["2026-07-14", "2026-07-15", "2026-07-16"]),
+        "is_open": [1, 1, 1],
+    }).to_parquet(calendar_dir / "all.parquet", index=False)
+
+    result = LocalTushareProvider(tmp_path).read(
+        "industry_pit", DataRequest.build(
+            "2026-07-14", "2026-07-16", ["sh.600000", "sz.000001"],
+        ),
+    )
+
+    assert len(result) == 6
+    assert result.loc[
+        result["stock_code"].eq("sz.000001") & result["trade_date"].eq(pd.Timestamp("2026-07-14")),
+        "industry_l2",
+    ].tolist() == ["券商"]
+
+
+def test_stk_limit_reads_the_canonical_aggregate(tmp_path: Path) -> None:
     _write_fixture(tmp_path)
-    directory = tmp_path / "data" / "tushare" / "stk_limit"
-    source = pd.read_parquet(directory / "sh_600000.parquet")
-    source.to_parquet(directory / "stk_limit_full.parquet", index=False)
     provider = LocalTushareProvider(tmp_path)
     result = provider.read("stk_limit", DataRequest.build("2025-01-02", "2025-01-03", ["sh.600000"]))
     assert len(result) == 2
     paths = provider.snapshot()["reads"][-1]["paths"]
     assert any(path.endswith("stk_limit_full.parquet") for path in paths)
+
+
+def test_st_flags_coverage_check_finds_missing_universe_partition(tmp_path: Path) -> None:
+    index_dir = tmp_path / "data" / "tushare" / "index_weight"
+    history_dir = tmp_path / "data" / "tushare" / "namechange"
+    index_dir.mkdir(parents=True)
+    history_dir.mkdir(parents=True)
+    pd.DataFrame({
+        "snapshot_date": pd.to_datetime(["2026-05-29", "2026-05-29"]),
+        "stock_code": ["sh.600000", "sh.688007"],
+        "weight": [0.5, 0.5],
+    }).to_parquet(index_dir / "csi1000_pit.parquet", index=False)
+    pd.DataFrame({
+        "name": ["浦发银行"], "start_date": ["19991110"], "end_date": [None],
+    }).to_parquet(history_dir / "sh_600000.parquet", index=False)
+
+    provider = LocalTushareProvider(tmp_path)
+    issues = provider.source_coverage_issues(
+        "st_flags_pit",
+        "2026-06-18",
+        "2026-08-07",
+        {"coverage_universe": "csi1000", "coverage_lookback_calendar_days": 80},
+    )
+
+    assert "pit_namechange_missing:1" in issues
+    assert "pit_namechange_missing_examples:sh.688007" in issues
 
 
 def test_industry_point_request_prefers_a_published_daily_overlay(tmp_path: Path) -> None:
@@ -161,6 +293,6 @@ def test_provider_records_missing_requested_symbol_file(tmp_path: Path) -> None:
     assert "missing_symbol_files:1/2" in issues
 
 
-def test_normalize_stock_code_repairs_legacy_beijing_prefix() -> None:
+def test_normalize_stock_code_canonicalizes_beijing_prefix() -> None:
     assert normalize_stock_code("sz.920000") == "bj.920000"
     assert normalize_stock_code("920000.BJ") == "bj.920000"

@@ -10,15 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from short_alpha_admission.artifacts.store import computation_source_hash, source_tree_hash, write_json
+from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.plugins.registry import resolve_registry
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def book_metadata_path(book: Path) -> Path:
@@ -28,7 +21,7 @@ def book_metadata_path(book: Path) -> Path:
 def strategy_card_hashes(project_root: Path, strategy_ids: list[str]) -> dict[str, str]:
     """Return the immutable card contract for a frozen strategy roster."""
     specs = resolve_registry(project_root, strategy_ids)
-    return {spec.strategy_id: file_sha256(spec.card_path) for spec in specs}
+    return {spec.strategy_id: sha256_file(spec.card_path) for spec in specs}
 
 
 def _canonical_sha256(value: object) -> str:
@@ -51,11 +44,11 @@ def read_book_closure(book: Path) -> dict:
     reasons = []
     if payload.get("status") != "CLOSED_AT_CUTOVER":
         reasons.append("invalid_status")
-    if not orders_path.is_file() or file_sha256(orders_path) != payload.get("cancelled_orders_sha256"):
+    if not orders_path.is_file() or sha256_file(orders_path) != payload.get("cancelled_orders_sha256"):
         reasons.append("cancelled_orders_hash_mismatch")
     source_state_present = bool(payload.get("source_state_present", True))
     if source_state_present:
-        if not state_path.is_file() or file_sha256(state_path) != payload.get("source_state_sha256"):
+        if not state_path.is_file() or sha256_file(state_path) != payload.get("source_state_sha256"):
             reasons.append("source_state_hash_mismatch")
     elif state_path.exists():
         reasons.append("unexpected_state_after_unstarted_closure")
@@ -87,7 +80,7 @@ def close_book_at_cutover(
         raise FileNotFoundError(f"paper book config is missing: {book}")
     source_state_present = state_path.is_file()
     state = json.loads(state_path.read_text(encoding="utf-8")) if source_state_present else {}
-    source_state_sha256 = file_sha256(state_path) if source_state_present else None
+    source_state_sha256 = sha256_file(state_path) if source_state_present else None
     pending_value = state.get("pending_t_plus_1") or []
     if not isinstance(pending_value, list) or not all(isinstance(item, dict) for item in pending_value):
         raise ValueError(f"paper book pending_t_plus_1 must be a list of records: {book}")
@@ -139,7 +132,7 @@ def close_book_at_cutover(
         "pending_orders_sha256": _canonical_sha256(pending),
         "cancelled_order_count": len(rows),
         "cancelled_orders_path": orders_path.name,
-        "cancelled_orders_sha256": file_sha256(orders_path),
+        "cancelled_orders_sha256": sha256_file(orders_path),
         "source_state_present": source_state_present,
         "source_state_sha256": source_state_sha256,
     }
@@ -187,7 +180,7 @@ def init_book(
         "book_kind": kind,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "profile_path": str(profile_path),
-        "profile_sha256": file_sha256(profile_path),
+        "profile_sha256": sha256_file(profile_path),
         "runtime_source_sha256": source_tree_hash(project_root / "src"),
         "computation_source_sha256": computation_source_hash(project_root / "src"),
         "strategies": sorted(strategy_ids),
@@ -196,7 +189,7 @@ def init_book(
         "history_start": str(history_start)[:10] if history_start else None,
         "execution_contract": execution_contract,
         "activation_policy_path": str(activation_policy_path) if activation_policy_path else None,
-        "activation_policy_sha256": file_sha256(activation_policy_path) if activation_policy_path else None,
+        "activation_policy_sha256": sha256_file(activation_policy_path) if activation_policy_path else None,
     }
     if path.exists():
         existing = json.loads(path.read_text(encoding="utf-8"))
@@ -239,7 +232,7 @@ def require_book(
             raise RuntimeError("forward paper requires a frozen book; run paper-init before market close")
         return {}
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("profile_sha256") != file_sha256(profile_path.resolve()):
+    if payload.get("profile_sha256") != sha256_file(profile_path.resolve()):
         raise RuntimeError("paper profile changed after book freeze; start a new book")
     if sorted(payload.get("strategies", [])) != sorted(strategy_ids):
         raise RuntimeError("paper strategy roster changed after book freeze; start a new book")
@@ -249,7 +242,7 @@ def require_book(
     if expected_cards and expected_cards != strategy_card_hashes(project_root, strategy_ids):
         raise RuntimeError("strategy card changed after book freeze; start a new book")
     if require_forward and activation_policy_path:
-        if payload.get("activation_policy_sha256") != file_sha256(activation_policy_path.resolve()):
+        if payload.get("activation_policy_sha256") != sha256_file(activation_policy_path.resolve()):
             raise RuntimeError("activation policy changed after book freeze; start a new book")
     if require_forward and payload.get("book_kind") != "FORWARD":
         raise RuntimeError("forward session requires a FORWARD book")
@@ -264,20 +257,12 @@ def require_book(
 
 
 def release_manifest(
-    release_root: Path, trade_date: str, profile_sha256: str | None = None,
+    release_root: Path, trade_date: str, profile_sha256: str,
 ) -> tuple[str | None, dict | None]:
-    """Load one immutable release receipt.
-
-    Current releases are scoped by both trade date and frozen profile.  The
-    legacy date-only path remains readable for previously created books.
-    """
+    """Load one immutable release receipt scoped by date and frozen profile."""
     date_root = release_root / f"trade_date={trade_date}"
-    path = (date_root / f"profile={profile_sha256}" / "manifest.json") if profile_sha256 else (date_root / "manifest.json")
-    if profile_sha256 and not path.exists():
-        # Backward compatibility for an old date-only receipt.  Its embedded
-        # profile hash is still checked by the caller before use.
-        path = date_root / "manifest.json"
+    path = date_root / f"profile={profile_sha256}" / "manifest.json"
     if not path.exists():
         return None, None
     payload = json.loads(path.read_text(encoding="utf-8"))
-    return file_sha256(path), payload
+    return sha256_file(path), payload

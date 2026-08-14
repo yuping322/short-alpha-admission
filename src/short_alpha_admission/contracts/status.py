@@ -78,7 +78,7 @@ def derive_overall_status(
 
 
 def review_decision_from_admission(value: object) -> ReviewDecision:
-    """Map legacy review labels to the small external lifecycle vocabulary."""
+    """Map internal admission decisions to the external lifecycle vocabulary."""
     text = str(value or "").upper()
     if text in {"PROMOTE", "OK", "APPROVED"}:
         return ReviewDecision.OK

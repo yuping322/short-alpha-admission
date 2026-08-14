@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from short_alpha_admission.review_disposition import strategy_disposition_board
+from short_alpha_admission.review.disposition import strategy_disposition_board
 
 
 def test_disposition_board_identifies_pause_reduce_retain_and_thin_alpha() -> None:

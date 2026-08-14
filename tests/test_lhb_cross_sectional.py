@@ -10,7 +10,7 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.lhb_cross_sectional import (
+from short_alpha_admission_extensions.strategies.lhb_cross_sectional import (
     STRATEGY_VERSION,
     build_lhb_cross_sectional,
 )
@@ -49,6 +49,12 @@ def mock_provider(synthetic_events: pd.DataFrame) -> MarketDataProvider:
         def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
             if dataset_id == "lhb_detail_summary":
                 return self._events.copy()
+            if dataset_id == "trade_calendar":
+                dates = pd.bdate_range(
+                    request.start or self._events["trade_date"].min(),
+                    request.end or self._events["trade_date"].max(),
+                )
+                return pd.DataFrame({"trade_date": dates, "is_open": 1})
             return pd.DataFrame()
 
         def known_at(self, dataset_ids, dates):
@@ -146,7 +152,7 @@ def synthetic_events_codes(provider) -> list[str]:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_lhb_cross_sectional(
             project_root, "2024-01-15", "2024-02-15", data_provider=mock_provider,
@@ -158,7 +164,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["lhb_cross_sectional_v1"])

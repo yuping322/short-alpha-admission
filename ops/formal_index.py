@@ -12,7 +12,6 @@ import html
 import json
 import math
 import os
-import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -21,7 +20,6 @@ import numpy as np
 import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT / "src"))
 
 from short_alpha_admission.config import load_config
 
@@ -80,20 +78,16 @@ def _pct(value: Any, digits: int = 2) -> str:
 def _read(path: Path, kind: str = "parquet") -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame()
-    try:
-        return pd.read_parquet(path) if kind == "parquet" else pd.read_csv(path)
-    except Exception:
-        return pd.DataFrame()
+    return pd.read_parquet(path) if kind == "parquet" else pd.read_csv(path)
 
 
 def _json_file(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"expected a JSON object in {path}")
+    return value
 
 
 def _history(frame: pd.DataFrame) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -260,10 +254,10 @@ def build_index(output_root: Path, book_id: str, trade_date: str, *, index_root:
     portfolio_series, portfolio_metrics = _history(portfolio)
     allocations: dict[str, float] = {}
     if profile and profile.exists():
-        try:
-            allocations = {item.strategy_id: float(getattr(item, "allocation", 0.0)) for item in load_config(profile).allocations}
-        except Exception:
-            allocations = {}
+        allocations = {
+            item.strategy_id: float(getattr(item, "allocation", 0.0))
+            for item in load_config(profile, project_root=PROJECT).allocations
+        }
     strategy_ids = sorted(set(status.get("strategy_id", pd.Series(dtype=str)).astype(str)) | set(pnl.get("strategy_id", pd.Series(dtype=str)).astype(str)))
     latest_pnl = {}
     if not pnl.empty and "strategy_id" in pnl and "trade_date" in pnl:

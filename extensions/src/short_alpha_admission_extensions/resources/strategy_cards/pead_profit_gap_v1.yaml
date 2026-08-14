@@ -79,7 +79,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/pead_profit_gap.py::build_pead_profit_gap
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/pead_profit_gap.py::build_pead_profit_gap
   notes: 'Batch3 onboarding candidate, E-01 in the terminal strategy audit. This
     is the highest-priority correlation check in this whole batch: the terminal
     audit''s core thesis is that E-cluster strategies should be the most market-

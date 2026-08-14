@@ -62,9 +62,8 @@ activation, not per-factor weighting.
 
 === Weighting ===
 
-Per date: 70% trailing-60-day rank-IC-based weights (reusing
-`rolling_ic_fusion._ic_to_weights` / `_compute_daily_rank_ic` /
-`_compute_rolling_ic`) blended with 30% a regime-conditioned prior
+Per date: 70% trailing-60-day rank-IC-based weights from the shared factor
+utilities blended with 30% a regime-conditioned prior
 table, re-normalized to sum to 1.
 
 Selection: CSI1000, Top 50, equal weight, hold 10 days (matching this
@@ -81,14 +80,16 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
-from .quality_factors import merge_quality_into_panel, quality_score
-from .rolling_ic_fusion import (
-    _compute_daily_rank_ic,
-    _compute_rolling_ic,
-    _cross_sectional_zscore,
-    _ic_to_weights,
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import (
+    cross_sectional_standardize,
+    daily_rank_ic,
+    ic_weights,
+    mature_daily_ic,
+    merge_required_features,
+    rolling_ic,
 )
+from .quality_factors import merge_quality_into_panel, quality_score
 
 
 STRATEGY_VERSION = "v1"
@@ -110,28 +111,7 @@ REGIME_PRIOR = {
 }
 
 
-def _mature_daily_ic(
-    daily_ic: pd.DataFrame,
-    trade_dates: pd.DatetimeIndex,
-    horizon: int,
-) -> pd.DataFrame:
-    """Move each forward-return label to the date it becomes observable."""
-    if daily_ic.empty or horizon < 1:
-        return daily_ic.copy()
-    dates = pd.DatetimeIndex(pd.to_datetime(trade_dates)).sort_values().unique()
-    label_dates = pd.DatetimeIndex(pd.to_datetime(daily_ic.index))
-    positions = dates.get_indexer(label_dates)
-    valid = (positions >= 0) & ((positions + horizon) < len(dates))
-    if not valid.any():
-        return pd.DataFrame(columns=daily_ic.columns,
-                            index=pd.DatetimeIndex([], name="available_date"))
-    matured = daily_ic.iloc[np.flatnonzero(valid)].copy()
-    matured.index = dates.take(positions[valid] + horizon)
-    matured.index.name = "available_date"
-    return matured.sort_index()
-
-
-def _classify_regime(benchmark: pd.DataFrame) -> pd.DataFrame:
+def _classify_c7_regime(benchmark: pd.DataFrame) -> pd.DataFrame:
     """Self-contained regime classifier scoped to this strategy (see docstring)."""
     frame = benchmark.sort_values("trade_date").reset_index(drop=True).copy()
     close = pd.to_numeric(frame["close"], errors="coerce")
@@ -158,10 +138,12 @@ def _classify_regime(benchmark: pd.DataFrame) -> pd.DataFrame:
 
 
 def _compute_low_vol_stability(panel: pd.DataFrame) -> pd.Series:
-    def _roll_corr(group: pd.DataFrame) -> pd.Series:
+    def _rolling_price_amount_correlation(group: pd.DataFrame) -> pd.Series:
         return group["close"].rolling(10, min_periods=5).corr(group["amount_cny"])
 
-    corr = panel.groupby("stock_code", group_keys=False)[["close", "amount_cny"]].apply(_roll_corr)
+    corr = panel.groupby("stock_code", group_keys=False)[["close", "amount_cny"]].apply(
+        _rolling_price_amount_correlation,
+    )
     corr.index = panel.index
     return corr.fillna(0.0)
 
@@ -170,7 +152,7 @@ def _compute_value(panel: pd.DataFrame) -> pd.Series:
     return -pd.to_numeric(panel.get("pb"), errors="coerce")
 
 
-def _compute_momentum(panel: pd.DataFrame) -> pd.Series:
+def _compute_c7_momentum(panel: pd.DataFrame) -> pd.Series:
     return panel.groupby("stock_code", group_keys=False)["close"].transform(lambda x: x.pct_change(20))
 
 
@@ -197,33 +179,35 @@ def build_c7_regime_adaptive(
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
 
-    db = data_provider.read("daily_basic", request)
-    if not db.empty:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "pb"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["pb"] = np.nan
-
-    panel = merge_quality_into_panel(panel, data_provider, request)
-
     benchmark = data_provider.read("benchmark_csi1000", request)
     if benchmark.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        raise ValueError("benchmark_csi1000 is required for c7_regime_adaptive_v1")
     benchmark = benchmark.copy()
     benchmark["trade_date"] = pd.to_datetime(benchmark["trade_date"])
-    regime_by_date = _classify_regime(benchmark)
+    regime_by_date = _classify_c7_regime(benchmark)
+
+    db = data_provider.read("daily_basic", request)
+    panel = merge_required_features(
+        panel, db, ["pb"], dataset_id="daily_basic", coverage="available",
+    )
+
+    quality_columns = ("roe_waa", "netprofit_yoy", "ocf_to_profit")
+    panel = merge_quality_into_panel(
+        panel, data_provider, request, required_columns=quality_columns,
+    )
+    panel = panel.dropna(subset=list(quality_columns))
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
 
     factor_values = {
         "low_vol_stability": _compute_low_vol_stability(panel),
         "value": _compute_value(panel),
-        "momentum": _compute_momentum(panel),
+        "momentum": _compute_c7_momentum(panel),
         "reversal": _compute_reversal(panel),
     }
     for name, values in factor_values.items():
-        panel[f"{name}_z"] = _cross_sectional_zscore(values, panel["trade_date"]).fillna(0.0)
-    panel["quality_z"] = quality_score(panel).fillna(0.0)
+        panel[f"{name}_z"] = cross_sectional_standardize(values, panel["trade_date"]).fillna(0.0)
+    panel["quality_z"] = quality_score(panel)
     factor_zcols = [f"{name}_z" for name in FACTOR_COLUMNS]
 
     fwd_horizon = kwargs.get("hold_days", DEFAULT_HOLD_DAYS)
@@ -232,10 +216,10 @@ def build_c7_regime_adaptive(
         lambda x: x.shift(-fwd_horizon).rolling(fwd_horizon, min_periods=1).sum(),
     ).fillna(0.0)
 
-    daily_ic = _compute_daily_rank_ic(panel, factor_zcols, "fwd_ret")
+    daily_ic = daily_rank_ic(panel, factor_zcols, "fwd_ret")
     factor_trade_dates = pd.DatetimeIndex(pd.to_datetime(sorted(panel["trade_date"].unique())))
-    matured_ic = _mature_daily_ic(daily_ic, factor_trade_dates, fwd_horizon)
-    rolling_ic = _compute_rolling_ic(matured_ic) if not matured_ic.empty else pd.DataFrame()
+    matured_ic = mature_daily_ic(daily_ic, factor_trade_dates, fwd_horizon)
+    rolling_ic_frame = rolling_ic(matured_ic) if not matured_ic.empty else pd.DataFrame()
 
     panel["trade_date"] = pd.to_datetime(panel["trade_date"])
     panel = panel.merge(regime_by_date, on="trade_date", how="left")
@@ -246,19 +230,19 @@ def build_c7_regime_adaptive(
     latest_ic = None
     for d in trade_dates:
         mask = panel["trade_date"] == d
-        prev_dates = rolling_ic.index[rolling_ic.index <= d] if not rolling_ic.empty else []
+        prev_dates = rolling_ic_frame.index[rolling_ic_frame.index <= d] if not rolling_ic_frame.empty else []
         if len(prev_dates) > 0:
-            latest_ic = rolling_ic.loc[prev_dates[-1]]
+            latest_ic = rolling_ic_frame.loc[prev_dates[-1]]
         if latest_ic is not None and isinstance(latest_ic, pd.Series):
-            ic_weights = _ic_to_weights(np.array([latest_ic.get(c, 0.0) for c in factor_zcols]))
+            ic_weight_values = ic_weights(np.array([latest_ic.get(c, 0.0) for c in factor_zcols]))
         else:
-            ic_weights = np.ones(len(factor_zcols)) / len(factor_zcols)
+            ic_weight_values = np.ones(len(factor_zcols)) / len(factor_zcols)
 
         regime_here = panel.loc[mask, "regime"].iloc[0] if mask.any() else "QUIET_NORMAL"
         prior = REGIME_PRIOR.get(regime_here, REGIME_PRIOR["QUIET_NORMAL"])
         prior_weights = np.array([prior[name] for name in FACTOR_COLUMNS])
 
-        blended = 0.70 * ic_weights + 0.30 * prior_weights
+        blended = 0.70 * ic_weight_values + 0.30 * prior_weights
         blended = blended / blended.sum()
 
         composite = pd.Series(0.0, index=panel.index)

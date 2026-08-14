@@ -9,21 +9,21 @@
 - 不要求每个队员样样精通，但必须有明确长处；
 - 不只看个人数据，还要看加入球队后是否真的补位；
 - 缺点可以接受，但必须提前登记并能够被仓位、开关或风险规则管理；
-- 入队不是终点，之后还要经过纸面运行、小资金验证和持续淘汰。
+- 进入 paper 观察不是终点，之后还要经过持续证据复核和淘汰；当前系统不做实盘或小资金交易。
 
 本文描述的是目标制度，不代表当前程序已经全部实现。当前真实完成度以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准，字段和机器契约以 [schema/](../../schema/) 为准。
 
 ## 2. 先把三个概念分开
 
-系统里有三组容易混淆的标签：
+系统里要区分运行状态和历史决策标签。当前运行状态只有三阶段：
 
-| 维度 | 可选值 | 回答的问题 |
+| 阶段 | 可选值 | 回答的问题 |
 |---|---|---|
-| 评审结论 | `Promote/Watch/DataBlocked/Reject` | 这次证据是否足够、能否继续推进 |
-| 准入角色 | `Core/Window/Overlay/None` | 如果通过，它在组合里做什么 |
-| 生命周期 | `imported/.../paper/shadow/small_live/scale/degrade/retired` | 它现在运行到哪个阶段 |
+| 事先 | `READY/BLOCKED` | 这次是否允许开始正式运行 |
+| 事中 | `SUCCEEDED/FAILED` | 这次是否完整、可信地跑完 |
+| 事后 | `OK/REJECT/NO_DECISION` | 结果是否可接受、是否能形成结论 |
 
-`Gate` 不是普通持仓角色。它是开关或激活规则，需要独立评审，并在每日 ActivationPlan 中决定某个已准入策略是否启用。`DataBlocked` 也不等于策略逻辑失败，它表示当前因为 PIT、执行、数据或会计证据不足而不能下结论。
+`NO_DECISION` 表示复核失败或证据不足，按流程失败处理，但不等于策略表现差。`ACTIVE`、`SHADOW` 等只是在 paper profile 中表示是否纳入观察，不是生命周期状态；系统不管理 `RESEARCH` 或 `LIVE`。
 
 ## 3. 第一步：先登记，再看结果
 
@@ -112,11 +112,11 @@ research 可以挖掘，validation 可以选择，lockbox 原则上只打开一�
 
 仅保存最终赢家不足以计算 DSR/PBO/FDR。外部研发不必把所有失败代码搬进本项目，但正式迁入包必须提供最小 trial census：试验总数、策略家族、搜索空间、筛选规则和最终候选 lineage。没有可信试验普查时，过拟合统计必须标为 `insufficient_evidence`，不能假装精确。
 
-## 11. 上线和退出
+## 11. 运行后的处理
 
-准入后依次经过 paper、shadow、small live 和 scale。每天记录信号、实际可成交性、fill、滑点、资金使用和相对回测偏差。
+当前系统只生成历史回放和 forward paper 账本，不连接券商，也不产生 live 订单。每天记录信号、实际可成交性、fill、滑点、资金使用和相对回测偏差。
 
-当滚动表现落入历史尾部、实际滑点或成交率持续异常、经济逻辑失效、同亏显著上升或数据健康失败时，按 `normal -> reduced -> disabled -> review_required` 降级，必要时进入 `retired`。系统只允许自动缩小风险，不允许根据近期盈利自动放大权重。
+当滚动表现落入历史尾部、实际滑点或成交率持续异常、经济逻辑失效、同亏显著上升或数据健康失败时，下一次运行应得到 `REJECT` 或 `NO_DECISION`，并由人工决定是否从 profile 移除。系统不自动升级风险。
 
 ## 12. 当前最先做什么
 
@@ -127,10 +127,12 @@ strategy card
   -> signal schema/PIT
   -> T+1 tradability
   -> rolling D3 tranche accounting
-  -> research/validation/lockbox
+  -> fixed evidence periods (research/validation/lockbox labels)
   -> review outputs and decision
 ```
 
-跑通后再按同一接口迁入 E5c、LHB overlay 和 moneyflow repair。当前研究标签不能直接视为正式准入结果，四个策略在达到 `admission_validated` 前都不得由生产 ActivationPolicy 启用。
+跑通后再按同一接口迁入 E5c、LHB overlay 和 moneyflow repair。这里的
+`research/validation/lockbox` 只是证据分段；外部研究完成后，系统只接收冻结版本，
+并按三阶段状态完成运行和复核。当前系统没有生产交易 ActivationPolicy。
 
 一句话总结：接受单个策略不完美，但不接受证据、成交、组合风险和退出纪律不完整。

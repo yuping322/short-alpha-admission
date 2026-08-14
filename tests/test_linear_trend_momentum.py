@@ -9,13 +9,13 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.linear_trend_momentum import (
+from short_alpha_admission_extensions.strategies.linear_trend_momentum import (
     STRATEGY_VERSION,
     _ols_trend_stats,
-    _weekly_rebalance_mask,
     TREND_WINDOW,
     build_linear_trend_momentum,
 )
+from short_alpha_admission_extensions.strategies.strategy_utils import weekly_rebalance_mask
 
 N_DAYS = 250
 TREND_SLOPE = 0.15
@@ -105,7 +105,7 @@ class TestOlsTrendStats:
 class TestWeeklyRebalanceMask:
     def test_only_first_day_of_week_true(self):
         dates = pd.bdate_range("2024-01-01", periods=10)  # Mon 1/1 .. Fri 1/12
-        mask = _weekly_rebalance_mask(pd.Series(dates))
+        mask = weekly_rebalance_mask(pd.Series(dates))
         # 2024-01-01 is a Monday -> first trading day of week 1.
         assert mask.iloc[0]
         assert not mask.iloc[1]
@@ -161,7 +161,7 @@ class TestBuildLinearTrendMomentum:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_linear_trend_momentum(
             project_root, "2023-09-01", "2023-10-10", data_provider=mock_provider,

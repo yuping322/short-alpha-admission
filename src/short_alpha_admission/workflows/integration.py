@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from short_alpha_admission.review.artifact_names import review_artifact_filename
+from short_alpha_admission.plugins.policies import resolve_policy
 
 
 
@@ -78,52 +79,42 @@ def add_evidence_status_to_boards(staging: Path) -> None:
         board_path = staging / pattern
         if not board_path.exists():
             continue
-        try:
-            df = pd.read_csv(board_path)
-            if "evidence_status" in df.columns:
-                continue
-            statuses = []
-            for _, row in df.iterrows():
-                n_days = row.get("n_days", row.get("n_observations", 0))
-                if n_days == 0 or pd.isna(row.get("sharpe", row.get("mean", pd.NA))):
-                    statuses.append("insufficient_sample")
-                elif row.get("admission_decision") == "DataBlocked":
-                    statuses.append("blocked")
-                else:
-                    statuses.append("ok")
-            df["evidence_status"] = statuses
-            df.to_csv(board_path, index=False)
-        except Exception:
+        df = pd.read_csv(board_path)
+        if "evidence_status" in df.columns:
             continue
+        statuses = []
+        for _, row in df.iterrows():
+            n_days = row.get("n_days", row.get("n_observations", 0))
+            if n_days == 0 or pd.isna(row.get("sharpe", row.get("mean", pd.NA))):
+                statuses.append("insufficient_sample")
+            elif row.get("admission_decision") == "DataBlocked":
+                statuses.append("blocked")
+            else:
+                statuses.append("ok")
+        df["evidence_status"] = statuses
+        df.to_csv(board_path, index=False)
 
 
-def check_data_freshness_preflight(provider, config_end: str) -> list[str]:
-    """Check data freshness before signal generation. Returns hard blocks."""
-    from .data_catalog import check_freshness, map_freshness_to_hard_blocks
-
-    try:
-        freshness = check_freshness(provider, trade_date=config_end)
-        blocks = map_freshness_to_hard_blocks(freshness)
-        return blocks
-    except Exception:
-        return ["freshness_check_failed"]
-
-
-def add_regime_history_to_staging(staging: Path, provider, start: str, end: str) -> None:
+def add_regime_history_to_staging(
+    staging: Path,
+    provider,
+    start: str,
+    end: str,
+    *,
+    project_root: Path,
+) -> None:
     """Compute and write regime_history.parquet to staging."""
-    from .regime import regime_history
+    policy = resolve_policy("regime")
+    regime_history = getattr(policy, "regime_history")
 
-    try:
-        history = regime_history(provider, start, end)
-        if not history.empty:
-            history.to_parquet(staging / "regime_history.parquet", index=False)
-    except Exception:
-        pass
+    history = regime_history(provider, start, end)
+    if not history.empty:
+        history.to_parquet(staging / "regime_history.parquet", index=False)
 
 
 def add_risk_budget_violations(staging: Path, holdings: pd.DataFrame, specs: list) -> None:
     """Write risk_budget_violations.json from holdings and RuntimeSpecs."""
-    from .risk import validate_risk_budget, write_risk_budget_violations
+    from short_alpha_admission.execution.risk import validate_risk_budget, write_risk_budget_violations
 
     if holdings.empty or not specs:
         return
@@ -135,19 +126,16 @@ def add_risk_budget_violations(staging: Path, holdings: pd.DataFrame, specs: lis
 
 def add_gate_review_board(staging: Path, daily: pd.DataFrame, periods: list[dict] | None = None) -> None:
     """Add gate_review_board.csv to staging from daily PnL."""
-    from .review_gate import gate_board
+    from short_alpha_admission.review.gate import gate_board
 
     # Accept both list[dict] and DataFrame formats
     if periods is not None and isinstance(periods, pd.DataFrame):
         period_list: list | None = None
     else:
         period_list = periods
-    try:
-        gate = gate_board(daily, periods=period_list)
-        if not gate.empty:
-            gate.to_csv(staging / review_artifact_filename("gate_review_board"), index=False)
-    except Exception:
-        pass
+    gate = gate_board(daily, periods=period_list)
+    if not gate.empty:
+        gate.to_csv(staging / review_artifact_filename("gate_review_board"), index=False)
 
 
 def integrate_admission_features(
@@ -158,6 +146,7 @@ def integrate_admission_features(
     holdings: pd.DataFrame,
     primary_daily: pd.DataFrame,
     periods,
+    project_root: Path,
 ) -> None:
     """Run all admission-grade feature integrations after the main run loop.
 
@@ -170,7 +159,9 @@ def integrate_admission_features(
     add_gate_review_board(staging, primary_daily, periods)
 
     # 3. regime_history.parquet
-    add_regime_history_to_staging(staging, provider, config.start, config.end)
+    add_regime_history_to_staging(
+        staging, provider, config.start, config.end, project_root=project_root,
+    )
 
     # 4. Risk budget violations
     add_risk_budget_violations(staging, holdings, specs)
@@ -178,22 +169,15 @@ def integrate_admission_features(
     # 5. Validate manifest after publish
     manifest_path = staging / "manifest.json"
     if manifest_path.exists():
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            missing = validate_manifest(manifest)
-            if missing:
-                # Write validation results but don't block
-                with open(staging / "manifest_validation.json", "w", encoding="utf-8") as f:
-                    json.dump({"missing_fields": missing}, f, indent=2)
-        except Exception:
-            pass
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        missing = validate_manifest(manifest)
+        if missing:
+            with open(staging / "manifest_validation.json", "w", encoding="utf-8") as f:
+                json.dump({"missing_fields": missing}, f, indent=2)
 
 
     # 6. Publish-time assumption evidence (Direction 3: PIT timestamp logging)
-    try:
-        write_data_publish_time_evidence(staging, provider)
-    except Exception:
-        pass
+    write_data_publish_time_evidence(staging, provider)
 
     # 7. Evidence enrichment — trial census status
     _write_trial_census_status(staging, specs, provider)
@@ -216,7 +200,11 @@ def write_data_publish_time_evidence(staging: Path, provider) -> dict | None:
     """
     if provider is None:
         return None
-    from .data_catalog import SourceSnapshot, _pit_timestamp_check, verify_publish_time_assumption
+    from short_alpha_admission.data.catalog import (
+        SourceSnapshot,
+        _pit_timestamp_check,
+        verify_publish_time_assumption,
+    )
 
     lhb_specs = [
         {"logical_name": "lhb_detail_summary", "known_at": "T_after_close_assumed"},
@@ -262,7 +250,7 @@ def _write_trial_census_status(staging: Path, specs: list, provider) -> None:
     consolidated CSV. The runner's main loop may have updated this status
     from actual signal data via ``trial_census()``.
     """
-    from .cards import load_card
+    from short_alpha_admission.config.card_loader import load_card
     trial_rows = []
     for spec in specs:
         card = load_card(spec.card_path)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.strategies.lhb import (
+from short_alpha_admission_extensions.strategies.lhb import (
     _board_type,
     _is_limit_up_pct,
     _apply_filter_chain,
@@ -21,7 +21,6 @@ from short_alpha_admission.strategies.lhb import (
     _weighted_target_weight,
     _mark_signal_limitup,
     list_presets,
-    _union_variant_results,
     _aggregate_events,
     _FILTER_PRESETS,
     _BEST_REASONS,
@@ -373,28 +372,6 @@ class TestHelpers:
         assert len(result) == 1  # one (date, stock) pair
         assert result["net_buy_cny"].iloc[0] == 2e7  # max
 
-    def test_union_variant_results(self):
-        df1 = pd.DataFrame({
-            "trade_date": ["2024-01-02"], "stock_code": ["sh.600000"], "val": [1]
-        })
-        df2 = pd.DataFrame({
-            "trade_date": ["2024-01-02"], "stock_code": ["sz.000001"], "val": [2]
-        })
-        result = _union_variant_results([df1, df2])
-        assert len(result) == 2
-
-    def test_union_variant_dedup(self):
-        df1 = pd.DataFrame({
-            "trade_date": ["2024-01-02"], "stock_code": ["sh.600000"], "val": [1]
-        })
-        df2 = pd.DataFrame({
-            "trade_date": ["2024-01-02"], "stock_code": ["sh.600000"], "val": [99]
-        })
-        result = _union_variant_results([df1, df2])
-        assert len(result) == 1
-        # First result should be kept
-        assert result["val"].iloc[0] == 1
-
     def test_apply_preset_simple(self):
         events = make_events(n=10)
         preset = _FILTER_PRESETS["net_buy_pos"]
@@ -466,15 +443,6 @@ class TestEdgeCases:
         result = _mark_gap_risk(events)
         assert not result.iloc[0]["gap_risk"]
         assert result["gap_risk_weight_factor"].sum() == 3.0
-
-    def test_empty_union(self):
-        result = _union_variant_results([])
-        assert result.empty
-
-    def test_single_union(self):
-        df = make_events(n=3)
-        result = _union_variant_results([df])
-        assert len(result) == 3
 
     def test_empty_preset_apply(self):
         events = pd.DataFrame()

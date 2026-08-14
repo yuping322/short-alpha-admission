@@ -1,10 +1,10 @@
 """Tests for the Rolling IC Fusion v5-clean strategy (rolling_ic_fusion.py).
 
-Covers:
+Coverage:
 - Default build with mock provider (synthetic data)
 - Empty panel handling
 - Top N parameter override
-- Missing industry data fallback
+- Missing industry data fail-closed behavior
 - Signal schema validation
 - PIT compliance (known_at)
 - Edge cases (single stock, missing columns)
@@ -21,15 +21,16 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.rolling_ic_fusion import (
-    STRATEGY_VERSION,
-    build_rolling_ic_fusion,
-    _compute_f1_amount,
-    _compute_f2_mom20,
-    _compute_f3_lowvol_20,
-    _cross_sectional_zscore,
-    _compute_daily_rank_ic,
-    _pct_to_decimal,
+from short_alpha_admission_extensions.strategies.factor_utils import (
+    cross_sectional_standardize,
+    daily_rank_ic,
+    percentage_to_decimal,
+    rolling_amount_factor,
+    rolling_low_volatility_factor,
+    rolling_reversal_factor,
+)
+from short_alpha_admission_extensions.strategies.rolling_ic_fusion import (
+    STRATEGY_VERSION, _volatility_risk_control, build_rolling_ic_fusion,
 )
 
 # ── Fixtures ────────────────────────────────────────────────────────────────
@@ -100,7 +101,7 @@ def mock_provider(synthetic_panel: pd.DataFrame) -> MarketDataProvider:
                     rows.append({"stock_code": r["stock_code"], "trade_date": r["trade_date"],
                                  "up_limit": r["close"] * 1.1, "down_limit": r["close"] * 0.9})
                 return pd.DataFrame(rows)
-            elif dataset_id in ("benchmark_csi1000", "index.csi1000_daily"):
+            elif dataset_id in ("benchmark_zz500", "benchmark_csi1000", "index.csi1000_daily"):
                 dates = sorted(self._panel["trade_date"].unique())
                 return pd.DataFrame({"trade_date": dates, "close": 5000.0 + np.cumsum(np.random.randn(len(dates))),
                                       "daily_return": np.random.randn(len(dates)) * 0.01})
@@ -134,31 +135,31 @@ class TestFactorFunctions:
     """Test individual factor computation functions."""
 
     def test_pct_to_decimal(self):
-        result = _pct_to_decimal(pd.Series([1.5, -2.0, 0.0]))
+        result = percentage_to_decimal(pd.Series([1.5, -2.0, 0.0]))
         assert result.iloc[0] == 0.015
         assert result.iloc[1] == -0.020
         assert result.iloc[2] == 0.0
 
     def test_compute_f1_amount(self, synthetic_panel):
-        result = _compute_f1_amount(synthetic_panel)
+        result = rolling_amount_factor(synthetic_panel)
         assert len(result) == len(synthetic_panel)
         assert result.dtype == float
         assert result.isna().sum() <= len(synthetic_panel)  # some NaN due to rolling
 
     def test_compute_f2_mom20(self, synthetic_panel):
-        result = _compute_f2_mom20(synthetic_panel)
+        result = rolling_reversal_factor(synthetic_panel)
         assert len(result) == len(synthetic_panel)
         assert result.dtype == float
 
     def test_compute_f3_lowvol_20(self, synthetic_panel):
-        result = _compute_f3_lowvol_20(synthetic_panel)
+        result = rolling_low_volatility_factor(synthetic_panel)
         assert len(result) == len(synthetic_panel)
         assert result.dtype == float
 
     def test_cross_sectional_zscore(self):
         series = pd.Series([1.0, 2.0, 3.0, 10.0, 20.0])
         group = pd.Series(["a", "a", "a", "b", "b"])
-        result = _cross_sectional_zscore(series, group)
+        result = cross_sectional_standardize(series, group)
         assert len(result) == 5
         assert not result.isna().any()
         assert abs(result.iloc[:3].mean()) < 1e-10  # group a should be centered
@@ -173,7 +174,7 @@ class TestFactorFunctions:
         })
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            result = _compute_daily_rank_ic(frame, ["factor"], min_stocks=30)
+            result = daily_rank_ic(frame, ["factor"], min_stocks=30)
         assert result["factor"].eq(0.0).all()
 
 
@@ -250,8 +251,7 @@ class TestBuildRollingICFusion:
             max_per_day = signals.groupby("signal_date")["stock_code"].nunique().max()
             assert max_per_day <= 5, f"Expected max 5 names per day, got {max_per_day}"
 
-    def test_missing_industry_fallback(self, synthetic_panel, project_root):
-        """Verify strategy works when industry_pit is missing."""
+    def test_missing_industry_fails_closed(self, synthetic_panel, project_root):
         class NoIndProvider(MarketDataProvider):
             def __init__(self, panel):
                 self._panel = panel
@@ -278,12 +278,11 @@ class TestBuildRollingICFusion:
                     index=dates.index,
                 )
 
-        signals, daily = build_rolling_ic_fusion(
-            project_root, "2024-01-01", "2024-05-30",
-            data_provider=NoIndProvider(synthetic_panel),
-        )
-        # Should still produce signals with industry fallback to "UNKNOWN"
-        assert not signals.empty or not daily.empty
+        with pytest.raises(ValueError, match="industry_pit is required"):
+            build_rolling_ic_fusion(
+                project_root, "2024-01-01", "2024-05-30",
+                data_provider=NoIndProvider(synthetic_panel),
+            )
 
     def test_single_stock(self, synthetic_panel, project_root):
         """Very small panel."""
@@ -302,6 +301,9 @@ class TestBuildRollingICFusion:
                     rows = [{"stock_code": r["stock_code"], "trade_date": r["trade_date"],
                              "industry_l2": "ind_0"} for _, r in small.iterrows()]
                     return pd.DataFrame(rows)
+                elif dataset_id == "benchmark_zz500":
+                    dates = sorted(small["trade_date"].unique())
+                    return pd.DataFrame({"trade_date": dates, "close": np.arange(len(dates)) + 5000.0})
                 elif dataset_id == "stock_basic":
                     codes = small["stock_code"].unique()
                     return pd.DataFrame({"stock_code": codes, "is_st_static": [False] * len(codes)})
@@ -321,6 +323,20 @@ class TestBuildRollingICFusion:
         if not signals.empty:
             assert signals["stock_code"].nunique() == 1
 
+    def test_volatility_control_is_invariant_to_future_observations(self):
+        dates = pd.bdate_range("2024-01-01", periods=80)
+        returns = pd.Series(np.linspace(-0.02, 0.02, len(dates)), index=dates)
+        cutoff = dates[59]
+
+        before = _volatility_risk_control(returns.loc[:cutoff], [cutoff])
+        altered_future = pd.concat([
+            returns.loc[:cutoff],
+            pd.Series(0.5, index=dates[60:]),
+        ])
+        after = _volatility_risk_control(altered_future, [cutoff])
+
+        assert before == after
+
     def test_signal_weights_sum_to_one(self, mock_provider, project_root):
         """Verify target weights sum to 1 per signal date."""
         signals, daily = build_rolling_ic_fusion(
@@ -338,7 +354,7 @@ class TestPITCompliance:
     """Test point-in-time compliance of signals."""
 
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, daily = build_rolling_ic_fusion(
             project_root, "2024-01-01", "2024-05-30",
@@ -355,7 +371,7 @@ class TestRegistryIntegration:
 
     def test_registry_entry_resolves(self):
         from pathlib import Path
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["rolling_ic_fusion_v5_clean"])
@@ -368,7 +384,7 @@ class TestRegistryIntegration:
 
     def test_registry_card_validation_passes(self):
         from pathlib import Path
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["rolling_ic_fusion_v5_clean"])
@@ -376,7 +392,7 @@ class TestRegistryIntegration:
         assert specs[0].card_path.name == "rolling_ic_fusion_v5_clean.yaml"
 
     def test_builder_is_callable(self):
-        from short_alpha_admission.strategies.rolling_ic_fusion import build_rolling_ic_fusion
+        from short_alpha_admission_extensions.strategies.rolling_ic_fusion import build_rolling_ic_fusion
         import inspect
         assert inspect.isfunction(build_rolling_ic_fusion)
         sig = inspect.signature(build_rolling_ic_fusion)

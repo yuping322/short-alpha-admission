@@ -1,16 +1,16 @@
 schema_version: strategy_card/1.1
 strategy_id: industry_heat
-version: tradable_diffusion_v1
+version: tradable_diffusion_v1r1
 display_name: 行业热度扩散窗口 + 可成交低换手强势股
-status: admission_validated
+status: paper_candidate
 
 hypothesis:
-  economic_logic: 热行业扩散且市场趋势向上、PCR低于近期常态时，非涨停的低换手强势股仍有可成交的短期延续窗口。
+  economic_logic: 热行业扩散且市场处于恢复或短期转强、PCR低于近期常态时，非涨停的低换手强势股仍有可成交的短期延续窗口。
   expected_edge: 用市场状态减少退潮期开仓，用板块 beta 缩小股票池，再用低换手与收盘强度捕捉板块内 alpha。
   falsification: 统一 T+1 执行和真实滚动 D3 后，validation 或 lockbox 的成本后日均收益不为正，或 30bp 单边成本下风险显著恶化。
 
 signal_definition:
-  beta: industry beta_mom5 Top5 + limit_hot + CSI1000 20d return > 0 + option PCR z20 < 0
+  beta: industry beta_mom5 Top5 + limit_hot + ((CSI1000 20d return improves vs 5 sessions ago and 5d return > 0) or close > MA10) + option PCR z20 < 0
   alpha: non-limit low daily turnover_rate_f + close_to_high + limit proximity
   selection: top 10 stocks by fixed score within top 5 industries; signal amount >= 20m CNY
   side: long
@@ -19,8 +19,8 @@ signal_definition:
   overlay_semantics: none
 
 regime:
-  expected: [limit_hot, industry_momentum, market_trend_positive, pcr_below_recent_mean]
-  forbidden: [retreat, opening_unbuyable, market_trend_negative, pcr_extreme_high]
+  expected: [limit_hot, industry_momentum, market_trend_recovery, pcr_below_recent_mean]
+  forbidden: [retreat_without_recovery, opening_unbuyable, pcr_extreme_high]
 
 execution:
   decision_time: T_after_close
@@ -46,11 +46,12 @@ evidence:
   experiment_family: industry_heat_beta_alpha_window
   final_experiment_id: ih_tradable_diffusion_v1
   trial_census_status: partial
+  import_package: strategy_cards/industry_heat_tradable_diffusion_v1_import_package/
   research_period: [2021-01-01, 2023-12-31]
   validation_period: [2024-01-01, 2024-12-31]
   lockbox_period: [2025-01-01, 2026-06-30]
 
-expected_defects: [capacity_small, sparse_selection, cost_sensitive, industry_concentrated, weak_year_reverse, pcr_dependency, static_st_fallback]
+expected_defects: [capacity_small, sparse_selection, cost_sensitive, industry_concentrated, weak_year_reverse, pcr_dependency]
 risk_budget: {max_portfolio_weight: 0.30, max_single_name_weight: 0.10, max_industry_weight: 1.00}
 
 admission:
@@ -61,5 +62,6 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-13T11:10:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/industry_heat_regime.py::build_industry_heat_regime
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/industry_heat_regime.py::build_industry_heat_regime
   notes: focused_d3_v2 remains a rejected baseline; this version is a separate, tradability-first regime window.
+  runtime_revision: v1r1 replaces the strict market_ret_20 > 0 gate with an observable recovery-or-MA10 gate; it requires fresh paper evidence before admission re-validation.

@@ -78,7 +78,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/limit_up_continuation.py::build_limit_up_continuation
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/limit_up_continuation.py::build_limit_up_continuation
   notes: 'Batch2 wave-2 candidate (Tier 3 #1 in AMMUNITION_SOURCING_PLAN_20260720.md,
     P0 in NEXT_STAGE_BLUEPRINT.md §2.2). This is a first implementation with
     zero prior backtest evidence anywhere -- treat lockbox results here as the

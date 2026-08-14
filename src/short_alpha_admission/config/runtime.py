@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 
-from short_alpha_admission.infrastructure.paths import resolve_output_root
+from short_alpha_admission.infrastructure.paths import resolve_output_root, resolve_project_path
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,6 @@ class StrategyAllocation:
 class DataConfig:
     provider: str = "default"
     root: str | None = None
-    factor_cache_root: str | None = None
     strict: bool = True
 
 
@@ -158,12 +157,13 @@ def _scenarios(raw: dict[str, Any]) -> tuple[ExecutionScenario, ...]:
     return tuple(scenarios)
 
 
-def load_config(path: Path, *, run_id: str | None = None, start: str | None = None,
+def load_config(path: Path, *, project_root: Path, run_id: str | None = None, start: str | None = None,
                 end: str | None = None, output_root: Path | None = None,
                 weights_text: str | None = None, cost: float | None = None,
                 capital_base_cny: float | None = None, min_amount_cny: float | None = None,
                 max_open_gap: float | None = None, participation_rate: float | None = None) -> RunConfig:
-    path = path.resolve()
+    project_root = Path(project_root).expanduser().resolve()
+    path = resolve_project_path(project_root, path)
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     run = raw.get("run", {})
     execution = raw.get("execution", {})
@@ -234,13 +234,14 @@ def load_config(path: Path, *, run_id: str | None = None, start: str | None = No
         block_star_board=bool(execution.get("block_star_board", True)),
         max_exit_delay=int(execution.get("max_exit_delay", 5)),
         renormalize_after_reject=bool(execution.get("renormalize_after_reject", False)),
-        output_root=(Path(output_root).resolve() if output_root is not None else resolve_output_root(
-            path.parent.parent, raw.get("outputs", {}).get("root"), kind="runs"
-        )),
+        output_root=resolve_output_root(
+            project_root,
+            output_root if output_root is not None else raw.get("outputs", {}).get("root"),
+            kind="runs",
+        ),
         data=DataConfig(
             provider=str(data_raw.get("provider", "default")),
             root=str(data_raw["root"]) if data_raw.get("root") is not None else None,
-            factor_cache_root=str(data_raw["factor_cache_root"]) if data_raw.get("factor_cache_root") is not None else None,
             strict=bool(data_raw.get("strict", True)),
         ),
         fingerprint_inputs=bool(raw.get("outputs", {}).get("fingerprint_inputs", True)),

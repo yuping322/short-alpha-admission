@@ -9,20 +9,22 @@ from typing import Any
 import pandas as pd
 
 from short_alpha_admission.execution.accounting import calendarize_daily, daily_pnl
-from short_alpha_admission.control.activation import build_activation
 from short_alpha_admission.control.allocation import allocation_ledger, resolve_base_allocations
-from short_alpha_admission.artifacts.store import artifact_hashes, git_state, prepare_run, publish_run, sha256_file, source_tree_hash, write_json
+from short_alpha_admission.artifacts.store import artifact_hashes, git_state, prepare_run, publish_run, source_tree_hash, write_json
+from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.config.card_loader import load_card, validate_card_against_runtime
 from short_alpha_admission.config.runtime import ExecutionScenario, RunConfig, load_config
 from short_alpha_admission.data.catalog import snapshot_json, snapshot_sources, verify_all_publish_time_assumptions
 from short_alpha_admission.review.decision import decision_table
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
-from short_alpha_admission.integrations.analysis_v2_bridge import optional_calculate_metrics, optional_contract_info
+from short_alpha_admission.plugins.integrations import optional_calculate_metrics, optional_contract_info
+from short_alpha_admission.plugins.policies import resolve_policy
 from short_alpha_admission.market_data import DataRequest, local_provider_from_config
 from short_alpha_admission.market_data.contracts import canonical_dataset_id
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.data.pit import validate_known_at
-from short_alpha_admission.infrastructure.paths import canonical_output_root, extension_resource, resolve_output_root
+from short_alpha_admission.infrastructure.paths import resolve_output_root
+from short_alpha_admission.plugins.resources import extension_resource
 from short_alpha_admission.plugins.registry import StrategySpec, resolve_registry
 from short_alpha_admission.plugins.discovery import PluginCompatibilityError
 from short_alpha_admission.plugins.coordination import coordinate_signals
@@ -54,6 +56,18 @@ from short_alpha_admission.workflows.preflight import (
 )
 
 
+def exit_code_for_run(run_dir: Path) -> int:
+    """Translate the three-stage receipt into a stable process exit code."""
+    manifest = json.loads((Path(run_dir) / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("preflight_status") == "BLOCKED":
+        return 2
+    if manifest.get("run_status") == "FAILED":
+        return 3
+    if manifest.get("review_decision") == "NO_DECISION":
+        return 4
+    return 0
+
+
 def _enrich_prices(provider: MarketDataProvider, signals: pd.DataFrame, start: str, end: str | None) -> pd.DataFrame:
     codes = signals["stock_code"].drop_duplicates().tolist()
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
@@ -67,21 +81,16 @@ def _enrich_prices(provider: MarketDataProvider, signals: pd.DataFrame, start: s
         limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
         on=["stock_code", "trade_date"], how="left", validate="one_to_one",
     )
-    # Use PIT ST flags when available; fall back to static ST snapshot
-    try:
-        st_pit = provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
-        if not st_pit.empty and "is_st_pit" in st_pit.columns:
-            prices = prices.merge(
-                st_pit[["stock_code", "trade_date", "is_st_pit"]],
-                on=["stock_code", "trade_date"], how="left", validate="one_to_one"
-            )
-            prices["is_st_static"] = prices["is_st_pit"].fillna(False)
-            prices = prices.drop(columns=["is_st_pit"], errors="ignore")
-        else:
-            raise ValueError("empty st_flags_pit, falling back to static")
-    except Exception:
-        basics = provider.read("stock_basic", DataRequest.build(stock_codes=codes))
-        prices = prices.merge(basics[["stock_code", "is_st_static"]], on="stock_code", how="left", validate="many_to_one")
+    st_pit = provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
+    if st_pit.empty or "is_st_pit" not in st_pit.columns:
+        raise RuntimeError("complete PIT ST flags are required by the shared execution layer")
+    prices = prices.merge(
+        st_pit[["stock_code", "trade_date", "is_st_pit"]],
+        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    )
+    if prices["is_st_pit"].isna().any():
+        raise RuntimeError("PIT ST flag coverage is incomplete for the execution price panel")
+    prices["is_st_static"] = prices.pop("is_st_pit").astype(bool)
     prices["volume"] = prices["volume_shares"]
     if prices.duplicated(["stock_code", "trade_date"]).any():
         raise ValueError("shared price panel has duplicate primary keys")
@@ -101,41 +110,6 @@ def _calendar(provider: MarketDataProvider, start: str, end: str | None, benchma
     calendar = calendar.merge(benchmark[["trade_date", "daily_return"]], on="trade_date", how="left", validate="one_to_one")
     calendar["daily_return"] = calendar["daily_return"].fillna(0.0)
     return calendar[["trade_date"]], calendar[["trade_date", "daily_return"]]
-
-
-def _weights(specs: list[StrategySpec], text: str | None) -> dict[str, float]:
-    if text:
-        values = {}
-        for item in text.split(","):
-            sid, value = item.split("=", 1)
-            values[sid.strip()] = float(value)
-        if set(values) != {spec.strategy_id for spec in specs}:
-            raise ValueError("portfolio weights must name exactly the selected strategies")
-    else:
-        # Concrete strategy IDs belong to the extension project.  This
-        # fallback is only for an ad-hoc run without a profile, so distribute
-        # capital evenly across the selected registry entries.
-        share = 1.0 / len(specs) if specs else 0.0
-        values = {spec.strategy_id: share for spec in specs}
-    if any(value <= 0 for value in values.values()) or sum(values.values()) > 1.000001:
-        raise ValueError("portfolio weights must be positive and sum to at most one")
-    return values
-
-
-def _legacy_diff(root: Path, strategy_dir: Path, signals: pd.DataFrame, strategy_id: str) -> None:
-    legacy_path = canonical_output_root(root) / "runs" / "legacy_baseline_20260712" / "signal_board.parquet"
-    if not legacy_path.exists():
-        return
-    legacy = pd.read_parquet(legacy_path, columns=["strategy_id", "trade_date", "stock_code"])
-    legacy = legacy[legacy.strategy_id.eq(strategy_id)].rename(columns={"trade_date": "signal_date"})
-    current = signals[["signal_date", "stock_code"]]
-    diff = legacy.merge(current, on=["signal_date", "stock_code"], how="outer", indicator=True)
-    diff["match_status"] = diff["_merge"].map({"both": "BOTH", "left_only": "LEGACY_ONLY", "right_only": "V2_ONLY"})
-    diff.drop(columns="_merge").to_csv(strategy_dir / "migration_diff.csv", index=False)
-    write_json(strategy_dir / "migration_diff_summary.json", {
-        "strategy_id": strategy_id, "legacy_rows": int(len(legacy)), "current_rows": int(len(current)),
-        "row_diff_counts": {str(k): int(v) for k, v in diff.match_status.value_counts().items()},
-    })
 
 
 def _scale_sleeve(daily: pd.DataFrame, holdings: pd.DataFrame, allocation: float) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -312,7 +286,7 @@ def _default_config(root: Path, project_root: Path, output_root: Path, run_id: s
     import yaml
     temp.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     try:
-        return load_config(temp)
+        return load_config(temp, project_root=project_root)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -356,69 +330,6 @@ def _is_multiplicative(card) -> bool:
     """Return True if the card's overlay_semantics is multiplicative."""
     sd = card.raw.get("signal_definition", {})
     return str(sd.get("overlay_semantics", "additive")) == "multiplicative"
-
-
-def _run_scenarios_for_core(
-    spec: StrategySpec,
-    card,
-    raw_signals: pd.DataFrame,
-    observations: pd.DataFrame,
-    prices: pd.DataFrame,
-    prices_for_style: pd.DataFrame,
-    staging: Path,
-    provider: MarketDataProvider,
-    config: RunConfig,
-    calendar: pd.DataFrame,
-    benchmark: pd.DataFrame,
-    allocations: dict[str, float],
-    root: Path,
-    scenario_list: list,
-    daily_frames: list,
-    holdings_frames: list,
-    primary_holdings_frames: list,
-    execution_frames: list,
-) -> None:
-    """Run execution scenarios for a single core strategy and persist results."""
-    strategy_dir = staging / "strategies" / spec.strategy_id
-    allocation = allocations.get(spec.strategy_id, 0.0)
-
-    pit_rejections = validate_known_at(raw_signals)
-    pit_rejections.to_parquet(strategy_dir / "signal_rejections.parquet", index=False)
-    if not pit_rejections.empty:
-        raise RuntimeError(f"PIT validation rejected {len(pit_rejections)} signal rows")
-
-    for scenario in scenario_list:
-        if scenario.entry_model not in card.allowed_entry_models:
-            raise ValueError(
-                f"scenario entry_model {scenario.entry_model!r} is not allowed by card "
-                f"{card.strategy_id}: {sorted(card.allowed_entry_models)}"
-                )
-        card_exec = card.raw.get("execution", {})
-        card_stop_loss_pct = float(card_exec.get("stop_loss_pct", 0.0))
-        card_trailing_stop_pct = float(card_exec.get("trailing_stop_pct", 0.0))
-        executions, daily, holdings = _scenario_run(
-                root, spec, raw_signals, prices, calendar, benchmark, scenario, allocation, config,
-                card_stop_loss_pct=card_stop_loss_pct,
-                card_trailing_stop_pct=card_trailing_stop_pct,
-            )
-        scenario_dir = strategy_dir / "scenarios" / scenario.scenario_id
-        scenario_dir.mkdir(parents=True, exist_ok=True)
-        prepared = _prepare_signals(raw_signals, spec, config.run_id, scenario, allocation)
-        prepared.to_parquet(scenario_dir / "signal_board.parquet", index=False)
-        executions.to_parquet(scenario_dir / "execution_board.parquet", index=False)
-        holdings.to_parquet(scenario_dir / "holdings.parquet", index=False)
-        daily.to_parquet(scenario_dir / "daily_strategy_pnl.parquet", index=False)
-        if scenario.scenario_id == config.primary_scenario:
-            observations.to_parquet(strategy_dir / "signal_observations.parquet", index=False)
-            _legacy_diff(root, strategy_dir, prepared, spec.strategy_id)
-        daily_frames.append(daily)
-        holdings_frames.append(holdings)
-        execution_frames.append(executions)
-        if scenario.scenario_id == config.primary_scenario:
-            primary_holdings_frames.append(holdings)
-    # Price frame for style attribution
-    if prices_for_style is not None:
-        pass  # caller collects prices_for_style via price_frames
 
 
 def _setup_issue(exc: Exception) -> PreflightIssue:
@@ -551,10 +462,10 @@ def run_registered(
     staging, final = prepare_run(output_root, run_id)
     try:
         if config_path is None:
-            roster_path = extension_resource(project_root, "config", "paper_roster_v1.yaml")
+            roster_path = extension_resource("config", "paper_roster_v1.yaml")
             config_path = roster_path if roster_path.exists() else None
         config = load_config(
-            config_path, run_id=run_id, start=start, end=end, output_root=output_root,
+            config_path, project_root=project_root, run_id=run_id, start=start, end=end, output_root=output_root,
             weights_text=weights_text, cost=cost, capital_base_cny=capital_base_cny,
             min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
             participation_rate=participation_rate,
@@ -599,6 +510,8 @@ def run_registered(
                 ) else None,
             )
         provider = local_provider_from_config(root, project_root, config.data)
+    except ModuleNotFoundError:
+        raise
     except Exception as exc:
         return _publish_setup_blocked(
             staging=staging, final=final, run_id=run_id, start=start, end=end, exc=exc,
@@ -749,7 +662,6 @@ def run_registered(
                 rs = build_runtime_spec(
                     card,
                     config_allocation=allocations.get(spec.strategy_id, 0.0),
-                    registry_default_weight=getattr(spec, "default_weight", 0.0),
                     sleeve_mode=(config.sleeve_mode if run_states.get(spec.strategy_id) == "ACTIVE" else "standalone"),
                 )
                 validate_runtime_spec(rs, sleeve_mode=(config.sleeve_mode if run_states.get(spec.strategy_id) == "ACTIVE" else "standalone"))
@@ -885,6 +797,8 @@ def run_registered(
                 core_observations[spec.strategy_id] = observations
                 core_prices[spec.strategy_id] = prices
                 core_cards[spec.strategy_id] = card
+            except ModuleNotFoundError:
+                raise
             except Exception as exc:
                 errors.append(f"{spec.strategy_id}: {type(exc).__name__}: {exc}")
                 strategy_rows.append({"strategy_id": spec.strategy_id, "strategy_version": spec.version,
@@ -998,7 +912,8 @@ def run_registered(
                             primary_holdings_frames.append(holdings)
                     if scenario.scenario_id == config.primary_scenario:
                         observations.to_parquet(strategy_dir / "signal_observations.parquet", index=False)
-                        _legacy_diff(root, strategy_dir, prepared, spec.strategy_id)
+            except ModuleNotFoundError:
+                raise
             except Exception as exc:
                 errors.append(f"{spec.strategy_id} Phase3: {type(exc).__name__}: {exc}")
                 strategy_rows.append({"strategy_id": spec.strategy_id, "strategy_version": spec.version,
@@ -1299,8 +1214,9 @@ def run_registered(
         )
         pd.DataFrame(provider_snapshot["coverage"]).to_csv(staging / "data_coverage_board.csv", index=False)
         health_status = "BLOCK" if health_frame.status.eq("BLOCK").any() else "PASS"
-        snapshot, activation = build_activation(
-            regime_prices, decisions, extension_resource(project_root, "config", "regime", "activation_policy.dev.yaml"),
+        activation_policy = resolve_policy("activation")
+        snapshot, activation = activation_policy.build_activation(
+            regime_prices, decisions, extension_resource("config", "regime", "activation_policy.dev.yaml"),
             trade_date=config.end, health_status=health_status,
         )
         snapshot["input_fingerprints"] = [provider_snapshot["snapshot_sha256"]]
@@ -1311,7 +1227,9 @@ def run_registered(
             daily_activation.to_csv(staging / "activation_plan_daily.csv", index=False)
         write_json(staging / "data_read_audit.json", provider_snapshot)
         contract = optional_contract_info()
-        metrics_result = optional_calculate_metrics(portfolio.set_index("trade_date")["net_return"])
+        metrics_result = optional_calculate_metrics(
+            portfolio.set_index("trade_date")["net_return"]
+        )
         if metrics_result is not None:
             write_json(staging / "analysis_v2_metrics.json", metrics_result.__dict__)
         # ── Admission-grade post-processing ──
@@ -1320,6 +1238,7 @@ def run_registered(
             staging=staging, provider=provider, config=config,
             specs=specs, holdings=all_holdings,
             primary_daily=primary_daily, periods=periods,
+            project_root=project_root,
         )
         # One compact, segment-level board for human health checks.  It uses
         # the same daily PnL and execution artifacts as the formal review.
@@ -1419,7 +1338,7 @@ def run_registered(
             "git": git_state(root), "errors": errors,
         }
         write_json(staging / "manifest.json", manifest)
-        write_json(staging / "run_status.json", {"schema_version": "run_status/1.0", "run_id": config.run_id,
+        write_json(staging / "run_status.json", {"schema_version": "run_status/1.1", "run_id": config.run_id,
                                                    "status": "PARTIAL" if errors else "COMPLETE", "errors": errors,
                                                    "preflight_status": preflight_status,
                                                    "run_status": workflow_run_status,

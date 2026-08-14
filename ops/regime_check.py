@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -12,27 +10,17 @@ import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
 ROOT = PROJECT
-SRC = PROJECT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
 from short_alpha_admission.artifacts import source_tree_hash
-from short_alpha_admission.cascade_features import compute_cascade_features
-from short_alpha_admission.cascade_model import CascadeModelError, load_cascade_model
+from short_alpha_admission_extensions.research.cascade_features import compute_cascade_features
+from short_alpha_admission_extensions.research.cascade_model import CascadeModelError, load_cascade_model
 from short_alpha_admission.config import load_config
 from short_alpha_admission.market_data import local_provider_from_config
 from short_alpha_admission.market_data.contracts import DataRequest
-from short_alpha_admission.paths import canonical_output_root
-from short_alpha_admission.regime import market_snapshot
-from short_alpha_admission.review_gate import research_activation_plan
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from short_alpha_admission.infrastructure.paths import canonical_output_root
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.plugins.resources import extension_resource
+from short_alpha_admission_extensions.policies.regime import market_snapshot
+from short_alpha_admission.review.gate import research_activation_plan
 
 
 def _read_prices(provider, as_of: str) -> pd.DataFrame:
@@ -99,9 +87,10 @@ def _trailing_continuity_health(provider, prices: pd.DataFrame, as_of: str, look
 def _cascade_research_snapshot(provider, trade_date: str, cascade_config: Path) -> dict[str, object]:
     """Compute a Cascade P(TD)/P(TU) research snapshot -- OBSERVE_ONLY.
 
-    This is a research channel per DEVELOPMENT_PLAN_BATCH2_20260720.md
-    Phase 4: it never feeds ``live_activation_allowed``, ``regime_status``,
-    or ``recommended_action``. It fails closed if the configured artifact
+    This is a research channel recorded in
+    docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md
+    Phase 4: it never feeds ``regime_status`` or ``recommended_action``. It
+    fails closed if the configured artifact
     is not ``status=FROZEN`` (the shipped ``cascade_lr_v1.json`` is a
     placeholder and will be rejected by design -- see cascade_model.py).
     """
@@ -123,7 +112,7 @@ def _cascade_research_snapshot(provider, trade_date: str, cascade_config: Path) 
         "schema_version": "cascade_research/1.0",
         "trade_date": trade_date,
         "application_mode": "OBSERVE_ONLY",
-        "note": "Research signal only. Does not affect regime_status, recommended_action, or live_activation_allowed.",
+        "note": "Observation signal only. Does not affect regime_status, recommended_action, or paper activation.",
         "model_status": model.status,
         "model_source_commit": model.source_commit,
         "model_training_window": list(model.training_window) if model.training_window else None,
@@ -136,7 +125,7 @@ def run_check(
     trade_date: str, profile_path: Path, policy_path: Path, output_dir: Path | None = None,
     cascade_config: Path | None = None,
 ) -> Path:
-    config = load_config(profile_path.resolve())
+    config = load_config(profile_path.resolve(), project_root=PROJECT)
     provider = local_provider_from_config(ROOT, PROJECT, config.data)
     prices = _read_prices(provider, trade_date)
     available_date = pd.Timestamp(prices["trade_date"].max()).strftime("%Y-%m-%d")
@@ -163,7 +152,7 @@ def run_check(
         "STRESS": "PAUSE",
         "RISK_ON_DIFFUSION": "CANDIDATE",
     }).fillna("WATCH")
-    plan["live_activation_status"] = "BLOCKED_PENDING_ADMISSION_AND_PRODUCTION_ELIGIBILITY"
+    plan["paper_observation_status"] = "BLOCKED_PENDING_REVIEW"
 
     data_snapshot = provider.snapshot()
     snapshot["input_fingerprints"] = [data_snapshot.get("snapshot_sha256")]
@@ -191,13 +180,12 @@ def run_check(
         "health_status": health_status,
         "source_coverage": snapshot["source_coverage"],
         "profile_path": str(profile_path.resolve()),
-        "profile_sha256": _sha256(profile_path.resolve()),
+        "profile_sha256": sha256_file(profile_path.resolve()),
         "policy_path": str(policy_path.resolve()),
-        "policy_sha256": _sha256(policy_path.resolve()),
+        "policy_sha256": sha256_file(policy_path.resolve()),
         "runtime_source_sha256": source_tree_hash(PROJECT / "src"),
         "data_snapshot_sha256": data_snapshot.get("snapshot_sha256"),
         "regime_status": snapshot.get("status"),
-        "live_activation_allowed": False,
         "cascade_research_status": cascade_status,
         "artifacts": {},
     }
@@ -205,7 +193,7 @@ def run_check(
     if (output / "cascade_research.json").exists():
         artifact_files.append(output / "cascade_research.json")
     for file in artifact_files:
-        payload["artifacts"][file.name] = _sha256(file)
+        payload["artifacts"][file.name] = sha256_file(file)
     (output / "manifest.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
     return output
 
@@ -213,13 +201,13 @@ def run_check(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate a T-day market regime and research activation candidate plan")
     parser.add_argument("--trade-date", required=True)
-    parser.add_argument("--profile", default=str(PROJECT / "config" / "strategy_profiles" / "forward_paper_daily_v7.yaml"))
-    parser.add_argument("--policy", default=str(PROJECT / "config" / "regime" / "activation_policy.forward_holdout_v1.yaml"))
+    parser.add_argument("--profile", default=str(extension_resource("profiles", "forward_paper_daily_v7.yaml")))
+    parser.add_argument("--policy", default=str(extension_resource("config", "regime", "activation_policy.forward_holdout_v1.yaml")))
     parser.add_argument("--output-dir")
     parser.add_argument(
         "--cascade-config",
         help="Optional path to a Cascade regime-transition model artifact (research channel, "
-             "OBSERVE_ONLY; see DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 4). Omit to skip entirely.",
+             "OBSERVE_ONLY; see docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 4). Omit to skip entirely.",
     )
     args = parser.parse_args()
     output = run_check(

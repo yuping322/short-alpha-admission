@@ -4,19 +4,13 @@ Vendor adapters live in the separately versioned extensions project.  This
 module intentionally knows only how a refresh orchestrator asks a source for
 one date-scoped dataset and how several adapters are routed together.
 """
-# ruff: noqa: F822
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol
 
-
-class DailySource(Protocol):
-    source_id: str
-
-    def fetch(self, dataset_id: str, trade_date: str): ...
+from short_alpha_admission.contracts.data_source import DailySource
 
 
 @dataclass
@@ -48,22 +42,6 @@ def fetched_at_utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def __getattr__(name: str):
-    """Load a concrete vendor adapter only when an extension is requested."""
-    if name in {
-        "AkshareLHBSource", "AksharePCRSource", "EmbeddedE5CFactorSource",
-        "ExistingE5CFactorSource", "TushareDailySource",
-    }:
-        from short_alpha_admission.plugins.discovery import ensure_extension_path
-        from pathlib import Path as _Path
-        ensure_extension_path(_Path(__file__).resolve().parents[3])
-        from short_alpha_admission_extensions.data_sources import refresh_sources
-        return getattr(refresh_sources, name)
-    raise AttributeError(name)
-
-
 __all__ = [
-    "AkshareLHBSource", "AksharePCRSource", "DailySource",
-    "EmbeddedE5CFactorSource", "ExistingE5CFactorSource", "RoutedSource",
-    "TushareDailySource", "fetched_at_utc",
+    "DailySource", "RoutedSource", "fetched_at_utc",
 ]

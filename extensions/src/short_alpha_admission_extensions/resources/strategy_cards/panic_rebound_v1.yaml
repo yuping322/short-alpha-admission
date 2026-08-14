@@ -77,7 +77,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/panic_rebound.py::build_panic_rebound
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/panic_rebound.py::build_panic_rebound
   notes: 'Batch3 onboarding candidate. Fills the R-cluster (panic reversal) alongside
     R-02 oversold_rebound_v1. Must be correlation-checked against cgo_disposition,
     broken_board_reversal, and moneyflow_repair before any weight is considered --

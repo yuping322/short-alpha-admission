@@ -20,7 +20,8 @@ import pandas as pd
 
 from short_alpha_admission.artifacts import write_json
 from short_alpha_admission.config import load_config
-from short_alpha_admission.registry import resolve_registry
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.plugins.registry import resolve_registry
 
 
 def _p_value_mean(returns: np.ndarray) -> float | None:
@@ -45,12 +46,9 @@ def _bh_adjusted(p_values: dict[str, float | None]) -> dict[str, float | None]:
     return result
 
 
-def _metadata(strategy_id: str) -> tuple[str, str, str]:
-    try:
-        spec = resolve_registry(Path(__file__).resolve().parents[1], [strategy_id])[0]
-        return spec.role, str(spec.metadata.get("family", strategy_id)), str(spec.metadata.get("evaluation_mode", "portfolio_candidate"))
-    except Exception:
-        return "Unknown", "unknown", "portfolio_candidate"
+def _metadata(project_root: Path, strategy_id: str) -> tuple[str, str, str]:
+    spec = resolve_registry(project_root, [strategy_id])[0]
+    return spec.role, str(spec.metadata.get("family", strategy_id)), str(spec.metadata.get("evaluation_mode", "portfolio_candidate"))
 
 
 def _role_metric(role: str, run_state: str) -> str:
@@ -64,11 +62,11 @@ def _role_metric(role: str, run_state: str) -> str:
 
 
 def _session_manifest_hash(session: Path) -> str:
-    return hashlib.sha256((session / "manifest.json").read_bytes()).hexdigest()
+    return sha256_file(session / "manifest.json")
 
 
-def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, trade_date: str, *, destination: Path | None = None) -> Path:
-    config = load_config(profile)
+def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, trade_date: str, *, project_root: Path, destination: Path | None = None) -> Path:
+    config = load_config(profile, project_root=project_root)
     destination = destination or output_root.parent / "candidate-review" / f"trade_date={trade_date}"
     if destination.exists():
         manifest_path = destination / "manifest.json"
@@ -147,7 +145,7 @@ def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, t
                     fingerprints.add(hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:20])
         array = np.asarray(returns, dtype=float)
         contribution_array = np.asarray(contributions, dtype=float)
-        role, family, mode = _metadata(sid)
+        role, family, mode = _metadata(project_root, sid)
         metric_array = contribution_array if allocation.run_state == "ACTIVE" and len(contribution_array) else array
         metric_basis = "portfolio_contribution" if allocation.run_state == "ACTIVE" and len(contribution_array) else "standalone_return"
         # Overlay promotion requires a paired add-one portfolio comparison.
@@ -184,7 +182,7 @@ def build_candidate_review(output_root: Path, book_prefix: str, profile: Path, t
                           "trial_census_status": "EXTERNAL_RESEARCH_CENSUS_REQUIRED",
                           "multiple_testing_method": "benjamini_hochberg_exploratory",
                           "pbo_method": "CSCV_TRIAL_RETURNS_REQUIRED"},
-        "artifacts": {"candidate_review.csv": hashlib.sha256((staging / "candidate_review.csv").read_bytes()).hexdigest()},
+        "artifacts": {"candidate_review.csv": sha256_file(staging / "candidate_review.csv")},
     })
     staging.replace(destination)
     return destination
@@ -197,8 +195,9 @@ def main() -> int:
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--trade-date", required=True)
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--project-root", type=Path, required=True)
     args = parser.parse_args()
-    print(build_candidate_review(args.output_root, args.book_prefix, args.profile, args.trade_date, destination=args.destination))
+    print(build_candidate_review(args.output_root, args.book_prefix, args.profile, args.trade_date, project_root=args.project_root, destination=args.destination))
     return 0
 
 

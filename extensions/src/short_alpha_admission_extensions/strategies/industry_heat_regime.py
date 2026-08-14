@@ -8,37 +8,19 @@ import pandas as pd
 from short_alpha_admission.data import require_unique, zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 
+from .factor_utils import attach_complete_industry, merge_required_features
+from .strategy_utils import calendar_lookback_date, industry_market_gate
+from .tradable_universe import attach_pit_st_flags
 
 STRATEGY_ID = "industry_heat"
-STRATEGY_VERSION = "tradable_diffusion_v1"
+STRATEGY_VERSION = "tradable_diffusion_v1r1"
 HOLD_DAYS = 3
 TOP_INDUSTRIES = 5
 TOP_NAMES = 10
 TURNOVER_QUANTILE = 0.7
 SIGNAL_MIN_AMOUNT_CNY = 20_000_000.0
-
-
-def _market_gate(data_provider: MarketDataProvider, start: str, end: str | None) -> pd.DataFrame:
-    request = DataRequest.build(start=start, end=end)
-    benchmark = data_provider.read("benchmark_csi1000", request)
-    pcr = data_provider.read("option_pcr", request)
-    if benchmark.empty:
-        raise RuntimeError("tradable_diffusion requires CSI1000 benchmark")
-    benchmark = benchmark.sort_values("trade_date").copy()
-    benchmark["market_ret_20"] = benchmark["close"].pct_change(20)
-    if not pcr.empty:
-        pcr = pcr.sort_values("trade_date").copy()
-        rolling_mean = pcr["pcr_volume"].rolling(20, min_periods=10).mean()
-        rolling_std = pcr["pcr_volume"].rolling(20, min_periods=10).std(ddof=0)
-        pcr["pcr_z20"] = (pcr["pcr_volume"] - rolling_mean) / rolling_std.replace(0, np.nan)
-    else:
-        pcr = pd.DataFrame({"trade_date": pd.array([], dtype="datetime64[ns]"), "pcr_z20": pd.array([], dtype="float64")})
-    market = benchmark[["trade_date", "market_ret_20"]].merge(
-        pcr[["trade_date", "pcr_z20"]], on="trade_date", how="left", validate="one_to_one"
-    )
-    return require_unique(market, ["trade_date"], "tradable_diffusion market gate")
 
 
 def build_industry_heat_regime(
@@ -59,7 +41,9 @@ def build_industry_heat_regime(
     All inputs are known at T close; execution and D3 accounting are external.
     """
     codes = data_provider.universe(pool, as_of=end or start)
-    request = DataRequest.build(start=start, end=end, stock_codes=codes)
+    requested_start = pd.Timestamp(start)
+    lookback_start = calendar_lookback_date(start, 90)
+    request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -71,51 +55,28 @@ def build_industry_heat_regime(
     ).replace(0, np.nan)
 
     basic = data_provider.read("daily_basic", request)
-    if basic.empty:
-        raise RuntimeError("tradable_diffusion requires daily turnover_rate_f")
-    panel = panel.merge(
-        basic[["stock_code", "trade_date", "turnover_rate_f_pct"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    panel = merge_required_features(
+        panel, basic, ["turnover_rate_f_pct"], dataset_id="daily_basic",
     )
     panel["turnover_reverse"] = -pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
 
     ind = data_provider.read("industry_pit", request)
-    if ind.empty:
-        raise RuntimeError("tradable_diffusion requires PIT industry membership")
-    panel = panel.merge(
-        ind[["stock_code", "trade_date", "industry_l2"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-    )
-    panel["industry_l2"] = panel["industry_l2"].fillna("UNKNOWN")
+    panel = attach_complete_industry(panel, ind)
 
     limits = data_provider.read("stk_limit", request)
-    if limits.empty:
-        raise RuntimeError("tradable_diffusion requires stk_limit")
-    panel = panel.merge(
-        limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    panel = merge_required_features(
+        panel, limits, ["up_limit", "down_limit"], dataset_id="stk_limit",
     )
     panel["is_limit_up"] = panel["up_limit"].notna() & panel["close"].ge(panel["up_limit"] * 0.999)
     panel["is_limit_down"] = panel["down_limit"].notna() & panel["close"].le(panel["down_limit"] * 1.001)
     panel["limit_proximity"] = panel["close"] / panel["up_limit"].replace(0, np.nan)
     panel["close_to_high"] = panel["close"] / panel["high"].replace(0, np.nan)
-    # Use PIT ST flags when available; fall back to static ST snapshot
-    try:
-        st_pit = data_provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
-        if not st_pit.empty and "is_st_pit" in st_pit.columns:
-            panel = panel.merge(st_pit[["stock_code", "trade_date", "is_st_pit"]], on=["stock_code", "trade_date"], how="left", validate="one_to_one")
-            panel["is_st_static"] = panel["is_st_pit"].fillna(False)
-            panel = panel.drop(columns=["is_st_pit"], errors="ignore")
-        else:
-            raise ValueError("empty st_flags_pit, falling back to static")
-    except Exception:
-        basics_static = data_provider.read("stock_basic", DataRequest.build(stock_codes=codes))
-        panel = panel.merge(basics_static[["stock_code", "is_st_static"]], on="stock_code", how="left", validate="many_to_one")
-        panel["is_st_static"] = panel["is_st_static"].fillna(False)
+    panel = attach_pit_st_flags(
+        panel, data_provider, DataRequest.build(start=lookback_start, end=end, stock_codes=codes),
+    )
     panel = require_unique(panel, ["stock_code", "trade_date"], "tradable_diffusion panel")
 
-    industry_panel = panel[panel["industry_l2"].ne("UNKNOWN")].copy()
-    industry_daily = industry_panel.groupby(["trade_date", "industry_l2"], dropna=False).agg(
+    industry_daily = panel.groupby(["trade_date", "industry_l2"], dropna=False).agg(
         ind_ret_5d=("ret_5d", "mean"),
         ind_n_stocks=("stock_code", "nunique"),
         ind_limit_up_share=("is_limit_up", "mean"),
@@ -139,10 +100,13 @@ def build_industry_heat_regime(
         market[["trade_date", "limit_hot", "limit_breadth", "limit_expansion"]],
         on="trade_date", how="left", validate="many_to_one",
     )
-    panel = panel.merge(_market_gate(data_provider, start, end), on="trade_date", how="left", validate="many_to_one")
+    panel = panel.merge(
+        industry_market_gate(data_provider, start, end),
+        on="trade_date", how="left", validate="many_to_one",
+    )
     panel["tradable_diffusion"] = (
         panel["limit_hot"].fillna(False)
-        & panel["market_ret_20"].gt(0)
+        & panel["market_trend_recovery"].fillna(False)
         & panel["pcr_z20"].lt(0)
     )
 
@@ -155,18 +119,47 @@ def build_industry_heat_regime(
     turnover_threshold = panel.groupby("trade_date")["turnover_reverse"].transform(
         lambda s: s.quantile(TURNOVER_QUANTILE)
     )
-    candidates = panel[
+    board_blocked = panel["stock_code"].astype(str).str.startswith(("sh.688", "sh.900", "sz.200"))
+    candidate_mask = (
         panel["tradable_diffusion"].fillna(False)
         & panel["in_top_industry"].fillna(False)
         & panel["is_limit_up"].eq(False)
         & panel["is_limit_down"].eq(False)
-        & panel["is_st_static"].eq(False)
+        & panel["is_st_pit"].eq(False)
         & panel["turnover_reverse"].ge(turnover_threshold)
         & panel["turnover_reverse"].notna()
         & panel["amount_cny"].ge(SIGNAL_MIN_AMOUNT_CNY)
-    ].copy()
+        & ~board_blocked
+        & panel["trade_date"].ge(requested_start)
+    )
+    candidates = panel[candidate_mask].copy()
+    diagnostics = panel.loc[panel["trade_date"].ge(requested_start)].groupby("trade_date").agg(
+        limit_hot=("limit_hot", "first"),
+        market_trend_recovery=("market_trend_recovery", "first"),
+        pcr_z20=("pcr_z20", "first"),
+        market_ret_20=("market_ret_20", "first"),
+        market_ret_5=("market_ret_5", "first"),
+        market_ret_20_change_5=("market_ret_20_change_5", "first"),
+        market_ma_10=("market_ma_10", "first"),
+        n_universe=("stock_code", "nunique"),
+        n_top_industry=("in_top_industry", lambda values: int(values.fillna(False).sum())),
+    ).reset_index()
+    candidate_counts = candidates.groupby("trade_date")["stock_code"].nunique()
+    diagnostics["n_candidates"] = diagnostics["trade_date"].map(candidate_counts).fillna(0).astype(int)
+    diagnostics["gate_limit_hot"] = diagnostics["limit_hot"].fillna(False)
+    diagnostics["gate_trend_recovery"] = diagnostics["market_trend_recovery"].fillna(False)
+    diagnostics["gate_pcr_below_mean"] = diagnostics["pcr_z20"].lt(0)
+    diagnostics["gate_open"] = (
+        diagnostics["gate_limit_hot"]
+        & diagnostics["gate_trend_recovery"]
+        & diagnostics["gate_pcr_below_mean"]
+    )
+    diagnostics["strategy_id"] = STRATEGY_ID
+    diagnostics["strategy_version"] = STRATEGY_VERSION
+    diagnostics["source_quality"] = "import_validated"
+    diagnostics["alpha_mode"] = "nonlimit_low_turn_pcr_window"
     if candidates.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), diagnostics
     candidates["score"] = (
         candidates["turnover_reverse"].fillna(0)
         + candidates["limit_proximity"].fillna(0)
@@ -178,7 +171,9 @@ def build_industry_heat_regime(
     ).groupby("trade_date", group_keys=False).head(top_names).copy()
     selected["rank"] = selected.groupby("trade_date").cumcount() + 1
     selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
+    # Preserve cash when fewer than the configured ten executable names exist;
+    # this also enforces the Card's 10% single-name sleeve cap.
+    selected["target_weight"] = 1.0 / float(top_names)
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "daily_basic", "industry_pit", "stk_limit", "benchmark_csi1000", "option_pcr"], selected["trade_date"]
     )
@@ -187,21 +182,27 @@ def build_industry_heat_regime(
         STRATEGY_ID, STRATEGY_VERSION, HOLD_DAYS, "window", "import_validated",
         "raw_tradable_diffusion_beta_alpha", entry_model="next_vwap",
     )
-    signals["beta_tag"] = "beta_mom5+limit_hot+r20+pcr_low"
+    signals["beta_tag"] = "beta_mom5+limit_hot+trend_recovery+pcr_low"
     signals["alpha_tag"] = "nonlimit+low_daily_turnover_rate_f+close_strength"
     signals["capacity_tag"] = "small"
-    signals["defect_tags"] = "capacity_small;sparse_window;pit_industry_dependency;static_st_fallback;pcr_dependency"
-    observations = selected.groupby("trade_date").agg(
+    signals["defect_tags"] = "capacity_small;sparse_window;pit_industry_dependency;pcr_dependency"
+    selected_observations = selected.groupby("trade_date").agg(
         n_names=("stock_code", "nunique"),
         n_industries=("industry_l2", "nunique"),
         avg_amount_cny=("amount_cny", "mean"),
         avg_beta_mom5=("beta_mom5", "mean"),
         avg_amount_rel20=("amount_rel20", "mean"),
         market_ret_20=("market_ret_20", "first"),
+        market_ret_5=("market_ret_5", "first"),
+        market_ret_20_change_5=("market_ret_20_change_5", "first"),
+        market_ma_10=("market_ma_10", "first"),
+        market_trend_recovery=("market_trend_recovery", "first"),
         pcr_z20=("pcr_z20", "first"),
     ).reset_index()
-    observations["strategy_id"] = STRATEGY_ID
-    observations["strategy_version"] = STRATEGY_VERSION
-    observations["source_quality"] = "import_validated"
-    observations["alpha_mode"] = "nonlimit_low_turn_pcr_window"
+    observations = diagnostics.merge(
+        selected_observations[["trade_date", "n_names", "n_industries", "avg_amount_cny", "avg_beta_mom5", "avg_amount_rel20"]],
+        on="trade_date", how="left", validate="one_to_one",
+    )
+    observations["n_names"] = observations["n_names"].fillna(0).astype(int)
+    observations["n_industries"] = observations["n_industries"].fillna(0).astype(int)
     return signals, observations

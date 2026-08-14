@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from short_alpha_admission.strategies.tradable_universe import TradableUniversePolicy, apply_tradable_universe
+from short_alpha_admission_extensions.strategies.tradable_universe import TradableUniversePolicy, apply_tradable_universe
 
 
 class _Provider:

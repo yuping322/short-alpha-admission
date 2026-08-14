@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data.api import require_unique
+from short_alpha_admission.data import require_unique
 
 
 @dataclass(frozen=True)
@@ -240,8 +240,8 @@ def apply_execution(signals: pd.DataFrame, prices: pd.DataFrame, config: Executi
     if config.slippage_mode == "fixed":
         if config.fixed_slippage_bps < 0:
             raise ValueError("fixed_slippage_bps must be non-negative")
-        # Keep the public column round-trip for compatibility with the ADV
-        # estimator, while fixed_slippage_bps remains explicitly one-way.
+        # The shared slippage column is round-trip bps; fixed_slippage_bps is
+        # explicitly one-way.
         out["slippage_bps"] = float(config.fixed_slippage_bps) * 2.0
     if config.apply_slippage and config.slippage_mode != "none":
         out["entry_cost"] += out["filled_weight"] * (out["slippage_bps"].fillna(35).values / 20000.0)

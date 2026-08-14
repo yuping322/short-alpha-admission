@@ -29,12 +29,12 @@
 
 | Artifact | Path |
 |:---------|:-----|
-| Strategy builder (v1) | `src/short_alpha_admission/strategies/f7_f15_resonance.py::build_f7_f15_resonance` |
-| Strategy builder (v8) | `src/short_alpha_admission/strategies/f7_f15_resonance.py::build_f7_f15_resonance_v8` |
+| Strategy builder (v1) | `extensions/src/short_alpha_admission_extensions/strategies/f7_f15_resonance.py::build_f7_f15_resonance` |
+| Strategy builder (v8) | `extensions/src/short_alpha_admission_extensions/strategies/f7_f15_resonance.py::build_f7_f15_resonance_v8` |
 | Card (v1) | `strategy_cards/f7_f15_resonance.yaml` |
 | Card (v8) | `strategy_cards/f7_f15_resonance_v8.yaml` |
 | Registry | `src/short_alpha_admission/registry.py` (f7_f15_resonance, f7_f15_resonance_v8) |
-| Config | `config/admission.yaml` (both weight=0.05, enabled) |
+| Config | `config/paper_roster_v1.yaml` (both weight=0.05, enabled) |
 | Tests | `tests/test_f7_f15_strategy.py` (27 tests, all PASS) |
 | Import package | `strategy_cards/f7_f15_resonance_import_package/` |
 
@@ -56,7 +56,7 @@
 ### Run the strategy standalone
 ```bash
 cd /path/to/short-alpha-admission
-PYTHONPATH=src python3 run_multi_admission.py \
+short-alpha-admission run \
   --strategies f7_f15_resonance,f7_f15_resonance_v8 \
   --start 2025-01-01 --end 2026-07-10 \
   --run-id f7_f15_manual_check
@@ -64,7 +64,7 @@ PYTHONPATH=src python3 run_multi_admission.py \
 
 ### Run tests
 ```bash
-PYTHONPATH=src python3 -m pytest tests/test_f7_f15_strategy.py -v
+.venv/bin/python -m pytest tests/test_f7_f15_strategy.py -v
 ```
 
 ### View pipeline results

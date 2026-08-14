@@ -10,7 +10,7 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.panic_rebound import (
+from short_alpha_admission_extensions.strategies.panic_rebound import (
     STRATEGY_VERSION,
     build_panic_rebound,
 )
@@ -146,7 +146,7 @@ class TestBuildPanicRebound:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_panic_rebound(
             project_root, "2024-03-01", "2024-04-01", data_provider=mock_provider,

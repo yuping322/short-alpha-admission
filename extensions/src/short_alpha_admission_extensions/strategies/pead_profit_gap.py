@@ -57,7 +57,8 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import attach_complete_industry
 from .quality_factors import merge_quality_into_panel
 
 
@@ -103,17 +104,9 @@ def build_pead_profit_gap(
     gap_up = panel[["open", "close"]].min(axis=1) > pd.concat([open_y, close_y], axis=1).max(axis=1)
     panel["gap_up"] = gap_up.fillna(False)
 
-    panel = merge_quality_into_panel(panel, data_provider, request)
-
-    ind = data_provider.read("industry_pit", request)
-    if not ind.empty:
-        ind_map = ind.drop_duplicates(subset=["stock_code", "trade_date"])
-        panel = panel.merge(
-            ind_map[["stock_code", "trade_date", "industry_l2"]],
-            on=["stock_code", "trade_date"], how="left", validate="many_to_one",
-        )
-    else:
-        panel["industry_l2"] = "UNKNOWN"
+    panel = merge_quality_into_panel(
+        panel, data_provider, request, required_columns=("netprofit_yoy",),
+    )
 
     panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
     if panel.empty:
@@ -129,6 +122,9 @@ def build_pead_profit_gap(
     candidates = panel[eligible].copy()
     if candidates.empty:
         return pd.DataFrame(), pd.DataFrame()
+
+    ind = data_provider.read("industry_pit", request)
+    candidates = attach_complete_industry(candidates, ind)
 
     industry_counts = candidates.groupby(["trade_date", "industry_l2"]).size().rename("n").reset_index()
     top_industries = (

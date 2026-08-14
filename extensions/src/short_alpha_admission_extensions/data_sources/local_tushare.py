@@ -3,12 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 import time as _time_module
-import re
 from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from short_alpha_admission.market_data.contracts import (
     DataContractError,
@@ -18,33 +19,13 @@ from short_alpha_admission.market_data.contracts import (
     contract_for,
     validate_contract,
 )
+from short_alpha_admission.data import normalize_stock_code
+from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.refresh.receipts import receipt_for
 
 
-def normalize_stock_code(value: object) -> str:
-    text = str(value).strip()
-    if "." in text:
-        left, right = text.split(".", 1)
-        if left.lower() in {"sh", "sz", "bj"}:
-            digits = right.zfill(6)
-            # Some legacy stock_basic caches labelled the new 920xxx Beijing
-            # board codes as ``sz``. The digits are authoritative here.
-            exchange = "bj" if digits.startswith("92") else left.lower()
-            return f"{exchange}.{digits}"
-        if right.upper() in {"SH", "SZ", "BJ"}:
-            return f"{right.lower()}.{left.zfill(6)}"
-    digits = re.sub(r"\D", "", text)
-    if len(digits) < 6:
-        return ""
-    digits = digits[-6:]
-    prefix = "sh" if digits.startswith(("5", "6", "9")) else "sz"
-    if digits.startswith(("4", "8", "92")):
-        prefix = "bj"
-    return f"{prefix}.{digits}"
-
-
 class LocalTushareProvider:
-    """Read-only adapter over qsearch's existing local Tushare-oriented cache.
+    """Read-only adapter over the canonical local Tushare-oriented cache.
 
     The source files are intentionally never rewritten.  All unit conversion and
     PIT labels are applied in memory and every actual source file is recorded.
@@ -59,17 +40,18 @@ class LocalTushareProvider:
     }
 
     _SOURCE_LAYOUTS = {
-        "stock_daily": ("stocks", "daily_refresh/stock_daily"),
+        "stock_daily": ("stocks/stock_daily_full.parquet", "daily_refresh/stock_daily"),
         "benchmark_csi1000": ("benchmark/benchmark_csi1000.parquet",),
-        "daily_basic": ("tushare/daily_basic", "daily_refresh/daily_basic"),
-        "daily_basic.turnover_rate_f": ("tushare/daily_basic", "daily_refresh/daily_basic"),
-        "stk_limit": ("tushare/stk_limit", "daily_refresh/stk_limit"),
-        "moneyflow": ("tushare/moneyflow", "daily_refresh/moneyflow"),
-        "lhb_detail_summary": ("tushare/lhb_detail/lhb_detail_full.parquet", "lhb_full.parquet"),
+        "benchmark_zz500": ("benchmark/benchmark_zz500.parquet",),
+        "daily_basic": ("tushare/daily_basic/all_daily_basic.parquet", "daily_refresh/daily_basic"),
+        "daily_basic.turnover_rate_f": ("tushare/daily_basic/all_daily_basic.parquet", "daily_refresh/daily_basic"),
+        "stk_limit": ("tushare/stk_limit/stk_limit_full.parquet", "daily_refresh/stk_limit"),
+        "moneyflow": ("tushare/moneyflow/moneyflow_full.parquet", "daily_refresh/moneyflow"),
+        "lhb_detail_summary": ("tushare/lhb_detail/lhb_detail_full.parquet", "daily_refresh/lhb_detail_summary"),
         "industry_pit": ("industry_pit/sw2021_membership_daily.parquet",),
         "industry_pit.sw2021_membership_daily": ("industry_pit/sw2021_membership_daily.parquet",),
-        "option_pcr": ("cross_asset/option_pcr.parquet", "option/option_pcr.parquet", "options/option_pcr.parquet"),
-        "stock_basic": ("tushare/stock_basic",),
+        "option_pcr": ("cross_asset/option_pcr.parquet",),
+        "stock_basic": ("tushare/stock_basic/static.parquet",),
         "st_flags_pit": ("tushare/namechange",),
         "fina_indicator": ("tushare/fina_indicator",),
         "fina.indicator": ("tushare/fina_indicator",),
@@ -81,6 +63,7 @@ class LocalTushareProvider:
     _SOURCE_COLUMNS = {
         "stock_daily": {"trade_date", "close"},
         "benchmark_csi1000": {"trade_date", "close", "daily_return"},
+        "benchmark_zz500": {"trade_date", "close", "daily_return"},
         "daily_basic": {"trade_date"},
         "daily_basic.turnover_rate_f": {"trade_date", "turnover_rate_f"},
         "stk_limit": {"trade_date"},
@@ -104,12 +87,11 @@ class LocalTushareProvider:
         "SNAPSHOT_ASOF_APPROXIMATE": 20,
     }
 
-    def __init__(self, root: Path, *, strict: bool = True, factor_cache_root: Path | None = None) -> None:
+    def __init__(self, root: Path, *, strict: bool = True) -> None:
         root = Path(root).resolve()
         self.root = root
         self.data_root = root / "data" if (root / "data").exists() else root
         self.strict = strict
-        self.factor_cache_root = Path(factor_cache_root).resolve() if factor_cache_root else None
         self._cache: dict[tuple[object, ...], pd.DataFrame] = {}
         self._records: list[ReadRecord] = []
         self._paths: set[Path] = set()
@@ -126,10 +108,7 @@ class LocalTushareProvider:
         return self._fetched_at.get(canonical)
 
     def source_files(self, logical_name: str) -> list[Path]:
-        if logical_name == "e5c_factor_cache":
-            candidates = [self.factor_cache_root] if self.factor_cache_root else []
-        else:
-            candidates = [self.data_root / item for item in self._SOURCE_LAYOUTS.get(logical_name, ())]
+        candidates = [self.data_root / item for item in self._SOURCE_LAYOUTS.get(logical_name, ())]
         matches: list[Path] = []
         for candidate in candidates:
             if candidate is None:
@@ -140,8 +119,69 @@ class LocalTushareProvider:
                 matches.extend(sorted(candidate.rglob("*.parquet")))
         return matches
 
+    def _sha256(self, path: Path) -> str:
+        """Hash one source file through the shared filesystem helper.
+
+        Keeping this as a method makes the snapshot cache observable and
+        replaceable in tests without changing the hash contract.
+        """
+        return sha256_file(path)
+
     def source_required_columns(self, logical_name: str) -> set[str]:
         return set(self._SOURCE_COLUMNS.get(logical_name, ()))
+
+    def source_coverage_issues(
+        self,
+        logical_name: str,
+        start: str,
+        end: str | None,
+        spec: dict[str, object],
+    ) -> list[str]:
+        """Validate partition coverage for runtime-required PIT sources."""
+        if logical_name != "st_flags_pit":
+            return []
+        universe = str(spec.get("coverage_universe", ""))
+        if not universe:
+            return ["pit_coverage_universe_not_declared"]
+        lookback_days = int(spec.get("coverage_lookback_calendar_days", 0))
+        coverage_start = str((pd.Timestamp(start) - pd.Timedelta(days=lookback_days)).date())
+        history = self.universe_history(universe, coverage_start, end)
+        if history.empty or "stock_code" not in history.columns:
+            return [f"pit_coverage_universe_empty:{universe}"]
+
+        from .pit_st import pit_st_source_paths
+
+        codes = sorted({
+            code for code in history["stock_code"].map(normalize_stock_code).dropna()
+            if code
+        })
+        paths = pit_st_source_paths(self.data_root, codes)
+        missing: list[str] = []
+        invalid: list[str] = []
+        required = {"name", "start_date", "end_date"}
+        for code, path in zip(codes, paths, strict=True):
+            if not path.is_file():
+                missing.append(code)
+                continue
+            try:
+                parquet = pq.ParquetFile(path)
+                if parquet.metadata.num_rows < 1 or not required.issubset(parquet.schema.names):
+                    invalid.append(code)
+            except (OSError, ValueError, TypeError, pa.ArrowException):
+                invalid.append(code)
+
+        issues: list[str] = []
+        if missing:
+            issues.extend([
+                f"pit_namechange_missing:{len(missing)}",
+                f"pit_namechange_missing_examples:{','.join(missing[:10])}",
+            ])
+        if invalid:
+            issues.extend([
+                f"pit_namechange_invalid:{len(invalid)}",
+                f"pit_namechange_invalid_examples:{','.join(invalid[:10])}",
+            ])
+        return issues
 
     def published_at(self, dataset_id: str) -> float | None:
         """Read explicit vendor/release publication metadata when supplied.
@@ -187,6 +227,23 @@ class LocalTushareProvider:
         canonical = canonical_dataset_id(dataset_id)
         return list(self._source_file_mtimes.get(canonical, []))
 
+    def _record_source_file_mtimes(self, dataset_id: str, paths: list[Path]) -> None:
+        """Record file availability bounds for every source file actually read."""
+        from datetime import timezone
+
+        records: list[dict[str, object]] = []
+        for path in paths:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            records.append({
+                "path": str(path.relative_to(self.root)) if path.is_relative_to(self.root) else str(path),
+                "mtime_utc_iso": pd.Timestamp(stat.st_mtime, unit="s", tz=timezone.utc).isoformat(timespec="seconds"),
+                "mtime_local_asia_shanghai": pd.Timestamp(stat.st_mtime, unit="s", tz="Asia/Shanghai").isoformat(timespec="seconds"),
+            })
+        self._source_file_mtimes[canonical_dataset_id(dataset_id)] = records
+
     def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
         canonical = canonical_dataset_id(dataset_id)
         key = (canonical, request.start, request.end, tuple(sorted(request.stock_codes)), tuple(request.columns))
@@ -201,10 +258,10 @@ class LocalTushareProvider:
             "st_flags_pit": self._st_flags_pit,
             "trade_calendar": self._trade_calendar,
             "benchmark_csi1000": self._benchmark_csi1000,
+            "benchmark_zz500": self._benchmark_zz500,
             "industry_pit": self._industry_pit,
             "option_pcr": self._option_pcr,
             "lhb_detail_summary": self._lhb_detail_summary,
-            "e5c_factor_cache": self._e5c_factor_cache,
            "gdhs_daily": self._gdhs_daily,
             "fina_indicator": self._fina_indicator,
             "universe_csi1000_pit": self._universe_csi1000_pit,
@@ -222,6 +279,39 @@ class LocalTushareProvider:
     def universe(self, pool: str, as_of: str | None = None) -> list[str]:
         if pool != "csi1000":
             raise DataContractError(f"only csi1000 is implemented for local provider, got {pool!r}")
+        # The static text snapshots are historical fallbacks and are not an
+        # authoritative CSI1000 membership source.  A paper/release run must
+        # use the point-in-time index_weight artifact whenever it exists so
+        # every strategy sees the same membership as the health checks.
+        pit_path = self.data_root / "tushare" / "index_weight" / "csi1000_pit.parquet"
+        if pit_path.is_file():
+            frame = pd.read_parquet(pit_path, columns=["snapshot_date", "stock_code"])
+            frame["snapshot_date"] = pd.to_datetime(frame["snapshot_date"], errors="coerce")
+            frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
+            frame = frame.dropna(subset=["snapshot_date"])
+            frame = frame[frame["stock_code"].astype(str).ne("")]
+            limit = pd.Timestamp(as_of) if as_of else frame["snapshot_date"].max()
+            eligible = frame.loc[frame["snapshot_date"].le(limit)]
+            if eligible.empty:
+                raise DataContractError(
+                    f"canonical CSI1000 PIT membership has no snapshot as of {limit.date()}"
+                )
+            snapshot_date = eligible["snapshot_date"].max()
+            codes = sorted(eligible.loc[
+                eligible["snapshot_date"].eq(snapshot_date), "stock_code"
+            ].dropna().unique())
+            if len(codes) < 950:
+                raise DataContractError(
+                    f"canonical CSI1000 PIT snapshot is incomplete: "
+                    f"date={snapshot_date.date()} count={len(codes)}"
+                )
+            request = DataRequest.build(end=str(limit.date()))
+            self._record(
+                "universe_csi1000", request,
+                pd.DataFrame({"stock_code": codes, "snapshot_date": snapshot_date}),
+                [pit_path], [],
+            )
+            return codes
         directory = self.data_root / "universe"
         candidates: list[tuple[pd.Timestamp, Path]] = []
         for path in directory.glob("csi1000_*.txt"):
@@ -230,7 +320,9 @@ class LocalTushareProvider:
             if pd.notna(parsed):
                 candidates.append((parsed, path))
         if not candidates:
-            raise DataContractError("local CSI1000 universe snapshots are missing")
+            raise DataContractError(
+                "canonical CSI1000 PIT membership is missing; static snapshots are not sufficient"
+            )
         candidates.sort(key=lambda item: item[0])
         limit = pd.Timestamp(as_of) if as_of else candidates[-1][0]
         chosen = [item for item in candidates if item[0] <= limit]
@@ -378,9 +470,6 @@ class LocalTushareProvider:
         return frame[[column for column in keep if column in frame.columns]].dropna(subset=["trade_date", "stock_code"]), paths, self._missing_issue("moneyflow")
 
     def _stk_limit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        # A one-time local aggregate avoids scanning thousands of per-symbol
-        # files for every long-history execution/regime request.  The per-file
-        # layout remains the fallback for machines that have not built it yet.
         frame, paths = self._per_stock(
             "tushare/stk_limit", request, source="stk_limit",
             aggregate_name="stk_limit_full.parquet",
@@ -400,34 +489,24 @@ class LocalTushareProvider:
         if request.stock_codes:
             frame = frame[frame["stock_code"].isin(set(request.stock_codes))]
         frame["is_st_static"] = frame.get("name", pd.Series("", index=frame.index)).astype(str).str.contains(r"ST|\*ST", regex=True, na=False)
-        return frame[[column for column in ["stock_code", "name", "list_date", "delist_date", "is_st_static"] if column in frame.columns]], [path], ["static_st_fallback"]
+        return frame[[column for column in ["stock_code", "name", "list_date", "delist_date", "is_st_static"] if column in frame.columns]], [path], []
 
     def _st_flags_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        from short_alpha_admission.data.pit_st import build_pit_st_flags
+        from .pit_st import build_pit_st_flags, pit_st_source_paths
         codes = list(request.stock_codes) if request.stock_codes else []
         if not codes:
-            # Fall back to all available stock basic codes if no codes specified
-            basic_path = self.data_root / "tushare" / "stock_basic" / "static.parquet"
-            if basic_path.exists():
-                basic = pd.read_parquet(basic_path, columns=["stock_code"])
-                codes = sorted(basic["stock_code"].dropna().unique())
-        namechange_dir = self.data_root / "tushare" / "namechange"
-        namechange_files = list(namechange_dir.glob("*.parquet")) if namechange_dir.exists() else []
-        issues = []
-        if not namechange_files:
-            issues.append("namechange_data_missing_falling_back_to_static")
-        frame = build_pit_st_flags(self.data_root, codes, start=request.start, end=request.end)
+            raise ValueError("st_flags_pit requires an explicit stock-code universe")
+        frame = build_pit_st_flags(
+            self.data_root, codes, start=request.start, end=request.end,
+        )
+        paths = list(pit_st_source_paths(self.data_root, codes))
+        self._record_source_file_mtimes("st_flags_pit", paths)
         if frame.empty:
-            return self._empty("st_flags_pit"), [], issues or ["no_rows"]
+            return self._empty("st_flags_pit"), paths, ["no_rows"]
         frame = self._date_filter(frame, request)
         if request.stock_codes:
             frame = frame[frame["stock_code"].isin(set(request.stock_codes))]
-        paths = namechange_files if namechange_files else ([self.data_root / "tushare" / "stock_basic" / "static.parquet"] if issues else [])
-        if not issues and namechange_files:
-            pass
-        elif issues:
-            issues.append("static_st_fallback")
-        return frame[["stock_code", "trade_date", "is_st_pit"]], paths, issues
+        return frame[["stock_code", "trade_date", "is_st_pit"]], paths, []
 
     def _trade_calendar(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         path = self.data_root / "tushare" / "trade_cal" / "all.parquet"
@@ -438,37 +517,19 @@ class LocalTushareProvider:
         frame = self._date_filter(frame, request)
         columns = [column for column in ["exchange", "trade_date", "is_open", "pretrade_date"] if column in frame.columns]
         frame = frame[columns].copy()
-        # Some legacy snapshots have a hole in trade_cal while benchmark and
-        # daily bars contain the sessions.  Repair the calendar in memory from
-        # the benchmark's observed dates; never invent a session from weekdays.
-        benchmark_path = self.data_root / "benchmark" / "benchmark_csi1000.parquet"
-        issues: list[str] = []
-        if benchmark_path.exists():
-            benchmark = pd.read_parquet(benchmark_path, columns=["trade_date"])
-            observed = pd.to_datetime(benchmark["trade_date"], errors="coerce").dropna().drop_duplicates()
-            if request.start:
-                observed = observed[observed >= pd.Timestamp(request.start)]
-            if request.end:
-                observed = observed[observed <= pd.Timestamp(request.end)]
-            existing = set(frame.loc[frame.get("is_open", 1).eq(1), "trade_date"])
-            missing = sorted(set(observed) - existing)
-            if missing:
-                prior = sorted(existing)
-                additions = pd.DataFrame({
-                    "exchange": "SSE",
-                    "trade_date": missing,
-                    "is_open": 1,
-                    "pretrade_date": [max((d for d in prior if d < day), default=pd.NaT) for day in missing],
-                })
-                frame = pd.concat([frame, additions[columns]], ignore_index=True)
-                frame = frame.drop_duplicates("trade_date", keep="last").sort_values("trade_date").reset_index(drop=True)
-                issues.append("calendar_repaired_from_benchmark")
-        return frame, [path] + ([benchmark_path] if issues else []), issues
+        return frame.sort_values("trade_date").reset_index(drop=True), [path], []
 
     def _benchmark_csi1000(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         path = self.data_root / "benchmark" / "benchmark_csi1000.parquet"
         if not path.exists():
             return self._empty("benchmark_csi1000"), [], ["source_missing"]
+        frame = self._date_filter(pd.read_parquet(path), request)
+        return frame, [path], []
+
+    def _benchmark_zz500(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        path = self.data_root / "benchmark" / "benchmark_zz500.parquet"
+        if not path.exists():
+            return self._empty("benchmark_zz500"), [], ["source_missing"]
         frame = self._date_filter(pd.read_parquet(path), request)
         return frame, [path], []
 
@@ -519,10 +580,70 @@ class LocalTushareProvider:
             ).any() else []
             keep = ["stock_code", "trade_date", "industry_l2", "industry_source_trade_date"]
             return frame[keep], paths, issues if not frame.empty else ["no_rows"]
+        # The vendor membership is effective until the next change. Base and
+        # overlay artifacts can leave gaps between snapshots, so materialise
+        # every requested open date from the latest snapshot known on or before
+        # that date. Never backfill before the first observation.
+        end_ts = pd.Timestamp(request.end) if request.end else None
+        start_ts = pd.Timestamp(request.start) if request.start else frame["trade_date"].min()
+        if end_ts is not None and pd.notna(start_ts):
+            calendar_path = self.data_root / "tushare" / "trade_cal" / "all.parquet"
+            if calendar_path.exists():
+                calendar = pd.read_parquet(calendar_path)
+                calendar["trade_date"] = pd.to_datetime(calendar["trade_date"], errors="coerce")
+                if "is_open" in calendar.columns:
+                    calendar = calendar.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1)]
+                requested_dates = pd.DatetimeIndex(
+                    calendar.loc[
+                        calendar["trade_date"].ge(start_ts)
+                        & calendar["trade_date"].le(end_ts),
+                        "trade_date",
+                    ].dropna().unique()
+                ).sort_values()
+            else:
+                requested_dates = pd.bdate_range(start_ts, end_ts)
+            present_dates = set(pd.to_datetime(frame["trade_date"], errors="coerce").dropna())
+            missing_dates = [date for date in requested_dates if date not in present_dates]
+            carried_frames = []
+            for trade_date in missing_dates:
+                known = frame.loc[frame["trade_date"].lt(trade_date)]
+                if known.empty:
+                    continue
+                latest_known_date = known["trade_date"].max()
+                carried_frames.append(
+                    known.loc[known["trade_date"].eq(latest_known_date)].assign(trade_date=trade_date)
+                )
+            if carried_frames:
+                frame = pd.concat([frame, *carried_frames], ignore_index=True)
+            # A membership file can be sparse by stock even when every
+            # calendar date is present.  Materialise the point-in-time
+            # as-of join per requested stock so a missing row for one name
+            # cannot make an otherwise valid factor panel fail.  Do not
+            # backfill before the first observed membership for a stock.
+            target_codes = [
+                normalize_stock_code(code) for code in request.stock_codes
+            ] if request.stock_codes else sorted(frame["stock_code"].dropna().unique())
+            target_codes = [code for code in target_codes if code]
+            if target_codes and len(requested_dates):
+                target = pd.MultiIndex.from_product(
+                    [target_codes, requested_dates], names=["stock_code", "trade_date"],
+                ).to_frame(index=False)
+                source = frame[["stock_code", "trade_date", "industry_l2"]].copy()
+                source["industry_source_trade_date"] = source["trade_date"]
+                source = source[source["stock_code"].isin(set(target_codes))]
+                source = source.drop_duplicates(["stock_code", "trade_date"], keep="last")
+                filled = pd.merge_asof(
+                    target.sort_values(["trade_date", "stock_code"]),
+                    source.sort_values(["trade_date", "stock_code"]),
+                    on="trade_date", by="stock_code", direction="backward",
+                )
+                carried = filled["industry_source_trade_date"].lt(filled["trade_date"])
+                frame = filled
         frame = self._date_filter(frame, request)
         if request.stock_codes:
             frame = frame[frame["stock_code"].isin(set(request.stock_codes))]
-        return frame[["stock_code", "trade_date", "industry_l2"]], paths, []
+        issues = ["industry_membership_carried_forward"] if "carried" in locals() and carried.any() else []
+        return frame[["stock_code", "trade_date", "industry_l2"]], paths, issues
 
     def _option_pcr(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         path = self.data_root / "cross_asset" / "option_pcr.parquet"
@@ -535,22 +656,8 @@ class LocalTushareProvider:
     def _lhb_detail_summary(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         _mtimes = []
         directory = self.data_root / "tushare" / "lhb_detail"
-        start_year = pd.Timestamp(request.start).year if request.start else None
-        end_year = pd.Timestamp(request.end).year if request.end else None
-        paths = []
-        if directory.exists() and start_year is not None:
-            for year in range(start_year, (end_year or start_year) + 1):
-                path = directory / f"lhb_detail_{year}.parquet"
-                if path.exists():
-                    paths.append(path)
-            full = directory / "lhb_detail_full.parquet"
-            if not paths and full.exists():
-                paths = [full]
-        elif directory.exists():
-            paths = sorted(directory.glob("*.parquet"))
-        if not paths:
-            fallback = self.data_root / "lhb_full.parquet"
-            paths = [fallback] if fallback.exists() else []
+        full = directory / "lhb_detail_full.parquet"
+        paths = [full] if full.is_file() else []
         overlay_dir = self.data_root / "daily_refresh" / "lhb_detail_summary"
         overlays = sorted(overlay_dir.glob("trade_date=*.parquet")) if overlay_dir.exists() else []
         if not paths and not overlays:
@@ -585,30 +692,33 @@ class LocalTushareProvider:
             raw["source_payload_sha256"] = pd.NA
             text = raw.get("解读", pd.Series("", index=raw.index)).astype(str)
             raw["inst_hint"] = text.str.contains("机构买入", na=False)
-            # Legacy aggregates do not contain a stable event identifier. Keep all
-            # rows and make the fallback unique without collapsing distinct reasons.
-            raw["event_id"] = "legacy:" + raw.index.astype(str)
-            legacy = raw[keep].dropna(subset=["trade_date", "stock_code"]).copy()
+            identity = raw[["stock_code", "trade_date", "reason_text", "net_buy_cny", "float_mv_cny"]].apply(
+                lambda column: column.map(lambda value: "" if pd.isna(value) else str(value))
+            ).agg(lambda row: "\x1f".join(row.tolist()), axis=1)
+            raw["event_id"] = "local:" + identity.map(
+                lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
+            )
+            base = raw[keep].dropna(subset=["trade_date", "stock_code"]).copy()
         else:
-            legacy = pd.DataFrame(columns=keep)
+            base = pd.DataFrame(columns=keep)
 
         overlay_frames = [pd.read_parquet(path) for path in overlays]
         overlay = pd.concat(overlay_frames, ignore_index=True) if overlay_frames else pd.DataFrame(columns=keep)
         # The date in the overlay filename is authoritative even when its
         # parquet has zero rows.  Such a file is a tombstone proving the feed
         # was queried and the correct result was "no events"; it must suppress
-        # legacy rows cached for the same date.
+        # base rows cached for the same date.
         overlay_dates = {
             pd.Timestamp(path.stem.removeprefix("trade_date="))
             for path in overlays
         }
         if overlay_dates:
-            legacy = legacy.loc[~legacy["trade_date"].isin(overlay_dates)]
+            base = base.loc[~base["trade_date"].isin(overlay_dates)]
         if not overlay.empty:
             overlay["trade_date"] = pd.to_datetime(overlay["trade_date"], errors="coerce")
             overlay["stock_code"] = overlay["stock_code"].map(normalize_stock_code)
             overlay = overlay[[column for column in keep if column in overlay.columns]].dropna(subset=["trade_date", "stock_code"])
-        result = pd.concat([legacy, overlay], ignore_index=True)
+        result = pd.concat([base, overlay], ignore_index=True)
         result = self._date_filter(result, request)
         if request.stock_codes:
             result = result[result["stock_code"].isin(set(request.stock_codes))]
@@ -619,30 +729,6 @@ class LocalTushareProvider:
             )
         all_paths = paths + overlays
         return result, all_paths, ["source_publish_time_assumed"]
-
-    def _e5c_factor_cache(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        if self.factor_cache_root is None or not self.factor_cache_root.exists():
-            return self._empty("e5c_factor_cache"), [], ["source_missing"]
-        paths = sorted(self.factor_cache_root.rglob("factors.parquet"))
-        cols = ["date", "symbol", "factor_basis_mom_ic", "factor_basis_mtrend_lowvol", "factor_basis_ic_sma20"]
-        frames = []
-        used = []
-        for path in paths:
-            try:
-                piece = pd.read_parquet(path, columns=cols)
-            except Exception:
-                continue
-            piece["trade_date"] = pd.to_datetime(piece["date"], errors="coerce")
-            piece = self._date_filter(piece.rename(columns={"symbol": "stock_code"}), request)
-            piece["stock_code"] = piece["stock_code"].map(normalize_stock_code)
-            if request.stock_codes:
-                piece = piece[piece["stock_code"].isin(set(request.stock_codes))]
-            if not piece.empty:
-                frames.append(piece[["stock_code", "trade_date", *cols[2:]]])
-                used.append(path)
-        if not frames:
-            return self._empty("e5c_factor_cache"), used, ["no_rows"]
-        return pd.concat(frames, ignore_index=True), used, ["external_factor_cache"]
 
     def _gdhs_daily(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         """Read the announcement-date point-in-time shareholder-count panel."""
@@ -662,12 +748,7 @@ class LocalTushareProvider:
             filters.append(("trade_date", "<=", pd.Timestamp(request.end).date()))
         if request.stock_codes:
             filters.append(("stock_code", "in", list(request.stock_codes)))
-        try:
-            frame = pd.read_parquet(path, columns=keep, filters=filters or None)
-        except (TypeError, ValueError):
-            # Backward-compatible diagnostic path for pre-1.1 local files. The
-            # contract validation below will report missing PIT evidence fields.
-            frame = pd.read_parquet(path)
+        frame = pd.read_parquet(path, columns=keep, filters=filters or None)
         frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
         for column in (
             "trade_date", "source_ann_date", "source_end_date",
@@ -718,11 +799,9 @@ class LocalTushareProvider:
         overlay_directory = self.data_root / "daily_refresh" / source
         codes = sorted({normalize_stock_code(code) for code in request.stock_codes if normalize_stock_code(code)})
         existing: list[Path] = []
-        # Priority fast path: aggregated file exists → load once instead of N files
-        if aggregate_name and (directory / aggregate_name).exists():
-            existing = [directory / aggregate_name]
-            if codes:
-                self._missing_by_source[source] = (0, len(codes))
+        if aggregate_name:
+            aggregate = directory / aggregate_name
+            existing = [aggregate] if aggregate.is_file() else []
         elif not codes:
             existing = sorted(directory.glob("*.parquet"))
         else:
@@ -734,7 +813,7 @@ class LocalTushareProvider:
         overlays = sorted(overlay_directory.glob("trade_date=*.parquet")) if overlay_directory.exists() else []
         # Partition names make the common latest-day case cheap without reading
         # irrelevant release files.  The in-memory date filter remains the
-        # authoritative guard for legacy or malformed names.
+        # authoritative guard for malformed names.
         if request.start or request.end:
             lower = pd.Timestamp(request.start).strftime("%Y-%m-%d") if request.start else None
             upper = pd.Timestamp(request.end).strftime("%Y-%m-%d") if request.end else None
@@ -746,34 +825,47 @@ class LocalTushareProvider:
         paths_to_read = [*existing, *overlays]
         if not paths_to_read:
             return pd.DataFrame(), []
+        self._record_source_file_mtimes(source, paths_to_read)
         frames: list[pd.DataFrame] = []
         for path in paths_to_read:
             # Build row-group filters for aggregate parquet to avoid full-table scan
             filters = None
             if aggregate_name and path.name == aggregate_name:
                 pa_filters = []
+                trade_date_type = pq.ParquetFile(path).schema_arrow.field("trade_date").type
+                def date_value(value: str) -> object:
+                    timestamp = pd.Timestamp(value)
+                    if pa.types.is_string(trade_date_type) or pa.types.is_large_string(trade_date_type):
+                        # String-encoded dates are not guaranteed to use one
+                        # vendor format (fixtures and refresh overlays use
+                        # ISO dates, while some Tushare exports use YYYYMMDD).
+                        # Skip row-group filtering for strings and let the
+                        # authoritative in-memory date filter handle both.
+                        return None
+                    if pa.types.is_date(trade_date_type):
+                        return timestamp.date()
+                    return timestamp
                 if request.start:
-                    pa_filters.append(("trade_date", ">=", pd.Timestamp(request.start)))
+                    value = date_value(request.start)
+                    if value is not None:
+                        pa_filters.append(("trade_date", ">=", value))
                 if request.end:
-                    pa_filters.append(("trade_date", "<=", pd.Timestamp(request.end)))
+                    value = date_value(request.end)
+                    if value is not None:
+                        pa_filters.append(("trade_date", "<=", value))
                 if codes:
                     pa_filters.append(("stock_code", "in", codes))
                 if pa_filters:
                     filters = pa_filters
-            try:
-                piece = pd.read_parquet(path, filters=filters)
-            except Exception:
-                # Fallback if row-group filtering fails (e.g. large_string vs timestamp
-                # type mismatch). The in-memory filter still runs below.
-                piece = pd.read_parquet(path)
+            piece = pd.read_parquet(path, filters=filters)
             if "stock_code" not in piece.columns:
                 piece["stock_code"] = normalize_stock_code(path.stem)
             else:
                 piece["stock_code"] = piece["stock_code"].map(normalize_stock_code)
-            # Legacy aggregates and refresh overlays may encode the same
+            # The base aggregate and refresh overlays may encode the same
             # logical date respectively as string and Timestamp.  Normalize
             # before forming replacement keys, otherwise an overlay cannot
-            # supersede its legacy row and the later contract check sees a
+            # supersede its base row and the later contract check sees a
             # false duplicate primary key.
             if "trade_date" in piece.columns:
                 piece["trade_date"] = pd.to_datetime(piece["trade_date"], errors="coerce")
@@ -785,18 +877,20 @@ class LocalTushareProvider:
         result = pd.concat(frames, ignore_index=True)
         if request.stock_codes and codes:
             result = result[result["stock_code"].isin(set(codes))]
-        # An overlay replaces only a matching legacy row.  Do not deduplicate
-        # legacy rows here: the data contract must still expose a corrupted
-        # legacy primary key to its validator.
+        # An overlay replaces only a matching base row. Do not deduplicate base
+        # rows here: the data contract must expose a corrupted primary key.
         if {"stock_code", "trade_date", "_daily_refresh_overlay"}.issubset(result.columns):
             overlays_frame = result[result["_daily_refresh_overlay"]].copy()
-            legacy_frame = result[~result["_daily_refresh_overlay"]].copy()
+            base_frame = result[~result["_daily_refresh_overlay"]].copy()
             if not overlays_frame.empty:
                 overlay_keys = pd.MultiIndex.from_frame(overlays_frame[["stock_code", "trade_date"]])
-                legacy_keys = pd.MultiIndex.from_frame(legacy_frame[["stock_code", "trade_date"]])
-                legacy_frame = legacy_frame[~legacy_keys.isin(overlay_keys)]
-            result = pd.concat([legacy_frame, overlays_frame], ignore_index=True)
+                base_keys = pd.MultiIndex.from_frame(base_frame[["stock_code", "trade_date"]])
+                base_frame = base_frame[~base_keys.isin(overlay_keys)]
+            result = pd.concat([base_frame, overlays_frame], ignore_index=True)
             result = result.drop(columns=["_daily_refresh_overlay"])
+        if aggregate_name and codes:
+            found = set(result.get("stock_code", pd.Series(dtype=str)).dropna())
+            self._missing_by_source[source] = (len(set(codes) - found), len(codes))
         return result, paths_to_read
 
     def _date_filter(self, frame: pd.DataFrame, request: DataRequest) -> pd.DataFrame:
@@ -838,11 +932,3 @@ class LocalTushareProvider:
         )
         uct = contract_for(dataset_id).unit_contract if dataset_id else ''
         self._records.append(ReadRecord(dataset_id, asdict(request), tuple(str(path) for path in paths), len(frame), date_min, date_max, status, tuple(issues), unit_contract=uct))
-
-    @staticmethod
-    def _sha256(path: Path) -> str:
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()

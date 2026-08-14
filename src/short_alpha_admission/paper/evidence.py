@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from short_alpha_admission.paper.book import file_sha256
+from short_alpha_admission.infrastructure.files import sha256_file
 
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -50,7 +50,7 @@ def _classification_sidecar(session: Path, manifest: Path) -> str | None:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if payload.get("session_manifest_sha256") != file_sha256(manifest):
+    if payload.get("session_manifest_sha256") != sha256_file(manifest):
         return None
     value = str(payload.get("evidence_class", ""))
     return value if value in {SAME_DAY_FORWARD, HISTORICAL_CATCHUP, REHEARSAL, UNCLASSIFIED} else None

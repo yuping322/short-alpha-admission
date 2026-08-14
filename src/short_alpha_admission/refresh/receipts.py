@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-"""Versioned, date-addressable publication receipts.
-
-The original receipt file was a flat ``dataset -> latest receipt`` mapping.
-That is insufficient for a point-in-time event feed: a backfill for one date
-can otherwise erase evidence for another date.  This module accepts the old
-format while writing the append-only v2 ledger.
-"""
+"""Versioned, date-addressable publication receipts."""
 
 from copy import deepcopy
 from contextlib import contextmanager
@@ -31,29 +25,17 @@ def receipt_file_lock(receipt_path: Path):
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
-def _normalise_legacy(payload: object) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        return {"schema_version": SCHEMA_VERSION, "datasets": {}}
-    if payload.get("schema_version") == SCHEMA_VERSION and isinstance(payload.get("datasets"), dict):
-        return payload
-
-    datasets: dict[str, Any] = {}
-    for dataset_id, value in payload.items():
-        if str(dataset_id).startswith("_"):
-            continue
-        if isinstance(value, dict):
-            receipt = deepcopy(value)
-        else:
-            receipt = {"published_at": value}
-        trade_date = str(receipt.get("trade_date", ""))[:10]
-        by_date = {trade_date: [receipt]} if trade_date else {}
-        datasets[str(dataset_id)] = {"latest": receipt, "by_trade_date": by_date}
-    return {"schema_version": SCHEMA_VERSION, "datasets": datasets}
-
-
 def load_ledger(payload: object) -> dict[str, Any]:
-    """Return a mutable v2 ledger, converting a legacy mapping when needed."""
-    return deepcopy(_normalise_legacy(payload))
+    """Return a mutable canonical v2 ledger."""
+    if payload == {} or payload is None:
+        return {"schema_version": SCHEMA_VERSION, "datasets": {}}
+    if (
+        isinstance(payload, dict)
+        and payload.get("schema_version") == SCHEMA_VERSION
+        and isinstance(payload.get("datasets"), dict)
+    ):
+        return deepcopy(payload)
+    raise ValueError(f"receipt ledger must use {SCHEMA_VERSION}")
 
 
 def append_receipt(payload: object, dataset_id: str, receipt: dict[str, Any]) -> dict[str, Any]:
@@ -69,10 +51,7 @@ def append_receipt(payload: object, dataset_id: str, receipt: dict[str, Any]) ->
     attempts = entry.setdefault("by_trade_date", {}).setdefault(trade_date, [])
     # An idempotent retry must not multiply an identical publication record.
     def artifact_identity(value: dict[str, Any]) -> Any:
-        # ``payload_sha256`` was the old, ambiguous name.  Receipts now keep
-        # the actual published artifact hash separate from the raw source
-        # payload hash, but must remain idempotent across both schemas.
-        return value.get("artifact_sha256") or value.get("payload_sha256") or value.get("source_payload_sha256")
+        return value.get("artifact_sha256")
 
     identity = (item.get("attempt_id"), item.get("published_at"), artifact_identity(item))
     if not any((x.get("attempt_id"), x.get("published_at"), artifact_identity(x)) == identity for x in attempts):

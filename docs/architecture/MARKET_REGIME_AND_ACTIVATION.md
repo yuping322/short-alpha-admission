@@ -2,7 +2,7 @@
 
 ## 1. 归属判断
 
-市场环境识别、策略是否启用、启用哪个已批准参数档案，属于正式交易运行的一部分，必须在当前项目中。
+市场环境识别、paper 观察是否生成候选启停计划、使用哪个已批准参数档案，属于当前运行的一部分，必须在当前项目中。
 
 参数搜索、阈值扫描和新 profile 的发现放在工程外。当前项目不做自动调参，只执行已批准 profile 的选择。
 
@@ -13,7 +13,7 @@ T 日正式市场数据
   -> RegimeSnapshot
   -> ActivationPolicy
   -> StrategyActivationPlan
-  -> 各策略使用 approved profile 生成 T 日信号
+  -> paper 观察使用 approved profile 生成 T 日信号
   -> T+1 执行
 ```
 
@@ -81,7 +81,7 @@ model_version
 ```text
 strategy_id
 strategy_version
-admission_status
+review_decision
 enabled
 weight_multiplier
 profile_id
@@ -93,12 +93,12 @@ policy_version
 
 启用条件按顺序：
 
-1. strategy version 已达到 activation policy 要求的 admission status；
+1. strategy version 的复核证据没有明确阻塞；
 2. 数据/PIT/执行健康检查通过；
 3. 当前 regime 不在 forbidden regimes；
 4. 存在适用于当前 regime 的 approved profile；
 5. 策略和组合风险预算未超限；
-6. 上线衰减监控未触发 degrade/kill。
+6. paper profile 和人工开关没有阻止本次观察。
 
 任何 hard block 都优先于收益判断。
 
@@ -113,7 +113,7 @@ policy_version
 | 资金流修复 | repair window | systematic selloff、stress | 只有新版本重新准入后才可启用 |
 | LHB overlay | risk-on event window、流动性正常 | gap/limit 不可买、stress | 只做小权重 overlay，无事件自然为 0 |
 
-当前只有 `industry_heat/tradable_diffusion_v1` 卡片记录了一份首轮 `admission_validated` 研究结论；E5c、LHB 和 moneyflow 仍处于 `import_validation`。但通用 activation 运行链尚未完成，且需要长期 paper trading，因此现阶段四条线仍全部 `enabled=false`。研究标签不能直接变成生产启用。
+当前卡片中的 `admission_validated`、`import_validation` 等只是迁入/证据元数据；ActivationPlan 只用于 paper 观察和审计，不能把这些标签变成生产启用。系统没有 live trading。
 
 ## 7. 参数应放哪里
 
@@ -142,7 +142,7 @@ policy_version
 当前 regime -> 从有限 approved profiles 中选择一个
 ```
 
-若没有适合当前环境的 profile，正确动作是关闭或降仓，不是现场创造一组参数。
+若没有适合当前环境的 profile，正确动作是关闭或降仓 paper 观察，不是现场创造一组参数。
 
 ## 9. 参数更新流程
 
@@ -158,12 +158,12 @@ policy_version
 
 不能在原 YAML 上直接覆盖旧参数，否则历史 activation plan 无法重放。
 
-## 10. 上线后监控
+## 10. Paper 观察后的监控
 
 市场状态适配不能只管“打开”，还要管退出：
 
 - 当前 regime 下 rolling performance 是否落入历史分布尾部；
-- 实盘 fill/slippage 是否超过 profile 假设；
+- paper fill/slippage 是否超过 profile 假设；
 - 信号数量和容量是否异常；
 - 与其他启用策略的同亏日是否上升；
 - regime confidence 是否过低；

@@ -7,7 +7,7 @@ import argparse
 import json
 from pathlib import Path
 
-from short_alpha_admission.paper_book import close_book_at_cutover
+from short_alpha_admission.paper.book import close_book_at_cutover
 
 
 def close_prefix(

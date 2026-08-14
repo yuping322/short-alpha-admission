@@ -23,37 +23,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features, select_top, zscore_components
 from .gdhs_factors import gdhs_score
 from .small_cap_universe import apply_universe_history, load_universe
 
 
 STRATEGY_VERSION = "v1"
-
-
-def _zscore_components(panel: pd.DataFrame, components: dict[str, pd.Series]) -> pd.DataFrame:
-    """Apply daily cross-sectional z-score to each component and compute the equal-weight score."""
-    for name, values in components.items():
-        panel[name] = values.groupby(panel.trade_date, group_keys=False).transform(zscore)
-    panel["score"] = panel[list(components)].mean(axis=1)
-    return panel
-
-
-def _select_top(panel: pd.DataFrame, top_n: int) -> pd.DataFrame:
-    """Sort by date+score descending and keep top N per day."""
-    panel = panel.dropna(subset=["score"])
-    selected = (
-        panel.sort_values(["trade_date", "score"], ascending=[True, False])
-        .groupby("trade_date", group_keys=False)
-        .head(top_n)
-        .copy()
-    )
-    selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
-    return selected
 
 
 def build_zhihu_gdhs_small_cap(
@@ -91,9 +69,8 @@ def build_zhihu_gdhs_small_cap(
 
     # Load daily_basic for circ_mv_cny and turnover_rate_f_pct
     db = data_provider.read("daily_basic", request)
-    panel = panel.merge(
-        db[["stock_code", "trade_date", "circ_mv_cny", "turnover_rate_f_pct"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny", "turnover_rate_f_pct"], dataset_id="daily_basic",
     )
     panel["turnover"] = pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
     # 5-day low turnover
@@ -102,16 +79,10 @@ def build_zhihu_gdhs_small_cap(
 
     # Load GDHS data
     gdhs = data_provider.read("gdhs.daily", request)
-    if not gdhs.empty:
-        panel = panel.merge(
-            gdhs[["stock_code", "trade_date", "gdhs_count_current",
-                  "top10_herfindahl", "gdhs_change_pct"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["gdhs_count_current"] = np.nan
-        panel["top10_herfindahl"] = np.nan
-        panel["gdhs_change_pct"] = np.nan
+    panel = merge_required_features(
+        panel, gdhs, ["gdhs_count_current", "top10_herfindahl", "gdhs_change_pct"],
+        dataset_id="gdhs.daily", coverage="available",
+    )
 
     # Component definitions
     # GDHS now uses gdhs_score() composite from gdhs_factors.py:
@@ -124,9 +95,9 @@ def build_zhihu_gdhs_small_cap(
         "narrow": panel["narrow_5d"],
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
     }
-    panel = _zscore_components(panel, components)
+    panel = zscore_components(panel, components, require_complete=True)
     panel = apply_universe_history(panel, universe_history)
-    selected = _select_top(panel, top_n)
+    selected = select_top(panel, top_n)
 
     # Known-at: GDHS is T_AFTER_CLOSE (same as daily_basic), stock_daily is T_CLOSE
     selected["known_at"] = data_provider.known_at(

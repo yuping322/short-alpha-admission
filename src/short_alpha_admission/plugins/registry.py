@@ -3,33 +3,28 @@ from __future__ import annotations
 from pathlib import Path
 from dataclasses import replace
 from ..contracts.strategy import StrategySpec
-from .discovery import discover, load_catalog, plugin_metadata
+from .discovery import load_single_catalog, plugin_metadata
 
 
-def _catalog(project_root: Path):
-    entries = discover("short_alpha_admission.registry", project_root=project_root)
-    if not entries:
-        raise RuntimeError(
-            "no strategy extension is installed; install the sibling extensions project "
-            "with `pip install -e ./extensions`"
-        )
-    catalogs = [
-        load_catalog(entry, kind="strategy", required_methods=("build_registry", "resolve_registry"))
-        for entry in entries
-    ]
-    if len(catalogs) != 1:
-        raise RuntimeError("multiple strategy catalogs are installed; use one catalog extension")
-    return catalogs[0], plugin_metadata(entries[0], catalogs[0])
+def _catalog():
+    loaded = load_single_catalog(
+        "short_alpha_admission.registry",
+        kind="strategy catalog",
+        required_methods=("build_registry", "resolve_registry"),
+    )
+    assert loaded is not None
+    entry, catalog = loaded
+    return catalog, plugin_metadata(entry, catalog)
 
 
 def build_registry(project_root: Path) -> dict[str, StrategySpec]:
-    catalog, metadata = _catalog(Path(project_root))
+    catalog, metadata = _catalog()
     registry = dict(catalog.build_registry(Path(project_root)))
     return {key: _stamp(spec, metadata) for key, spec in registry.items()}
 
 
 def resolve_registry(project_root: Path, strategy_ids: list[str] | None = None) -> list[StrategySpec]:
-    catalog, metadata = _catalog(Path(project_root))
+    catalog, metadata = _catalog()
     return [_stamp(spec, metadata) for spec in catalog.resolve_registry(Path(project_root), strategy_ids)]
 
 

@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,15 +12,17 @@ import yaml
 
 PROJECT = Path(__file__).resolve().parents[1]
 WORKSPACE = PROJECT
-DEFAULT_RUN = "unified_four_strategy_long_v1_20260718c"
-DEFAULT_BOOK = "forward_paper_research_v18"
+DEFAULT_RUN = "framework_smoke_batch1_20260713b"
+DEFAULT_REVIEW = "four_strategy_baseline_20260713"
+DEFAULT_BOOK = "forward_paper_daily_v7_standalone_v1"
+DEFAULT_BASELINE = "four_strategy_baseline_20260713"
 DEFAULT_FORWARD_POLICY = "activation_policy.forward_holdout_v1.yaml"
 
-sys.path.insert(0, str(PROJECT / "src"))
-sys.path.insert(0, str(PROJECT / "ops"))
-from short_alpha_admission.baseline import compare_baseline
-from short_alpha_admission.paths import canonical_output_root
-from forward_paper_check import build_book_status
+from short_alpha_admission.artifacts.baseline import compare_baseline
+from short_alpha_admission.infrastructure.paths import canonical_output_root
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.plugins.resources import extension_resource
+from ops.forward_paper_check import build_book_status
 
 
 def _present(path: Path) -> dict[str, object]:
@@ -47,7 +47,7 @@ def _artifact_integrity(manifest_path: Path, artifact_name: str) -> dict[str, ob
         expected = (manifest.get("artifacts", {}) or {}).get(artifact_name)
     except (OSError, json.JSONDecodeError):
         return {"status": "BLOCK", "artifact": str(artifact), "reason": "invalid_manifest"}
-    actual = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    actual = sha256_file(artifact)
     return {
         "status": "PASS" if expected == actual else "BLOCK",
         "artifact": str(artifact),
@@ -107,7 +107,7 @@ def _all_artifacts_integrity(manifest_path: Path) -> dict[str, object]:
     artifacts = payload.get("artifacts") or {}
     for name, expected in artifacts.items():
         path = manifest_path.parent / name
-        actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+        actual = sha256_file(path) if path.exists() else None
         if actual != expected:
             mismatches.append(name)
     return {
@@ -143,7 +143,9 @@ def _classify_baseline_change(identity: dict[str, object]) -> dict[str, object]:
         "status": identity.get("status", "UNKNOWN"),
         "categories": sorted(categories),
         "interpretation": interpretation,
-        "direct_strategy_comparison_allowed": interpretation == "STRATEGY_CHANGE_ONLY",
+        "direct_strategy_comparison_allowed": interpretation in {
+            "UNCHANGED_CONTRACT", "STRATEGY_CHANGE_ONLY",
+        },
     }
 
 
@@ -151,6 +153,50 @@ def _latest_regime_snapshot(workspace: Path) -> Path | None:
     root = canonical_output_root(workspace) / "regime_checks"
     candidates = sorted(root.glob("trade_date=*/regime_snapshot.json"))
     return candidates[-1] if candidates else None
+
+
+def audit_blockers(checks: dict[str, object]) -> list[str]:
+    """Return every evidence check that prevents a complete research package."""
+    blockers: list[str] = []
+    pass_checks = (
+        "run_complete",
+        "fixed_html",
+        "html_manifest",
+        "html_manifest_integrity",
+        "run_manifest_contract",
+        "run_manifest_artifacts_integrity",
+        "oos_period_boards",
+        "yearly_board",
+        "health_board",
+        "lhb_diagnosis",
+        "lhb_horizon_diagnosis",
+        "strategy_disposition",
+        "gate_holdout",
+        "market_regime_snapshot",
+    )
+    for name in pass_checks:
+        if (checks.get(name) or {}).get("status") != "PASS":
+            blockers.append(name)
+
+    baseline = checks.get("baseline_identity") or {}
+    if baseline.get("status") not in {"UNCHANGED", "CHANGED"}:
+        blockers.append("baseline_identity")
+    classification = checks.get("baseline_change_classification") or {}
+    if (
+        classification.get("status") not in {"UNCHANGED", "CHANGED"}
+        or classification.get("interpretation")
+        not in {"UNCHANGED_CONTRACT", "STRATEGY_CHANGE_ONLY"}
+    ):
+        blockers.append("baseline_change_classification")
+    if (checks.get("forward_gate_policy") or {}).get("status") != "FROZEN_CANDIDATE":
+        blockers.append("forward_gate_policy")
+
+    paper = checks.get("forward_paper_book") or {}
+    if paper.get("status") not in {"READY", "READY_CLOSED"}:
+        blockers.append("forward_paper_book")
+    if int(paper.get("qualifying_forward_session_count", 0)) < 60:
+        blockers.append("forward_paper_sessions")
+    return blockers
 
 
 def build_audit(
@@ -218,16 +264,7 @@ def build_audit(
     paper = build_book_status(book_dir, PROJECT)
     checks["forward_paper_book"] = paper
     checks["market_regime_snapshot"] = _present(regime_snapshot) if regime_snapshot else {"status": "NOT_PROVIDED"}
-    blockers = [
-        "html_manifest_integrity" if checks["html_manifest_integrity"].get("status") != "PASS" else None,
-        "run_manifest_contract" if checks["run_manifest_contract"].get("status") != "PASS" else None,
-        "run_manifest_artifacts_integrity" if checks["run_manifest_artifacts_integrity"].get("status") != "PASS" else None,
-        "oos_period_boards" if checks["oos_period_boards"].get("status") != "PASS" else None,
-        "yearly_board" if checks["yearly_board"].get("status") != "PASS" else None,
-        "gate_holdout" if checks["gate_holdout"].get("status") != "PASS" else None,
-        "forward_paper_sessions" if paper.get("qualifying_forward_session_count", 0) < 60 else None,
-    ]
-    blockers = [item for item in blockers if item]
+    blockers = audit_blockers(checks)
     return {
         "schema_version": "research_completion_audit/1.0",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -241,17 +278,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", default=DEFAULT_RUN)
     parser.add_argument("--book-id", default=DEFAULT_BOOK)
-    parser.add_argument("--baseline-name", default="current_research_four_strategy_v2")
+    parser.add_argument("--baseline-name", default=DEFAULT_BASELINE)
     parser.add_argument("--review-dir", help="versioned longitudinal review directory; defaults to the fixed baseline review")
     parser.add_argument("--output")
     args = parser.parse_args()
     state = canonical_output_root(PROJECT)
     run_dir = state / "runs" / args.run_id
-    html_dir = Path(args.review_dir).expanduser() if args.review_dir else state / "longitudinal" / args.run_id
+    if args.review_dir:
+        html_dir = Path(args.review_dir).expanduser()
+    else:
+        review_name = DEFAULT_REVIEW if args.run_id == DEFAULT_RUN else args.run_id
+        html_dir = state / "longitudinal" / review_name
     book_dir = state / "paper" / args.book_id
     registry = state / "baseline_registry.json"
     regime = _latest_regime_snapshot(WORKSPACE)
-    forward_policy = PROJECT / "config/regime" / DEFAULT_FORWARD_POLICY
+    forward_policy = extension_resource("config", "regime", DEFAULT_FORWARD_POLICY)
     output = Path(args.output).expanduser() if args.output else state / "audits/research_completion_audit.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     payload = build_audit(run_dir, html_dir, book_dir, registry, args.baseline_name, regime, forward_policy)

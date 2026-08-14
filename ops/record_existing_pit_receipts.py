@@ -24,7 +24,9 @@ def _columns(path: Path) -> set[str]:
     return set(pq.ParquetFile(path).schema.names)
 
 
-def validate_existing_pit_sources(data_root: Path, trade_date: str) -> dict[str, str]:
+def validate_existing_pit_sources(
+    data_root: Path, trade_date: str, *, require_fresh_raw: bool = False,
+) -> dict[str, str]:
     date = pd.Timestamp(trade_date).normalize()
     gdhs = data_root / "tushare" / "gdhs_daily_rebuilt.parquet"
     universe = data_root / "tushare" / "index_weight" / "csi1000_pit.parquet"
@@ -41,6 +43,45 @@ def validate_existing_pit_sources(data_root: Path, trade_date: str) -> dict[str,
         raise RuntimeError(f"GDHS PIT panel has no rows for {trade_date}")
     if current["source_ann_date"].gt(date).any():
         raise RuntimeError("GDHS PIT panel contains a future announcement")
+    raw_receipt = data_root / "tushare" / "gdhs_refresh_receipt.json"
+    raw_detail = "raw_refresh_unverified"
+    if raw_receipt.is_file():
+        try:
+            raw_payload = json.loads(raw_receipt.read_text(encoding="utf-8"))
+            raw_observed = pd.Timestamp(raw_payload["observed_at"])
+            if raw_observed.tzinfo is not None:
+                raw_observed = raw_observed.tz_convert(SHANGHAI).tz_localize(None)
+            raw_ok = (
+                raw_payload.get("status") == "PASS"
+                and raw_payload.get("holdernumber_complete") is True
+                and raw_payload.get("top10_complete") is True
+                and raw_observed.normalize() >= date
+            )
+            raw_detail = f"raw_observed_at={raw_observed.isoformat()}"
+        except (KeyError, ValueError, json.JSONDecodeError):
+            raw_ok = False
+    else:
+        raw_ok = False
+    if require_fresh_raw and not raw_ok:
+        raise RuntimeError("GDHS raw announcement caches were not freshly and completely observed")
+
+    fina_receipt = data_root / "tushare" / "fina_indicator_refresh_receipt.json"
+    fina_raw_detail = "raw_refresh_unverified"
+    try:
+        fina_payload = json.loads(fina_receipt.read_text(encoding="utf-8"))
+        fina_observed = pd.Timestamp(fina_payload["observed_at"])
+        if fina_observed.tzinfo is not None:
+            fina_observed = fina_observed.tz_convert(SHANGHAI).tz_localize(None)
+        fina_raw_ok = (
+            fina_payload.get("status") == "PASS"
+            and fina_payload.get("complete") is True
+            and fina_observed.normalize() >= date
+        )
+        fina_raw_detail = f"raw_observed_at={fina_observed.isoformat()}"
+    except (OSError, KeyError, ValueError, json.JSONDecodeError):
+        fina_raw_ok = False
+    if require_fresh_raw and not fina_raw_ok:
+        raise RuntimeError("financial indicator raw cache was not freshly and completely observed")
 
     required_universe = {"snapshot_date", "stock_code", "weight"}
     if not universe.is_file() or not required_universe.issubset(_columns(universe)):
@@ -56,8 +97,8 @@ def validate_existing_pit_sources(data_root: Path, trade_date: str) -> dict[str,
         raise RuntimeError("financial indicator PIT cache is missing or has an invalid schema")
 
     return {
-        "gdhs_daily": f"rows_for_trade_date={len(current)}",
-        "fina_indicator": f"parquet_files={len(fina_files)}",
+        "gdhs_daily": f"rows_for_trade_date={len(current)};{raw_detail}",
+        "fina_indicator": f"parquet_files={len(fina_files)};{fina_raw_detail}",
         "universe_csi1000_pit": f"latest_snapshot={eligible.max().date()}",
     }
 
@@ -82,7 +123,9 @@ def record_receipts(
     if not same_day_observation and not allow_historical_catchup:
         raise RuntimeError("PIT receipts may only be recorded after 15:00 CST on the same trade date")
 
-    evidence = validate_existing_pit_sources(data_root, trade_date)
+    evidence = validate_existing_pit_sources(
+        data_root, trade_date, require_fresh_raw=same_day_observation,
+    )
     receipt_path = data_root / "source_publish_times.json"
     payload: dict[str, object] = {}
     observed_at = local_now.isoformat()
@@ -111,7 +154,7 @@ def record_receipts(
                     f"pit-receipt-{trade_date}"
                     if same_day_observation else f"late-catchup-pit-receipt-{trade_date}"
                 ),
-                "payload_sha256": evidence_hash,
+                "artifact_sha256": evidence_hash,
                 "evidence": evidence.get(dataset),
             })
         payload["pit_evidence"] = receipt_evidence

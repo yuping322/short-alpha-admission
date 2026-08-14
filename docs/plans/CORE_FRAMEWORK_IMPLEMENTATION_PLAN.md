@@ -1,6 +1,6 @@
 # 通用框架实施技术方案
 
-> 文档状态：阶段实施计划。完成度以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准，未实现的目录或接口不得视为现状。
+> 文档状态：历史阶段实施计划（2026-07-13）。完成度以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准；本文中的旧目录、版本和入口仅作迁移依据，不是当前实现清单。
 
 盘点日期：`2026-07-13`。
 
@@ -96,7 +96,7 @@ src/short_alpha_admission/
   runner.py                   # 通用编排，不写策略专属逻辑
 ```
 
-现有 `run_multi_admission.py` 和 `run_paper.py` 保持薄入口。Industry Heat 专项 `run_admission.py` 只保留回归用途，公共能力迁出后不再扩展。
+运行入口已收敛为 `short-alpha-admission run` 和 `short-alpha-admission paper`；历史专项入口已删除。
 
 ## 5. 核心契约
 
@@ -363,7 +363,7 @@ active-day overlap
 
 正式 snapshot 使用固定可观察维度：趋势、波动、流动性、涨跌停生态、行业扩散、修复和压力。每个特征包含 value、as-of、known-at、source fingerprint 和 health status。
 
-市场阈值来自版本化 `config/regime/definitions.yaml`，本项目不搜索阈值。历史 replay 必须逐日只用当时数据，验证未来数据变化不会改写旧 snapshot。
+市场阈值来自扩展包内版本化的 regime policy，本项目不搜索阈值。历史 replay 必须逐日只用当时数据，验证未来数据变化不会改写旧 snapshot。
 
 输出：
 
@@ -551,7 +551,7 @@ activation/...
 
 | Batch | 状态 | 交付物/边界 |
 |---|---|---|
-| 1 配置、卡片、资金口径 | 已完成第一版 | `config.py`、`cards.py`、固定 `admission.yaml`、scenario/portfolio 校验 |
+| 1 配置、卡片、资金口径 | 已完成第一版 | `config/runtime.py`、`config/card_loader.py`、固定 `paper_roster_v1.yaml`、scenario/portfolio 校验 |
 | 2 Data Catalog、PIT、健康 | 已完成第一版 | `data_catalog.py`、`pit.py`、`data_snapshot.json`、`data_health_board.csv`；源公告时间仍由数据源决定，WARN 不会被隐藏 |
 | 3 执行与账本 | 已完成第一版 | 手数取整、部分成交、参与率、执行状态、tranche、turnover、两种超额 |
 | 4 单策略终审 | 已完成第一版 | period/year、执行/capacity、统一 cost/entry 场景输出 |

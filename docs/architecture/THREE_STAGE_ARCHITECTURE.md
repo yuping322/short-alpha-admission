@@ -1,6 +1,6 @@
 # 三阶段运行与 Python 包架构技术方案
 
-> 文档状态：架构方案与当前实现说明（2026-08-04）。稳定核心与 `extensions/` 扩展项目的第一版拆分已经完成；本文定义冻结边界、三阶段状态和后续新增内容的放置规则。兼容门面仍保留旧 import 路径，但不再承载业务实现。
+> 文档状态：架构方案与当前实现说明（2026-08-10）。稳定核心与 `extensions/` 扩展项目的拆分已经完成；旧 import 和根目录资源兼容层已经删除。
 >
 > 配套文档：[PYTHON_LAYERING.md](PYTHON_LAYERING.md) 负责依赖方向和维护约束；本文负责定义稳定核心与扩展项目的最终归属。
 
@@ -48,6 +48,11 @@ review_decision    = OK | REJECT | NO_DECISION | null
 
 后续阶段没有发生时使用 `null`，不额外制造 `NOT_RUN`、`SKIPPED` 等容易扩散的状态。
 
+Paper 账本里的单策略明细可以有 `READY`、`NO_SIGNAL`、`DATA_BLOCKED`、
+`FAILED`、`NOT_RUN`、`OBSERVATION_ONLY` 等诊断标签；它们只说明该策略在该日的局部产物，
+不改变 Run manifest 的三阶段状态。旧 session 中的 `RESEARCH_ONLY` 只按历史
+兼容值读取，当前 runner 不再写入该标签。
+
 ### 2.2 阶段逐级进入
 
 - 只有 `preflight_status=READY` 才能开始正式运行；
@@ -78,7 +83,7 @@ Review 只读取已成功提交的不可变 RunBundle。Review 不重新生成�
 
 ### 2.7 核心依赖扩展协议，不依赖具体扩展
 
-核心业务只认识稳定的 StrategyPlugin、DataSourcePlugin 等协议。扩展项目依赖核心协议并实现它们；核心业务实现不得反向 import `short_alpha_admission_extensions`，只有旧路径兼容门面和源码 checkout fallback 可以懒加载扩展。
+核心业务只认识稳定的 StrategyPlugin、DataSourcePlugin 等协议。扩展项目依赖核心协议并实现它们；核心业务实现不得反向 import `short_alpha_admission_extensions`，源码 checkout 通过插件发现机制加载扩展。
 
 ```text
 允许：short_alpha_admission_extensions -> short_alpha_admission.contracts
@@ -503,7 +508,6 @@ short-alpha-admission/
 │   │       ├── policies/
 │   │       ├── integrations/
 │   │       └── resources/                 # wheel 随包发布的变动资源
-│   ├── resources -> src/.../resources     # checkout 兼容软链接
 │   └── tests/                             # 每个策略和数据源自己的测试
 └── docs/
 ```
@@ -515,6 +519,10 @@ short-alpha-admission/
 ```text
 src/short_alpha_admission/
 ├── cli.py
+├── commands/
+│   ├── admission.py
+│   ├── paper.py
+│   └── review.py
 ├── entry/
 │   ├── runner.py
 │   └── runner_integration.py
@@ -525,10 +533,6 @@ src/short_alpha_admission/
 ├── config/
 │   ├── runtime.py
 │   ├── card_loader.py
-│   ├── cards.py (compatibility facade)
-│   ├── spec.py (compatibility facade)
-│   ├── schema.py (compatibility facade)
-│   ├── paths.py (compatibility facade)
 │   └── profiles.py
 ├── contracts/
 │   ├── status.py
@@ -546,27 +550,13 @@ src/short_alpha_admission/
 │   ├── health.py
 │   ├── release.py
 │   ├── pit.py
-│   └── market/
-│       ├── contracts.py
-│       ├── provider.py
-│       ├── runtime.py
-│       └── local_tushare.py (compatibility facade)
+│   └── pit_st.py
 ├── market_data/
 │   ├── contracts.py
 │   ├── provider.py
 │   └── runtime.py
 ├── control/
-│   ├── regime.py                 # compatibility facade; implementation in extensions
-│   ├── activation.py             # compatibility facade; implementation in extensions
-│   ├── allocation.py
-│   └── rotation.py               # compatibility facade; implementation in extensions
-├── decision/                 # public compatibility namespace over control/review
-│   ├── decision.py
-│   ├── regime.py
-│   ├── activation.py
-│   ├── risk.py
-│   ├── rotation.py
-│   └── registry.py
+│   └── allocation.py
 ├── execution/
 │   ├── simulator.py
 │   ├── accounting.py
@@ -601,7 +591,6 @@ src/short_alpha_admission/
 │   ├── validate.py
 │   └── publish.py
 ├── reporting/
-├── integrations/
 └── infrastructure/
     └── paths.py
 ```
@@ -612,7 +601,7 @@ src/short_alpha_admission/
 - 手工维护的具体策略 registry；
 - Tushare、Akshare 等具体数据源实现及其可选依赖；
 - 某个策略专属的 Strategy Card、profile 和参数文件；
-- 具体的 regime、activation、rotation 和其他会频繁调整的 policy 实现；核心 `control/` 只保留兼容门面与稳定执行契约，具体实现由 `extensions` 的 policy catalog 提供；
+- 具体的 regime、activation、rotation 和其他会频繁调整的 policy 实现；它们由 `extensions` 的 policy catalog 提供；
 - 外部系统的具体 bridge 实现。
 
 ### 8.2 高频扩展项目
@@ -621,6 +610,8 @@ src/short_alpha_admission/
 
 ```text
 extensions/src/short_alpha_admission_extensions/
+├── commands/
+│   └── data_refresh.py
 ├── strategies/
 │   ├── industry_heat.py
 │   ├── small_cap_fusion.py
@@ -633,13 +624,11 @@ extensions/src/short_alpha_admission_extensions/
 ├── policies/
 │   ├── regime.py
 │   ├── activation.py
-│   └── rotation.py
 └── integrations/
     └── analysis_v2_bridge.py
 ```
 
-`resources/` 位于扩展包内部，根目录下的同名路径只是源码 checkout 的软链接；
-这样独立安装扩展 wheel 时，策略卡、profile 和运行配置仍会随扩展版本一起发布。
+`resources/` 只位于扩展包内部。源码 checkout 和扩展 wheel 都读取同一个规范资源树，不再维护额外软链接。
 
 策略卡和 profile 与具体策略一起放在扩展项目资源目录中。新增策略时只增加策略模块、Strategy Card、entry point 和扩展测试；新增数据源时只增加 source adapter、source definition、entry point 和扩展测试。
 
@@ -680,9 +669,12 @@ Gate 阈值如会随运营调整，应作为版本化 policy/profile 放在扩�
 
 ### 9.4 `contracts/`
 
-**负责：** RuntimeSpec、StrategyCard、SignalBoard、ExecutionRecord 等跨包数据契约和纯结构校验。
+**负责：** RuntimeSpec、SignalBoard、ExecutionRecord、插件协议等跨包数据契约和纯结构校验。
 
 **禁止：** 文件 I/O、外部服务、策略计算和报告生成。
+
+Strategy Card 的 YAML 读取和运行时一致性检查属于 `config/card_loader.py`；
+`contracts/` 只定义跨包传递所需的纯类型和协议，避免把文件加载职责混进契约层。
 
 ### 9.5 `plugins/`
 
@@ -704,7 +696,7 @@ Gate 阈值如会随运营调整，应作为版本化 policy/profile 放在扩�
 
 ### 9.8 `control/`
 
-**负责：** 定义市场控制、启停、基础权重和风险预算的稳定执行框架，消费扩展项目提供的版本化 policy，输出 AllocationPlan。`regime.py`、`activation.py`、`rotation.py` 在核心中只是旧路径兼容门面。
+**负责：** 提供稳定的基础权重分配。市场状态、启停和 rotation policy 由扩展项目提供，并通过 policy catalog 发现。
 
 **禁止：** 在核心中硬编码经常变化的 regime 或 rotation 策略；禁止完整历史回测、成交细节和事后准入结论。
 
@@ -794,7 +786,7 @@ optional_dependencies
 [project]
 name = "short-alpha-admission-extensions"
 version = "0.1.0"
-dependencies = ["short-alpha-admission>=0.2,<1.0"]
+dependencies = ["short-alpha-admission>=0.1.30,<1.0"]
 
 [project.entry-points."short_alpha_admission.registry"]
 catalog = "short_alpha_admission_extensions.registry:plugin"
@@ -917,7 +909,11 @@ reporting   -/-> formal decision calculation
 
 扩展依赖核心的公开 contracts 是允许的；核心通过 entry point 元数据加载扩展对象，不构成对扩展包的源码依赖。
 
-## 12. 当前模块到目标项目的归属
+## 12. 当前模块到目标项目的归属（历史映射）
+
+> 本节是迁移过程记录，不是当前目录清单。当前路径以本章的稳定边界、
+> [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) 和代码本身为准；其中的旧模块名
+> 只用于解释当时如何拆分，不能作为新的 import 或运行入口。
 
 | 当前模块 | 目标位置 | 说明 |
 |---|---|---|
@@ -928,9 +924,9 @@ reporting   -/-> formal decision calculation
 | `spec.py` | `contracts/runtime.py` | RuntimeSpec 是跨层契约 |
 | `schema.py` | `contracts/signals.py` | SignalBoard 是业务交接契约，不是普通配置 |
 | `cards.py` | 核心 `contracts/strategy_card.py` + `config/card_loader.py` | 分开跨层数据契约与通用 YAML/hash 加载 |
-| 根目录 `strategy_cards/` | `extensions/resources/strategy_cards/` | 策略专属资源随策略扩展发布 |
-| 根目录 `config/strategy_profiles/` | `extensions/resources/profiles/` | 高频变化的策略 roster/profile 不进入核心包；根路径只保留兼容软链接 |
-| 根目录 `config/*.yaml`、`config/regime/` | `extensions/resources/config/` | admission roster、regime policy、研究 artifact 随扩展项目版本化 |
+| 已删除的根目录 `strategy_cards/` | `extensions/src/short_alpha_admission_extensions/resources/strategy_cards/` | 策略专属资源只有一个真实来源 |
+| 已删除的根目录 `config/strategy_profiles/` | `extensions/src/short_alpha_admission_extensions/resources/profiles/` | 高频变化的策略 roster/profile 不进入核心包 |
+| 已删除的根目录 `config/*.yaml`、`config/regime/` | `extensions/src/short_alpha_admission_extensions/resources/config/` | admission roster、regime policy、研究 artifact 随扩展项目版本化 |
 | `data.py` | `data/api.py` | 系统只读数据门面 |
 | `data_catalog.py` | `data/catalog.py` | 数据目录与快照 |
 | `data_release.py` | `data/release.py` | 移动前先移除对 `paper._source_health` 的反向依赖 |
@@ -944,7 +940,6 @@ reporting   -/-> formal decision calculation
 | `regime.py` | 核心 `control/engine.py` + `extensions/.../policies/regime.py` | 稳定执行框架与变化规则分开 |
 | `activation.py` | 核心 `control/engine.py` + `extensions/.../policies/activation.py` | 启停 policy 版本化发布 |
 | `allocation.py` | `control/allocation.py` | 资金分配 |
-| `rotation.py` | `extensions/.../policies/rotation.py` | 风格和策略倾斜属于变化 policy |
 | `execution.py` | `execution/config.py` + `execution/simulator.py` | 配置与成交模拟分开 |
 | `accounting.py` | `execution/accounting.py` | admission 和 paper 共享 |
 | `risk.py` | `execution/risk.py` | 纯检查与文件写入应进一步分开 |
@@ -1001,14 +996,14 @@ CLI 退出码固定为 `3`；若异常在 CLI 边界直接传播，任何非零�
 2. 配置、数据、执行、复核、paper、产物和 workflow 按职责进入核心包；
 3. 具体策略、数据源适配器、策略卡、profile、roster 和 regime 资源进入 `extensions/`；
 4. 核心 registry 改为 entry point 发现，RunPlan/Manifest 记录扩展版本和源码指纹；
-5. 旧 import 路径保留为兼容门面，门面不再保存具体策略或供应商实现；
+5. 旧 import 路径和根目录资源软链接已经删除；
 6. 已通过完整回归测试后，核心进入 API 冻结。
 
 以后新增或频繁调整内容必须遵循：
 
 1. 新策略只改 `extensions/src/.../strategies/`、对应 Strategy Card/profile 和扩展测试；
 2. 新数据源只改 `extensions/src/.../data_sources/`、source definition 和扩展测试；
-3. 新的阈值、roster 或参数版本只改 `extensions/resources/`；
+3. 新的阈值、roster 或参数版本只改 `extensions/src/short_alpha_admission_extensions/resources/`；
 4. 核心只接受向后兼容的 bug/security 修复；业务新增不得修改核心；
 5. 如确需修改核心契约，先升级 plugin API/核心版本，再同步迁移扩展，不在策略迭代中顺手改语义。
 
@@ -1028,7 +1023,7 @@ CLI 退出码固定为 `3`；若异常在 CLI 边界直接传播，任何非零�
 - 只有本文列出的五种最终状态；
 - `REJECT` 和 `NO_DECISION` 在数据、CLI 退出码和报告中明确区分；
 - Strategy 只输出 SignalBoard；
-- 核心业务源码中不存在具体策略 ID、数据源 ID 或扩展包 import；兼容门面和 checkout fallback 的懒加载不算业务依赖；
+- 核心业务源码中不存在具体策略 ID、数据源 ID 或直接扩展包 import；扩展只通过已安装 distribution 的 entry point 发现，不存在 checkout fallback；
 - 新增一个策略只改 `extensions/`，核心 `git diff` 必须为空；
 - 新增一个数据源只改 `extensions/`，核心 `git diff` 必须为空；
 - 扩展项目具有独立 `pyproject.toml`、版本、依赖和测试；

@@ -144,6 +144,8 @@ def execute_screening(
                         row["mean_forward_return"] = float(measured.mean())
                         returns.extend(float(value) for value in measured)
             rows.append(row)
+    except ModuleNotFoundError:
+        raise
     except Exception as exc:
         return {
             "status": "FAIL",

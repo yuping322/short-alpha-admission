@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -8,16 +7,13 @@ import pandas as pd
 import pytest
 
 
-OPS = Path(__file__).resolve().parents[1] / "ops"
-if str(OPS) not in sys.path:
-    sys.path.insert(0, str(OPS))
+from ops.regime_check import _cascade_research_snapshot, _coverage_health, _trailing_continuity_health
 
-from regime_check import _cascade_research_snapshot, _coverage_health, _trailing_continuity_health
-
-from short_alpha_admission.cascade_model import CascadeModelError
+from short_alpha_admission_extensions.research.cascade_model import CascadeModelError
+from short_alpha_admission.plugins.resources import extension_resource
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-PLACEHOLDER_CASCADE_CONFIG = PROJECT_ROOT / "config" / "regime" / "cascade_lr_v1.json"
+PLACEHOLDER_CASCADE_CONFIG = extension_resource("config", "regime", "cascade_lr_v1.json")
 
 
 class _FakeBenchmarkProvider:
@@ -50,7 +46,7 @@ class TestCascadeResearchSnapshot:
     def test_frozen_artifact_produces_observe_only_snapshot(self, tmp_path):
         import hashlib
         import json
-        from short_alpha_admission.cascade_features import FEATURE_COLUMNS
+        from short_alpha_admission_extensions.research.cascade_features import FEATURE_COLUMNS
 
         feature_order = list(FEATURE_COLUMNS)
         targets = {

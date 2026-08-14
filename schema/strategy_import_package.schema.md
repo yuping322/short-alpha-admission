@@ -32,7 +32,7 @@ reproduce_reference_command (可选，仅记录，不执行)
 | `trial_census.json` | 搜索总数、范围、选择过程和完整性声明 |
 | `evidence_summary.md` | 已验证范围和明确未验证项 |
 
-如果 `evidence_summary` 或 `reference_metrics` 声称使用 DSR/PBO/FDR，`trial_metrics.parquet` 也变为必需 Artifact。其字段和证据等级见 [trial_census.schema.md](trial_census.schema.md)。`trial_census.json` 缺失时 import validation 输出 `DataBlocked`，不把它误写成策略逻辑 Reject；census 存在但不完整时，按完整性设置 `overfitting_evidence_status`，相关统计不得作为 Promote 正面证据。
+如果 `evidence_summary` 或 `reference_metrics` 声称使用 DSR/PBO/FDR，`trial_metrics.parquet` 也变为必需 Artifact。其字段和证据等级见 [trial_census.schema.md](trial_census.schema.md)。`trial_census.json` 缺失时，迁入复核不能形成 `OK`，应记录为 `NO_DECISION`，不把它误写成策略逻辑 `REJECT`；census 存在但不完整时，按完整性设置 `overfitting_evidence_status`，相关统计不得作为正面证据。
 
 ## 3. source_quality
 
@@ -41,9 +41,9 @@ reproduce_reference_command (可选，仅记录，不执行)
 - `external_research`：外部研究结果，尚未由本项目重算；
 - `import_validated`：schema/PIT/信号重建通过；
 - `admission_validated`：统一执行、会计、lockbox 通过；
-- `paper/live`：有对应运行证据。
+- `paper_observed`：有对应 paper 观察证据；当前没有 live 运行阶段。
 
-只有 `admission_validated` 及以上可以进入 activation policy；`external_unverified/proxy` 不能升级到 paper/live。
+只有完成正式复核的版本才能由人工加入 paper profile；`external_unverified/proxy` 不能进入正式 paper 观察。
 
 ## 4. 参数档案字段
 

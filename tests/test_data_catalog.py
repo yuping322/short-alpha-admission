@@ -5,17 +5,12 @@ Item 3c/3d — Data freshness rules and unit contract checks.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pandas as pd
 
 _HERE = Path(__file__).resolve().parent.parent
-_SRC = _HERE / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
-
-from short_alpha_admission.data_catalog import (
+from short_alpha_admission.data.catalog import (
     FRESHNESS_RULES,
     SourceSnapshot,
     check_freshness,
@@ -23,6 +18,7 @@ from short_alpha_admission.data_catalog import (
     verify_publish_time_assumption,
     snapshot_sources,
 )
+from short_alpha_admission.config.card_loader import load_card
 
 
 # ── Tests: FRESHNESS_RULES constants ─────────────────────────────────────
@@ -33,7 +29,7 @@ class TestFreshnessRules:
     def test_required_sources_present(self):
         required = {
             "stock_daily", "stk_limit", "daily_basic", "moneyflow", "benchmark_csi1000",
-            "e5c_factor_cache", "option_pcr", "st_flags_pit", "universe_csi1000_pit",
+            "option_pcr", "st_flags_pit", "universe_csi1000_pit",
             "lhb_detail_summary",
         }
         for src in required:
@@ -51,6 +47,14 @@ class TestFreshnessRules:
         bench = FRESHNESS_RULES["benchmark_csi1000"]
         daily = FRESHNESS_RULES["stock_daily"]
         assert bench["required_gap_calendar_days"] <= daily["required_gap_calendar_days"]
+
+    def test_executable_e5c_cards_declare_every_tradable_universe_source(self):
+        cards = _HERE / "extensions" / "src" / "short_alpha_admission_extensions" / "resources" / "strategy_cards"
+        required = {"stk_limit", "st_flags_pit", "universe_csi1000_pit"}
+        for name in ("e5c.yaml", "e5c_e6_gate_60_40.yaml"):
+            card = load_card(cards / name)
+            sources = {str(item.get("logical_name")) for item in card.data_sources}
+            assert required.issubset(sources)
 
     def test_industry_pit_canonical_alias_is_discoverable(self, tmp_path):
         path = tmp_path / "data" / "industry_pit" / "sw2021_membership_daily.parquet"
@@ -121,6 +125,41 @@ class TestFreshnessRules:
         snapshots = snapshot_sources(tmp_path, [Card()], "2021-01-04", "2021-01-04", provider=Provider())
         assert snapshots[0].status == "WARN"
         assert "pit_publish_timestamp_unavailable" in snapshots[0].issues
+
+    def test_provider_coverage_issue_blocks_existing_partitioned_source(self, tmp_path):
+        path = tmp_path / "data" / "tushare" / "namechange" / "sh_600000.parquet"
+        path.parent.mkdir(parents=True)
+        pd.DataFrame({
+            "name": ["浦发银行"], "start_date": ["19991110"], "end_date": [None],
+        }).to_parquet(path, index=False)
+
+        class Card:
+            data_sources = [{
+                "logical_name": "st_flags_pit",
+                "known_at": "T_after_close_policy",
+                "coverage_universe": "csi1000",
+            }]
+
+        class Provider:
+            carry_forward_sources = {"st_flags_pit"}
+
+            def source_files(self, _name):
+                return [path]
+
+            def source_required_columns(self, _name):
+                return set()
+
+            def source_coverage_issues(self, _name, _start, _end, _spec):
+                return ["pit_namechange_missing:1", "pit_namechange_missing_examples:sh.688007"]
+
+            def published_at(self, _name):
+                return None
+
+        snapshots = snapshot_sources(
+            tmp_path, [Card()], "2026-06-18", "2026-08-07", provider=Provider(),
+        )
+        assert snapshots[0].status == "BLOCK"
+        assert "pit_namechange_missing:1" in snapshots[0].issues
 
 
 # ── Tests: check_freshness (with mock provider) ──────────────────────────

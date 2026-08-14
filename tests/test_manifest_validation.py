@@ -2,16 +2,7 @@ from __future__ import annotations
 
 """Tests for manifest validation (Item 6d — Schema Contract Freeze)."""
 
-import sys
-from pathlib import Path
-
-# Ensure src is on sys.path
-_HERE = Path(__file__).resolve().parent.parent
-_SRC = _HERE / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
-
-from short_alpha_admission.runner_integration import validate_manifest
+from short_alpha_admission.workflows.integration import validate_manifest
 
 
 COMPLETE_MANIFEST = {

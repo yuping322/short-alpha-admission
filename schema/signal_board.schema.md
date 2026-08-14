@@ -31,7 +31,7 @@ run_id + strategy_id + strategy_version + signal_date + stock_code + signal_inst
 | `entry_model` | string | yes | `next_open/next_vwap/next_close/same_day_open/same_day_auction/same_day_intraday` |
 | `known_at` | timestamp+tz | yes | 最晚一项特征可知时间 |
 | `decision_at` | timestamp+tz | yes | 决策生成时间 |
-| `source_quality` | string | yes | `external_unverified/proxy/external_research/import_validated/admission_validated/paper/live` |
+| `source_quality` | string | yes | `external_unverified/proxy/external_research/import_validated/admission_validated/paper_observed`；当前没有 `live` |
 | `source_artifact` | string | yes | 输入 run ID 或相对 artifact 路径 |
 
 ## 3. 分类与追踪字段
@@ -77,7 +77,7 @@ run_id + strategy_id + strategy_version + signal_date + stock_code + signal_inst
 - ETF/基金/期货策略必须填 `security_code + asset_type`，并在进入正式多资产回测前单独评审；
 - `same_day_open/same_day_auction/same_day_intraday` 只能在 `decision_at < entry_at` 被严格证明时使用；
 - 竞价、排板、午盘卖出等策略如果没有对应分钟/竞价/tick 数据，必须 `source_quality=external_unverified` 或 `proxy`；
-- `is_proxy_signal=true` 的结果只能进入研究表，不能升级到 paper/live。
+- `is_proxy_signal=true` 的结果只能进入外部/迁入证据表，不能进入正式 paper 观察。
 
 ## 4. 执行字段不属于 signal_board
 

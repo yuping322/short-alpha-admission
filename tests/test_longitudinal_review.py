@@ -4,16 +4,16 @@ import json
 
 import pandas as pd
 
-from short_alpha_admission.longitudinal import _complete_forward_session_days, build_longitudinal_review
-from short_alpha_admission.review_health import health_check_board
-from short_alpha_admission.review_gate import (
+from short_alpha_admission.review.longitudinal import _complete_forward_session_days, build_longitudinal_review
+from short_alpha_admission.review.health import health_check_board
+from short_alpha_admission.review.gate import (
     activation_gate_board,
     forward_gate_board,
     forward_gate_evidence_status_board,
     gate_evidence_status_board,
     research_activation_plan,
 )
-from short_alpha_admission.review_lhb import lhb_horizon_diagnosis_board
+from short_alpha_admission.review.lhb import lhb_horizon_diagnosis_board
 from short_alpha_admission.config import PeriodSpec
 
 

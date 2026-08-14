@@ -89,7 +89,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/c7_regime_adaptive.py::build_c7_regime_adaptive
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/c7_regime_adaptive.py::build_c7_regime_adaptive
   notes: 'Batch2 wave-2 candidate (Tier 2 #1 in AMMUNITION_SOURCING_PLAN_20260720.md).
     Given the source''s -63.5% to -80.1% drawdown range, this card''s max_portfolio_weight
     is set low (5%) and activation gate constraints are expected to matter more

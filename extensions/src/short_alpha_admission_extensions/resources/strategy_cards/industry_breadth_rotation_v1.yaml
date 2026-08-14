@@ -76,7 +76,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/industry_breadth_rotation.py::build_industry_breadth_rotation
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/industry_breadth_rotation.py::build_industry_breadth_rotation
   notes: 'Batch3 Group D. Complement/opposite of industry_reversal_v1 (one buys
     beaten-down industries, this buys broadening ones) -- run both and compare.
     Reuses industry_signals.py. Exploratory: not OOS-tested in webcli.'

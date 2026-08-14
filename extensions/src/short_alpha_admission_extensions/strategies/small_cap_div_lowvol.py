@@ -9,19 +9,12 @@ import pandas as pd
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import rolling_price_volume_correlation
 from .small_cap_universe import apply_universe_history, load_universe
 
 
 STRATEGY_VERSION = "v1"
-
-
-def _rolling_price_volume_corr(panel: pd.DataFrame, window: int = 20) -> pd.Series:
-    pieces = []
-    for _, group in panel.groupby("stock_code", sort=False):
-        corr = group["close"].rolling(window, min_periods=10).corr(group["volume_shares"])
-        pieces.append(corr)
-    return pd.concat(pieces).reindex(panel.index) if pieces else pd.Series(index=panel.index, dtype=float)
 
 
 def build_small_cap_div_lowvol(
@@ -51,7 +44,7 @@ def build_small_cap_div_lowvol(
     )
     stock_groups = panel.groupby("stock_code", group_keys=False)
     panel["ret_1d"] = stock_groups["close"].pct_change(fill_method=None)
-    panel["price_volume_divergence"] = -_rolling_price_volume_corr(panel)
+    panel["price_volume_divergence"] = -rolling_price_volume_correlation(panel)
     panel["lowvol_20d"] = -stock_groups["ret_1d"].transform(
         lambda series: series.rolling(20, min_periods=10).std()
     )

@@ -60,7 +60,7 @@ evidence:
       vs baseline (75 signal days, full Sharpe 3.27): ~6x trade frequency, more stable short-window
     The regime gate expansion and alpha enhancements partially compensate the quality gap.
 
-expected_defects: [capacity_small, frequent_trading, cost_sensitive, industry_concentrated, weak_year_reverse, pcr_dependency, static_st_fallback, moneyflow_dependency]
+expected_defects: [capacity_small, frequent_trading, cost_sensitive, industry_concentrated, weak_year_reverse, pcr_dependency, moneyflow_dependency]
 risk_budget: {max_portfolio_weight: 0.30, max_single_name_weight: 0.10, max_industry_weight: 1.00}
 
 admission:
@@ -71,7 +71,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-14T23:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/industry_heat_enhanced.py::build_industry_heat_v4
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/industry_heat_enhanced.py::build_industry_heat_v4
   notes: |
     This is the V4+V1+V2 combined variant from v3 research. It replaces the
     binary on/off gate with a 3-tier regime and adds flow_ratio + resid_mom5

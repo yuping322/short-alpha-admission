@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data.api import require_unique
+from short_alpha_admission.data import require_unique
 
 
 def _exit_tradable(bar: pd.Series, block_limit_down: bool = True, block_suspended: bool = True) -> bool:
@@ -307,7 +307,7 @@ def daily_pnl(
     daily["entry_turnover"] = (daily["filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     daily["exit_turnover"] = (daily["exit_filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     daily["gross_turnover"] = daily["entry_turnover"] + daily["exit_turnover"]
-    # Retain turnover as a backward-compatible one-way convention.
+    # Canonical turnover is reported on a one-way basis.
     daily["one_way_turnover"] = daily["gross_turnover"] / 2.0
     daily["turnover"] = daily["one_way_turnover"]
     daily["nav"] = daily.groupby(["strategy_id", "strategy_version"])["net_return"].transform(lambda x: (1 + x).cumprod())

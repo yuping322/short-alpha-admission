@@ -13,7 +13,7 @@ Universe: CSI1000 domain (substituting the source's unconstrained
 all-A universe, per this registry's standing CSI1000-domain caveat),
 excluding ST, STAR-board (688xxx), and names with fewer than 250
 trading days of history in the read window (proxy for "listed <250
-days", same caveat as ``micro_cap_core.py``'s ``_has_min_history``).
+days", same caveat as ``micro_cap_core.py``'s ``_has_min_listing_history``).
 Additional floor: ``circ_mv_cny > 50e8`` (source says "circulating_cap
 >50", unit not made explicit in the community code; 50亿 CNY is the
 disclosed reading used here) and ``roe_waa > 0`` (fail-closed on
@@ -49,13 +49,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 from .quality_factors import merge_quality_into_panel
+from .tradable_universe import attach_pit_st_flags
 
 
 STRATEGY_VERSION = "v1"
@@ -73,7 +74,7 @@ MIN_CIRC_MV_CNY = 50e8
 MIN_HISTORY_TRADING_DAYS = 250
 
 
-def _has_min_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DAYS) -> pd.Series:
+def _has_oversold_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DAYS) -> pd.Series:
     order = panel.groupby("stock_code").cumcount() + 1
     return order >= min_days
 
@@ -99,25 +100,11 @@ def build_oversold_rebound(
     panel = panel[~panel["stock_code"].astype(str).str.startswith("688")].copy()
 
     db = data_provider.read("daily_basic", request)
-    if not db.empty:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "circ_mv_cny"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["circ_mv_cny"] = np.nan
+    panel = merge_required_features(panel, db, ["circ_mv_cny"], dataset_id="daily_basic")
 
-    st_pit = data_provider.read("st_flags_pit", request)
-    if not st_pit.empty:
-        panel = panel.merge(
-            st_pit[["stock_code", "trade_date", "is_st_pit"]],
-            on=["stock_code", "trade_date"], how="left",
-        )
-        panel["is_st_pit"] = panel["is_st_pit"].fillna(False)
-    else:
-        panel["is_st_pit"] = False
+    panel = attach_pit_st_flags(panel, data_provider, request)
 
-    panel["has_min_history"] = _has_min_history(panel)
+    panel["has_min_history"] = _has_oversold_history(panel)
 
     panel["ma55"] = panel.groupby("stock_code", group_keys=False)["close"].transform(
         lambda x: x.rolling(MA_WINDOW, min_periods=MA_WINDOW).mean(),
@@ -149,7 +136,9 @@ def build_oversold_rebound(
     )
     panel["right_side_confirmed"] = (panel["low_10"] - panel["low_60"]).abs().lt(1e-9)
 
-    panel = merge_quality_into_panel(panel, data_provider, request)
+    panel = merge_quality_into_panel(
+        panel, data_provider, request, required_columns=("roe_waa",),
+    )
 
     panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
     if panel.empty:

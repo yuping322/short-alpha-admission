@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -14,6 +16,40 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         print(f"review-server: {format % args}")
+
+    def do_GET(self) -> None:  # noqa: N802
+        """Serve only the selected packet's immutable static files."""
+        request_path = unquote(urlsplit(self.path).path)
+        packet_prefix = f"/{self.packet_name}"
+        if request_path in {packet_prefix, f"{packet_prefix}/"}:
+            relative = Path("index.html")
+        elif request_path.startswith(f"{packet_prefix}/"):
+            relative = Path(request_path[len(packet_prefix) + 1:])
+        else:
+            self.send_error(404)
+            return
+
+        packet_path = (self.packet_root / self.packet_name).resolve()
+        target = (packet_path / relative).resolve()
+        if target != packet_path and packet_path not in target.parents:
+            self.send_error(403)
+            return
+        if not target.is_file():
+            self.send_error(404)
+            return
+
+        try:
+            body = target.read_bytes()
+        except OSError:
+            self.send_error(404)
+            return
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/api/review-notes":

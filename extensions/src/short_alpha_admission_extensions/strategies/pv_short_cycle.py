@@ -33,8 +33,12 @@ from pathlib import Path
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
-from .rolling_ic_fusion import _cross_sectional_zscore, _industry_neutralize
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import (
+    attach_complete_industry,
+    cross_sectional_standardize,
+    industry_neutralize,
+)
 
 
 STRATEGY_VERSION = "v1"
@@ -49,10 +53,12 @@ TEAMCOIN_WINDOW = 20
 
 def _compute_f1_corr_close_vol(panel: pd.DataFrame) -> pd.Series:
     """F1: rank(-1 * ts_corr(close, volume, 5))."""
-    def _roll_corr(group: pd.DataFrame) -> pd.Series:
+    def _rolling_price_volume_correlation(group: pd.DataFrame) -> pd.Series:
         return group["close"].rolling(CORR_WINDOW, min_periods=3).corr(group["volume_shares"])
 
-    corr = panel.groupby("stock_code", group_keys=False)[["close", "volume_shares"]].apply(_roll_corr)
+    corr = panel.groupby("stock_code", group_keys=False)[["close", "volume_shares"]].apply(
+        _rolling_price_volume_correlation,
+    )
     corr.index = panel.index
     return -corr.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
@@ -125,25 +131,15 @@ def build_pv_short_cycle(
     }
     for fname, fvalues in factor_cols.items():
         zcol = f"{fname}_zscore"
-        panel[zcol] = _cross_sectional_zscore(fvalues, panel["trade_date"]).fillna(0.0)
+        panel[zcol] = cross_sectional_standardize(fvalues, panel["trade_date"]).fillna(0.0)
 
     factor_zcols = [f"{f}_zscore" for f in factor_cols]
 
     ind = data_provider.read("industry_pit", request)
-    if not ind.empty:
-        ind_map = ind.drop_duplicates(subset=["stock_code", "trade_date"])
-        panel = panel.merge(
-            ind_map[["stock_code", "trade_date", "industry_l2"]],
-            on=["stock_code", "trade_date"], how="left", validate="many_to_one",
-        )
-        for zcol in factor_zcols:
-            panel = _industry_neutralize(panel, zcol, "industry_l2")
-            ncol = f"{zcol}_neutral"
-            if ncol in panel.columns:
-                neutralized = panel[ncol].notna()
-                panel.loc[neutralized, zcol] = panel.loc[neutralized, ncol]
-    else:
-        panel["industry_l2"] = "UNKNOWN"
+    panel = attach_complete_industry(panel, ind)
+    for zcol in factor_zcols:
+        panel = industry_neutralize(panel, zcol, "industry_l2")
+        panel[zcol] = panel[f"{zcol}_neutral"]
 
     panel["score"] = panel[factor_zcols].mean(axis=1)
 
@@ -162,7 +158,7 @@ def build_pv_short_cycle(
     selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
 
     selected["known_at"] = data_provider.known_at(
-        ["stock_daily"], selected["trade_date"]
+        ["stock_daily", "industry_pit"], selected["trade_date"]
     )
     signals = normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),

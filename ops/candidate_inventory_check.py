@@ -3,13 +3,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
 
 import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT / "src"))
 
 from short_alpha_admission.config import load_config
 
@@ -29,7 +27,7 @@ def check_candidate_inventory(
     profile: Path,
     trade_date: str,
 ) -> dict[str, object]:
-    expected_allocations = [item for item in load_config(profile).allocations if item.enabled]
+    expected_allocations = [item for item in load_config(profile, project_root=PROJECT).allocations if item.enabled]
     expected = {item.strategy_id for item in expected_allocations}
     runnable_ids = {item.strategy_id for item in expected_allocations if _is_runnable(item)}
     inventory_only_ids = expected - runnable_ids
@@ -37,6 +35,21 @@ def check_candidate_inventory(
     shard_status: dict[str, str] = {}
     inventory_errors: list[str] = []
     health_errors: list[str] = []
+    combined_book = output_root / book_prefix
+    if (combined_book / "sessions").is_dir():
+        inventory_errors.append(f"combined_book_not_allowed:{combined_book}")
+    for candidate_book in output_root.glob(f"{book_prefix}_*"):
+        status_path = candidate_book / "sessions" / f"trade_date={trade_date}" / "strategy_status.csv"
+        if not status_path.is_file():
+            continue
+        try:
+            status_rows = pd.read_csv(status_path)
+        except (OSError, ValueError):
+            continue
+        if len(status_rows) > 1:
+            inventory_errors.append(
+                f"combined_book_not_allowed:{candidate_book}:strategy_rows={len(status_rows)}"
+            )
     for allocation in expected_allocations:
         strategy_id = allocation.strategy_id
         session = output_root / f"{book_prefix}_{strategy_id}" / "sessions" / f"trade_date={trade_date}"
@@ -105,7 +118,7 @@ def check_candidate_inventory(
     ] if not combined.empty else pd.DataFrame()
     if not not_run.empty:
         health_errors.append("runnable_not_run:" + ",".join(not_run["strategy_id"].astype(str)))
-    allowed = {"READY", "NO_SIGNAL", "RESEARCH_ONLY", "FAILED", "DATA_BLOCKED", "NOT_RUN"}
+    allowed = {"READY", "NO_SIGNAL", "OBSERVATION_ONLY", "FAILED", "DATA_BLOCKED", "NOT_RUN"}
     unknown = combined[~combined.get("status", pd.Series(dtype=str)).isin(allowed)] if not combined.empty else pd.DataFrame()
     if not unknown.empty:
         health_errors.append("unknown_strategy_status:" + ",".join(unknown["strategy_id"].astype(str)))

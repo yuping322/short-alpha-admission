@@ -58,12 +58,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 
 
 STRATEGY_VERSION = "v1"
@@ -96,13 +96,7 @@ def build_panic_rebound(
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
 
     db = data_provider.read("daily_basic", request)
-    if not db.empty:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "circ_mv_cny"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["circ_mv_cny"] = np.nan
+    panel = merge_required_features(panel, db, ["circ_mv_cny"], dataset_id="daily_basic")
 
     panel["prev_close"] = panel.groupby("stock_code", group_keys=False)["close"].shift(1)
     panel["rolling_max_10"] = panel.groupby("stock_code", group_keys=False)["close"].transform(

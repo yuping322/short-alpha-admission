@@ -15,8 +15,8 @@ from pathlib import Path
 import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
-from short_alpha_admission.registry import build_registry
-from short_alpha_admission.strategies.small_cap_quality_flow_fusion import (
+from short_alpha_admission.plugins.registry import build_registry
+from short_alpha_admission_extensions.strategies.small_cap_quality_flow_fusion import (
     build_small_cap_quality_flow_fusion,
     STRATEGY_VERSION,
 )

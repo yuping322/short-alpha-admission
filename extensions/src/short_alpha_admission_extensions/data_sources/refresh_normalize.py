@@ -7,6 +7,19 @@ import numpy as np
 import pandas as pd
 
 
+EMPTY_COLUMNS = {
+    "trade_calendar": ["exchange", "trade_date", "is_open", "pretrade_date"],
+    "stock_daily": ["stock_code", "trade_date", "open", "high", "low", "close", "volume", "amount", "pct_change", "vwap"],
+    "stk_limit": ["stock_code", "trade_date", "pre_close", "up_limit", "down_limit"],
+    "daily_basic": ["stock_code", "trade_date", "close", "pe", "pe_ttm", "pb", "total_mv", "circ_mv", "turnover_rate_f"],
+    "moneyflow": ["stock_code", "trade_date", "net_mf_amount"],
+    "benchmark_csi1000": ["trade_date", "close", "daily_return"],
+    "benchmark_zz500": ["trade_date", "close", "daily_return"],
+    "option_pcr": ["trade_date", "option_symbol", "pcr_volume"],
+    "industry_pit": ["stock_code", "trade_date", "industry_l2"],
+}
+
+
 def canonical_code(value: object) -> str:
     text = str(value).strip()
     if "." in text:
@@ -47,13 +60,13 @@ def _stock_day(frame: pd.DataFrame, dataset_id: str) -> pd.DataFrame:
 
 
 def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty and dataset_id != "lhb_detail_summary":
+        try:
+            return pd.DataFrame(columns=EMPTY_COLUMNS[dataset_id])
+        except KeyError as exc:
+            raise KeyError(f"unsupported refresh dataset: {dataset_id}") from exc
     if dataset_id in {"stock_daily", "stk_limit", "daily_basic", "moneyflow"}:
         return _stock_day(frame, dataset_id)
-    if dataset_id == "e5c_factor_cache":
-        out = frame.copy().rename(columns={"date": "trade_date", "symbol": "stock_code"})
-        out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
-        out["stock_code"] = out.get("stock_code", pd.Series("", index=out.index)).map(canonical_code)
-        return out.dropna(subset=["trade_date", "stock_code"])
     if dataset_id == "industry_pit":
         out = frame.copy()
         out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
@@ -112,7 +125,7 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
         return out[[column for column in ["exchange", "trade_date", "is_open", "pretrade_date"] if column in out.columns]].dropna(subset=["trade_date", "is_open"])
     out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
-    if dataset_id == "benchmark_csi1000":
+    if dataset_id in {"benchmark_csi1000", "benchmark_zz500"}:
         out = out.rename(columns={"pct_chg": "pct_change", "vol": "volume"})
         if "daily_return" not in out:
             out["daily_return"] = pd.to_numeric(out.get("pct_change"), errors="coerce") / 100.0

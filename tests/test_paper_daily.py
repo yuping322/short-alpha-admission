@@ -13,6 +13,8 @@ from short_alpha_admission.paper import (
     _missing_open_sessions,
     _next_trade_date,
     _paper_execution_config,
+    _chain_session_nav,
+    _zero_signal_diagnostic,
     enhance_daily_pnl,
     paper_preflight,
     run_paper_daily,
@@ -20,6 +22,7 @@ from short_alpha_admission.paper import (
     _prices,
     _write_rollup,
 )
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -116,8 +119,50 @@ def test_daily_pnl_receives_price_level_attribution() -> None:
     assert result.loc[0, "paper_slippage_pnl_impact"] == pytest.approx(0.00005)
 
 
+def test_daily_paper_nav_chains_from_last_immutable_session(tmp_path: Path) -> None:
+    book = tmp_path / "book"
+    prior = book / "sessions" / "trade_date=2026-08-05"
+    prior.mkdir(parents=True)
+    (prior / "manifest.json").write_text("{}", encoding="utf-8")
+    pd.DataFrame([{
+        "strategy_id": "alpha", "strategy_version": "v1", "scenario_id": "base",
+        "trade_date": pd.Timestamp("2026-08-05"), "net_return": 0.02, "nav": 1.037245,
+    }]).to_parquet(prior / "daily_pnl.parquet", index=False)
+    reconstructed_today = pd.DataFrame([{
+        "strategy_id": "alpha", "strategy_version": "v1", "scenario_id": "base",
+        "trade_date": pd.Timestamp("2026-08-06"), "net_return": -0.01,
+        "nav": 1.01,
+    }])
+
+    result = _chain_session_nav(book, reconstructed_today, "2026-08-06")
+
+    assert result.loc[0, "nav"] == pytest.approx(1.037245 * 0.99)
+
+
+def test_zero_signal_diagnostic_names_closed_industry_gates() -> None:
+    observations = pd.DataFrame([{
+        "trade_date": "2026-08-12", "gate_open": False,
+        "gate_limit_hot": True, "gate_trend_recovery": True,
+        "gate_pcr_below_mean": False,
+    }])
+
+    assert _zero_signal_diagnostic(observations, "2026-08-12") == (
+        "industry_gate_closed:pcr_below_mean"
+    )
+
+
+def test_zero_signal_diagnostic_respects_weekly_rebalance_contract() -> None:
+    assert _zero_signal_diagnostic(pd.DataFrame(), "2026-08-12", "weekly") == (
+        "rebalance_not_due:weekly"
+    )
+
+
 def test_forward_execution_uses_profile_eligibility_and_stop_controls() -> None:
-    config = load_config(PROJECT_ROOT / "config" / "strategy_profiles" / "forward_paper_daily_v6r1.yaml")
+    config = load_config(
+        PROJECT_ROOT / "extensions" / "src" / "short_alpha_admission_extensions"
+        / "resources" / "profiles" / "forward_paper_daily_v7.yaml",
+        project_root=PROJECT_ROOT,
+    )
 
     execution = _paper_execution_config(
         config, cost=0.0015, capital_base_cny=2_000_000.0,
@@ -177,7 +222,16 @@ def test_daily_paper_uses_provider_and_keeps_an_isolated_book(tmp_path: Path) ->
     assert status.loc[0, "strategy_id"] == "industry_heat"
 
 
-def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path) -> None:
+def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path, monkeypatch) -> None:
+    def complete_non_st_flags(_self, request):
+        dates = pd.date_range(request.start, request.end, freq="D")
+        frame = pd.MultiIndex.from_product(
+            [request.stock_codes, dates], names=["stock_code", "trade_date"],
+        ).to_frame(index=False)
+        frame["is_st_pit"] = False
+        return frame, [], []
+
+    monkeypatch.setattr(LocalTushareProvider, "_st_flags_pit", complete_non_st_flags)
     root = _data_root()
     project = PROJECT_ROOT
     first = run_paper_daily(

@@ -15,7 +15,7 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.micro_cap_core import (
+from short_alpha_admission_extensions.strategies.micro_cap_core import (
     STRATEGY_VERSION_V2,
     build_micro_cap_core,
     build_micro_cap_core_v2,
@@ -74,10 +74,9 @@ def mock_provider(synthetic_panel: pd.DataFrame) -> MarketDataProvider:
                 out["down_limit"] = out["close"] * 0.9
                 return out.drop(columns=["close"])
             if dataset_id == "st_flags_pit":
-                return pd.DataFrame(columns=["stock_code", "trade_date", "is_st_pit"])
-            if dataset_id == "stock_basic":
-                codes = self._panel["stock_code"].unique()
-                return pd.DataFrame({"stock_code": codes, "is_st_static": [False] * len(codes)})
+                flags = self._panel[["stock_code", "trade_date"]].copy()
+                flags["is_st_pit"] = False
+                return flags
             if dataset_id == "fina_indicator":
                 first_date = self._panel["trade_date"].min()
                 sub = self._panel[self._panel["trade_date"] == first_date]
@@ -166,7 +165,9 @@ class TestBuildMicroCapCoreV2:
                     out["down_limit"] = out["close"] * 0.9
                     return out.drop(columns=["close"])
                 if dataset_id == "st_flags_pit":
-                    return pd.DataFrame(columns=["stock_code", "trade_date", "is_st_pit"])
+                    flags = self._panel[["stock_code", "trade_date"]].copy()
+                    flags["is_st_pit"] = False
+                    return flags
                 return pd.DataFrame()
             def known_at(self, dataset_ids, dates):
                 return pd.Series(dtype=str) if dates.empty else pd.Series(
@@ -174,11 +175,13 @@ class TestBuildMicroCapCoreV2:
                     index=dates.index,
                 )
 
-        signals, daily = build_micro_cap_core_v2(
-            project_root, "2023-10-01", "2023-12-15", data_provider=NoFinaProvider(synthetic_panel),
-        )
-        assert signals.empty
-        assert daily.empty
+        with pytest.raises(ValueError, match="fina_indicator is required"):
+            build_micro_cap_core_v2(
+                project_root,
+                "2023-10-01",
+                "2023-12-15",
+                data_provider=NoFinaProvider(synthetic_panel),
+            )
 
     def test_empty_panel(self, project_root):
         class EmptyProvider(MarketDataProvider):
@@ -198,7 +201,7 @@ class TestBuildMicroCapCoreV2:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_micro_cap_core_v2(
             project_root, "2023-10-01", "2023-12-15", data_provider=mock_provider,
@@ -210,7 +213,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["micro_cap_core_v2"])

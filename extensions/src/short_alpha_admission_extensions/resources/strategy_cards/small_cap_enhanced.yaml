@@ -88,7 +88,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-15 20:30:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/small_cap_enhanced.py::build_small_cap_enhanced
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/small_cap_enhanced.py::build_small_cap_enhanced
   notes: '小市值增强融合策略。在zhihu_gdhs_small_cap的4因子基础上增加资金流技术因子。
 
     五因子: GDHS截面(筹码集中) + 低换手5d均值 + 窄幅5d均值 + 负流通市值 + 资金流技术(净资金流强度+量价反相关)

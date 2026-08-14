@@ -25,8 +25,8 @@ over the trailing 120 trading days, giving slope ``a1``, intercept
 
 Score (used for weekly Top-2 selection): ``a1 / b`` descending -- the
 same normalised-slope metric the source uses as its eligibility
-threshold. Weekly rebalance (first trading day of each ISO week, same
-convention as ``micro_cap_core.py``'s ``_weekly_rebalance_mask``), hold
+threshold. Weekly rebalance (first trading day of each ISO week, using
+the shared strategy scheduling primitive), hold
 5 days (D5 rolling accounting, matching this registry's other window
 strategies -- the source's own hold length is implicit in its
 "drops out of the ranked list" exit and not directly portable).
@@ -52,7 +52,9 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+
+from .strategy_utils import weekly_rebalance_mask
 
 
 STRATEGY_VERSION = "v1"
@@ -109,16 +111,6 @@ def _ols_trend_stats(panel: pd.DataFrame, window: int = TREND_WINDOW) -> pd.Data
     return pd.DataFrame({"trend_slope": slopes, "trend_intercept": intercepts, "trend_r2": r2s})
 
 
-def _weekly_rebalance_mask(trade_dates: pd.Series) -> pd.Series:
-    """True on the first trading day of each ISO calendar week."""
-    dt = pd.to_datetime(trade_dates)
-    iso = dt.dt.isocalendar()
-    week_key = iso["year"].astype(str) + "-W" + iso["week"].astype(str)
-    frame = pd.DataFrame({"trade_date": dt, "week_key": week_key})
-    first_per_week = frame.groupby("week_key")["trade_date"].transform("min")
-    return frame["trade_date"].eq(first_per_week)
-
-
 def build_linear_trend_momentum(
     root: Path,
     start: str,
@@ -172,7 +164,7 @@ def build_linear_trend_momentum(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    rebalance_mask = _weekly_rebalance_mask(panel["trade_date"])
+    rebalance_mask = weekly_rebalance_mask(panel["trade_date"])
     panel = panel[rebalance_mask].copy()
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()

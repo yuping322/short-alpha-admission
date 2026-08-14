@@ -8,31 +8,26 @@ import hashlib
 import json
 import math
 import os
-import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT / "src"))
 
 from short_alpha_admission.config import load_config
 from short_alpha_admission.market_data.contracts import contract_for
-from short_alpha_admission.paper_evidence import session_evidence_class
-from short_alpha_admission.paper_report import generate_paper_session_report
-from short_alpha_admission.registry import resolve_registry
+from short_alpha_admission.paper.evidence import session_evidence_class
+from short_alpha_admission.paper.report import generate_paper_session_report
+from short_alpha_admission.plugins.registry import resolve_registry
 
 
-_REPORTER_SESSION_SCHEMAS = {"paper_session/1.1", "paper_session/1.2"}
+_REPORTER_SESSION_SCHEMAS = {"paper_session/1.2"}
 
 
 def _reporter_supports(manifest: dict[str, Any]) -> bool:
     schema = _text(manifest.get("schema_version"))
-    # Legacy synthetic tests and pre-schema sessions are readable but never
-    # overwritten automatically by the controller.
     return schema in _REPORTER_SESSION_SCHEMAS
 
 
@@ -79,6 +74,17 @@ def _fill_ratios(fills: pd.DataFrame, mask: pd.Series | None = None) -> dict[str
     ratio remains available separately and is intentionally allowed to exceed
     100% by a small amount.
     """
+    # A first T+1 session legitimately has a zero-row fills artifact.  Empty
+    # data is not a schema violation and must not become an execution error.
+    if fills.empty:
+        return {"fill_ratio": None, "share_fill_ratio": None, "notional_fill_ratio": None}
+    required = {
+        "requested_notional", "filled_notional", "requested_shares",
+        "filled_shares", "model_entry_price",
+    }
+    missing = sorted(required.difference(fills.columns))
+    if missing:
+        raise ValueError(f"fills artifact missing required columns: {missing}")
     scoped = fills if mask is None else fills.loc[mask]
     requested_notional = pd.to_numeric(
         scoped.get("requested_notional", pd.Series(0.0, index=scoped.index)), errors="coerce"
@@ -93,18 +99,8 @@ def _fill_ratios(fills: pd.DataFrame, mask: pd.Series | None = None) -> dict[str
         scoped.get("filled_shares", pd.Series(0.0, index=scoped.index)), errors="coerce"
     ).fillna(0.0)
 
-    model_price_column = "model_entry_price" if "model_entry_price" in scoped else "entry_price"
-    if model_price_column in scoped and "filled_shares" in scoped:
-        model_price = pd.to_numeric(scoped[model_price_column], errors="coerce")
-        model_filled_notional = (filled_shares * model_price).fillna(0.0)
-    else:
-        # Legacy/minimal artifacts may not retain shares or the model price.
-        # They can still provide a conservative bounded coverage estimate.
-        model_filled_notional = pd.Series(
-            np.minimum(filled_notional.to_numpy(), requested_notional.to_numpy()),
-            index=requested_notional.index,
-            dtype=float,
-        )
+    model_price = pd.to_numeric(scoped["model_entry_price"], errors="coerce")
+    model_filled_notional = (filled_shares * model_price).fillna(0.0)
     model_filled_notional = model_filled_notional.clip(lower=0.0).where(
         model_filled_notional.le(requested_notional), requested_notional
     )
@@ -314,7 +310,8 @@ def _book_row(
     planned_orders = frames["planned_orders"]
     fills = frames["fills"]
     holdings = frames["holdings"]
-    displayed_signals = research_signals if signals.empty and status == "RESEARCH_ONLY" else signals
+    observation_only = status == "OBSERVATION_ONLY"
+    displayed_signals = research_signals if signals.empty and observation_only else signals
     execution = fills.get("execution_status", pd.Series(dtype=str)).fillna("UNKNOWN").astype(str)
     rejects = fills.get("reject_reason", pd.Series(dtype=str)).fillna("").astype(str)
     run_states = fills.get("run_state", pd.Series(dtype=str)).fillna(run_state).astype(str)
@@ -323,8 +320,14 @@ def _book_row(
     requested = pd.to_numeric(fills.get("requested_notional", pd.Series(dtype=float)), errors="coerce").fillna(0)
     filled = pd.to_numeric(fills.get("filled_notional", pd.Series(dtype=float)), errors="coerce").fillna(0)
     execution_counts = Counter(execution)
-    fill_ratios = _fill_ratios(fills)
-    active_fill_ratios = _fill_ratios(fills, active)
+    try:
+        fill_ratios = _fill_ratios(fills)
+        active_fill_ratios = _fill_ratios(fills, active)
+    except ValueError as exc:
+        errors.append(f"invalid_fills_schema:{exc}")
+        fill_ratios = active_fill_ratios = {
+            "fill_ratio": None, "share_fill_ratio": None, "notional_fill_ratio": None,
+        }
 
     ordered_signals = displayed_signals.sort_values("score", ascending=False) if "score" in displayed_signals.columns else displayed_signals
     selection_preview = []
@@ -462,8 +465,8 @@ def _book_row(
         "capital_usage_total": capital_usage_total,
         "standalone_return": standalone_return,
         "portfolio_contribution": portfolio_contribution,
-        # Backward-compatible dashboard field. It is always standalone and
-        # must not be compared to allocated portfolio contribution.
+        # The dashboard's net return is the standalone sleeve return; it must
+        # not be compared to allocated portfolio contribution.
         "net_return": standalone_return,
         **performance,
         "selection_preview": selection_preview,
@@ -606,7 +609,8 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
         ("候选策略", _number(summary["strategy_count"]), "本页比较的独立候选账本"),
         ("完整 session", f'{summary["session_status_counts"].get("COMPLETE", 0)}/{summary["strategy_count"]}', "manifest status=COMPLETE"),
         ("非空选股策略", f'{summary["strategies_with_signals"]}/{summary["strategy_count"]}', "当日 signals > 0"),
-        ("当日选股信号", _number(summary["signals"]), f'{summary["runnable_strategy_count"]} 本可运行账本 signals 行数合计'),
+        ("可交易候选信号", _number(summary["paper_order_signals"]), "会进入 planned_orders 的组合候选信号"),
+        ("研究观察信号", _number(summary["research_signals"]), "仅作因子/零权重观察，不产生订单"),
         ("T+1 计划单", _number(summary["planned_orders"]), "本日新生成，下一交易日结算"),
         ("昨日计划结算", _number(summary["fills"]), "本日 fills 终态记录"),
         ("正收益策略", _number(summary["positive_return_strategies"]), f'{summary["return_observation_strategies"]} 个策略已有收益观测'),
@@ -624,11 +628,11 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
     has_return_observations = summary["return_observation_strategies"] > 0
     default_chart_metric = "net_return" if has_return_observations else "signals"
     default_sort = "net_return:desc" if has_return_observations else "signals:desc"
-    fallback_rows = []
+    server_rendered_rows = []
     for row in sorted(rows, key=lambda item: (item.get("net_return") is not None, item.get("net_return") or -math.inf), reverse=True):
         preview = "、".join(item["stock_code"] for item in row.get("selection_preview", [])[:4]) or "—"
         report = f'<a href="{html.escape(row["report_link"], quote=True)}">详细报告</a>' if row["report_link"] else "—"
-        fallback_rows.append("<tr>" + "".join([
+        server_rendered_rows.append("<tr>" + "".join([
             f'<td>{html.escape(row["strategy_id"])}</td>',
             f'<td>{html.escape(row["run_state"])} / {html.escape(row["status"])}</td>',
             f'<td>{_percent(row["net_return"], 4)}</td>',
@@ -655,6 +659,8 @@ def _build_dashboard_document(payload: dict[str, Any]) -> str:
         if summary["first_sessions"] == summary["runnable_strategy_count"] and summary["fills"] == 0
         else "收益、fills 与当日信号不是同一批数据：fills 结算上一 session 的计划单；signals / planned T+1 是本日新选股。"
     )
+    if payload.get("topology_errors"):
+        first_session_note += " 候选盘拓扑错误：检测到合并账本；候选盘必须按策略使用独立 FORWARD book。"
     family_rows = payload.get("family_summary", [])
     family_table = "".join(
         f'<tr><td>{html.escape(str(item["family_id"]))}</td><td>{item["strategy_count"]:,}</td><td>{item["signals"]:,}</td><td>{item["return_observations"]:,}</td><td>{item["positive_returns"]:,}</td><td>{item["negative_returns"]:,}</td><td>{item["duplicate_strategies"]:,}</td><td>{item["warnings"]:,}</td></tr>'
@@ -702,7 +708,7 @@ main{max-width:1800px;margin:auto;padding:18px 28px 56px}.notice{background:#edf
 <section class="panel"><div class="panel-head"><div><h2>全策略比较图</h2><p id="chart-subtitle">图中始终列出当前筛选范围内的全部策略；尚无该指标的策略显示为“—”。</p></div><div class="chart-controls"><div class="field"><label for="chart-metric">比较指标</label><select id="chart-metric"><option value="net_return" __RETURN_SELECTED__>当日净收益</option><option value="cumulative_return">累计净收益</option><option value="max_drawdown">最大回撤</option><option value="signals" __SIGNALS_SELECTED__>当日信号数</option><option value="fill_ratio">预算成交率（模型价）</option><option value="notional_fill_ratio">实际成交金额/预算</option><option value="capital_usage_sleeve">独立账本资金使用率</option><option value="capital_usage_total">总组合资金使用率</option></select></div></div></div><div id="chart" class="chart" aria-live="polite"></div></section>
 __INSIGHTS__
 <section class="panel"><div class="panel-head"><div><h2>策略筛选与排名</h2><p>搜索、筛选、排序会同时作用于比较图和明细表。</p></div><span id="result-count" class="results"></span></div>
-<div class="filters"><div class="field"><label for="search">策略/选股代码</label><input id="search" type="search" placeholder="例如 small_cap 或 sz.002372"></div><div class="field"><label for="run-state">运行状态</label><select id="run-state"><option value="">全部</option><option>ACTIVE</option><option>SHADOW</option><option>ERROR_BLOCKED</option><option>REJECTED</option></select></div><div class="field"><label for="status">结果状态</label><select id="status"><option value="">全部</option><option>READY</option><option>NO_SIGNAL</option><option>RESEARCH_ONLY</option><option>INVENTORY_ONLY</option><option>NOT_RUN</option><option>DATA_BLOCKED</option><option>FAILED</option></select></div><div class="field"><label for="signal-filter">选股结果</label><select id="signal-filter"><option value="">全部</option><option value="nonzero">有信号</option><option value="zero">零信号</option></select></div><div class="field"><label for="return-filter">当日收益</label><select id="return-filter"><option value="">全部</option><option value="positive">正收益</option><option value="negative">负收益</option><option value="zero">零收益</option><option value="missing">尚无收益</option></select></div><div class="field"><label for="sort">默认排序</label><select id="sort"><option value="net_return:desc" __RETURN_SORT_SELECTED__>独立收益 高→低</option><option value="cumulative_return:desc">累计独立收益 高→低</option><option value="max_drawdown:desc">回撤 小→大</option><option value="signals:desc" __SIGNALS_SORT_SELECTED__>信号数 多→少</option><option value="fill_ratio:desc">预算成交率 高→低</option><option value="notional_fill_ratio:desc">实际金额/预算 高→低</option><option value="capital_usage_total:desc">总组合资金使用 高→低</option><option value="strategy_id:asc">策略名 A→Z</option></select></div></div>
+<div class="filters"><div class="field"><label for="search">策略/选股代码</label><input id="search" type="search" placeholder="例如 small_cap 或 sz.002372"></div><div class="field"><label for="run-state">运行状态</label><select id="run-state"><option value="">全部</option><option>ACTIVE</option><option>SHADOW</option><option>ERROR_BLOCKED</option><option>REJECTED</option></select></div><div class="field"><label for="status">结果状态</label><select id="status"><option value="">全部</option><option>READY</option><option>NO_SIGNAL</option><option>OBSERVATION_ONLY</option><option>INVENTORY_ONLY</option><option>NOT_RUN</option><option>DATA_BLOCKED</option><option>FAILED</option></select></div><div class="field"><label for="signal-filter">选股结果</label><select id="signal-filter"><option value="">全部</option><option value="nonzero">有信号</option><option value="zero">零信号</option></select></div><div class="field"><label for="return-filter">当日收益</label><select id="return-filter"><option value="">全部</option><option value="positive">正收益</option><option value="negative">负收益</option><option value="zero">零收益</option><option value="missing">尚无收益</option></select></div><div class="field"><label for="sort">默认排序</label><select id="sort"><option value="net_return:desc" __RETURN_SORT_SELECTED__>独立收益 高→低</option><option value="cumulative_return:desc">累计独立收益 高→低</option><option value="max_drawdown:desc">回撤 小→大</option><option value="signals:desc" __SIGNALS_SORT_SELECTED__>信号数 多→少</option><option value="fill_ratio:desc">预算成交率 高→低</option><option value="notional_fill_ratio:desc">实际金额/预算 高→低</option><option value="capital_usage_total:desc">总组合资金使用 高→低</option><option value="strategy_id:asc">策略名 A→Z</option></select></div></div>
 <div id="strategy-detail" class="detail" hidden></div>
 <div class="table-wrap"><table><thead><tr><th><button data-sort="strategy_id">策略</button></th><th><button data-sort="run_state">状态</button></th><th><button data-sort="net_return">当日收益</button></th><th><button data-sort="cumulative_return">累计收益</button></th><th><button data-sort="max_drawdown">最大回撤</button></th><th><button data-sort="observation_days">收益天数</button></th><th><button data-sort="signals">信号</button></th><th>Top 选股</th><th><button data-sort="planned_orders">T+1</button></th><th><button data-sort="fills">结算</button></th><th><button data-sort="fill_ratio">预算成交率</button></th><th><button data-sort="notional_fill_ratio">实际金额/预算</button></th><th><button data-sort="reject_ratio">拒绝率</button></th><th><button data-sort="capital_usage_sleeve">账本资金</button></th><th><button data-sort="capital_usage_total">组合资金</button></th><th><button data-sort="holding_count">持仓</button></th><th>数据/执行警告</th><th>报告</th></tr></thead><tbody id="strategy-rows">__FALLBACK_ROWS__</tbody></table></div></section>
 <p class="method">单位：收益、回撤、成交率、拒绝率与资金使用率在 JSON 中均为 decimal ratio，页面统一乘 100 显示百分数；requested/filled notional 为人民币元，股数与条数为 count。预算成交率按模型价估值并限制在 100% 内；实际金额/预算使用含滑点成交价，可能略高于 100%。独立账本资金使用率以策略 sleeve 为分母；总组合资金使用率等于独立账本使用率 × 配置中的 ACTIVE allocation，SHADOW allocation 为 0。数据来源：<code>candidate-state/paper/&lt;book&gt;/sessions/trade_date=__TRADE_DATE__</code> 与各账本的 <code>paper_daily_pnl.parquet</code>。累计收益按日净收益复利；最大回撤基于该独立账本净值序列。页面只读、无外部网络依赖。</p></main>
@@ -727,7 +733,7 @@ document.querySelectorAll(".filters input,.filters select").forEach(el=>el.addEv
             .replace("__RUNNABLE_COUNT__", _number(summary["runnable_strategy_count"]))
             .replace("__NOTICE__", html.escape(first_session_note))
             .replace("__CARDS__", card_html)
-            .replace("__FALLBACK_ROWS__", "".join(fallback_rows))
+            .replace("__FALLBACK_ROWS__", "".join(server_rendered_rows))
             .replace("__RETURN_SELECTED__", "selected" if default_chart_metric == "net_return" else "")
             .replace("__SIGNALS_SELECTED__", "selected" if default_chart_metric == "signals" else "")
             .replace("__RETURN_SORT_SELECTED__", "selected" if default_sort.startswith("net_return") else "")
@@ -749,7 +755,7 @@ def build_index(
     output_root = output_root.expanduser().resolve()
     profile = profile.expanduser().resolve()
     index_root = (index_root or output_root.parent / "candidate-index").expanduser().resolve()
-    allocations = [item for item in load_config(profile).allocations if item.enabled]
+    allocations = [item for item in load_config(profile, project_root=PROJECT).allocations if item.enabled]
     runnable_allocations = [item for item in allocations if _is_runnable(item)]
     inventory_allocations = [item for item in allocations if not _is_runnable(item)]
     expected = [item.strategy_id for item in runnable_allocations]
@@ -763,8 +769,27 @@ def build_index(
         for item in runnable_allocations
     }
     unregistered_books: set[str] = set()
+    topology_errors: list[str] = []
+    combined_book = output_root / book_prefix
+    if combined_book.is_dir() and (combined_book / "sessions").is_dir():
+        # Candidate books are one immutable shard per strategy.  A manually
+        # consolidated rehearsal book can still be inspected directly, but it
+        # must never be mixed into the candidate index as if it were a shard.
+        topology_errors.append(f"combined_book_not_allowed:{combined_book}")
     for book in output_root.glob(f"{book_prefix}_*"):
         strategy_id = book.name.removeprefix(f"{book_prefix}_")
+        candidate_session = book / "sessions" / f"trade_date={trade_date}"
+        candidate_status = candidate_session / "strategy_status.csv"
+        if candidate_status.is_file():
+            try:
+                status_rows = pd.read_csv(candidate_status)
+            except (OSError, ValueError):
+                status_rows = pd.DataFrame()
+            if len(status_rows) > 1:
+                topology_errors.append(
+                    f"combined_book_not_allowed:{book}:strategy_rows={len(status_rows)}"
+                )
+                continue
         # A prior daily run may still have a directory for an entry that has
         # since become inventory-only.  Do not revive it as an executable row.
         if book.is_dir() and strategy_id not in known_inventory:
@@ -805,6 +830,8 @@ def build_index(
         "run_state_counts": dict(Counter(row["run_state"] for row in rows)),
         "status_counts": dict(Counter(row["status"] for row in rows)),
         "signals": sum(row["signals"] for row in rows),
+        "paper_order_signals": sum(row["paper_order_signals"] for row in rows),
+        "research_signals": sum(row["research_signals"] for row in rows),
         "strategies_with_signals": sum(row["signals"] > 0 for row in rows),
         "planned_orders": sum(row["planned_orders"] for row in rows),
         "fills": sum(row["fills"] for row in rows),
@@ -815,15 +842,15 @@ def build_index(
         "positive_return_strategies": sum(row["net_return"] is not None and row["net_return"] > 0 for row in rows),
         "negative_return_strategies": sum(row["net_return"] is not None and row["net_return"] < 0 for row in rows),
         "return_observation_strategies": sum(row["net_return"] is not None for row in rows),
-        "error_count": sum(bool(row["errors"]) for row in rows),
+        "error_count": sum(bool(row["errors"]) for row in rows) + len(topology_errors),
         # Session completion is an artifact-commit marker, not a strategy
         # success signal. These fields make the distinction visible.
         "artifact_committed": sum(row["session_status"] == "COMPLETE" for row in rows),
         "strategy_executed": sum(row["status"] in {"READY", "NO_SIGNAL"} for row in rows),
-        "strategy_observed": sum(row["status"] in {"READY", "NO_SIGNAL", "RESEARCH_ONLY"} for row in rows),
+        "strategy_observed": sum(row["status"] in {"READY", "NO_SIGNAL", "OBSERVATION_ONLY"} for row in rows),
         "current_signal_ready": sum(row["status"] == "READY" for row in rows),
         "no_signal": sum(row["status"] == "NO_SIGNAL" for row in rows),
-        "research_only": sum(row["status"] == "RESEARCH_ONLY" for row in rows),
+        "observation_only": sum(row["status"] == "OBSERVATION_ONLY" for row in rows),
         "inventory_only": sum(row["status"] == "INVENTORY_ONLY" for row in rows),
         "not_run": sum(row["status"] == "NOT_RUN" for row in rows),
         "data_blocked": sum(row["status"] == "DATA_BLOCKED" for row in rows),
@@ -838,6 +865,7 @@ def build_index(
         ),
         "duplicate_selection_groups": sum(len(strategy_ids) > 1 for strategy_ids in fingerprint_groups.values()),
         "duplicate_selection_strategies": sum(len(strategy_ids) for strategy_ids in fingerprint_groups.values() if len(strategy_ids) > 1),
+        "topology_error_count": len(topology_errors),
     }
     payload = {
         "schema_version": "candidate_index/2.1", "trade_date": trade_date, "book_prefix": book_prefix,
@@ -852,6 +880,7 @@ def build_index(
         },
         "candidate_portfolio": _candidate_portfolio_summary(output_root, trade_date),
         "previous_delta": _previous_delta(index_root, trade_date, rows),
+        "topology_errors": topology_errors,
     }
     daily_dir = index_root / f"trade_date={trade_date}"
     _write(daily_dir / "index.json", json.dumps(_json_ready(payload), ensure_ascii=False, indent=2, allow_nan=False) + "\n")
@@ -864,7 +893,7 @@ def build_index(
                     generate_paper_session_report(session, run_id=book.name)
                 except Exception as exc:
                     row["errors"] = sorted(set(row["errors"] + [f"report_generation_failed:{type(exc).__name__}"]))
-        summary["error_count"] = sum(bool(row["errors"]) for row in rows)
+        summary["error_count"] = sum(bool(row["errors"]) for row in rows) + len(topology_errors)
         for row in rows:
             row["execution_warning"] = bool(row["errors"]) or row["rejected_count"] > 0 or row["lot_too_small"] > 0
         summary["execution_warning"] = sum(bool(row["execution_warning"]) for row in rows)

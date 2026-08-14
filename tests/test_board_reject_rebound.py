@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.board_reject_rebound import (
+from short_alpha_admission_extensions.strategies.board_reject_rebound import (
     STRATEGY_VERSION,
     build_board_reject_rebound,
 )
@@ -159,7 +159,7 @@ class TestBuildBoardRejectRebound:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_board_reject_rebound(
             project_root, "2023-03-06", "2023-03-10", data_provider=mock_provider,

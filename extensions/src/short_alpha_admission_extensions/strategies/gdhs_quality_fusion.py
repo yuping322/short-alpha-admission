@@ -21,28 +21,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features, select_top, zscore_components
 from .gdhs_factors import gdhs_score
 from .quality_factors import merge_quality_into_panel, quality_score
 
 
 STRATEGY_VERSION = "v1"
-
-
-def _select_top(panel: pd.DataFrame, top_n: int) -> pd.DataFrame:
-    panel = panel.dropna(subset=["score"])
-    selected = (
-        panel.sort_values(["trade_date", "score"], ascending=[True, False])
-        .groupby("trade_date", group_keys=False)
-        .head(top_n)
-        .copy()
-    )
-    selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
-    return selected
 
 
 def build_gdhs_quality_fusion(
@@ -77,25 +64,28 @@ def build_gdhs_quality_fusion(
 
     # Load daily_basic for circ_mv_cny (used as universe context / exclusion gate)
     db = data_provider.read("daily_basic", request)
-    panel = panel.merge(
-        db[["stock_code", "trade_date", "circ_mv_cny", "turnover_rate_f_pct"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny", "turnover_rate_f_pct"], dataset_id="daily_basic",
     )
 
     # Load GDHS data
     gdhs = data_provider.read("gdhs.daily", request)
-    if not gdhs.empty:
-        panel = panel.merge(
-            gdhs[["stock_code", "trade_date", "gdhs_count_current",
-                  "top10_herfindahl", "gdhs_change_pct"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["gdhs_count_current"] = np.nan
-        panel["top10_herfindahl"] = np.nan
+    panel = merge_required_features(
+        panel, gdhs, ["gdhs_count_current", "top10_herfindahl", "gdhs_change_pct"],
+        dataset_id="gdhs.daily", coverage="available",
+    )
 
     # Merge forward-filled financial indicators via quality_factors module
-    panel = merge_quality_into_panel(panel, data_provider, request)
+    panel = merge_quality_into_panel(
+        panel,
+        data_provider,
+        DataRequest.build(
+            start=(pd.Timestamp(start) - pd.Timedelta(days=730)).strftime("%Y-%m-%d"),
+            end=end,
+            stock_codes=codes,
+        ),
+        required_columns=("roe_waa", "netprofit_yoy", "ocf_to_profit"),
+    )
 
     # GDHS composite (3 sub-factors)
     gdhs_composite = gdhs_score(panel)
@@ -109,8 +99,8 @@ def build_gdhs_quality_fusion(
         "gdhs_fusion": gdhs_composite.reindex(panel.index) if gdhs_composite is not None else pd.Series(0.0, index=panel.index),
         "quality": quality_comp.reindex(panel.index) if quality_comp is not None else pd.Series(0.0, index=panel.index),
     }
-    panel = _zscore_components(panel, components)
-    selected = _select_top(panel, top_n)
+    panel = zscore_components(panel, components, require_complete=True)
+    selected = select_top(panel, top_n)
 
     # Known-at
     sources = ["stock_daily", "daily_basic", "gdhs.daily", "fina_indicator"]
@@ -136,10 +126,3 @@ def build_gdhs_quality_fusion(
     daily["strategy_version"] = STRATEGY_VERSION
     daily["source_quality"] = "research_derived"
     return signals, daily
-
-
-def _zscore_components(panel: pd.DataFrame, components: dict[str, pd.Series]) -> pd.DataFrame:
-    for name, values in components.items():
-        panel[name] = values.groupby(panel.trade_date, group_keys=False).transform(zscore)
-    panel["score"] = panel[list(components)].mean(axis=1)
-    return panel

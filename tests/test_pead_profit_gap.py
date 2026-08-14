@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.pead_profit_gap import (
+from short_alpha_admission_extensions.strategies.pead_profit_gap import (
     STRATEGY_VERSION,
     build_pead_profit_gap,
 )
@@ -223,7 +223,7 @@ class TestBuildPeadProfitGap:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         panel = _make_panel()
         fina = _make_fina({"good_gap_high_growth": 25.0})

@@ -77,7 +77,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/broken_board_reversal.py::build_broken_board_reversal
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/broken_board_reversal.py::build_broken_board_reversal
   notes: 'Batch2 wave-3 candidate (Tier 3 #1b in AMMUNITION_SOURCING_PLAN_20260720.md,
     P0 in NEXT_STAGE_BLUEPRINT.md §2.2). This strategy uses the mechanic
     originally (and incorrectly) implemented under limit_up_continuation_v1''s

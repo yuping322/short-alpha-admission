@@ -24,7 +24,7 @@ export SAA_PYTHON="$PYTHON"
 TRADE_DATE="${1:-$(date +%F)}"
 LOG_FILE="$STATE_ROOT/logs/forward_paper_${TRADE_DATE//-/}.log"
 
-for required_path in "$PROJECT/daily_paper_pipeline.sh" "$PYTHON" "$CONTROL_PROJECT/ops/job_guard.py" "$CONTROL_PROJECT/ops/formal_schedule.py" "$CONTROL_PROJECT/ops/pending_namechange.py" "$CONTROL_PROJECT/tools/run_formal_session.sh"; do
+for required_path in "$PROJECT/ops/bin/daily_paper_pipeline.sh" "$PYTHON" "$CONTROL_PROJECT/ops/job_guard.py" "$CONTROL_PROJECT/ops/formal_schedule.py" "$CONTROL_PROJECT/ops/pending_namechange.py" "$CONTROL_PROJECT/tools/run_formal_session.sh"; do
     if [ ! -e "$required_path" ]; then
         echo "required formal input is missing: $required_path" >&2
         exit 2
@@ -36,12 +36,13 @@ if [ ! -x "$PYTHON" ]; then
 fi
 mkdir -p "$STATE_ROOT/logs" "$STATE_ROOT/short_alpha_review/alerts" "$STATE_ROOT/scheduler"
 
-exec "$PYTHON" -u "$CONTROL_PROJECT/ops/job_guard.py" \
+cd "$CONTROL_PROJECT"
+exec "$PYTHON" -u -m ops.job_guard \
     --job formal --trade-date "$TRADE_DATE" \
     --state-file "$STATE_ROOT/scheduler/formal.json" \
     --alert-dir "$STATE_ROOT/short_alpha_review/alerts" \
     --log-file "$LOG_FILE" --timeout "${SAA_FORMAL_JOB_TIMEOUT_SECONDS:-5400}" -- \
-    "$PYTHON" -u "$CONTROL_PROJECT/ops/formal_schedule.py" \
+    "$PYTHON" -u -m ops.formal_schedule \
     --book "$STATE_ROOT/short_alpha_review/paper/$BOOK_ID" \
     --calendar "$DATA_ROOT/tushare/trade_cal/all.parquet" \
     --pipeline "$CONTROL_PROJECT/tools/run_formal_session.sh" --trade-date "$TRADE_DATE"

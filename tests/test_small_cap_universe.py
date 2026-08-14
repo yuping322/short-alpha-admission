@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from short_alpha_admission.strategies.small_cap_universe import apply_universe_history
+from short_alpha_admission_extensions.strategies.small_cap_universe import apply_universe_history
 
 
 def test_apply_universe_history_does_not_backfill_future_snapshot() -> None:

@@ -73,7 +73,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/max_lottery_demand.py::build_max_lottery_demand
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/max_lottery_demand.py::build_max_lottery_demand
   notes: 'Batch3 onboarding candidate, F-06 in the terminal strategy audit. Sign
     direction is genuinely open -- the admission run itself, not a prior source
     result, is the first evidence. Should probably be run both long-high-MAX and

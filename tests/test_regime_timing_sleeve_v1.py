@@ -2,8 +2,8 @@
 from __future__ import annotations
 from pathlib import Path
 import pytest
-from short_alpha_admission.strategies.regime_timing_sleeve import build_regime_timing_sleeve, STRATEGY_VERSION
-from short_alpha_admission.pit import validate_known_at
+from short_alpha_admission_extensions.strategies.regime_timing_sleeve import build_regime_timing_sleeve, STRATEGY_VERSION
+from short_alpha_admission.data.pit import validate_known_at
 from tests._batch3_fixtures import Batch3Provider, EmptyProvider
 
 
@@ -43,7 +43,7 @@ class TestPIT:
 
 class TestRegistry:
     def test_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
         specs = resolve_registry(Path(__file__).resolve().parent.parent, strategy_ids=["regime_timing_sleeve_v1"])
         assert len(specs) == 1 and specs[0].card_path.exists()
         assert specs[0].hold_days == 10

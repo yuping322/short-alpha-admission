@@ -8,7 +8,7 @@ STRATEGY_ID="${1:?strategy id is required}"
 
 STRATEGY_BOOK_ID="${BOOK_ID}_${STRATEGY_ID}"
 SESSION_MANIFEST="$OUTPUT_ROOT/$STRATEGY_BOOK_ID/sessions/trade_date=$TRADE_DATE/manifest.json"
-BOOK_HISTORY_START="$(env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/book_history_start.py" \
+BOOK_HISTORY_START="$("$PYTHON" -u "$PROJECT/ops/book_history_start.py" \
     --book "$OUTPUT_ROOT/$STRATEGY_BOOK_ID" --default "$HISTORY_START")"
 
 run_timed() {
@@ -18,7 +18,7 @@ run_timed() {
 }
 
 check_book() {
-    run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
+    run_timed "$STRATEGY_TIMEOUT_SECONDS" "$PYTHON" -u "$PROJECT/ops/forward_paper_check.py" \
         --book "$OUTPUT_ROOT/$STRATEGY_BOOK_ID" --trade-date "$TRADE_DATE" \
         --max-active-lot-too-small-ratio "$MAX_ACTIVE_LOT_TOO_SMALL_RATIO" \
         --min-active-fill-ratio "$MIN_ACTIVE_FILL_RATIO" \
@@ -39,7 +39,7 @@ then
     printf '[%s] candidate strategy already complete: %s\n' "$(date '+%F %T')" "$STRATEGY_ID" >> "$LOG_FILE"
 else
     printf '[%s] candidate strategy=%s book=%s\n' "$(date '+%F %T')" "$STRATEGY_ID" "$STRATEGY_BOOK_ID" >> "$LOG_FILE"
-    run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+    run_timed "$STRATEGY_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission --project-root "$PROJECT" paper \
         --book-kind FORWARD --trade-date "$TRADE_DATE" --history-start "$BOOK_HISTORY_START" \
         --run-id "$STRATEGY_BOOK_ID" --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
         --strategies "$STRATEGY_ID" --activation-policy "$POLICY" \
@@ -48,7 +48,7 @@ fi
 check_book >> "$LOG_FILE" 2>&1
 
 if [ "$RUN_REVIEWS" = "1" ]; then
-    run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_review.py" \
+    run_timed "$STRATEGY_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission --project-root "$PROJECT" review \
         longitudinal --run-dir "$FORMAL_STATE_ROOT/short_alpha_review/runs/$BASELINE_RUN_ID" \
         --paper-dir "$OUTPUT_ROOT/$STRATEGY_BOOK_ID" \
         --output-dir "$REVIEW_ROOT/strategy=$STRATEGY_ID/trade_date=$TRADE_DATE" \

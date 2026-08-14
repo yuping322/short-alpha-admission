@@ -8,19 +8,15 @@ from pathlib import Path
 import pandas as pd
 
 
-OPS = Path(__file__).resolve().parents[1] / "ops"
-if str(OPS) not in sys.path:
-    sys.path.insert(0, str(OPS))
-
-from formal_schedule import scheduled_trade_dates
-from candidate_schedule import (
+from ops.formal_schedule import scheduled_trade_dates
+from ops.candidate_schedule import (
     candidate_completion_error,
     candidate_sessions_exist,
     scheduled_candidate_dates,
 )
-from job_guard import run_guarded_job
-from run_with_timeout import TIMEOUT_EXIT_CODE, run_with_timeout
-from trading_day import CLOSED, OPEN, UNKNOWN, local_market_status
+from ops.job_guard import run_guarded_job
+from ops.run_with_timeout import TIMEOUT_EXIT_CODE, run_with_timeout
+from ops.trading_day import CLOSED, OPEN, UNKNOWN, local_market_status
 
 
 def test_run_with_timeout_terminates_a_process_group() -> None:

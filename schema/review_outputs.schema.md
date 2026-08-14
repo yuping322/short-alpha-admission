@@ -40,7 +40,7 @@
 | `lhb_diagnosis_board` | `review_lhb_diagnosis.csv` | 龙虎榜诊断辅助表 |
 | `decision_table` | `decision_table.csv` | 最终决策表 |
 
-新增或重命名 artifact 时，必须同步更新 `short_alpha_admission.review_artifacts.REVIEW_ARTIFACT_FILENAMES`、runner 写入路径、reporting builder 读取路径、schema fixture 生成脚本和 schema contract tests。
+新增或重命名 artifact 时，必须同步更新 `short_alpha_admission.review.artifact_names.REVIEW_ARTIFACT_FILENAMES`、runner 写入路径、reporting builder 读取路径、schema fixture 生成脚本和 schema contract tests。
 
 ## 1.2 最低指标要求
 
@@ -78,6 +78,11 @@ evidence_status, warning_codes
 数值为空必须有 `evidence_status`：`ok/not_applicable/data_missing/insufficient_sample/blocked`，不能留空让读者猜。
 
 ## 3. Decision Table
+
+`decision_table.csv` 是复核引擎的证据明细，历史上使用 `admission_decision` 的
+`Promote/Watch/DataBlocked/Reject` 标签。它不是运行总状态。运行总状态写在
+`manifest.json` 的 `preflight_status`、`run_status` 和 `review_decision`，其值域
+固定为 `READY/BLOCKED`、`SUCCEEDED/FAILED` 和 `OK/REJECT/NO_DECISION`。
 
 必需字段：
 

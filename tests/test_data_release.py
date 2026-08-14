@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from short_alpha_admission import data_release
+import short_alpha_admission.data.release as data_release
 
 
 def test_ready_retry_supersedes_a_blocked_release(tmp_path: Path, monkeypatch) -> None:

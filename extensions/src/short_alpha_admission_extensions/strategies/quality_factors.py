@@ -18,12 +18,15 @@ from short_alpha_admission.data import zscore
 
 
 QUALITY_COLUMNS = frozenset({"roe_waa", "netprofit_yoy", "grossprofit_margin", "ocf_to_profit"})
+QUALITY_SCORE_COLUMNS = ("roe_waa", "netprofit_yoy", "ocf_to_profit")
 
 
 def merge_quality_into_panel(
     panel: pd.DataFrame,
     data_provider: object,
     request: object,
+    *,
+    required_columns: tuple[str, ...],
 ) -> pd.DataFrame:
     """Merge forward-filled fina_indicator data into a daily price panel.
 
@@ -47,12 +50,33 @@ def merge_quality_into_panel(
         grossprofit_margin, ocf_to_profit).  Missing values are NaN.
     """
     fina = data_provider.read("fina_indicator", request)
-    if fina.empty:
-        for col in QUALITY_COLUMNS:
-            panel[col] = np.nan
-        return panel
+    required_source_columns = {"stock_code", "pub_date", *required_columns}
+    missing_columns = sorted(required_source_columns.difference(fina.columns))
+    if fina.empty or missing_columns:
+        detail = f"; missing columns={missing_columns}" if missing_columns else ""
+        raise ValueError(f"fina_indicator is required{detail}")
 
     fina = fina.dropna(subset=["pub_date"]).copy()
+    if fina.empty:
+        raise ValueError("fina_indicator has no rows with a publication date")
+    # One announcement can publish more than one fiscal period (for example
+    # an annual report and Q1 on the same date).  They are not duplicate
+    # source records.  At that decision timestamp the most recent fiscal
+    # period is the applicable state; retain it deterministically before the
+    # as-of join.  A true duplicate stock/pub/stat triple remains invalid.
+    fina["stat_date"] = pd.to_datetime(fina.get("stat_date"), errors="coerce")
+    exact_duplicates = fina.duplicated(
+        ["stock_code", "pub_date", "stat_date"], keep=False,
+    )
+    if exact_duplicates.any():
+        raise ValueError(
+            "fina_indicator contains duplicate stock/publication/report-period rows: "
+            f"{int(exact_duplicates.sum())}"
+        )
+    fina = (
+        fina.sort_values(["stock_code", "pub_date", "stat_date"], na_position="first")
+        .drop_duplicates(["stock_code", "pub_date"], keep="last")
+    )
     fina["_pub_dt"] = pd.to_datetime(fina["pub_date"])
     panel["_trade_dt"] = pd.to_datetime(panel["trade_date"])
     # merge_asof requires identical datetime64 resolution on both sides;
@@ -92,16 +116,14 @@ def quality_score(panel: pd.DataFrame) -> pd.Series:
     """Compute equal-weight quality composite score from ROE_waa, netprofit_yoy, ocf_to_profit.
 
     Each component is cross-sectional z-scored daily before the mean.
-    Missing components are skipped per row (NaN-safe mean).
+    A row is scoreable only when all three declared components are present.
     """
-    cols = [c for c in ["roe_waa", "netprofit_yoy", "ocf_to_profit"] if c in panel.columns]
-    if not cols:
-        return pd.Series(0.0, index=panel.index)
+    missing = sorted(set(QUALITY_SCORE_COLUMNS).difference(panel.columns))
+    if missing:
+        raise ValueError(f"quality score requires columns: {missing}")
     scores = []
-    for col in cols:
+    for col in QUALITY_SCORE_COLUMNS:
         vals = pd.to_numeric(panel[col], errors="coerce")
         z = vals.groupby(panel["trade_date"], group_keys=False).transform(zscore)
         scores.append(z)
-    if not scores:
-        return pd.Series(0.0, index=panel.index)
-    return pd.concat(scores, axis=1).mean(axis=1, skipna=True)
+    return pd.concat(scores, axis=1).mean(axis=1, skipna=False)

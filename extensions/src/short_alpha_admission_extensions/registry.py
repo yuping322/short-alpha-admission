@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 import hashlib
-import os
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +9,7 @@ import pandas as pd
 import yaml
 
 from short_alpha_admission.contracts.strategy import StrategyBuilder, StrategySpec
-from short_alpha_admission.infrastructure.paths import extension_resources_root
+from short_alpha_admission.plugins.resources import extension_resources_root
 
 
 PLUGIN_DISTRIBUTION = "short-alpha-admission-extensions"
@@ -18,17 +17,12 @@ PLUGIN_VERSION = "0.1.0"
 
 
 def _source_hash(project_root: Path) -> str:
-    configured_root = os.environ.get("SAA_EXTENSIONS_ROOT")
-    root = (
-        Path(configured_root).expanduser() / "src" / "short_alpha_admission_extensions"
-        if configured_root else Path(project_root) / "extensions" / "src" / "short_alpha_admission_extensions"
-    )
-    if not root.is_dir():
-        root = Path(__file__).resolve().parent
+    del project_root
+    root = Path(__file__).resolve().parent
     digest = hashlib.sha256()
-    if not root.is_dir():
-        return ""
-    for path in sorted(root.rglob("*.py")):
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix not in {".py", ".yaml", ".yml", ".json"}:
+            continue
         digest.update(str(path.relative_to(root)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -206,13 +200,16 @@ def _make_e5c_variant_builder(variant: str, *, evaluation_mode: str = "factor_re
             signals = signals.copy()
             signals["strategy_id"] = f"e5c_{variant}"
             signals["strategy_version"] = f"d10_{variant}"
+        if not obs.empty:
+            obs = obs.copy()
+            obs["strategy_id"] = f"e5c_{variant}"
+            obs["strategy_version"] = f"d10_{variant}"
         return signals, obs
     _builder.__name__ = f"_build_e5c_variant_{variant}"
     return _builder
 
 def _card_root(project_root: Path) -> Path:
-    extension_cards = extension_resources_root(Path(project_root)) / "strategy_cards"
-    return extension_cards if extension_cards.is_dir() else Path(project_root) / "strategy_cards"
+    return extension_resources_root() / "strategy_cards"
 
 
 def build_registry(project_root: Path) -> dict[str, StrategySpec]:
@@ -226,7 +223,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         ),
         "industry_heat": StrategySpec(
-            strategy_id="industry_heat", version="tradable_diffusion_v1",
+            strategy_id="industry_heat", version="tradable_diffusion_v1r1",
             builder=_adapt(build_industry_heat_regime),
             card_path=cards / "industry_heat_tradable_diffusion.yaml", role="Window",
             default_weight=0.25, entry_model="next_vwap", hold_days=3,
@@ -665,7 +662,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         metadata={
             "source_quality": "research_derived", "family": "cascade_regime",
             "known_at_policy": "T_after_close",
-            "research_evidence": "Cascade Phase B: regime-transition-gated momentum/low-vol base. FAILS CLOSED -- requires load_cascade_model(require_frozen=True), and the only shipped artifact (config/regime/cascade_lr_v1.json) is an explicit PLACEHOLDER. This strategy cannot run in any admission attempt until a real status=FROZEN artifact from analysis_v2 replaces it.",
+            "research_evidence": "Cascade Phase B: regime-transition-gated momentum/low-vol base. FAILS CLOSED -- requires load_cascade_model(require_frozen=True), and the only shipped artifact (resources/config/regime/cascade_lr_v1.json) is an explicit PLACEHOLDER. This strategy cannot run in any admission attempt until a real status=FROZEN artifact from analysis_v2 replaces it.",
         },
         uses_market_data_provider=True,
     ),

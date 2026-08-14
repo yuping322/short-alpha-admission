@@ -14,13 +14,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
 
 
 STRATEGY_VERSION = "v1"
@@ -41,7 +41,7 @@ def build_pure_small_mv(
     Parameters
     ----------
     root : Path
-        Project root (unused, kept for API compatibility).
+        Project root required by the strategy builder protocol.
     start : str
         Start date (inclusive).
     end : str | None
@@ -68,13 +68,9 @@ def build_pure_small_mv(
 
     # Load daily_basic for circ_mv_cny
     db = data_provider.read("daily_basic", request)
-    if not db.empty:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "circ_mv_cny"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["circ_mv_cny"] = np.nan
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny"], dataset_id="daily_basic",
+    )
 
     # Small-cap factor: -circ_mv_cny z-score
     components = {

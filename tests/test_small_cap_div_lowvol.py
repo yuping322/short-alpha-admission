@@ -5,8 +5,8 @@ from pathlib import Path
 import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
-from short_alpha_admission.registry import build_registry
-from short_alpha_admission.strategies.small_cap_div_lowvol import build_small_cap_div_lowvol
+from short_alpha_admission.plugins.registry import build_registry
+from short_alpha_admission_extensions.strategies.small_cap_div_lowvol import build_small_cap_div_lowvol
 
 
 class _Provider:

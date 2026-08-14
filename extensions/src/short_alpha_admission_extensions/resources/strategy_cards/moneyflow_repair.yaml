@@ -81,7 +81,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-12 12:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/moneyflow.py::build_moneyflow_repair
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/moneyflow.py::build_moneyflow_repair
   notes: 'Legacy baseline for A/B comparison against structure_repair (which drops
     the moneyflow component).
 
@@ -102,4 +102,4 @@ ownership:
     方向1(版本修正): This version is DEPRECATED. Use structure_repair (structure-only, Core)
     + moneyflow_confirm (overlay) instead.
 
-    Set allocation to 0% in admission.yaml — retained only for A/B reference.'
+    Set allocation to 0% in paper_roster_v1.yaml — retained only for A/B reference.'

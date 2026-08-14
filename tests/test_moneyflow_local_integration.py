@@ -6,17 +6,20 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.market_data import LocalTushareProvider
-from short_alpha_admission.cascade_model import CascadeModelError
-from short_alpha_admission.registry import resolve_registry
-from short_alpha_admission.strategies.moneyflow import build_moneyflow_repair
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
+from short_alpha_admission_extensions.research.cascade_model import CascadeModelError
+from short_alpha_admission.plugins.registry import resolve_registry
+from short_alpha_admission_extensions.strategies.moneyflow import build_moneyflow_repair
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _data_root() -> Path:
-    root = Path(os.environ.get("SAA_TEST_DATA_ROOT", PROJECT_ROOT / "data")).expanduser()
+    configured = os.environ.get("SAA_TEST_DATA_ROOT")
+    if not configured:
+        pytest.skip("requires SAA_TEST_DATA_ROOT pointing to a complete local market-data release")
+    root = Path(configured).expanduser()
     if not root.exists():
         pytest.skip("requires a local market-data release; set SAA_TEST_DATA_ROOT")
     return root
@@ -40,7 +43,7 @@ def test_moneyflow_repair_uses_local_provider_end_to_end() -> None:
 def test_all_registered_strategies_build_from_project_provider() -> None:
     root = _data_root()
     project = PROJECT_ROOT
-    provider = LocalTushareProvider(root, factor_cache_root=root / "data" / "factor_cache" / "e5c_embedded_v2")
+    provider = LocalTushareProvider(root)
     for spec in resolve_registry(project):
         assert spec.uses_market_data_provider
         if spec.strategy_id == "cascade_regime_v1":

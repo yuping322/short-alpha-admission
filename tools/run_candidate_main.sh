@@ -21,10 +21,11 @@ FORMAL_STATE_ROOT="${SAA_FORMAL_STATE_ROOT:-$HOME/.short-alpha-admission/formal-
 # under the isolated candidate state tree selected above.
 export SAA_STATE_ROOT="$STATE_ROOT"
 PYTHON="${SAA_CANDIDATE_PYTHON:-$PROJECT/.venv/bin/python}"
-PROFILE="${SAA_CANDIDATE_PROFILE:-$PROJECT/config/strategy_profiles/forward_paper_candidates_v2.yaml}"
+RESOURCE_ROOT="$("$PYTHON" -c 'from short_alpha_admission.plugins.resources import extension_resources_root; print(extension_resources_root())')"
+PROFILE="${SAA_CANDIDATE_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_candidates_v2.yaml}"
 BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v2_main}"
 PREVIOUS_BOOK_ID="${SAA_CANDIDATE_SUPERSEDES_BOOK_ID:-}"
-POLICY="${SAA_CANDIDATE_REGIME_POLICY:-$PROJECT/config/regime/activation_policy.forward_holdout_v1.yaml}"
+POLICY="${SAA_CANDIDATE_REGIME_POLICY:-$RESOURCE_ROOT/config/regime/activation_policy.forward_holdout_v1.yaml}"
 BASELINE_RUN_ID="${SAA_CANDIDATE_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
 OUTPUT_ROOT="${SAA_CANDIDATE_OUTPUT_ROOT:-$STATE_ROOT/paper}"
 REGIME_ROOT="${SAA_CANDIDATE_REGIME_OUTPUT_ROOT:-$STATE_ROOT/regime_checks}"
@@ -93,12 +94,12 @@ PY
 fi
 
 HISTORY_START="${SAA_CANDIDATE_HISTORY_START:-$("$PYTHON" -c 'from datetime import date,timedelta; import sys; print(date.fromisoformat(sys.argv[1])-timedelta(days=int(sys.argv[2])))' "$TRADE_DATE" "$HISTORY_DAYS")}"
-STRATEGY_IDS="$(env PYTHONPATH="$PROJECT/src" "$PYTHON" - "$PROFILE" "$BLOCKED_STRATEGIES" <<'PY'
+STRATEGY_IDS="$("$PYTHON" - "$PROFILE" "$BLOCKED_STRATEGIES" "$PROJECT" <<'PY'
 import sys
 from pathlib import Path
 from short_alpha_admission.config import load_config
 blocked = {item.strip() for item in sys.argv[2].split(",") if item.strip()}
-for allocation in load_config(Path(sys.argv[1])).allocations:
+for allocation in load_config(Path(sys.argv[1]), project_root=Path(sys.argv[3])).allocations:
     # Rejected/blocked inventory is visible in the candidate index, but must
     # not create a daily paper session.  A NOT_RUN artifact otherwise looks
     # like a failed live strategy and wastes compute every trading day.
@@ -144,6 +145,17 @@ else
     NEEDS_SOURCE_REFRESH=1
 fi
 
+# A valid exchange calendar does not imply that the profile-aware daily
+# release is present.  Verify the actual strategy read-set before creating
+# shards; when the shared formal refresh was skipped or incomplete, let the
+# recovery refresh below download and publish the missing core inputs.
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission \
+    --project-root "$PROJECT" data-refresh verify \
+    --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1; then
+    printf '[%s] candidate source verification failed; refresh shared daily inputs\n' "$(date '+%F %T')" >> "$LOG_FILE"
+    NEEDS_SOURCE_REFRESH=1
+fi
+
 printf '[%s] candidate pinned commit=%s trade_date=%s\n' "$(date '+%F %T')" "$COMMIT" "$TRADE_DATE" >> "$LOG_FILE"
 cd "$PROJECT"
 while IFS= read -r STRATEGY_ID; do
@@ -153,7 +165,7 @@ while IFS= read -r STRATEGY_ID; do
         if [ -n "$PREVIOUS_BOOK_ID" ] && [ -f "$OUTPUT_ROOT/${PREVIOUS_BOOK_ID}_${STRATEGY_ID}/book_config.json" ]; then
             SUPERSEDES_ARGS=(--supersedes-book "$OUTPUT_ROOT/${PREVIOUS_BOOK_ID}_${STRATEGY_ID}")
         fi
-        run_timed "$STRATEGY_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_paper.py" \
+        run_timed "$STRATEGY_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission --project-root "$PROJECT" paper \
             --paper-init --book-kind FORWARD --run-id "$STRATEGY_BOOK_ID" \
             --profile "$PROFILE" --output-root "$OUTPUT_ROOT" \
             --strategies "$STRATEGY_ID" --activation-policy "$POLICY" \
@@ -167,25 +179,31 @@ done <<< "$STRATEGY_IDS"
 # Reuse them when ready; independently refresh only as a recovery path.
 if [ "$NEEDS_SOURCE_REFRESH" = "1" ]; then
     printf '[%s] refresh shared daily inputs before GDHS rebuild\n' "$(date '+%F %T')" >> "$LOG_FILE"
-    run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/run_daily_refresh.py" \
+    run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission --project-root "$PROJECT" data-refresh \
         refresh --trade-date "$TRADE_DATE" --with-extended >> "$LOG_FILE" 2>&1
 fi
 printf '[%s] rebuild GDHS PIT panel through %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/pull_gdhs_data.py" \
-    --skip-download --data-root "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}" \
+run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission --project-root "$PROJECT" data-refresh gdhs \
+    --refresh --data-root "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}" \
     --through-date "$TRADE_DATE" --skip-if-current >> "$LOG_FILE" 2>&1
-run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/record_existing_pit_receipts.py" \
+printf '[%s] refresh financial-indicator PIT cache through %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
+run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission --project-root "$PROJECT" data-refresh fundamentals \
+    --data-root "$SAA_DATA_ROOT" --through-date "$TRADE_DATE" \
+    --skip-if-current >> "$LOG_FILE" 2>&1
+run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$PROJECT/ops/record_existing_pit_receipts.py" \
     --data-root "$SAA_DATA_ROOT" --trade-date "$TRADE_DATE" --allow-existing >> "$LOG_FILE" 2>&1
 printf '[%s] ensure pending PIT namechange history through %s\n' "$(date '+%F %T')" "$TRADE_DATE" >> "$LOG_FILE"
-run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/pending_namechange.py" \
+run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$CONTROL_PROJECT/ops/pending_namechange.py" \
     --books-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" \
     --data-root "$SAA_DATA_ROOT" --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
-    publish-existing --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1; then
-    run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/daily_refresh.py" \
-        refresh --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission \
+    --project-root "$PROJECT" data-refresh publish-existing \
+    --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1; then
+    run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u -m short_alpha_admission \
+        --project-root "$PROJECT" data-refresh refresh \
+        --trade-date "$TRADE_DATE" --profile "$PROFILE" >> "$LOG_FILE" 2>&1
 fi
-run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
+run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$PROJECT/ops/regime_check.py" \
     --trade-date "$TRADE_DATE" --profile "$PROFILE" --policy "$POLICY" \
     --output-dir "$REGIME_ROOT/trade_date=$TRADE_DATE" >> "$LOG_FILE" 2>&1
 export PROJECT PYTHON OUTPUT_ROOT BOOK_ID TRADE_DATE HISTORY_START PROFILE POLICY REGIME_ROOT LOG_FILE
@@ -226,31 +244,31 @@ done <<< "$STRATEGY_IDS"
 while [ "${#SHARD_PIDS[@]}" -gt 0 ]; do
     wait_one_shard
 done
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_inventory_check.py" \
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$PROJECT/ops/candidate_inventory_check.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$INDEX_PROFILE" \
     --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate inventory check failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_portfolio.py" \
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$PROJECT/ops/candidate_portfolio.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
-    --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
+    --trade-date "$TRADE_DATE" --project-root "$PROJECT" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate active portfolio aggregation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_index.py" \
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$CONTROL_PROJECT/ops/candidate_index.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$INDEX_PROFILE" \
     --trade-date "$TRADE_DATE" --refresh-reports >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate daily index generation failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$PROJECT/src" "$PYTHON" -u "$PROJECT/ops/candidate_review.py" \
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$PROJECT/ops/candidate_review.py" \
     --output-root "$OUTPUT_ROOT" --book-prefix "$BOOK_ID" --profile "$PROFILE" \
-    --trade-date "$TRADE_DATE" >> "$LOG_FILE" 2>&1; then
+    --trade-date "$TRADE_DATE" --project-root "$PROJECT" >> "$LOG_FILE" 2>&1; then
     printf '[%s] candidate nightly review failed\n' "$(date '+%F %T')" >> "$LOG_FILE"
     FAILURE_COUNT=$((FAILURE_COUNT + 1))
 fi
-if ! run_timed "$SOURCE_TIMEOUT_SECONDS" env PYTHONPATH="$CONTROL_PROJECT/src" "$PYTHON" -u "$CONTROL_PROJECT/ops/daily_index.py" \
+if ! run_timed "$SOURCE_TIMEOUT_SECONDS" "$PYTHON" -u "$CONTROL_PROJECT/ops/daily_index.py" \
     --output-root "${SAA_DAILY_INDEX_ROOT:-$FORMAL_STATE_ROOT/short_alpha_review/daily-index}" \
     --trade-date "$TRADE_DATE" \
     --formal-index "${SAA_FORMAL_INDEX_ROOT:-$FORMAL_STATE_ROOT/short_alpha_review/formal-index}" \

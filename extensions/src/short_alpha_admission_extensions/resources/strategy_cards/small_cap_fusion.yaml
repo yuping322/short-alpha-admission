@@ -88,7 +88,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-16 06:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/small_cap_fusion.py::build_small_cap_fusion
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/small_cap_fusion.py::build_small_cap_fusion
   notes: '小市值多家族融合策略。7因子等权融合：GDHS-知乎家族(4因子) + Rolling IC家族(3因子)。
 
     GDHS-知乎家族：GDHS截面(筹码集中) + 低换手5d均值 + 窄幅5d均值 + 负流通市值。

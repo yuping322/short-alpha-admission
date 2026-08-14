@@ -2,14 +2,14 @@
 
 ## 状态说明
 
-本文是混合文档：同时包含目标设计、当前已实现事实和早期迁移阶段留下的历史伪代码。为避免误用，阅读时请按以下优先级解释：
+本文是混合文档：同时包含稳定设计、当前已实现事实和早期迁移阶段留下的历史伪代码。为避免误用，阅读时请按以下优先级解释：
 
 1. **当前实现事实**：只以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为权威来源；本文凡涉及已完成能力、正式 run、paper book、artifact 根目录和生产边界，均应回到该文件核对。
 2. **当前实施计划**：当前阶段的逐批实施、接口和验收只以 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](../plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) 为准。
 3. **目标设计**：本文中的目标 schema、目标接口和目标运行目录表示希望收敛到的边界，不自动代表代码已经具备。
 4. **历史设计草图**：本文保留的 class、目录、CLI 和伪代码若尚未出现在代码中，均是历史设计说明或待实现接口，不是当前文件名、函数名或产物名的权威清单。
 
-> 快速校验：当前正式输出根目录、四策略 forward roster、最新 research baseline / paper replay 名称、production eligibility 和仍待完成事项，请先看 [CURRENT_STATE.md](../operations/CURRENT_STATE.md)。
+> 快速校验：当前输出根目录、paper profile、三阶段状态和仍待完成事项，请先看 [CURRENT_STATE.md](../operations/CURRENT_STATE.md)。
 
 ## 1. 设计目标
 
@@ -29,15 +29,11 @@
 
 ## 2. 总体实现路径
 
-项目按三阶段演进，当前已完成 Stage 2 的第一版骨架，Stage 1 入口只保留为 legacy reference，Stage 3 尚未完成。
+项目按三阶段演进；迁移期入口已经删除，当前只维护统一工作流。
 
-### Stage 1：增强现有脚本
+### Stage 1：历史迁移阶段（已结束）
 
-历史入口：
-
-```text
-scripts/short_alpha_review.py
-```
+该阶段入口已删除，不再提供兼容调用。
 
 增加：
 
@@ -69,12 +65,14 @@ decision.py
 runner.py
 ```
 
-### Stage 3：接入准入制度（进行中）
+### Stage 3：三阶段运行与 paper 观察（当前）
 
 加入：
 
-- live decay monitor；
-- paper trading protocol。
+- `READY/BLOCKED` preflight；
+- `SUCCEEDED/FAILED` run receipt；
+- `OK/REJECT/NO_DECISION` review receipt；
+- paper trading protocol（不含 live routing）。
 
 ## 3. 核心数据对象
 
@@ -103,7 +101,7 @@ class StrategyCard:
 存储：
 
 ```text
-strategy_cards/{strategy_id}.yaml
+extensions/src/short_alpha_admission_extensions/resources/strategy_cards/{strategy_id}.yaml
 ```
 
 ### 3.2 SignalBoard
@@ -477,16 +475,17 @@ analysis_v2/backtesting/attribution.py
 
 ## 11. Decision Engine
 
-决策输出分三层：
+复核明细中的历史决策标签与运行总状态分开保存：
 
 ```text
-decision: Promote / Watch / DataBlocked / Reject
-admission_role: Core / Window / Overlay / None
-lifecycle_status: imported / import_validation / admission_validated /
-                  paper / shadow / small_live / scale / degrade / retired
+decision: Promote / Watch / DataBlocked / Reject  # decision_table 兼容字段
+admission_role: Core / Window / Overlay / None     # 证据明细中的角色建议
+review_decision: OK / REJECT / NO_DECISION         # manifest 的事后状态
 ```
 
-Gate 是独立评审和激活规则，不作为普通持仓 admission role。DataBlocked 保持当前 lifecycle status，只记录 blocker；Retired 是生命周期状态，不是一次评审结论。
+Gate 是独立评审和激活规则，不作为普通持仓 admission role。`DataBlocked` 只保留在
+历史 decision table 中表示证据阻塞；正式运行状态使用 `BLOCKED` 或 `NO_DECISION`。
+当前系统没有 live trading 生命周期。
 
 ### Core 规则
 
@@ -533,9 +532,10 @@ Reject if:
 CLI：
 
 ```bash
-# 当前仓库保留的 admission 入口；CURRENT_STATE.md 中的 forward paper 操作另以 ops/daily_refresh.py、ops/forward_paper_check.py 和 run_paper.py 为准。
-python run_multi_admission.py \
-  --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair \
+# 当前仓库保留的 admission 入口；CURRENT_STATE.md 中的 forward paper 操作另以
+# 以统一 CLI 和 ops/forward_paper_check.py 为准。
+short-alpha-admission run \
+  --strategies e5c_e6_gate_60_40,industry_heat,lhb_overlay,moneyflow_repair \
   --start 2021-01-01 \
   --end 2026-06-30 \
   --run-id <immutable_run_id>
@@ -678,7 +678,7 @@ tests/test_allocation_activation.py
 - 自持仓 overlap = 1；
 - 一字板不可买；
 - lockbox 结果不允许为空；
-- proxy 策略不能直接 Promote 到 live。
+- proxy 策略不能直接得到 `OK`，必须先完成正式实现和复核。
 
 ## 16. 开发顺序
 
@@ -769,7 +769,7 @@ incremental paper and human review packet
 | gate | 尚无标准表 | gate on/off/误判/lockbox | P1 |
 | style | 尚无 | holdings 暴露 + residual return | P1 |
 | overfitting | 尚无统一证据 | trial census/metrics + 本项目 lockbox 证据 | P1 |
-| lifecycle | paper replay + 文档状态 | 状态机 + incremental paper/live monitor | P2 |
+| lifecycle | 不作为核心运行状态 | 三阶段 receipt + paper profile 观察 | P2 |
 
 旧 baseline 的混合收益仍只作 migration evidence。当前 generic run 已有 strategy version、known_at、entry model 和统一 rolling daily PnL；精确 source publish timestamp 仍未解决。
 
@@ -866,15 +866,19 @@ system defaults
 
 card 的信号定义、known_at、持有期硬约束不能被 CLI 偷改。想改必须创建新 strategy version。
 
-配置文件：
+当前实现中的配置和资源位置：
 
 | 文件 | 内容 |
 |---|---|
-| `config/short_alpha_admission/periods.yaml` | 三段日期和 lock policy |
-| `execution_a_share.yaml` | 涨跌停、lot、费用、participation |
-| `import_validation.yaml` | 外部迁入包、proxy 和对照规则 |
-| `admission.yaml` | hard blocks 和正式输出 |
-| `live_readiness.yaml` | paper/live 对照和降级阈值 |
+| `src/short_alpha_admission/config/runtime.py` | 运行期日期、场景和执行配置对象 |
+| `src/short_alpha_admission/config/card_loader.py` | 策略卡读取和结构校验 |
+| `extensions/src/short_alpha_admission_extensions/resources/config/paper_roster_v1.yaml` | admission/paper 默认配置和 hard blocks |
+| `extensions/src/short_alpha_admission_extensions/resources/profiles/*.yaml` | 可批准的运行 profile |
+| `extensions/src/short_alpha_admission_extensions/resources/config/regime/*.yaml` | 市场状态和观察性启停策略 |
+| `var/short_alpha_review/`（运行时） | run、paper 和审计产物根目录 |
+
+早期设计中的 `periods.yaml`、`execution_a_share.yaml` 等文件名只表示配置
+职责，不是当前仓库中的独立文件。
 
 ## 21. 数据 Catalog
 
@@ -886,15 +890,9 @@ stock_daily:
   format: parquet_by_symbol
   producer: qsearch
   known_at_rule: T_close
-
-e5c_factor_cache:
-  uri: /configured/path
-  format: analysis_v2_factor_cache_v1
-  producer: analysis_v2
-  producer_commit: befafac075435132fee4ff38640d0c25f77e0cfb
 ```
 
-DataCatalog 负责路径解析、存在性、schema、覆盖日期和 fingerprint。adapter 不拼相邻项目路径。
+DataCatalog 负责路径解析、存在性、schema、覆盖日期和 fingerprint。adapter 不拼相邻项目路径；E5c 从规范化行情面板直接计算，不存在第二套 factor-cache 资源。
 
 ## 22. 运行目录与原子发布
 
@@ -917,17 +915,20 @@ var/short_alpha_review/runs/{run_id}/
 当前可运行命令：
 
 ```bash
-python run_multi_admission.py --strategies industry_heat --run-id <run_id>
-python run_multi_admission.py --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <run_id>
-python run_paper.py --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <paper_run_id>
-python -m pytest tests/test_short_alpha_registry.py tests/test_short_alpha_admission_migration.py tests/test_regime_activation.py -q
+short-alpha-admission run --strategies industry_heat --run-id <run_id>
+short-alpha-admission run --strategies e5c_e6_gate_60_40,industry_heat,lhb_overlay,moneyflow_repair --run-id <run_id>
+short-alpha-admission paper --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <paper_run_id>
+short-alpha-admission review build --run-dir var/short_alpha_review/runs/<run_id>
+short-alpha-admission data-refresh --help
+.venv/bin/python -m pytest tests/test_plugin_discovery.py tests/test_preflight_stage.py tests/test_stage_status.py tests/test_review_schema.py -q
 ```
 
-`validate-import`、统一 `compare` 和分层 package CLI 仍是目标接口，尚未实现。
+`validate-import` 和统一 `compare` 仍是未来接口；分层 package CLI 已通过
+`short-alpha-admission` 提供，不再使用根目录 `run_*.py`。
 
-第一批完成标准：
+以下是早期迁移验收记录，不是当前可执行路径或现行兼容要求：
 
-- `legacy_compat` 的行业热度信号主键完全一致；
+- 当时的行业热度迁移信号主键完全一致；
 - 核心旧指标在设定容差内一致；
 - admission D3 daily PnL 可由 ledger 重建；
 - raw/tradable 差异可归因；
@@ -935,7 +936,7 @@ python -m pytest tests/test_short_alpha_registry.py tests/test_short_alpha_admis
 - run manifest 可重放；
 - 外部 import package 通过 StrategyImportReader contract test；
 - 能生成 RegimeSnapshot 和 ActivationPlan；
-- 未达到 `admission_validated` 的策略不能启用。
+- 没有完成正式复核或存在硬阻塞的策略不能进入 paper 观察；当前没有 live 启用。
 
 ## 24. 分批开发与提交边界
 
@@ -963,7 +964,7 @@ python -m pytest tests/test_short_alpha_registry.py tests/test_short_alpha_admis
 
 ## 26. 最终技术选择
 
-本项目保持轻量，但关键边界要硬：策略研究可灵活，交付 schema、真实资金会计、lockbox、依赖版本和决策证据不可灵活。已有 `short_alpha_review.py` 先作为可运行基线，按 [MIGRATION_PLAN.md](../archive/MIGRATION_PLAN.md) 逐函数迁入；`analysis_v2` 按固定 artifact 使用，具体见 [ANALYSIS_V2_REUSE_MAP.md](../decisions/ANALYSIS_V2_REUSE_MAP.md)。
+本项目保持轻量，但关键边界要硬：策略研究可灵活，交付 schema、真实资金会计、lockbox、依赖版本和决策证据不可灵活。当前正式入口只有 `short-alpha-admission`；早期根目录 review 脚本已删除。`analysis_v2` 按固定 artifact 使用，具体见 [ANALYSIS_V2_REUSE_MAP.md](../decisions/ANALYSIS_V2_REUSE_MAP.md)。
 
 ## 27. 市场状态与启停接口
 
@@ -990,14 +991,14 @@ def build_activation_plan(
 market data health check
   -> regime features
   -> regime snapshot
-  -> admission/lifecycle health
+  -> preflight/review health
   -> approved profile lookup
   -> activation policy
   -> activation plan
   -> strategy signals
 ```
 
-若市场数据缺失、regime 为 UNKNOWN、没有 approved profile 或策略未达到最低准入状态，默认 `enabled=false`。
+若市场数据缺失、regime 为 UNKNOWN、没有 approved profile 或策略存在硬阻塞，默认 `enabled=false`；该计划只用于 paper 观察，不产生 live 订单。
 
 ## 28. 参数档案接口
 

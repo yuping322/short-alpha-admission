@@ -90,7 +90,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-15 20:30:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/gdhs_quality_fusion.py::build_gdhs_quality_fusion
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/gdhs_quality_fusion.py::build_gdhs_quality_fusion
   notes: 'GDHS+质量因子融合策略。六因子等权复合。
 
     GDHS因子(3): GDHS截面(筹码集中度) + Herfindahl(集中度稳定性) + GDHS变动率(筹码变化动量)

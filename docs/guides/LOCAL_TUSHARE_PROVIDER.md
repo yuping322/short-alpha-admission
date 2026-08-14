@@ -4,7 +4,7 @@
 
 ## Scope
 
-The implemented datasets are `stock_daily`, `daily_basic`, `moneyflow`, `stk_limit`, `stock_basic`, `trade_calendar`, `benchmark_csi1000`, `industry_pit`, `option_pcr`, `lhb_detail_summary`, `e5c_factor_cache`, and the CSI1000 universe snapshot. Canonical aliases such as `equity.daily_price` are accepted, but strategy cards continue to use their existing logical names during migration.
+The implemented datasets are `stock_daily`, `daily_basic`, `moneyflow`, `stk_limit`, `stock_basic`, `trade_calendar`, `benchmark_csi1000`, `benchmark_zz500`, `industry_pit`, `option_pcr`, `lhb_detail_summary`, and the CSI1000 universe snapshot. Canonical aliases such as `equity.daily_price` are accepted, but strategy cards use the canonical logical names.
 
 | Dataset | Canonical units | PIT quality | Current caveat |
 |---|---|---|---|
@@ -36,8 +36,8 @@ data:
 
 ## First migrated strategy
 
-All registered strategies now use this provider: E5c reads a configured local factor-cache artifact, Industry Heat reads PIT industry/PCR inputs, LHB reads only the requested yearly event files, and Moneyflow uses the canonical daily panels. `moneyflow_repair/v2_local_tushare` is the first version with a factor-implementation correction; its prior `v1` output remains a frozen legacy reference rather than a parity target.
+All registered strategies now use this provider: E5c computes its factors from canonical market panels, industry strategies read PIT industry/PCR inputs, LHB reads only the requested yearly event files, and Moneyflow uses the canonical daily panels. `moneyflow_repair/v2_local_tushare` is the first version with a factor-implementation correction; its prior `v1` output remains a frozen historical reference rather than a parity target.
 
 ## analysis_v2 boundary
 
-`analysis_v2` is not a runtime Python dependency for this path. E5c's existing cache is an explicitly configured local artifact (`factor_cache_root`) and is hashed into the run audit. When its pinned metrics wheel is unavailable, runs complete and manifest `analysis_v2.status` is `UNAVAILABLE`. A later `AnalysisV2Provider` must implement the same project-owned contract and cannot bypass these PIT, unit, or audit rules.
+`analysis_v2` is not a runtime strategy dependency. E5c has one implementation in the extension package and derives its factors from the provider's canonical market panels; there is no external factor-cache path. The optional pinned metrics wheel is used only for analysis verification, and its absence is recorded as `analysis_v2.status=UNAVAILABLE` rather than changing strategy behavior.

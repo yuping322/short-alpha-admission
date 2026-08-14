@@ -8,18 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
-# Ensure src is on sys.path
 _HERE = Path(__file__).resolve().parent.parent
-_SRC = _HERE / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
-
 from short_alpha_admission.artifacts import artifact_hashes, sha256_file, git_state
 
 
@@ -188,4 +182,3 @@ class TestGitState:
     def test_git_state_root_path(self):
         state = git_state(Path.cwd())
         assert state  # should not be empty
-

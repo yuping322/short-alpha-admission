@@ -74,7 +74,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-21 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/limit_up_leader.py::build_limit_up_leader
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/limit_up_leader.py::build_limit_up_leader
   notes: 'Batch3 onboarding candidate, D-05 in the terminal strategy audit. Gated
     variant registered separately as limit_up_leader_gated_v1, sharing this builder
     with require_market_gate=True (same pattern as cgo_disposition_v1/_v1_d10).'

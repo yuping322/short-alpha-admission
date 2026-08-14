@@ -76,7 +76,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/s5_top2pct.py::build_s5_top2pct
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/s5_top2pct.py::build_s5_top2pct
   notes: 'Batch2 wave-2 candidate (Tier 2 #4 in AMMUNITION_SOURCING_PLAN_20260720.md).
     Top-2% concentration is extreme relative to this project''s CNY 10,000,000
     paper capital base; capacity must be checked in the admission run before

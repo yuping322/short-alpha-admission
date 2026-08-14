@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from short_alpha_admission.regime import regime_history
+from short_alpha_admission_extensions.policies.regime import regime_history
 
 
 class _BatchProvider:

@@ -76,7 +76,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-20 00:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/lhb_cross_sectional.py::build_lhb_cross_sectional
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/lhb_cross_sectional.py::build_lhb_cross_sectional
   notes: 'Batch2 wave-2 candidate (Tier 3 #2 in AMMUNITION_SOURCING_PLAN_20260720.md).
     Must not be interpreted as validating the existing event-following lhb_*
     family -- that family remains PAUSE_CANDIDATE regardless of this card''s

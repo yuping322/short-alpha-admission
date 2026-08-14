@@ -81,7 +81,6 @@ def _metrics(daily: pd.DataFrame) -> dict[str, Any]:
         "max_capital_usage": _float(capital_usage.max()),
     }
 
-
 def _series(daily: pd.DataFrame, limit: int = 5000) -> list[dict[str, Any]]:
     if daily.empty:
         return []
@@ -370,11 +369,3 @@ def build_views(source: RunSource, paper: RunSource | None = None, cards_dir: Pa
         "data_quality": _quality_view(source, strategies, paper),
         "health_checks": _health_view(source),
     }
-
-
-def build_review_packet(source_dir: Path, output_dir: Path, paper_dir: Path | None = None, verify_hashes: bool = True) -> Path:
-    source = RunSource.open(source_dir, verify_hashes=verify_hashes)
-    paper = RunSource.open(paper_dir, verify_hashes=verify_hashes) if paper_dir else None
-    views = build_views(source, paper)
-    from .renderer import render_packet
-    return render_packet(views, output_dir)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from short_alpha_admission.style_rotation_features import (
+from short_alpha_admission_extensions.research.style_rotation_features import (
     FEATURE_COLUMNS,
     BIG_SMALL_RATIO_THRESHOLD,
     compute_style_rotation_signal,

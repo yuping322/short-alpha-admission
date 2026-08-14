@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from short_alpha_admission.infrastructure.files import sha256_file
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,7 @@ class StrategyCard:
 
 def load_card(path: Path) -> StrategyCard:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = sha256_file(path)
     if not raw.get("strategy_id") or not raw.get("version"):
         raise ValueError(f"strategy card identity is incomplete: {path}")
     return StrategyCard(str(raw["strategy_id"]), str(raw["version"]), path, raw, digest)

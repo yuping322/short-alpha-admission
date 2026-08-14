@@ -20,7 +20,6 @@ References:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -29,19 +28,15 @@ import pandas as pd
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+from .factor_utils import merge_required_features
+from .strategy_utils import calendar_lookback_date
 
 
 _WARMUP_LOOKBACK = 365  # calendar days (~252 trading days) for factor warmup
 
 STRATEGY_VERSION = "v1_pure_resonance"
 V8_VERSION = "v8_improved"
-
-
-def _lookback_date(start: str, lookback_days: int = _WARMUP_LOOKBACK) -> str:
-    """Compute warmup start as calendar days before *start*."""
-    dt = datetime.strptime(start, "%Y-%m-%d")
-    return (dt - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
 
 
 def build_f7_f15_resonance(
@@ -59,7 +54,7 @@ def build_f7_f15_resonance(
     Parameters
     ----------
     root : Path
-        Project root (unused, kept for API compatibility).
+        Project root required by the strategy builder protocol.
     start : str
         Start date (inclusive).
     end : str | None
@@ -79,7 +74,7 @@ def build_f7_f15_resonance(
         Per-date summary (n_names, strategy_id, etc.).
     """
     codes = data_provider.universe(pool, as_of=end or start)
-    lb_start = _lookback_date(start)
+    lb_start = calendar_lookback_date(start, _WARMUP_LOOKBACK)
     request = DataRequest.build(start=lb_start, end=end, stock_codes=codes)
 
     # ── Load stock_daily for F7 (close, high) ──
@@ -104,21 +99,19 @@ def build_f7_f15_resonance(
 
     # ── Load moneyflow for F15 (buy_lg_vol, sell_lg_vol) ──
     mf = data_provider.read("moneyflow", request)
-    if not mf.empty:
-        mf = mf[mf["trade_date"] >= start].copy()
-        mf = mf[["stock_code", "trade_date", "buy_lg_vol", "sell_lg_vol"]].copy()
-        mf["buy_lg_vol"] = pd.to_numeric(mf["buy_lg_vol"], errors="coerce").fillna(0)
-        mf["sell_lg_vol"] = pd.to_numeric(mf["sell_lg_vol"], errors="coerce").fillna(0)
-        total = mf["buy_lg_vol"] + mf["sell_lg_vol"]
-        mf["f15_raw"] = np.where(total > 0, mf["buy_lg_vol"] / total, 0.5)
-        panel = panel.merge(
-            mf[["stock_code", "trade_date", "f15_raw"]],
-            on=["stock_code", "trade_date"],
-            how="left",
-            validate="one_to_one",
-        )
-    else:
-        panel["f15_raw"] = 0.0
+    panel = merge_required_features(
+        panel,
+        mf,
+        ["buy_lg_vol", "sell_lg_vol"],
+        dataset_id="moneyflow",
+        coverage="available",
+    )
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    buy = pd.to_numeric(panel["buy_lg_vol"], errors="coerce")
+    sell = pd.to_numeric(panel["sell_lg_vol"], errors="coerce")
+    total = buy + sell
+    panel["f15_raw"] = np.where(total > 0, buy / total, 0.5)
 
     # ── F15 cross-sectional zscore ──
     panel["f15"] = panel.groupby("trade_date", group_keys=False)["f15_raw"].transform(zscore)
@@ -222,19 +215,21 @@ def build_f7_f15_resonance_v8(
         return signals, daily
 
     # 2. Load benchmark CSI1000 data for MA200 computation
-    lb_start = _lookback_date(start, lookback_days=420)  # ~2 years warmup
+    lb_start = calendar_lookback_date(start, 420)  # ~2 years warmup
     bm_request = DataRequest.build(start=lb_start, end=end)
     bm = data_provider.read("benchmark_csi1000", bm_request)
     if bm.empty:
-        # Override strategy_id for v8 before returning
-        signals["strategy_id"] = "f7_f15_resonance_v8"
-        signals["strategy_version"] = V8_VERSION
-        daily["strategy_id"] = "f7_f15_resonance_v8"
-        daily["strategy_version"] = V8_VERSION
-        signals["v8_warning"] = "benchmark_unavailable"
-        return signals, daily
+        raise ValueError("benchmark_csi1000 is required for f7_f15_resonance_v8")
+    missing_benchmark_columns = sorted({"trade_date", "close"}.difference(bm.columns))
+    if missing_benchmark_columns:
+        raise ValueError(
+            "benchmark_csi1000 is missing required columns: "
+            f"{missing_benchmark_columns}"
+        )
 
     bm = bm.sort_values("trade_date").copy()
+    if "daily_return" not in bm.columns:
+        bm["daily_return"] = pd.to_numeric(bm["close"], errors="coerce").pct_change()
     bm["ma200"] = bm["close"].rolling(200, min_periods=60).mean()
 
     # 3. Flag dates where CSI1000 close > MA200 (tradable)
@@ -292,88 +287,92 @@ def build_f7_f15_resonance_v8(
         earliest_signal = signals_filtered["signal_date"].min().strftime("%Y-%m-%d")
         latest_signal = signals_filtered["signal_date"].max().strftime("%Y-%m-%d")
         # Extra lookback of ~90 calendar days (~60 trading days) for beta warmup
-        beta_lb_start = _lookback_date(earliest_signal, lookback_days=90)
+        beta_lb_start = calendar_lookback_date(earliest_signal, 90)
 
         codes = list(signals_filtered["stock_code"].unique())
         beta_req = DataRequest.build(start=beta_lb_start, end=latest_signal, stock_codes=codes)
         beta_panel = data_provider.read("stock_daily", beta_req)
 
-        if not beta_panel.empty and "pct_change" in beta_panel.columns:
-            # 6c. Merge benchmark daily_return for beta computation
-            bm_ret = bm[["trade_date", "daily_return"]].rename(
-                columns={"daily_return": "bm_ret"}
-            )
-            beta_panel = beta_panel.merge(bm_ret, on="trade_date", how="left")
-            beta_panel["bm_ret"] = beta_panel["bm_ret"].fillna(0.0)
-            beta_panel = beta_panel.sort_values(["stock_code", "trade_date"])
-            beta_panel["ret"] = (
-                pd.to_numeric(beta_panel["pct_change"], errors="coerce").fillna(0) / 100.0
+        required_beta_columns = {"stock_code", "trade_date", "close"}
+        missing_beta_columns = sorted(required_beta_columns.difference(beta_panel.columns))
+        if beta_panel.empty or missing_beta_columns:
+            raise ValueError(
+                "stock_daily is required for the v8 beta filter"
+                + (f"; missing columns={missing_beta_columns}" if missing_beta_columns else "")
             )
 
-            # 6d. Compute 60d rolling OLS beta per stock
-            W, MP = 60, 30  # window and min_periods
+        beta_panel = beta_panel.sort_values(["stock_code", "trade_date"]).copy()
+        if "pct_change" not in beta_panel.columns:
+            beta_panel["pct_change"] = beta_panel.groupby("stock_code")["close"].pct_change() * 100.0
 
-            def _roll_beta(g: pd.DataFrame) -> pd.Series:
-                """Compute 60d rolling beta using OLS formula.
+        # 6c. Merge benchmark daily_return for beta computation
+        bm_ret = bm[["trade_date", "daily_return"]].rename(
+            columns={"daily_return": "bm_ret"}
+        )
+        beta_panel = beta_panel.merge(bm_ret, on="trade_date", how="left", validate="many_to_one")
+        missing_benchmark_returns = beta_panel["bm_ret"].isna() & beta_panel["pct_change"].notna()
+        if missing_benchmark_returns.any():
+            raise ValueError("benchmark_csi1000 return coverage is incomplete for the v8 beta window")
+        beta_panel["ret"] = pd.to_numeric(beta_panel["pct_change"], errors="coerce") / 100.0
 
-                beta = (n*sum(xy) - sum(x)*sum(y)) / (n*sum(y^2) - sum(y)^2)
-                where x=stock_ret, y=bm_ret.
-                """
-                n = g["ret"].rolling(W, min_periods=MP).count()
-                sx = g["ret"].rolling(W, min_periods=MP).sum()
-                sy = g["bm_ret"].rolling(W, min_periods=MP).sum()
-                sxy = (g["ret"] * g["bm_ret"]).rolling(W, min_periods=MP).sum()
-                syy = (g["bm_ret"] ** 2).rolling(W, min_periods=MP).sum()
-                b = (n * sxy - sx * sy) / ((n * syy - sy * sy) + 1e-10)
-                return b.fillna(0.0)
+        # 6d. Compute 60d rolling OLS beta per stock
+        W, MP = 60, 30  # window and min_periods
 
-            beta_panel["beta_60d"] = (
-                beta_panel.groupby("stock_code", sort=False)
-                .apply(_roll_beta)
-                .reset_index(level=0, drop=True)
-            )
-            beta_panel["beta_60d"] = beta_panel["beta_60d"].clip(-2.0, 5.0)
+        def _roll_beta(g: pd.DataFrame) -> pd.Series:
+            """Compute 60d rolling beta using OLS formula.
 
-            # 6e. Merge beta values onto signals_filtered by stock+date
-            beta_map = beta_panel[beta_panel["trade_date"].isin(
-                signals_filtered["signal_date"]
-            )][["stock_code", "trade_date", "beta_60d"]]
+            beta = (n*sum(xy) - sum(x)*sum(y)) / (n*sum(y^2) - sum(y)^2)
+            where x=stock_ret, y=bm_ret.
+            """
+            n = g["ret"].rolling(W, min_periods=MP).count()
+            sx = g["ret"].rolling(W, min_periods=MP).sum()
+            sy = g["bm_ret"].rolling(W, min_periods=MP).sum()
+            sxy = (g["ret"] * g["bm_ret"]).rolling(W, min_periods=MP).sum()
+            syy = (g["bm_ret"] ** 2).rolling(W, min_periods=MP).sum()
+            b = (n * sxy - sx * sy) / ((n * syy - sy * sy) + 1e-10)
+            return b
 
-            signals_filtered = signals_filtered.merge(
-                beta_map,
-                left_on=["stock_code", "signal_date"],
-                right_on=["stock_code", "trade_date"],
-                how="left",
-                validate="many_to_one",
-            ).drop(columns=["trade_date"])
+        beta_panel["beta_60d"] = (
+            beta_panel.groupby("stock_code", sort=False)
+            .apply(_roll_beta)
+            .reset_index(level=0, drop=True)
+        )
+        beta_panel["beta_60d"] = beta_panel["beta_60d"].clip(-2.0, 5.0)
 
-            # 6f. Apply regime-based beta_max
-            signals_filtered = signals_filtered.merge(
-                bm_regime[["trade_date", "beta_max"]],
-                left_on="signal_date",
-                right_on="trade_date",
-                how="left",
-                validate="many_to_one",
-            ).drop(columns=["trade_date"])
+        # 6e. Merge beta values onto signals_filtered by stock+date
+        beta_map = beta_panel[beta_panel["trade_date"].isin(
+            signals_filtered["signal_date"]
+        )][["stock_code", "trade_date", "beta_60d"]]
 
-            # 6g. Filter stocks: 0 <= beta_60d <= beta_max
-            signals_filtered["beta_60d"] = signals_filtered["beta_60d"].fillna(0.0)
-            signals_filtered["beta_max"] = signals_filtered["beta_max"].fillna(1.5)
-            signals_filtered = signals_filtered[
-                (signals_filtered["beta_60d"] <= signals_filtered["beta_max"]) &
-                (signals_filtered["beta_60d"] >= 0.0)
-            ].copy()
+        signals_filtered = signals_filtered.merge(
+            beta_map,
+            left_on=["stock_code", "signal_date"],
+            right_on=["stock_code", "trade_date"],
+            how="left",
+            validate="many_to_one",
+        ).drop(columns=["trade_date"])
 
-            # 6h. Re-normalize weights after filtering high-beta stocks
-            if not signals_filtered.empty:
-                counts = signals_filtered.groupby("signal_date")["stock_code"].transform("count")
-                signals_filtered["target_weight"] = 1.0 / counts.replace(0, 1)
-                signals_filtered.loc[counts == 0, "target_weight"] = 0.0
+        # 6f. Apply regime-based beta_max
+        signals_filtered = signals_filtered.merge(
+            bm_regime[["trade_date", "beta_max"]],
+            left_on="signal_date",
+            right_on="trade_date",
+            how="left",
+            validate="many_to_one",
+        ).drop(columns=["trade_date"])
 
-        else:
-            # Stock_daily or pct_change unavailable — skip low-Beta filter
-            signals_filtered["beta_60d"] = 0.0
-            signals_filtered["beta_max"] = 1.5
+        # 6g. Missing beta/regime evidence is ineligible, never neutral.
+        signals_filtered = signals_filtered.dropna(subset=["beta_60d", "beta_max"])
+        signals_filtered = signals_filtered[
+            (signals_filtered["beta_60d"] <= signals_filtered["beta_max"]) &
+            (signals_filtered["beta_60d"] >= 0.0)
+        ].copy()
+
+        # 6h. Re-normalize weights after filtering high-beta stocks
+        if not signals_filtered.empty:
+            counts = signals_filtered.groupby("signal_date")["stock_code"].transform("count")
+            signals_filtered["target_weight"] = 1.0 / counts.replace(0, 1)
+            signals_filtered.loc[counts == 0, "target_weight"] = 0.0
 
     # 6. Update daily summary
     signal_dates = set(signals_filtered["signal_date"].unique())

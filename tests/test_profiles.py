@@ -5,17 +5,12 @@ Item 1c — ParameterProfile Archive Object.
 
 from __future__ import annotations
 
-import sys
 from datetime import datetime
 from pathlib import Path
 
 
 _HERE = Path(__file__).resolve().parent.parent
-_SRC = _HERE / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
-
-from short_alpha_admission.profiles import (
+from short_alpha_admission.config.profiles import (
     ParameterProfile,
     build_default_profile,
     profile_hash,

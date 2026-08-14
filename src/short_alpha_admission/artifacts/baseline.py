@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from short_alpha_admission.artifacts.store import sha256_file
+from short_alpha_admission.infrastructure.files import sha256_file
 
 
 REGISTRY_NAME = "baseline_registry.json"

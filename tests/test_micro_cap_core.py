@@ -10,13 +10,13 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.micro_cap_core import (
+from short_alpha_admission_extensions.strategies.micro_cap_core import (
     STRATEGY_VERSION,
     MAX_PRICE_CNY,
     build_micro_cap_core,
-    _weekly_rebalance_mask,
-    _has_min_history,
+    _has_min_listing_history,
 )
+from short_alpha_admission_extensions.strategies.strategy_utils import weekly_rebalance_mask
 
 N_STOCKS = 120
 N_DAYS = 420  # > MIN_HISTORY_TRADING_DAYS (240) once weekends thinned by bdate_range
@@ -72,10 +72,9 @@ def mock_provider(synthetic_panel: pd.DataFrame) -> MarketDataProvider:
                 out["down_limit"] = out["close"] * 0.9
                 return out.drop(columns=["close"])
             if dataset_id == "st_flags_pit":
-                return pd.DataFrame(columns=["stock_code", "trade_date", "is_st_pit"])
-            if dataset_id == "stock_basic":
-                codes = self._panel["stock_code"].unique()
-                return pd.DataFrame({"stock_code": codes, "is_st_static": [False] * len(codes)})
+                out = self._panel[["stock_code", "trade_date"]].copy()
+                out["is_st_pit"] = False
+                return out
             return pd.DataFrame()
 
         def known_at(self, dataset_ids: list[str], dates: pd.Series) -> pd.Series:
@@ -97,7 +96,7 @@ def project_root(tmp_path: Path) -> Path:
 class TestWeeklyRebalanceMask:
     def test_one_true_per_week(self):
         dates = pd.Series(pd.bdate_range("2024-01-01", periods=20))  # 4 ISO weeks
-        mask = _weekly_rebalance_mask(dates)
+        mask = weekly_rebalance_mask(dates)
         frame = pd.DataFrame({"trade_date": dates, "keep": mask})
         weekly_counts = frame[frame["keep"]].groupby(
             pd.to_datetime(frame.loc[frame["keep"], "trade_date"]).dt.isocalendar().week
@@ -106,14 +105,14 @@ class TestWeeklyRebalanceMask:
 
     def test_picks_earliest_day_of_week(self):
         dates = pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"])  # Tue, Wed, Thu
-        mask = _weekly_rebalance_mask(pd.Series(dates))
+        mask = weekly_rebalance_mask(pd.Series(dates))
         assert mask.tolist() == [True, False, False]
 
 
 class TestHasMinHistory:
     def test_flags_true_only_after_threshold(self):
         panel = pd.DataFrame({"stock_code": ["a"] * 5})
-        result = _has_min_history(panel, min_days=3)
+        result = _has_min_listing_history(panel, min_days=3)
         assert result.tolist() == [False, False, True, True, True]
 
 
@@ -183,7 +182,7 @@ class TestBuildMicroCapCore:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_micro_cap_core(
             project_root, "2023-10-01", "2023-12-15", data_provider=mock_provider,
@@ -195,7 +194,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["micro_cap_core_v1"])

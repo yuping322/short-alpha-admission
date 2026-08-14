@@ -46,6 +46,22 @@ def _board_blocked(codes: pd.Series, policy: TradableUniversePolicy) -> pd.Serie
     return blocked
 
 
+def attach_pit_st_flags(panel: pd.DataFrame, data_provider, request: DataRequest) -> pd.DataFrame:
+    """Attach complete PIT ST flags; missing rows or columns are blocking."""
+    st = data_provider.read("st_flags_pit", request)
+    required = {"stock_code", "trade_date", "is_st_pit"}
+    if st.empty or not required.issubset(st.columns):
+        raise RuntimeError("tradable universe requires point-in-time ST flag coverage")
+    result = panel.merge(
+        st[["stock_code", "trade_date", "is_st_pit"]],
+        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    )
+    if result["is_st_pit"].isna().any():
+        raise RuntimeError("point-in-time ST flags have incomplete stock/date coverage")
+    result["is_st_pit"] = result["is_st_pit"].astype(bool)
+    return result
+
+
 def apply_tradable_universe(
     panel: pd.DataFrame,
     data_provider,
@@ -67,10 +83,7 @@ def apply_tradable_universe(
         return result, pd.DataFrame(columns=["stock_code", "trade_date", "eligible", "eligibility_reason"])
 
     request = DataRequest.build(start=start, end=end, stock_codes=sorted(result["stock_code"].dropna().unique()))
-    try:
-        limits = data_provider.read("stk_limit", request)
-    except Exception as exc:
-        raise RuntimeError("tradable universe requires stk_limit") from exc
+    limits = data_provider.read("stk_limit", request)
     if not limits.empty and {"stock_code", "trade_date", "up_limit", "down_limit"}.issubset(limits.columns):
         result = result.merge(
             limits[[column for column in ["stock_code", "trade_date", "up_limit", "down_limit"] if column in limits]],
@@ -79,16 +92,9 @@ def apply_tradable_universe(
     else:
         raise RuntimeError("tradable universe requires complete stk_limit fields")
 
-    try:
-        st = data_provider.read("st_flags_pit", request)
-    except Exception as exc:
-        raise RuntimeError("tradable universe requires point-in-time ST flags") from exc
-    if not st.empty and {"stock_code", "trade_date", "is_st_pit"}.issubset(st.columns):
-        result = result.merge(st[["stock_code", "trade_date", "is_st_pit"]], on=["stock_code", "trade_date"], how="left", validate="one_to_one")
-        result["st_data_missing"] = result["is_st_pit"].isna()
-        result["is_st_signal"] = result["is_st_pit"].fillna(False).astype(bool)
-    else:
-        raise RuntimeError("tradable universe requires point-in-time ST flag coverage")
+    result = attach_pit_st_flags(result, data_provider, request)
+    result["st_data_missing"] = False
+    result["is_st_signal"] = result["is_st_pit"]
 
     grouped = result.groupby("stock_code", group_keys=False)
     result["amount_ma20"] = grouped["amount_cny"].transform(lambda values: values.rolling(20, min_periods=5).mean())

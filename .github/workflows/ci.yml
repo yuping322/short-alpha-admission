@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
-      - run: python -m pip install -e '.[dev,ops]'
+      - run: python -m pip install -e '.[dev]' -e './extensions[dev,ops]'
       - run: python -m ruff check .
       - run: python -m pytest -q
 
@@ -31,6 +31,13 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install --upgrade pip build
       - run: python -m build
+      - run: python -m build extensions
       - run: python -m venv /tmp/saa-venv
-      - run: /tmp/saa-venv/bin/pip install dist/*.whl
-      - run: /tmp/saa-venv/bin/short-alpha-admission --help
+      - run: /tmp/saa-venv/bin/pip install dist/*.whl extensions/dist/*.whl
+      - working-directory: /tmp
+        run: /tmp/saa-venv/bin/short-alpha-admission --help
+      - working-directory: /tmp
+        run: |
+          for command in run paper review data-refresh; do
+            /tmp/saa-venv/bin/short-alpha-admission --project-root "$GITHUB_WORKSPACE" "$command" --help
+          done

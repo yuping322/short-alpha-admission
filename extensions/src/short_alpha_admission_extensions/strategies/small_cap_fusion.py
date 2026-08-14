@@ -23,63 +23,19 @@ import pandas as pd
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 from .gdhs_factors import gdhs_score
+from .factor_utils import (
+    attach_complete_industry,
+    industry_neutralize,
+    merge_required_features,
+    rolling_amount_factor,
+    rolling_low_volatility_factor,
+    rolling_reversal_factor,
+)
 
 
 STRATEGY_VERSION = "v1"
-
-
-# ── Rolling IC factor helpers (ported from rolling_ic_fusion.py) ──
-
-
-def _pct_to_decimal(s: pd.Series) -> pd.Series:
-    return s / 100.0
-
-
-def _compute_f1_amount(panel: pd.DataFrame) -> pd.Series:
-    """F1: 成交额倒序 = -amount_ma5 (low amount = liquidity premium)."""
-    amt = panel.groupby("stock_code", group_keys=False)["amount_cny"].transform(
-        lambda x: x.rolling(5, min_periods=2).mean(),
-    )
-    return (-amt).fillna(0.0)
-
-
-def _compute_f2_mom20(panel: pd.DataFrame) -> pd.Series:
-    """F2: 20日动量倒序 = -cumret_20 (reversal effect)."""
-    ret = panel.groupby("stock_code", group_keys=False)["pct_change"].transform(_pct_to_decimal)
-    cumret = ret.groupby(panel["stock_code"], group_keys=False).transform(
-        lambda x: x.rolling(20, min_periods=5).apply(
-            lambda y: np.prod(1 + y) - 1, raw=True,
-        ),
-    )
-    return (-cumret).fillna(0.0)
-
-
-def _compute_f3_lowvol_20(panel: pd.DataFrame) -> pd.Series:
-    """F3: 20日低波动 = -ts_std(ret, 20)."""
-    ret = panel.groupby("stock_code", group_keys=False)["pct_change"].transform(_pct_to_decimal)
-    vol = ret.groupby(panel["stock_code"], group_keys=False).transform(
-        lambda x: x.rolling(20, min_periods=5).std(),
-    )
-    return (-vol).fillna(0.0)
-
-
-# ── Industry neutralization (Shenwan L2, demean) ──
-
-
-def _cross_sectional_zscore(values: pd.Series, group: pd.Series) -> pd.Series:
-    """Cross-sectional z-score per trade_date group."""
-    return values.groupby(group, group_keys=False).transform(zscore)
-
-
-def _industry_neutralize(
-    panel: pd.DataFrame, value_col: str, industry_col: str = "industry_l2",
-) -> pd.DataFrame:
-    """Demean within-industry: z = z - industry_mean(z)."""
-    grouped = panel.groupby([industry_col, "trade_date"], group_keys=False)[value_col]
-    panel[f"{value_col}_neutral"] = grouped.transform(lambda x: x - x.mean())
-    return panel
 
 
 # ── Fusion builder ──
@@ -149,9 +105,8 @@ def build_small_cap_fusion(
 
     # Load daily_basic for circ_mv_cny and turnover_rate_f_pct
     db = data_provider.read("daily_basic", request)
-    panel = panel.merge(
-        db[["stock_code", "trade_date", "circ_mv_cny", "turnover_rate_f_pct"]],
-        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny", "turnover_rate_f_pct"], dataset_id="daily_basic",
     )
     panel["turnover"] = pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
     g2 = panel.groupby("stock_code", group_keys=False)
@@ -159,16 +114,10 @@ def build_small_cap_fusion(
 
     # Load GDHS data
     gdhs = data_provider.read("gdhs.daily", request)
-    if not gdhs.empty:
-        panel = panel.merge(
-            gdhs[["stock_code", "trade_date", "gdhs_count_current",
-                  "top10_herfindahl", "gdhs_change_pct"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["gdhs_count_current"] = np.nan
-        panel["top10_herfindahl"] = np.nan
-        panel["gdhs_change_pct"] = np.nan
+    panel = merge_required_features(
+        panel, gdhs, ["gdhs_count_current", "top10_herfindahl", "gdhs_change_pct"],
+        dataset_id="gdhs.daily", coverage="available",
+    )
 
     # ── Rolling IC factor computation ──
 
@@ -177,21 +126,13 @@ def build_small_cap_fusion(
     panel["pct_change"] = g_pct.transform(lambda s: s.pct_change() * 100.0)
     panel["pct_change"] = panel["pct_change"].fillna(0.0)
     
-    panel["f1_amount"] = _compute_f1_amount(panel)
-    panel["f2_mom20"] = _compute_f2_mom20(panel)
-    panel["f3_lowvol20"] = _compute_f3_lowvol_20(panel)
+    panel["f1_amount"] = rolling_amount_factor(panel)
+    panel["f2_mom20"] = rolling_reversal_factor(panel)
+    panel["f3_lowvol20"] = rolling_low_volatility_factor(panel)
 
-    # ── Industry neutralization (optional, Shenwan L2) ──
+    # ── Industry neutralization (required, Shenwan L2) ──
     ind = data_provider.read("industry_pit", request)
-    if not ind.empty:
-        ind_map = ind.drop_duplicates(subset=["stock_code", "trade_date"])
-        panel = panel.merge(
-            ind_map[["stock_code", "trade_date", "industry_l2"]],
-            on=["stock_code", "trade_date"], how="left", validate="many_to_one",
-        )
-        panel["industry_l2"] = panel["industry_l2"].fillna("UNKNOWN")
-    else:
-        panel["industry_l2"] = "UNKNOWN"
+    panel = attach_complete_industry(panel, ind)
 
     # ── Composite score ──
 
@@ -213,16 +154,12 @@ def build_small_cap_fusion(
         panel[name] = values.groupby(panel["trade_date"], group_keys=False).transform(zscore)
 
     # Industry neutralization: demean within-industry after z-scoring
-    if panel["industry_l2"].notna().any() and panel["industry_l2"].nunique() > 1:
-        for name in list(components):
-            panel = _industry_neutralize(panel, name, "industry_l2")
-            ncol = f'{name}_neutral'
-            if ncol in panel.columns:
-                neutralized = panel[ncol].notna()
-                panel.loc[neutralized, name] = panel.loc[neutralized, ncol]
+    for name in list(components):
+        panel = industry_neutralize(panel, name, "industry_l2")
+        panel[name] = panel[f"{name}_neutral"]
 
     # Equal-weight composite of all 7 factors
-    panel["score"] = panel[list(components)].mean(axis=1)
+    panel["score"] = panel[list(components)].mean(axis=1, skipna=False)
 
     # ── Selection: Top N per day ──
     panel = panel.dropna(subset=["score"])
@@ -239,7 +176,7 @@ def build_small_cap_fusion(
     selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
 
     # ── Known-at ──
-    sources = ["stock_daily", "daily_basic", "gdhs.daily"]
+    sources = ["stock_daily", "daily_basic", "gdhs.daily", "industry_pit"]
     selected["known_at"] = data_provider.known_at(sources, selected["trade_date"])
 
     signals = normalise_signals(

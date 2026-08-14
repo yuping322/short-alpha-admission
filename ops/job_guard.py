@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from run_with_timeout import TIMEOUT_EXIT_CODE, run_with_timeout
+from ops.run_with_timeout import TIMEOUT_EXIT_CODE, run_with_timeout
 
 
 def _now() -> str:

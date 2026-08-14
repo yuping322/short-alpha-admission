@@ -47,8 +47,10 @@ data:
   sources:
     - logical_name: stock_daily
       known_at: T_close
-    - logical_name: daily_basic
-      known_at: T_after_close
+    - logical_name: industry_pit
+      known_at: T_close
+    - logical_name: benchmark_zz500
+      known_at: T_close
   point_in_time_risks:
     - lowvol_factor_decay
     - ic_attenuation
@@ -89,5 +91,5 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-15 18:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/rolling_ic_fusion.py::build_rolling_ic_fusion
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/rolling_ic_fusion.py::build_rolling_ic_fusion
   notes: "Rolling IC Fusion v5-clean strategy migrated from QSearch research project.\n\nStrategy logic:\n  Three factors with rolling IC-weighted fusion:\n    F1_amount:  -amount_ma5  (liquidity premium, IC=-0.0455)\n    F2_mom20:   -cumret_20   (20-day reversal, IC=-0.0184)\n    F3_lowvol20: -ts_std(ret, 20)  (20-day low volatility, IC=+0.0402)\n  Each factor: cross-sectional z-score per day -> industry demean (SW L2)\n  Composite score = IC-weighted fusion\n  Selection: Top 50 per day from CSI1000, equal weight\n  Hold: 5 trading days\n  Volatility risk control: 4-tier position sizing\n  Price limit filter: +/-9.5%\n\nPerformance (F3 single factor, 2024-03 to 2026-06):\n  Sharpe 1.091, annual ~25.56%, MDD -19.55%\n  IC: F3 mean_IC=+0.01794, t=3.052, IR=0.077\n\n3 research versions explored (v4-best=>v5-clean=>v5-v8best):\n  v4-best: F7+F15+F3 triple weighted - found F7 IC=0, F15 t=-2.349\n  v5-clean: F3+IndNeutral single factor - Sharpe 1.091\n  v5-v8best: F1+F2+F3 triple + IC fusion - this import\n\nKnown limitation: latest 60d F3 IC turning negative (-0.142), lowvol factor may be decaying.\nIndustry neutralization needed to avoid bank/utility industry beta exposure."

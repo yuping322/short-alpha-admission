@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.paper_book import (
+from short_alpha_admission.paper.book import (
     close_book_at_cutover,
     read_book_closure,
     require_book,

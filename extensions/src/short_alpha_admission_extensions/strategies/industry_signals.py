@@ -25,30 +25,19 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .factor_utils import attach_complete_industry
+
 
 MA_BREADTH_WINDOW = 20
-NHNL_WINDOW = 60
-GSISI_BETA_WINDOW = 60
 
 
 def attach_industry(panel: pd.DataFrame, data_provider: object, request: object) -> pd.DataFrame:
     """Left-merge SW L2 industry membership onto a daily stock panel.
 
-    Missing membership becomes ``industry_l2 == "UNKNOWN"`` (never
-    dropped) so downstream group aggregations stay well-defined.
+    Membership must cover every stock/date row; missing evidence is blocking.
     """
     ind = data_provider.read("industry_pit", request)
-    out = panel.copy()
-    if ind is not None and not ind.empty:
-        ind_map = ind.drop_duplicates(subset=["stock_code", "trade_date"])
-        out = out.merge(
-            ind_map[["stock_code", "trade_date", "industry_l2"]],
-            on=["stock_code", "trade_date"], how="left", validate="many_to_one",
-        )
-        out["industry_l2"] = out["industry_l2"].fillna("UNKNOWN")
-    else:
-        out["industry_l2"] = "UNKNOWN"
-    return out
+    return attach_complete_industry(panel.copy(), ind)
 
 
 def _daily_return(panel: pd.DataFrame) -> pd.Series:
@@ -144,73 +133,3 @@ def industry_breadth_ma20(panel: pd.DataFrame, window: int = MA_BREADTH_WINDOW) 
     work["_above"] = above.groupby(work["stock_code"], group_keys=False).shift(1)
     grp = work.dropna(subset=["_above"]).groupby(["trade_date", "industry_l2"], as_index=False)["_above"].mean()
     return grp.rename(columns={"_above": "ind_breadth"})
-
-
-def industry_nhnl(panel: pd.DataFrame, window: int = NHNL_WINDOW) -> pd.DataFrame:
-    """Industry new-high / new-low ratio (anchoring effect), as of yesterday.
-
-    ratio = (#new highs - #new lows) / #members, where a new high/low is
-    yesterday's close being the max/min of the trailing ``window``.
-    Long frame [trade_date, industry_l2, ind_nhnl].
-    """
-    work = panel.sort_values(["stock_code", "trade_date"]).copy()
-    roll_max = work.groupby("stock_code", group_keys=False)["close"].transform(
-        lambda x: x.rolling(window, min_periods=max(5, window // 2)).max(),
-    )
-    roll_min = work.groupby("stock_code", group_keys=False)["close"].transform(
-        lambda x: x.rolling(window, min_periods=max(5, window // 2)).min(),
-    )
-    is_high = (work["close"] >= roll_max).astype(float)
-    is_low = (work["close"] <= roll_min).astype(float)
-    work["_nh"] = is_high.groupby(work["stock_code"], group_keys=False).shift(1)
-    work["_nl"] = is_low.groupby(work["stock_code"], group_keys=False).shift(1)
-    valid = work.dropna(subset=["_nh", "_nl"])
-    grp = valid.groupby(["trade_date", "industry_l2"], as_index=False).agg(
-        _nh=("_nh", "mean"), _nl=("_nl", "mean"),
-    )
-    grp["ind_nhnl"] = grp["_nh"] - grp["_nl"]
-    return grp[["trade_date", "industry_l2", "ind_nhnl"]]
-
-
-def industry_gsisi(panel: pd.DataFrame, benchmark: pd.DataFrame,
-                   beta_window: int = GSISI_BETA_WINDOW) -> pd.DataFrame:
-    """GSISI investor-sentiment scalar (Guosen): per trade date, the
-    Spearman rank correlation across industries between {industry beta vs
-    the benchmark} and {industry same-day return}.
-
-    High positive value = high-beta industries leading = bullish sentiment.
-    Returns a long frame [trade_date, gsisi] (one scalar per date).
-
-    Betas are estimated from a trailing ``beta_window`` of equal-weight
-    industry daily returns regressed on benchmark daily returns; the
-    correlation on date t uses each industry's beta-as-of-t-1 and its
-    return on t.
-    """
-    from scipy.stats import spearmanr
-
-    ir = industry_daily_return(panel).copy()
-    ir["trade_date"] = pd.to_datetime(ir["trade_date"])
-    bm = benchmark.copy()
-    bm["trade_date"] = pd.to_datetime(bm["trade_date"])
-    bm_ret = pd.to_numeric(bm["daily_return"], errors="coerce")
-    bm = bm.assign(bm_ret=bm_ret)[["trade_date", "bm_ret"]]
-    ir = ir.merge(bm, on="trade_date", how="left")
-
-    # rolling beta per industry = cov(ind_ret, bm_ret)/var(bm_ret) over window, shifted 1
-    def _beta(g: pd.DataFrame) -> pd.Series:
-        cov = g["ind_ret"].rolling(beta_window, min_periods=max(10, beta_window // 2)).cov(g["bm_ret"])
-        var = g["bm_ret"].rolling(beta_window, min_periods=max(10, beta_window // 2)).var()
-        return (cov / var.replace(0.0, np.nan)).shift(1)
-
-    ir = ir.sort_values(["industry_l2", "trade_date"])
-    ir["ind_beta"] = ir.groupby("industry_l2", group_keys=False).apply(_beta).reset_index(level=0, drop=True)
-
-    rows = []
-    for d, g in ir.groupby("trade_date"):
-        sub = g.dropna(subset=["ind_beta", "ind_ret"])
-        if len(sub) < 5 or np.ptp(sub["ind_beta"].to_numpy()) == 0 or np.ptp(sub["ind_ret"].to_numpy()) == 0:
-            rows.append({"trade_date": d, "gsisi": 0.0})
-            continue
-        rho, _ = spearmanr(sub["ind_beta"], sub["ind_ret"])
-        rows.append({"trade_date": d, "gsisi": float(rho) if np.isfinite(rho) else 0.0})
-    return pd.DataFrame(rows)

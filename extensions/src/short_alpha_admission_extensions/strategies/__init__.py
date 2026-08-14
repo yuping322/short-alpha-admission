@@ -2,7 +2,6 @@
 # ruff: noqa: F401,F403
 
 from .e5c import build_e5c, VARIANTS
-from .industry_heat import build_industry_heat
 from .industry_heat_regime import build_industry_heat_regime
 from .industry_heat_enhanced import build_industry_heat_enhanced, build_industry_heat_v4
 from .lhb import *

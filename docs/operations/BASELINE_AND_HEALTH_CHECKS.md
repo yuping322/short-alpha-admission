@@ -2,7 +2,7 @@
 
 ## Fixed baseline
 
-`output/short_alpha_review/baseline_registry.json` records the immutable identity of a run without copying or modifying the run itself. The identity includes:
+`var/short_alpha_review/baseline_registry.json` records the immutable identity of a run without copying or modifying the run itself. The identity includes:
 
 - run and manifest hash;
 - git commit and dirty-state marker;
@@ -15,12 +15,12 @@
 Register and compare with:
 
 ```bash
-PYTHONPATH=src python3 run_review.py baseline register \
+.venv/bin/short-alpha-admission review baseline register \
   --run-dir var/short_alpha_review/runs/<run_id> \
   --registry var/short_alpha_review/baseline_registry.json \
   --name <baseline_name>
 
-PYTHONPATH=src python3 run_review.py baseline compare \
+.venv/bin/short-alpha-admission review baseline compare \
   --run-dir var/short_alpha_review/runs/<run_id> \
   --registry var/short_alpha_review/baseline_registry.json \
   --name <baseline_name>
@@ -56,17 +56,17 @@ The current research baseline is
 `unified_four_strategy_long_v1_20260718c` and its fixed HTML is:
 
 ```text
-output/short_alpha_review/longitudinal/unified_four_strategy_long_v1_20260718c/longitudinal_report.html
+var/short_alpha_review/longitudinal/unified_four_strategy_long_v1_20260718c/longitudinal_report.html
 ```
 
 The fixed HTML above is not rewritten when the renderer gains new sections. A
 derived inspection view built from the same immutable run is kept separately at
-`output/short_alpha_review/longitudinal/unified_four_strategy_long_v1_20260718c_enhanced/`;
+`var/short_alpha_review/longitudinal/unified_four_strategy_long_v1_20260718c_enhanced/`;
 it additionally shows the period, yearly, and single-strategy boards. The
 derived view is useful for review, but it is not a new backtest baseline.
 
 Longitudinal reports are write-once by default. Rebuilding an existing output
-directory requires the explicit `run_review.py longitudinal --overwrite` flag;
+directory requires the explicit `short-alpha-admission review longitudinal --overwrite` flag;
 the fixed baseline directory should remain untouched.
 
 The completion audit reads the fixed review by default. After a new versioned
@@ -93,7 +93,7 @@ assumptions. A paper comparison is only considered comparable when
 `version_match=True`; older paper books remain historical references.
 
 Execution sensitivity is kept separately under
-`output/short_alpha_review/sensitivity/`; it must not replace the fixed
+`var/short_alpha_review/sensitivity/`; it must not replace the fixed
 15bp/VWAP baseline. The current board covers the common card-supported
 `VWAP/Close × 0/10/15/30bp` scenarios and records whether the lightweight
 scenario-only summarizer bypassed the full runner post-processing.
@@ -138,10 +138,10 @@ longitudinal review can create an explicit
 `research_counterfactual` plan with:
 
 ```bash
-.venv/bin/python run_review.py longitudinal \
-  --run-dir output/short_alpha_review/runs/<run_id> \
-  --output-dir output/short_alpha_review/longitudinal/<name> \
-  --activation-policy config/regime/activation_policy.research_four_strategy_v1.yaml
+.venv/bin/short-alpha-admission review longitudinal \
+  --run-dir var/short_alpha_review/runs/<run_id> \
+  --output-dir var/short_alpha_review/longitudinal/<name> \
+  --activation-policy extensions/src/short_alpha_admission_extensions/resources/config/regime/activation_policy.research_four_strategy_v1.yaml
 ```
 
 This applies fixed regime multipliers to the exact same daily returns and
@@ -153,11 +153,11 @@ the `gate_mode` and `counterfactual_status` fields must remain visible.
 When a completed run already exists, extend the evidence without regenerating signals:
 
 ```bash
-PYTHONPATH=src python3 run_review.py longitudinal \
+.venv/bin/short-alpha-admission review longitudinal \
   --run-dir var/short_alpha_review/runs/<run_id> \
   --output-dir var/short_alpha_review/longitudinal/<name> \
-  --paper-dir output/short_alpha_review/paper/<paper_book> \
-  --activation-policy config/regime/activation_policy.research_four_strategy_v1.yaml
+  --paper-dir var/short_alpha_review/paper/<paper_book> \
+  --activation-policy extensions/src/short_alpha_admission_extensions/resources/config/regime/activation_policy.research_four_strategy_v1.yaml
 ```
 
 The command checks overlapping daily and execution keys, writes a conflict board, produces health/OOS/regime/gate/LHB tables, and emits a read-only `longitudinal_report.html`. It never changes the source run.
@@ -167,7 +167,7 @@ The command checks overlapping daily and execution keys, writes a conflict board
 The current four-strategy roster has a separate, read-only T-day check:
 
 ```bash
-.venv/bin/python ops/regime_check.py --trade-date YYYY-MM-DD
+.venv/bin/python -m ops.regime_check --trade-date YYYY-MM-DD
 ```
 
 It reads the local CSI1000 stock and limit data available through the requested
@@ -195,7 +195,7 @@ This check is deliberately not an admission decision and cannot enable live
 trading. A `STRESS` result means “pause as a research candidate and inspect
 paper behavior”, not “erase the baseline” or “send orders”. The first current
 snapshot is under
-`output/short_alpha_review/regime_checks/trade_date=2026-07-17/` and is
+`var/short_alpha_review/regime_checks/trade_date=2026-07-17/` and is
 `STRESS`.
 
 The daily paper wrapper attaches the same three regime artifacts to the
@@ -204,7 +204,7 @@ keeps the neutral paper curve comparable while preserving the candidate
 enable/downweight/pause decision for later holdout review.
 
 The future paper gate is frozen separately in
-`config/regime/activation_policy.forward_holdout_v1.yaml`. Its freeze date is
+`extensions/src/short_alpha_admission_extensions/resources/config/regime/activation_policy.forward_holdout_v1.yaml`. Its freeze date is
 before the first eligible forward session, but it remains a candidate until
 the forward evidence board passes; changing it in place would invalidate the
 holdout and requires a new policy version.

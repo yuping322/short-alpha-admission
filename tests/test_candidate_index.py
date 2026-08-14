@@ -30,6 +30,9 @@ def _make_book(root: Path, prefix: str, strategy: str, date: str, run_state: str
         "run_state": run_state,
         "requested_notional": 100.0,
         "filled_notional": 0.0 if lot else 100.0,
+        "requested_shares": 10.0,
+        "filled_shares": 0.0 if lot else 10.0,
+        "model_entry_price": 10.0,
     }
     pd.DataFrame([fill]).to_parquet(session / "fills.parquet", index=False)
     pd.DataFrame([{
@@ -51,7 +54,7 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     monkeypatch.setattr(
         candidate_index,
         "load_config",
-        lambda _: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True), SimpleNamespace(strategy_id="beta", enabled=True))),
+        lambda _, **_kwargs: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True), SimpleNamespace(strategy_id="beta", enabled=True))),
     )
     _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
     _make_book(output, "book", "beta", "2026-07-24", "SHADOW", lot=True)
@@ -61,6 +64,8 @@ def test_build_index_writes_daily_and_latest_pages(tmp_path: Path, monkeypatch) 
     assert payload["summary"]["strategy_count"] == 2
     assert payload["summary"]["active_lot_too_small"] == 0
     assert payload["summary"]["signals"] == 2
+    assert payload["summary"]["paper_order_signals"] == 2
+    assert payload["summary"]["research_signals"] == 0
     assert payload["summary"]["planned_orders"] == 2
     assert payload["summary"]["evidence_class_counts"] == {"same_day_forward": 2}
     assert payload["schema_version"] == "candidate_index/2.1"
@@ -155,7 +160,7 @@ def test_build_index_regenerates_missing_report_and_surfaces_corrupt_fills(tmp_p
     monkeypatch.setattr(
         candidate_index,
         "load_config",
-        lambda _: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)),
+        lambda _, **_kwargs: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)),
     )
     _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
     session = output / "book_alpha" / "sessions" / "trade_date=2026-07-24"
@@ -186,7 +191,7 @@ def test_build_index_refreshes_existing_reports(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(
         candidate_index,
         "load_config",
-        lambda _: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)),
+        lambda _, **_kwargs: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)),
     )
     _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
     generated: list[Path] = []
@@ -207,7 +212,7 @@ def test_index_does_not_overwrite_unknown_session_schema(tmp_path: Path, monkeyp
     output = tmp_path / "paper"
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")
-    monkeypatch.setattr(candidate_index, "load_config", lambda _: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)))
+    monkeypatch.setattr(candidate_index, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(SimpleNamespace(strategy_id="alpha", enabled=True),)))
     _make_book(output, "book", "alpha", "2026-07-24", "ACTIVE")
     session = output / "book_alpha" / "sessions" / "trade_date=2026-07-24"
     (session / "paper_report.html").unlink()
@@ -225,7 +230,7 @@ def test_index_keeps_inventory_only_rows_without_fake_session(tmp_path: Path, mo
     output = tmp_path / "paper"
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")
-    monkeypatch.setattr(candidate_index, "load_config", lambda _: SimpleNamespace(allocations=(
+    monkeypatch.setattr(candidate_index, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(
         SimpleNamespace(strategy_id="alpha", enabled=True, run_state="ACTIVE"),
         SimpleNamespace(strategy_id="blocked", enabled=True, run_state="ERROR_BLOCKED"),
     )))
@@ -241,7 +246,7 @@ def test_index_flags_an_unexpected_inventory_only_session(tmp_path: Path, monkey
     output = tmp_path / "paper"
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")
-    monkeypatch.setattr(candidate_index, "load_config", lambda _: SimpleNamespace(allocations=(
+    monkeypatch.setattr(candidate_index, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(
         SimpleNamespace(strategy_id="blocked", enabled=True, run_state="ERROR_BLOCKED"),
     )))
     _make_book(output, "book", "blocked", "2026-07-24", "ERROR_BLOCKED")

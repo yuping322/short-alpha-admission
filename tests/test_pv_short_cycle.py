@@ -10,7 +10,7 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.pv_short_cycle import (
+from short_alpha_admission_extensions.strategies.pv_short_cycle import (
     STRATEGY_VERSION,
     build_pv_short_cycle,
     _compute_f1_corr_close_vol,
@@ -128,7 +128,7 @@ class TestBuildPvShortCycle:
         if not signals.empty:
             assert signals.groupby("signal_date")["stock_code"].nunique().max() <= 10
 
-    def test_missing_industry_fallback(self, synthetic_panel, project_root):
+    def test_missing_industry_fails_closed(self, synthetic_panel, project_root):
         class NoIndProvider(MarketDataProvider):
             def __init__(self, panel):
                 self._panel = panel
@@ -144,10 +144,11 @@ class TestBuildPvShortCycle:
                     index=dates.index,
                 )
 
-        signals, daily = build_pv_short_cycle(
-            project_root, "2024-03-01", "2024-05-15", data_provider=NoIndProvider(synthetic_panel),
-        )
-        assert not signals.empty or not daily.empty
+        with pytest.raises(ValueError, match="industry_pit is required"):
+            build_pv_short_cycle(
+                project_root, "2024-03-01", "2024-05-15",
+                data_provider=NoIndProvider(synthetic_panel),
+            )
 
     def test_empty_panel(self, project_root):
         class EmptyProvider(MarketDataProvider):
@@ -175,7 +176,7 @@ class TestBuildPvShortCycle:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_pv_short_cycle(
             project_root, "2024-03-01", "2024-05-15", data_provider=mock_provider,
@@ -187,7 +188,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["pv_short_cycle_v1"])

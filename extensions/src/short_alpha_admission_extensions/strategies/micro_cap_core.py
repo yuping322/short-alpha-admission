@@ -27,7 +27,7 @@ the 4-10 name concentration common in the JQ originals.
 - price > 50 CNY (retail-price ceiling used by several JQ originals)
 - 20-day average amount < 20,000,000 CNY (liquidity floor)
 - insufficient trading history in the read window (thin proxy for
-  "listed < ~1 year"; see docstring on ``_has_min_history``)
+  "listed < ~1 year"; see docstring on ``_has_min_listing_history``)
 
 === v2: fundamental screen (``build_micro_cap_core_v2``) ===
 
@@ -53,7 +53,7 @@ this project's data contract and remain out of scope even in v2.
 JQ-original risk-control overlays (quarter-end cash months, joint
 stop-loss) are intentionally **not** implemented here. They are registered
 as research candidates in
-``config/regime/micro_cap_overlay_candidates.yaml`` for the activation
+``resources/config/regime/micro_cap_overlay_candidates.yaml`` for the activation
 gate to evaluate independently, so this strategy body stays a clean,
 attributable size-factor exposure.
 
@@ -65,13 +65,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
+
+from .factor_utils import merge_required_features
 from .quality_factors import merge_quality_into_panel
+from .strategy_utils import weekly_rebalance_mask
+from .tradable_universe import attach_pit_st_flags
 
 
 STRATEGY_VERSION = "v1"
@@ -87,7 +90,7 @@ MIN_ROE_WAA = 0.0
 MIN_OCF_TO_PROFIT = 0.0
 
 
-def _has_min_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DAYS) -> pd.Series:
+def _has_min_listing_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DAYS) -> pd.Series:
     """Proxy for a listing-age filter using only observed trading days in the read window.
 
     This undercounts true listing age when the read window itself is
@@ -96,16 +99,6 @@ def _has_min_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DA
     """
     order = panel.groupby("stock_code").cumcount() + 1
     return order >= min_days
-
-
-def _weekly_rebalance_mask(trade_dates: pd.Series) -> pd.Series:
-    """True on the first trading day of each ISO calendar week."""
-    dt = pd.to_datetime(trade_dates)
-    iso = dt.dt.isocalendar()
-    week_key = iso["year"].astype(str) + "-W" + iso["week"].astype(str)
-    frame = pd.DataFrame({"trade_date": dt, "week_key": week_key})
-    first_per_week = frame.groupby("week_key")["trade_date"].transform("min")
-    return frame["trade_date"].eq(first_per_week)
 
 
 def build_micro_cap_core(
@@ -142,49 +135,20 @@ def build_micro_cap_core(
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
 
     db = data_provider.read("daily_basic", request)
-    if not db.empty:
-        panel = panel.merge(
-            db[["stock_code", "trade_date", "circ_mv_cny"]],
-            on=["stock_code", "trade_date"], how="left", validate="one_to_one",
-        )
-    else:
-        panel["circ_mv_cny"] = np.nan
+    panel = merge_required_features(
+        panel, db, ["circ_mv_cny"], dataset_id="daily_basic",
+    )
 
     limits = data_provider.read("stk_limit", request)
-    if not limits.empty:
-        panel = panel.merge(
-            limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
-            on=["stock_code", "trade_date"], how="left",
-        )
-    else:
-        panel["up_limit"] = np.nan
-        panel["down_limit"] = np.nan
-
-    st_pit = data_provider.read("st_flags_pit", request)
-    if not st_pit.empty:
-        panel = panel.merge(
-            st_pit[["stock_code", "trade_date", "is_st_pit"]],
-            on=["stock_code", "trade_date"], how="left",
-        )
-    else:
-        panel["is_st_pit"] = np.nan
-
-    if panel["is_st_pit"].isna().all():
-        static_st = data_provider.read("stock_basic", request)
-        if not static_st.empty and "is_st_static" in static_st.columns:
-            panel = panel.merge(
-                static_st[["stock_code", "is_st_static"]], on="stock_code", how="left",
-            )
-            panel["is_st_pit"] = panel["is_st_static"].fillna(False)
-        else:
-            panel["is_st_pit"] = False
-    else:
-        panel["is_st_pit"] = panel["is_st_pit"].fillna(False)
+    panel = merge_required_features(
+        panel, limits, ["up_limit", "down_limit"], dataset_id="stk_limit",
+    )
+    panel = attach_pit_st_flags(panel, data_provider, request)
 
     panel["amount_ma20"] = panel.groupby("stock_code", group_keys=False)["amount_cny"].transform(
         lambda x: x.rolling(AMOUNT_MA_WINDOW, min_periods=5).mean(),
     )
-    panel["has_min_history"] = _has_min_history(panel)
+    panel["has_min_history"] = _has_min_listing_history(panel)
 
     # merge_quality_into_panel rebuilds the frame via a per-stock groupby +
     # concat(ignore_index=True), producing a fresh index. It must run
@@ -193,7 +157,12 @@ def build_micro_cap_core(
     # is ultimately filtered, rather than risking a silent index mismatch
     # from combining pre- and post-merge boolean Series.
     if apply_fundamental_screen:
-        panel = merge_quality_into_panel(panel, data_provider, request)
+        panel = merge_quality_into_panel(
+            panel,
+            data_provider,
+            request,
+            required_columns=("roe_waa", "ocf_to_profit"),
+        )
 
     suspended = panel["volume_shares"].fillna(0).le(0) | panel["amount_cny"].fillna(0).le(0)
     limit_locked = panel["close"].sub(panel["up_limit"]).abs().lt(1e-6)
@@ -218,7 +187,7 @@ def build_micro_cap_core(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    rebalance_mask = _weekly_rebalance_mask(panel["trade_date"])
+    rebalance_mask = weekly_rebalance_mask(panel["trade_date"])
     panel = panel[rebalance_mask].copy()
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()

@@ -3,25 +3,22 @@
 
 The recovery is deliberately resumable.  Every exchange session is first
 written to an isolated staging directory, then the complete window is
-published atomically as both an aggregate parquet and the legacy per-symbol
-files consumed by qsearch.
+published atomically as both an aggregate parquet and the per-symbol files
+required by the shared data store.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import sys
 import time
 from pathlib import Path
 
 import pandas as pd
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from short_alpha_admission.refresh.normalize import normalize  # noqa: E402
+from short_alpha_admission_extensions.data_sources.refresh_normalize import normalize
+from short_alpha_admission.infrastructure.files import atomic_write_parquet
 
 
 DAILY_FIELDS = (
@@ -40,13 +37,6 @@ OUTPUT_COLUMNS = [
     "pct_change",
     "vwap",
 ]
-
-
-def _atomic_parquet(frame: pd.DataFrame, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    frame.to_parquet(temporary, index=False)
-    os.replace(temporary, path)
 
 
 def _valid_session_file(path: Path, trade_date: pd.Timestamp) -> bool:
@@ -102,7 +92,7 @@ def _download_sessions(
                 frame = frame.drop_duplicates(["stock_code", "trade_date"], keep="last")
                 if len(frame) < 100:
                     raise RuntimeError(f"implausibly small session: {len(frame)} rows")
-                _atomic_parquet(frame.sort_values("stock_code"), path)
+                atomic_write_parquet(frame.sort_values("stock_code"), path)
                 last_error = None
                 break
             except Exception as error:  # network/vendor errors are retriable
@@ -140,7 +130,7 @@ def _publish(frame: pd.DataFrame, stock_root: Path) -> None:
             existing["trade_date"] = pd.to_datetime(existing["trade_date"], errors="coerce")
             piece = pd.concat([existing, piece], ignore_index=True)
             piece = piece.drop_duplicates("trade_date", keep="last").sort_values("trade_date")
-        _atomic_parquet(piece[OUTPUT_COLUMNS], path)
+        atomic_write_parquet(piece[OUTPUT_COLUMNS], path)
         if index == total or index % 500 == 0:
             print(f"[publish] {index}/{total} symbols", flush=True)
     aggregate_path = stock_root / "stock_daily_full.parquet"
@@ -151,7 +141,7 @@ def _publish(frame: pd.DataFrame, stock_root: Path) -> None:
         aggregate = pd.concat([existing, aggregate], ignore_index=True)
         aggregate = aggregate.drop_duplicates(["stock_code", "trade_date"], keep="last")
     aggregate = aggregate.sort_values(["stock_code", "trade_date"])
-    _atomic_parquet(aggregate, aggregate_path)
+    atomic_write_parquet(aggregate, aggregate_path)
 
 
 def main() -> int:

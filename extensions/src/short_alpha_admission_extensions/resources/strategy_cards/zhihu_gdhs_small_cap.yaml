@@ -85,7 +85,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-15 14:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/zhihu_gdhs_small_cap.py::build_zhihu_gdhs_small_cap
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/zhihu_gdhs_small_cap.py::build_zhihu_gdhs_small_cap
   notes: 'Zhihu + GDHS + small-cap fusion strategy. Uses four orthogonal factors to
     select top-30 small-cap stocks with institutional accumulation signals.
 
@@ -98,7 +98,8 @@ ownership:
     closed. First evaluation target: 2026Q3 admission review.
 
     Risk: GDHS data is 3.5 months stale (last updated 2026-03-31). Lockbox run will
-    be truncated unless fresh data is pulled via pull_gdhs_data.py with TUSHARE_TOKEN.
+    be truncated unless fresh data is pulled via `short-alpha-admission data-refresh gdhs`
+    with TUSHARE_TOKEN.
 
     Direction 3 (进攻/防守分化): This is a medium-frequency research Window role.
     Not regime-gated — stays on across expected regimes. Disabled during systematic

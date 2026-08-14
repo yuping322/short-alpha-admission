@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.st_risk_filter import chronic_loss_risk_mask
+from short_alpha_admission_extensions.strategies.st_risk_filter import chronic_loss_risk_mask
 
 
 class _FakeRequest:

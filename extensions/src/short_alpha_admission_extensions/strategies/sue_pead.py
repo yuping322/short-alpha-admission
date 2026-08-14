@@ -30,7 +30,7 @@ import pandas as pd
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 from .quality_factors import merge_quality_into_panel
 
 
@@ -58,7 +58,9 @@ def build_sue_pead(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
-    panel = merge_quality_into_panel(panel, data_provider, request)
+    panel = merge_quality_into_panel(
+        panel, data_provider, request, required_columns=("netprofit_yoy",),
+    )
 
     yoy = pd.to_numeric(panel.get("netprofit_yoy"), errors="coerce")
     panel["score"] = yoy.groupby(panel["trade_date"], group_keys=False).transform(zscore)

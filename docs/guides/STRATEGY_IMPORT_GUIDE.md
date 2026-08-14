@@ -46,9 +46,9 @@ import_package/
 一个策略最终只增加：
 
 ```text
-strategy_cards/{strategy_id}.yaml
-config/strategy_profiles/{strategy_id}.yaml
-src/short_alpha_admission/strategies/{strategy_id}.py
+extensions/src/short_alpha_admission_extensions/resources/strategy_cards/{strategy_id}.yaml
+extensions/src/short_alpha_admission_extensions/resources/profiles/{strategy_id}.yaml
+extensions/src/short_alpha_admission_extensions/strategies/{strategy_id}.py
 tests/strategies/test_{strategy_id}.py
 ```
 
@@ -67,7 +67,7 @@ build_signals(card, profile, context) -> SignalBuildResult
 
 - 读取未来收益；
 - 扣成本或计算净值；
-- 判断自己是否 Promote；
+- 不在策略模块中判断自己是否通过；
 - 根据全历史现场调参；
 - 修改市场状态；
 - 写固定个人绝对路径；
@@ -81,11 +81,11 @@ build_signals(card, profile, context) -> SignalBuildResult
 4. 用统一执行和资金会计重算收益；
 5. 生成 `external_vs_admission_diff.csv`；
 6. 校验 trial census，并按完整性决定过拟合证据等级；
-7. 运行 research/validation/lockbox 终审；
+7. 使用外部已经完成的 research/validation/lockbox 证据，系统只复核迁入后的正式实现；
 8. 评估当前组合边际贡献和同 family 变体重复度；
 9. 评估适用市场环境和参数档案；
-10. 给出 Promote/Watch/DataBlocked/Reject；
-11. 只有 Promote 且达到 `admission_validated` 才进入可启用策略清单。
+10. 生成事后 `OK/REJECT/NO_DECISION`；
+11. 只有 `OK` 才能由人工把策略加入 paper profile；系统不把它自动变成 live 或 production。
 
 ## 7. 差异处理
 

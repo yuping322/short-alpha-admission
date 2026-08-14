@@ -10,17 +10,17 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.c7_regime_adaptive import (
+from short_alpha_admission_extensions.strategies.c7_regime_adaptive import (
     STRATEGY_VERSION,
     FACTOR_COLUMNS,
     REGIME_PRIOR,
     build_c7_regime_adaptive,
-    _classify_regime,
+    _classify_c7_regime,
     _compute_value,
-    _compute_momentum,
+    _compute_c7_momentum,
     _compute_reversal,
-    _mature_daily_ic,
 )
+from short_alpha_admission_extensions.strategies.factor_utils import mature_daily_ic
 
 N_STOCKS = 60
 N_DAYS = 160
@@ -110,12 +110,12 @@ def project_root(tmp_path: Path) -> Path:
 
 class TestRegimeClassifier:
     def test_output_shape(self, synthetic_benchmark):
-        result = _classify_regime(synthetic_benchmark)
+        result = _classify_c7_regime(synthetic_benchmark)
         assert len(result) == len(synthetic_benchmark)
         assert set(result.columns) == {"trade_date", "regime"}
 
     def test_regime_is_one_of_known_states(self, synthetic_benchmark):
-        result = _classify_regime(synthetic_benchmark)
+        result = _classify_c7_regime(synthetic_benchmark)
         assert result["regime"].isin(["HIGH_VOL", "BEAR", "QUIET_UP", "QUIET_NORMAL"]).all()
 
     def test_strong_uptrend_classifies_as_quiet_up(self):
@@ -125,7 +125,7 @@ class TestRegimeClassifier:
         close = 100.0 * (1.001 ** np.arange(n))
         ret = pd.Series(close).pct_change().fillna(0.0)
         benchmark = pd.DataFrame({"trade_date": dates, "close": close, "daily_return": ret})
-        result = _classify_regime(benchmark)
+        result = _classify_c7_regime(benchmark)
         assert result["regime"].iloc[-1] in ("QUIET_UP", "QUIET_NORMAL")
 
     def test_never_uses_future_volatility(self):
@@ -138,8 +138,8 @@ class TestRegimeClassifier:
         close = 100.0 * np.cumprod(1 + ret)
         full = pd.DataFrame({"trade_date": dates, "close": close, "daily_return": ret})
         truncated = full.iloc[:80].copy()
-        regime_full = _classify_regime(full)
-        regime_truncated = _classify_regime(truncated)
+        regime_full = _classify_c7_regime(full)
+        regime_truncated = _classify_c7_regime(truncated)
         pd.testing.assert_series_equal(
             regime_full["regime"].iloc[:80].reset_index(drop=True),
             regime_truncated["regime"].reset_index(drop=True),
@@ -153,7 +153,7 @@ class TestFactorFunctions:
         pd.testing.assert_series_equal(result, expected, check_names=False)
 
     def test_momentum_shape(self, synthetic_panel):
-        result = _compute_momentum(synthetic_panel)
+        result = _compute_c7_momentum(synthetic_panel)
         assert len(result) == len(synthetic_panel)
 
     def test_reversal_is_negative_of_5d_return(self, synthetic_panel):
@@ -172,7 +172,7 @@ class TestRegimePrior:
 def test_forward_ic_is_available_only_after_horizon():
     dates = pd.date_range("2024-01-01", periods=6, freq="D")
     daily_ic = pd.DataFrame({"factor_z": np.arange(4, dtype=float)}, index=dates[:4])
-    matured = _mature_daily_ic(daily_ic, pd.DatetimeIndex(dates), horizon=2)
+    matured = mature_daily_ic(daily_ic, pd.DatetimeIndex(dates), horizon=2)
     assert list(matured.index) == list(dates[2:6])
     assert matured["factor_z"].tolist() == [0.0, 1.0, 2.0, 3.0]
 
@@ -217,7 +217,7 @@ class TestBuildC7RegimeAdaptive:
         assert signals.empty
         assert daily.empty
 
-    def test_empty_benchmark_returns_empty(self, synthetic_panel, project_root):
+    def test_empty_benchmark_fails_closed(self, synthetic_panel, project_root):
         class NoBenchmarkProvider(MarketDataProvider):
             def __init__(self, panel):
                 self._panel = panel
@@ -234,16 +234,18 @@ class TestBuildC7RegimeAdaptive:
             def known_at(self, dataset_ids, dates):
                 return pd.Series(dtype=str)
 
-        signals, daily = build_c7_regime_adaptive(
-            project_root, "2024-04-01", "2024-06-15", data_provider=NoBenchmarkProvider(synthetic_panel),
-        )
-        assert signals.empty
-        assert daily.empty
+        with pytest.raises(ValueError, match="benchmark_csi1000 is required"):
+            build_c7_regime_adaptive(
+                project_root,
+                "2024-04-01",
+                "2024-06-15",
+                data_provider=NoBenchmarkProvider(synthetic_panel),
+            )
 
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_c7_regime_adaptive(
             project_root, "2024-04-01", "2024-06-15", data_provider=mock_provider,
@@ -255,7 +257,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["c7_regime_adaptive_v1"])

@@ -23,7 +23,7 @@
   },
   "next_steps": [
     "Run admission for pv_short_cycle_v1 under forward_paper_batch2_v1.yaml",
-    "Compute PnL correlation against rolling_ic_fusion_v5_clean and pure_small_mv in the same batch2 book; if correlation > 0.7, retire one of the two per DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2",
+    "Compute PnL correlation against rolling_ic_fusion_v5_clean and pure_small_mv in the same batch2 book; if correlation > 0.7, retire one of the two per docs/archive/onboarding/DEVELOPMENT_PLAN_BATCH2_20260720.md Phase 2",
     "Produce a per-factor marginal-contribution table (F1/F2/F3/F4) so no single weak factor is hidden inside the equal-weight composite"
   ],
   "known_issues": [

@@ -1,5 +1,4 @@
 """Post-run review and admission decision calculations."""
-# Package exports intentionally re-export the stable historical surface.
 # ruff: noqa: F401,F403
 
 from .combination import add_one_board, combination_board
@@ -11,7 +10,6 @@ from .core import (
     add_evidence_status,
     max_drawdown,
     metrics,
-    pnl_correlation,
     strategy_board,
     strategy_board_extended,
 )

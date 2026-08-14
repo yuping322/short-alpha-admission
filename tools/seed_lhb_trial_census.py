@@ -10,7 +10,6 @@ This script:
 """
 
 import argparse
-import sys
 from pathlib import Path
 
 import pandas as pd
@@ -19,18 +18,15 @@ import yaml
 # ── Path setup ──────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ROOT = PROJECT_ROOT
-SRC = PROJECT_ROOT / "src"
-sys.path.insert(0, str(SRC))
-
-from short_alpha_admission.cards import load_card
-from short_alpha_admission.market_data.local_tushare import LocalTushareProvider
-from short_alpha_admission.registry import resolve_registry
-from short_alpha_admission.trial_census import produce_trial_census_report
+from short_alpha_admission.config.card_loader import load_card
+from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
+from short_alpha_admission.plugins.registry import resolve_registry
+from short_alpha_admission.review.trial_census import produce_trial_census_report
 
 START = "2024-01-01"
 END = "2026-07-14"
 
-# All LHB strategy IDs (excluding lhb_research which has reference_only status)
+# All registered LHB strategy IDs.
 LHB_IDS = [
     "lhb_overlay", "lhb_enhancement", "lhb_overlay_variants",
     "lhb_inst_buy_top30", "lhb_inst_buy_neglect_hi",

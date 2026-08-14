@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from short_alpha_admission.cascade_features import (
+from short_alpha_admission_extensions.research.cascade_features import (
     FEATURE_COLUMNS,
     PRICE_POSITION_WINDOW,
     compute_cascade_features,

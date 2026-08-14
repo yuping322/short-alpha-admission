@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,17 +7,11 @@ from typing import Any
 
 import pandas as pd
 
+from short_alpha_admission.infrastructure.files import sha256_file
+
 
 class ReviewSourceError(RuntimeError):
     """Raised when an immutable run cannot be safely used for reporting."""
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _read_json(path: Path, default: Any = None) -> Any:
@@ -53,12 +46,12 @@ class RunSource:
                 artifact = path / relative
                 if not artifact.exists():
                     raise ReviewSourceError(f"manifest artifact is missing: {relative}")
-                actual = _sha256(artifact)
+                actual = sha256_file(artifact)
                 if actual != expected:
                     raise ReviewSourceError(f"artifact hash mismatch: {relative}")
         if not manifest.get("run_id"):
             warnings.append("RUN_ID_MISSING")
-        return cls(path, manifest, _sha256(manifest_path), tuple(warnings))
+        return cls(path, manifest, sha256_file(manifest_path), tuple(warnings))
 
     @property
     def run_id(self) -> str:
@@ -82,44 +75,21 @@ class RunSource:
     def strategy_path(self, strategy_id: str) -> Path:
         path = self.path / "strategies" / strategy_id
         if not path.is_dir():
-            # Compatibility with the original standalone review-packet layout.
-            path = self.path / strategy_id
-        if not path.is_dir():
             raise ReviewSourceError(f"strategy directory is missing: {strategy_id}")
         return path
 
     def strategy_artifact_path(self, strategy_id: str, name: str) -> Path:
-        """Resolve strategy artifacts from either legacy or scenario-scoped runs."""
+        """Resolve an artifact from the run's declared primary scenario."""
         strategy_dir = self.strategy_path(strategy_id)
-        direct = strategy_dir / name
-        if direct.exists():
-            return direct
-
         scenarios_dir = strategy_dir / "scenarios"
-        if not scenarios_dir.is_dir():
-            return direct
         primary = str(self.manifest.get("primary_scenario", "")).strip()
-        if primary:
-            return scenarios_dir / primary / name
-        scenarios = sorted(path for path in scenarios_dir.iterdir() if path.is_dir())
-        if len(scenarios) == 1:
-            return scenarios[0] / name
-        if len(scenarios) > 1:
-            raise ReviewSourceError(
-                f"primary_scenario is required to resolve {strategy_id}/{name}; "
-                f"found {len(scenarios)} scenarios"
-            )
-        return direct
+        if not primary:
+            raise ReviewSourceError("manifest primary_scenario is missing")
+        return scenarios_dir / primary / name
 
     def strategy_parquet(self, strategy_id: str, name: str) -> pd.DataFrame:
         path = self.strategy_artifact_path(strategy_id, name)
         return pd.read_parquet(path) if path.exists() else pd.DataFrame()
-
-
-def load_paper_source(path: Path | None) -> RunSource | None:
-    if path is None:
-        return None
-    return RunSource.open(path)
 
 
 def json_safe(value: Any) -> Any:

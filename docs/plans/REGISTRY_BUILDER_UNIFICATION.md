@@ -1,4 +1,10 @@
-# Registry Builder 统一接口方案
+# Registry Builder 统一接口方案（历史）
+
+> 文档状态：历史设计方案（2026-07-24）。当前策略注册表已经位于
+> `extensions/src/short_alpha_admission_extensions/registry.py`，当前入口和
+> 运行方式以 [PROJECT_STRUCTURE.md](../architecture/PROJECT_STRUCTURE.md) 与
+> [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准。本文保留当时的
+> 问题分析与方案，不应按其中的旧路径直接执行。
 
 ## 背景
 

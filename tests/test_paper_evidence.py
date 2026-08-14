@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from ops.paper_evidence_audit import classify_book
-from short_alpha_admission.paper_evidence import (
+from short_alpha_admission.paper.evidence import (
     HISTORICAL_CATCHUP,
     SAME_DAY_FORWARD,
     is_qualifying_forward_session,

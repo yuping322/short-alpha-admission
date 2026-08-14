@@ -1,10 +1,10 @@
 # 项目文件与产物结构
 
-> 文档状态：目标目录设计。当前目录可能仍处于分阶段迁移中；本索引和 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 优先。
+> 文档状态：当前目录与产物索引。稳定核心、扩展项目和真实运行边界以本文及 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准；下方标注“历史”的内容不作为开发路径。
 
 ## 1. 目录目标
 
-`` 是一个独立方案包，用来沉淀短周期进攻策略准入系统。
+本仓库是一个独立方案包，用来沉淀短周期进攻策略准入系统。
 
 它不直接承载大体量数据和回测结果，主要承载：
 
@@ -22,11 +22,13 @@
 var/short_alpha_review/
 ```
 
-当前正式通用入口是：
+当前正式通用入口是安装后的统一 CLI：
 
 ```text
-run_multi_admission.py
-run_paper.py
+short-alpha-admission run
+short-alpha-admission paper
+short-alpha-admission review
+short-alpha-admission data-refresh
 ```
 
 正式包代码位于：
@@ -38,8 +40,9 @@ src/short_alpha_admission/
 ## 2. 当前方案包结构
 
 ```text
-
+  AGENTS.md
   README.md
+  pyproject.toml
   docs/
     index.md
     architecture/
@@ -49,6 +52,18 @@ src/short_alpha_admission/
     research/
     plans/
     archive/
+
+  ops/
+    bin/daily_paper_pipeline.sh
+    formal_schedule.py
+    candidate_schedule.py
+    regime_check.py
+    forward_paper_check.py
+
+  tools/
+    data/
+      pull_csi1000_membership.py
+      pull_namechange_data.py
 
   schema/
     strategy_card.schema.md
@@ -64,33 +79,50 @@ src/short_alpha_admission/
     analysis_v2.lock.yaml
     analysis_v2_api_contract.md
 
-  config/
-    admission.example.yaml
-    regime/
-      definitions.yaml
-      activation_policy.example.yaml
-    strategy_profiles/
-      README.md
-
-  strategy_cards/
-    e5c.yaml
-    industry_heat.yaml
-    moneyflow_repair.yaml
-    lhb_overlay.yaml
+  extensions/
+    pyproject.toml
+    src/short_alpha_admission_extensions/
+      strategies/
+      data_sources/
+      policies/
+      integrations/
+      resources/
+        config/
+        profiles/
+        strategy_cards/
 
   src/short_alpha_admission/
     market_data/
       contracts.py               # 当前项目拥有的 PIT、单位、主键契约
-      local_tushare.py           # 第一阶段唯一只读数据 provider
       provider.py                # 可替换 provider 协议
-    strategies/
 ```
 
 上述文件已构成设计基线。后续新增任务文档和示例不能改变既有 schema 语义；schema 变更走版本升级和 change request。
 
-## 3. 目标代码结构
+## 3. 当前代码结构
 
-本节是后续拆包目标，不是当前目录清单。当前真实完成度以 `CURRENT_STATE.md` 为准；当前代码仍采用较扁平的 `data.py/execution.py/accounting.py/review.py/runner.py` 结构。
+当前实际结构是稳定核心包加根目录 `extensions/` 扩展项目：
+
+```text
+src/short_alpha_admission/
+  contracts/ config/ data/ market_data/ plugins/
+  control/ execution/ review/ paper/ artifacts/
+  refresh/ reporting/ workflows/ entry/ commands/ infrastructure/
+  cli.py
+
+extensions/src/short_alpha_admission_extensions/
+  commands/ strategies/ data_sources/ policies/ integrations/ resources/
+  research/         # 仅历史/回归辅助代码，不是运行阶段或默认 roster
+```
+
+`src/short_alpha_admission/commands/` 与扩展项目的 `commands/` 是 CLI 的薄适配层；
+它们只解析命令并调用稳定 workflow，不承载业务计算。新增策略、数据源、策略卡和
+profile 只修改 `extensions/`，不在核心包增加业务实现。
+
+## 3.1 历史目标结构（仅供迁移记录，不是当前目录）
+
+本节保留早期拆包设想，不能作为开发路径；当前实现以本节上方的代码清单和
+`CURRENT_STATE.md` 为准。
 
 ```text
 src/short_alpha_admission/
@@ -178,31 +210,16 @@ src/short_alpha_admission/
   runner.py
 ```
 
-CLI 保持很薄：
+CLI 保持很薄；所有 admission 运行统一走安装后的
+`short-alpha-admission run`。仓库内不再保留 Python/Shell 转发入口。
+
+## 3.2 配置和登记文件
 
 ```text
-scripts/run_short_alpha_admission.py
-```
-
-`scripts/short_alpha_review.py` 只保留冻结 legacy reference。`run_admission.py` 保留 Industry Heat 专项回归；通用运行走 `run_multi_admission.py`。
-
-## 3.1 配置和登记文件
-
-```text
-config/
-  import_validation.yaml
-  admission.yaml
-  live_readiness.yaml
-  periods.yaml
-  execution_a_share.yaml
-  regime/
-  strategy_profiles/
-
-strategy_cards/
-  e5c.yaml
-  industry_heat.yaml
-  moneyflow_repair.yaml
-  lhb_overlay.yaml
+extensions/src/short_alpha_admission_extensions/resources/
+  config/                 # roster、regime policy、运行配置
+  profiles/               # 策略组合与参数 profile
+  strategy_cards/         # 策略身份与准入契约
 
 
   dependency/
@@ -213,7 +230,7 @@ strategy_cards/
 
 配置负责“本次怎么跑”，strategy card 负责“策略是什么”，strategy profile 负责“该策略在已批准环境下用哪组参数”。三者不得混用：调成本压测不产生策略新版本，改信号公式必须产生新版本，新增参数档案必须重新终审。
 
-## 3.2 测试目录
+## 3.3 测试目录
 
 ```text
 tests/short_alpha_admission/
@@ -234,7 +251,7 @@ tests/short_alpha_admission/
     test_output_schema.py
   integration/
     test_industry_heat_end_to_end.py
-    test_legacy_compat.py
+    test_architecture.py
   fixtures/
     signals_small.parquet
     prices_small.parquet
@@ -247,7 +264,7 @@ tests/short_alpha_admission/
 
 运行产物分为“当前真实输出”和“目标/规范命名”两层描述：
 
-- **当前真实输出**：以 `src/short_alpha_admission/runner.py` 中实际 `to_csv(...)`、`to_parquet(...)` 写出的文件名为准，用于对齐当前 runner 的落盘结果。
+- **当前真实输出**：以 `src/short_alpha_admission/workflows/admission.py`、`src/short_alpha_admission/paper/main.py` 中实际 `to_csv(...)`、`to_parquet(...)` 写出的文件名为准，用于对齐当前工作流的落盘结果。
 - **目标/规范命名**：描述架构希望长期稳定的产物语义。若保留 `schema/*.schema.md` 中的 schema 目标文件名，它们表示 schema 名称或规范概念，不保证与当前 artifact 文件名一一相同。
 
 ### 4.1 当前真实输出
@@ -309,9 +326,6 @@ var/short_alpha_review/
           execution_board.parquet
           holdings.parquet
           daily_strategy_pnl.parquet
-      e5c/
-        <legacy-e5c-artifact>.parquet
-
   runs/
     <run_id>/
       ... same table artifact layout as latest/
@@ -364,9 +378,8 @@ var/short_alpha_review/
 当前登记卡使用正式策略 ID；同一 family 的不同版本允许使用独立文件：
 
 ```text
-strategy_cards/
+extensions/src/short_alpha_admission_extensions/resources/strategy_cards/
   e5c.yaml
-  industry_heat.yaml
   industry_heat_tradable_diffusion.yaml
   moneyflow_repair.yaml
   lhb_overlay.yaml
@@ -431,8 +444,8 @@ admission:
 一个外部候选冻结并准备统一终审后，最多新增四类正式文件：
 
 ```text
-strategy_cards/{strategy_id}.yaml
-src/short_alpha_admission/strategies/{strategy_id}.py
+extensions/src/short_alpha_admission_extensions/resources/strategy_cards/{strategy_id}.yaml
+extensions/src/short_alpha_admission_extensions/strategies/{strategy_id}.py
 tests/strategies/test_{strategy_id}.py
 var/short_alpha_review/runs/{run_id}/...
 ```

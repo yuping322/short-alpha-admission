@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from pull_gdhs_data import _forward_fill_daily
+from short_alpha_admission_extensions.data_sources.gdhs_refresh import _forward_fill_daily
 
 
 def test_forward_fill_normalizes_mixed_parquet_timestamp_units() -> None:

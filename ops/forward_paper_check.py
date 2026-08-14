@@ -15,8 +15,9 @@ import pandas as pd
 
 PROJECT = Path(__file__).resolve().parents[1]
 from short_alpha_admission.artifacts import computation_source_hash, source_tree_hash
-from short_alpha_admission.paper_book import file_sha256, read_book_closure, strategy_card_hashes
-from short_alpha_admission.paper_evidence import SAME_DAY_FORWARD, session_evidence_class
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.paper.book import read_book_closure, strategy_card_hashes
+from short_alpha_admission.paper.evidence import SAME_DAY_FORWARD, session_evidence_class
 
 
 def _frame(path: Path) -> pd.DataFrame:
@@ -87,7 +88,7 @@ def _session_integrity(book: Path, sessions: list[Path], book_kind: str) -> dict
                 issues.append({"session": session.name, "reason": "missing_artifact_hashes", "artifacts": missing_hashes})
             for name, expected in artifact_hashes.items():
                 artifact = session / name
-                if artifact.is_file() and file_sha256(artifact) != str(expected):
+                if artifact.is_file() and sha256_file(artifact) != str(expected):
                     issues.append({"session": session.name, "reason": "artifact_hash_mismatch", "artifact": name})
         manifest_date = str(manifest.get("trade_date", ""))[:10]
         session_date = session.name.removeprefix("trade_date=")[:10]
@@ -223,7 +224,7 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
     policy_path = Path(policy_path_value).expanduser() if policy_path_value else None
     policy_match = None
     if policy_path is not None:
-        policy_match = policy_path.exists() and bool(expected_policy) and file_sha256(policy_path) == expected_policy
+        policy_match = policy_path.exists() and bool(expected_policy) and sha256_file(policy_path) == expected_policy
     integrity = _session_integrity(book, sessions, str(config.get("book_kind", "")))
     closure = read_book_closure(book)
     state_path = book / "state.json"
@@ -266,7 +267,7 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
         "strategy_cards_match": cards_match,
         "activation_policy_path": str(policy_path) if policy_path else None,
         "expected_activation_policy_sha256": expected_policy or None,
-        "actual_activation_policy_sha256": file_sha256(policy_path) if policy_path and policy_path.exists() else None,
+        "actual_activation_policy_sha256": sha256_file(policy_path) if policy_path and policy_path.exists() else None,
         "activation_policy_match": policy_match,
         "session_integrity": integrity,
         "complete_session_count": integrity["complete_session_count"],

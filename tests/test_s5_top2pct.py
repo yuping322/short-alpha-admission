@@ -10,12 +10,12 @@ import pytest
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.strategies.s5_top2pct import (
+from short_alpha_admission_extensions.strategies.s5_top2pct import (
     STRATEGY_VERSION,
     build_s5_top2pct,
     _compute_f15_moneyflow,
     _compute_f7_high_52w,
-    _compute_momentum,
+    _compute_horizon_momentum,
     _compute_f3_lowvol,
 )
 
@@ -112,7 +112,7 @@ class TestFactorFunctions:
             "trade_date": pd.bdate_range("2024-01-01", periods=11),
             "close": [100.0] * 10 + [110.0],
         })
-        result = _compute_momentum(panel, 10)
+        result = _compute_horizon_momentum(panel, 10)
         assert result.iloc[-1] == pytest.approx(0.10, rel=1e-9)
 
     def test_f3_lowvol_is_negative_of_std(self):
@@ -181,7 +181,7 @@ class TestBuildS5Top2pct:
 
 class TestPITCompliance:
     def test_known_at_not_in_future(self, mock_provider, project_root):
-        from short_alpha_admission.pit import validate_known_at
+        from short_alpha_admission.data.pit import validate_known_at
 
         signals, _ = build_s5_top2pct(
             project_root, "2024-06-01", "2024-09-01", data_provider=mock_provider,
@@ -193,7 +193,7 @@ class TestPITCompliance:
 
 class TestRegistryIntegration:
     def test_registry_entry_resolves(self):
-        from short_alpha_admission.registry import resolve_registry
+        from short_alpha_admission.plugins.registry import resolve_registry
 
         project_root = Path(__file__).resolve().parent.parent
         specs = resolve_registry(project_root, strategy_ids=["s5_top2pct_v1"])

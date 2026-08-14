@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from short_alpha_admission.artifacts import write_json
-from short_alpha_admission.paper_book import file_sha256
-from short_alpha_admission.paper_evidence import session_evidence_class
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.paper.evidence import session_evidence_class
 
 
 def classify_book(book: Path, *, write_sidecars: bool = False) -> dict:
@@ -26,7 +26,7 @@ def classify_book(book: Path, *, write_sidecars: bool = False) -> dict:
                 "schema_version": "paper_session_evidence/1.0",
                 "trade_date": session.name.removeprefix("trade_date=")[:10],
                 "evidence_class": value,
-                "session_manifest_sha256": file_sha256(manifest),
+                "session_manifest_sha256": sha256_file(manifest),
                 "classified_at": datetime.now(timezone.utc).isoformat(),
                 "classification_basis": "manifest_created_at_vs_trade_date",
             })

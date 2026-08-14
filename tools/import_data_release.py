@@ -7,7 +7,7 @@ market data from -- ``data/`` starts empty and must be populated from an
 explicit, fingerprinted source before any admission run or paper session
 can execute. This tool performs that one-time (or repeated, idempotent)
 import step; it does not fetch anything from Tushare itself (that is
-``run_daily_refresh.py``'s job once a token is configured).
+``short-alpha-admission data-refresh`` command's job once a token is configured).
 
 Usage
 -----
@@ -18,13 +18,14 @@ Usage
         [--only stock_daily,daily_basic,...] \\
         [--dry-run]
 
-The source directory must have the same layout the local provider
-expects (``stocks/``, ``tushare/daily_basic/``, ``benchmark/``,
-``universe/``, ``industry_pit/``, etc. -- see
+The source directory must contain the canonical aggregate layout the local
+provider expects (for example ``stocks/stock_daily_full.parquet``,
+``tushare/daily_basic/all_daily_basic.parquet``, ``benchmark/``,
+``universe/`` and ``industry_pit/`` -- see
 ``LOCAL_TUSHARE_PROVIDER.md`` and ``market_data/local_tushare.py``).
 
 After copying, this script does NOT publish a release by itself -- run
-``ops/daily_refresh.py verify --trade-date <date>`` next to confirm the
+``short-alpha-admission data-refresh verify --trade-date <date>`` next to confirm the
 copied data actually satisfies a given profile's data contract before
 any admission run or paper session references it.
 """
@@ -49,21 +50,19 @@ MANIFEST_PATH = MANIFEST_DIR / "data_import_manifest.json"
 # than an unscoped tree copy) keeps the manifest meaningful and avoids
 # dragging in unrelated files that might live alongside a source cache.
 KNOWN_SUBTREES = {
-    # LocalTushareProvider reads stock daily files from data/stocks.
-    "stock_daily": "stocks",
-    "daily_basic": "tushare/daily_basic",
-    "moneyflow": "tushare/moneyflow",
-    "stk_limit": "tushare/stk_limit",
-    "stock_basic": "tushare/stock_basic",
+    "stock_daily": "stocks/stock_daily_full.parquet",
+    "daily_basic": "tushare/daily_basic/all_daily_basic.parquet",
+    "moneyflow": "tushare/moneyflow/moneyflow_full.parquet",
+    "stk_limit": "tushare/stk_limit/stk_limit_full.parquet",
+    "stock_basic": "tushare/stock_basic/static.parquet",
     "namechange": "tushare/namechange",
-    "trade_calendar": "tushare/trade_cal",
-    "lhb_detail": "tushare/lhb_detail",
+    "trade_calendar": "tushare/trade_cal/all.parquet",
+    "lhb_detail": "tushare/lhb_detail/lhb_detail_full.parquet",
     "gdhs_daily": "tushare/gdhs_daily_rebuilt.parquet",
     "benchmark_csi1000": "benchmark/benchmark_csi1000.parquet",
     "industry_pit": "industry_pit/sw2021_membership_daily.parquet",
     "universe_csi1000": "universe",
     "option_pcr": "cross_asset/option_pcr.parquet",
-    "e5c_factor_cache": "factor_cache/e5c_embedded_v2",
     "fina_indicator": "tushare/fina_indicator",
 }
 

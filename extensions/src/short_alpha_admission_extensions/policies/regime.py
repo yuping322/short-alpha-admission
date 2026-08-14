@@ -101,14 +101,7 @@ def regime_history(
     """
     from short_alpha_admission.market_data.contracts import DataRequest
 
-    # Get CSI1000 benchmark data
-    try:
-        benchmark = provider.read("benchmark_csi1000", DataRequest.build(start=start, end=end))
-    except Exception:
-        try:
-            benchmark = provider.read("index.csi1000_daily", DataRequest.build(start=start, end=end))
-        except Exception:
-            return pd.DataFrame()
+    benchmark = provider.read("benchmark_csi1000", DataRequest.build(start=start, end=end))
 
     if benchmark.empty:
         return pd.DataFrame()
@@ -118,44 +111,23 @@ def regime_history(
     benchmark = benchmark.sort_values("trade_date")
 
     # Get stock-level data for limit-up/down and amount
-    universe_codes = []
-    # Primary: use provider.universe() which reads from text snapshot files
-    try:
-        codes = provider.universe("csi1000", as_of=end or start)
-        if codes:
-            universe_codes = codes
-    except Exception:
-        pass
-    # Fallback: use stock_basic table to get all A-share codes
+    universe_codes = provider.universe("csi1000", as_of=end or start)
     if not universe_codes:
-        try:
-            sb = provider.read("stock_basic", DataRequest.build())
-            if not sb.empty and "stock_code" in sb.columns:
-                universe_codes = sb["stock_code"].tolist()
-        except Exception:
-            pass
+        raise RuntimeError("CSI1000 universe is empty for regime history")
 
     # Read the stock-level inputs once for the whole history.  The previous
     # implementation called ``stk_limit`` and ``stock_daily`` once per day,
     # which turned a five-year regime build into thousands of full cache scans.
     # Keeping the computation in memory also makes the regime snapshot and its
     # input fingerprint refer to one coherent data read.
-    try:
-        all_prices = provider.read("stock_daily", DataRequest.build(
-            start=start, end=end,
-            stock_codes=universe_codes if universe_codes else None,
-            columns=("stock_code", "trade_date", "close", "amount_cny", "volume_shares"),
-        ))
-    except Exception:
-        all_prices = pd.DataFrame()
-    try:
-        all_limits = provider.read("stk_limit", DataRequest.build(
-            start=start, end=end,
-            stock_codes=universe_codes if universe_codes else None,
-            columns=("stock_code", "trade_date", "up_limit", "down_limit"),
-        ))
-    except Exception:
-        all_limits = pd.DataFrame()
+    all_prices = provider.read("stock_daily", DataRequest.build(
+        start=start, end=end, stock_codes=universe_codes,
+        columns=("stock_code", "trade_date", "close", "amount_cny", "volume_shares"),
+    ))
+    all_limits = provider.read("stk_limit", DataRequest.build(
+        start=start, end=end, stock_codes=universe_codes,
+        columns=("stock_code", "trade_date", "up_limit", "down_limit"),
+    ))
 
     if not all_prices.empty:
         all_prices = all_prices.copy()
@@ -242,13 +214,20 @@ def regime_history(
 
 
 def _admission_satisfies(decision: object, minimum: str) -> bool:
-    rank = {"Reject": 0, "DataBlocked": 0, "Watch": 1, "Promote": 2}
+    # ``decision_table`` still contains the historical labels, while the
+    # immutable run manifest exposes the three-stage review contract.  Accept
+    # both at this boundary, but keep NO_DECISION fail-closed.
+    rank = {
+        "Reject": 0, "DataBlocked": 0, "NO_DECISION": 0,
+        "Watch": 1,
+        "Promote": 2, "OK": 2,
+    }
     threshold = {"watch": 1, "promote": 2, "admission_validated": 2}.get(str(minimum).lower(), 2)
     return rank.get(str(decision), 0) >= threshold
 
 
 def activation_plan(snapshot: dict, decisions: pd.DataFrame, policy: dict | None = None,
-                    health_status: str = "PASS", kill_switch: bool = False) -> pd.DataFrame:
+                    health_status: str = "PASS", manual_disable: bool = False) -> pd.DataFrame:
     """Generate a deterministic, fail-closed activation plan.
 
     Both point-in-time and historical plans use this evaluator. A policy rule
@@ -264,13 +243,16 @@ def activation_plan(snapshot: dict, decisions: pd.DataFrame, policy: dict | None
         strategy_rule = strategy_policy.get(sid, {})
         rule = strategy_rule.get("rules", {}).get(status, {}) if isinstance(strategy_rule, dict) else {}
         hard_blocks = []
-        if kill_switch:
-            hard_blocks.append("live_kill_switch")
+        if manual_disable:
+            hard_blocks.append("manual_observation_disabled")
         if health_status != "PASS":
             hard_blocks.append("market_data_incomplete")
         if status == "UNKNOWN":
             hard_blocks.append("regime_unknown_without_support")
-        decision = row.get("admission_decision", row.get("decision"))
+        decision = row.get(
+            "review_decision",
+            row.get("admission_decision", row.get("decision")),
+        )
         if not _admission_satisfies(decision, policy.get("minimum_admission_status", "Promote")):
             hard_blocks.append("admission_not_validated")
         if not bool(strategy_rule.get("current_production_eligible", False)):
@@ -296,101 +278,3 @@ def activation_plan(snapshot: dict, decisions: pd.DataFrame, policy: dict | None
             "effective_from": snapshot.get("trade_date"),
         })
     return pd.DataFrame(rows)
-
-
-
-def daily_regime_weights(
-    provider,
-    start: str,
-    end: str,
-    strategies: list[str],
-    policy_path,
-    health_status: str = "PASS",
-    decisions: pd.DataFrame | None = None,
-) -> pd.DataFrame:
-    """Compute per-trade-date weight_multiplier per strategy from regime policy.
-
-    Uses batch data loading for efficiency (single stock_daily + stk_limit read),
-    then computes market_snapshot per date to get regime status.
-
-    Returns DataFrame with columns:
-      trade_date, strategy_id, weight_multiplier, regime_status, enabled
-    """
-    from .activation import load_activation_policy
-    from short_alpha_admission.market_data.contracts import DataRequest
-    from datetime import timedelta
-
-    # Load activation policy
-    policy = load_activation_policy(policy_path) if policy_path else {}
-    if decisions is None:
-        decisions = pd.DataFrame([
-            {"strategy_id": sid, "admission_decision": "Reject"} for sid in strategies
-        ])
-
-    # Get CSI1000 universe
-    universe_codes = []
-    # Primary: use provider.universe() which reads from text snapshot files
-    try:
-        codes = provider.universe("csi1000", as_of=end or start)
-        if codes:
-            universe_codes = codes
-    except Exception:
-        pass
-    # Fallback: use stock_basic table to get all A-share codes
-    if not universe_codes:
-        try:
-            sb = provider.read("stock_basic", DataRequest.build())
-            if not sb.empty and "stock_code" in sb.columns:
-                universe_codes = sb["stock_code"].tolist()
-        except Exception:
-            pass
-
-    # Load stock_daily + limit data in batch for the full period
-    # 20-session returns need a trading-session buffer. Forty calendar days
-    # safely covers ordinary holiday stretches without relying on a 10-day
-    # calendar approximation.
-    prior_start = (pd.Timestamp(start) - timedelta(days=40)).strftime("%Y-%m-%d") if start else start
-    request = DataRequest.build(
-        start=prior_start or start, end=end,
-        stock_codes=universe_codes if universe_codes else None,
-    )
-    prices = provider.read("stock_daily", request)
-    if prices.empty:
-        return pd.DataFrame()
-
-    limits = provider.read("stk_limit", request)
-    if not limits.empty:
-        prices = prices.merge(
-            limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
-            on=["stock_code", "trade_date"], how="left",
-        )
-
-    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
-    prices = prices.sort_values(["stock_code", "trade_date"])
-
-    # Compute per-date regime and map to weight_multipliers
-    # Use the full prices DataFrame (includes prior days for rolling calcs)
-    rows = []
-    trade_dates = sorted(prices["trade_date"].unique())
-    # Filter to requested date range
-    start_ts = pd.Timestamp(start) if start else trade_dates[0]
-    end_ts = pd.Timestamp(end) if end else trade_dates[-1]
-    trade_dates = [d for d in trade_dates if start_ts <= d <= end_ts]
-
-    for date in trade_dates:
-        date_str = str(date.date())
-        # Get data up to this date for snapshot (needed for rolling calcs)
-        snapshot = market_snapshot(prices, date_str)
-        status = snapshot.get("status", "UNKNOWN")
-
-        daily = activation_plan(snapshot, decisions, policy=policy, health_status=health_status)
-        if daily.empty:
-            continue
-        daily["trade_date"] = pd.Timestamp(date_str)
-        daily["regime_status"] = status
-        rows.extend(daily.to_dict("records"))
-
-    result = pd.DataFrame(rows)
-    if not result.empty:
-        result["trade_date"] = pd.to_datetime(result["trade_date"])
-    return result

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,18 +12,11 @@ import pandas as pd
 
 from short_alpha_admission.artifacts import write_json
 from short_alpha_admission.config import load_config
+from short_alpha_admission.infrastructure.files import sha256_file
 
 
 def _frame(path: Path) -> pd.DataFrame:
     return pd.read_parquet(path) if path.exists() else pd.DataFrame()
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for part in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(part)
-    return digest.hexdigest()
 
 
 def _numeric_sum(frame: pd.DataFrame, column: str) -> float:
@@ -33,13 +25,8 @@ def _numeric_sum(frame: pd.DataFrame, column: str) -> float:
     return float(pd.to_numeric(frame[column], errors="coerce").fillna(0).sum())
 
 
-def _allocation_weight(allocation: object) -> float:
-    """Return the portfolio allocation, retaining 1.0 for legacy callers."""
-    return float(getattr(allocation, "allocation", 1.0))
-
-
-def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path, trade_date: str, *, destination: Path | None = None) -> Path:
-    config = load_config(profile)
+def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path, trade_date: str, *, project_root: Path, destination: Path | None = None) -> Path:
+    config = load_config(profile, project_root=project_root)
     active = [allocation for allocation in config.allocations if allocation.participates_in_portfolio]
     destination = destination or output_root.parent / "candidate-portfolio" / f"trade_date={trade_date}"
     staging = destination.with_name(f".{destination.name}.staging")
@@ -79,7 +66,7 @@ def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path
     errors: list[str] = []
     for allocation in active:
         strategy_id = allocation.strategy_id
-        allocation_weight = _allocation_weight(allocation)
+        allocation_weight = float(allocation.allocation)
         session = output_root / f"{book_prefix}_{strategy_id}" / "sessions" / f"trade_date={trade_date}"
         manifest_path = session / "manifest.json"
         if not manifest_path.exists():
@@ -159,7 +146,7 @@ def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path
     }])
     execution_summary.to_csv(staging / "execution_summary.csv", index=False)
     artifact_hashes = {
-        path.name: _sha256(path) for path in sorted(staging.iterdir()) if path.is_file()
+        path.name: sha256_file(path) for path in sorted(staging.iterdir()) if path.is_file()
     }
     write_json(staging / "manifest.json", {
         "schema_version": "candidate_portfolio/1.0",
@@ -184,8 +171,9 @@ def main() -> int:
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--trade-date", required=True)
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--project-root", type=Path, required=True)
     args = parser.parse_args()
-    path = build_candidate_portfolio(args.output_root, args.book_prefix, args.profile, args.trade_date, destination=args.destination)
+    path = build_candidate_portfolio(args.output_root, args.book_prefix, args.profile, args.trade_date, project_root=args.project_root, destination=args.destination)
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return 0 if manifest["status"] == "COMPLETE" else 2

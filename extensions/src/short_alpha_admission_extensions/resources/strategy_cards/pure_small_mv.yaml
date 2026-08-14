@@ -76,7 +76,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-15 20:30:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/pure_small_mv.py::build_pure_small_mv
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/pure_small_mv.py::build_pure_small_mv
   notes: 'Pure small-cap baseline. Single factor: -circ_mv_cny cross-sectional z-score. Top 30 CSI1000, hold 5 days.
 
     Purpose: performance baseline for zhihu_gdhs_small_cap and small_cap_enhanced.

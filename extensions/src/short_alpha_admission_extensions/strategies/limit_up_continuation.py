@@ -44,7 +44,7 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
-from short_alpha_admission.schema import normalise_signals
+from short_alpha_admission.contracts.signals import normalise_signals
 from .limit_up_ecology import consecutive_limit_up_including_today, is_limit_locked
 
 

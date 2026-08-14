@@ -80,7 +80,7 @@ admission:
 ownership:
   owner: short_alpha_research
   created_at: 2026-07-15 14:00:00+08:00
-  code_entrypoint: src/short_alpha_admission/strategies/f7_f15_resonance.py::build_f7_f15_resonance
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/f7_f15_resonance.py::build_f7_f15_resonance
   notes: "F7+F15 resonance strategy migrated from QSearch research project.\n\nStrategy\
     \ logic:\n  F7  = zscore(close / ts_max(high, 252)) — 52-week high proximity\n\
     \  F15 = zscore(buy_lg_vol / (buy_lg_vol + sell_lg_vol)) — large-order buy ratio\n\

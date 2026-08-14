@@ -8,14 +8,13 @@ mode: paper_daily
 data:
   provider: local_tushare
   root: data
-  factor_cache_root: data/factor_cache/e5c_embedded_v2
   strict: true
 
 run: {run_id: forward_paper_candidates_v2, start: 2021-01-01, end: null}
 
 strategies:
   - {strategy_id: e5c, version: d10_v2_top30, allocation: 0, run_state: SHADOW, family_id: e5c}
-  - {strategy_id: industry_heat, version: tradable_diffusion_v1, allocation: 0.15, run_state: ACTIVE, family_id: industry_heat}
+  - {strategy_id: industry_heat, version: tradable_diffusion_v1r1, allocation: 0.15, run_state: ACTIVE, family_id: industry_heat}
   - {strategy_id: industry_heat_v2, version: tradable_diffusion_v2, allocation: 0, run_state: REJECTED, family_id: industry_heat}
   - {strategy_id: industry_heat_v3, version: tradable_diffusion_v3, allocation: 0, run_state: SHADOW, family_id: industry_heat}
   - {strategy_id: industry_heat_v4, version: tradable_diffusion_v4, allocation: 0, run_state: SHADOW, family_id: industry_heat}

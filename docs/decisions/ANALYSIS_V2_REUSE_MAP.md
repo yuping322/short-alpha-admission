@@ -31,7 +31,7 @@ wheel sha256: d259f6383448c75c8fcff63a125547b39f366a0617d125e8a66cf726d31ed6b7
 
 发布版本从独立 clean worktree 构建，不包含主工作树里的其他未提交修改。主工作树后续如何变化，不会改变已经锁定的 wheel。
 
-正式 Python API 不得通过修改 `PYTHONPATH` 或 editable install 依赖相邻源码；metrics bridge 已使用固定 wheel。当前 E5c 仍把相邻 `analysis_v2/data_cache/factors` 当作外部只读数据源，这是已知迁移缺口：下一步应改为 data catalog 配置并记录输入指纹，而不是假装因子数据已经包含在 wheel 中。
+正式 Python API 不得通过修改 `PYTHONPATH` 或 editable install 依赖相邻源码；metrics bridge 使用固定 wheel。E5c 的旧相邻缓存依赖已经删除，当前实现从正式 `MarketDataProvider` 读取 OHLCV 与按变体声明的 `daily_basic` 字段，并在扩展包内计算因子。
 
 发布修复包括：
 
@@ -79,11 +79,11 @@ analysis_v2 source at exact SHA
 
 | 需求 | 可参考路径 | 用法 |
 |---|---|---|
-| E5c 因子缓存 | `analysis_v2/data_cache/factors/**/factors.parquet` | 生成 E5c proxy signal |
-| 日行情缓存 | `analysis_v2/data_cache/market_data/daily/stock_daily` | close/open 等执行标签 |
+| E5c 因子缓存（历史） | `analysis_v2/data_cache/factors/**/factors.parquet` | 已停用，仅用于理解旧证据来源 |
+| 日行情缓存（历史） | `analysis_v2/data_cache/market_data/daily/stock_daily` | 已停用，不是运行时路径 |
 | qsearch bridge | `analysis_v2/analysis_v2/run_qsearch_eval.py` | 参考 qsearch 与 analysis_v2 数据对接 |
 
-当前 `strategies/e5c.py` 仍读取：
+以下是已删除实现的历史路径，不可执行：
 
 ```text
 analysis_v2/data_cache/factors
@@ -309,7 +309,7 @@ from analysis_v2.integrations.short_alpha import (
 
 ## 11. 数据缓存与代码依赖分离
 
-当前 E5c 读取 `analysis_v2/data_cache`，这不是 Python 包依赖，而是数据依赖。迁移后用 data catalog 显式配置：
+历史 E5c 曾读取 `analysis_v2/data_cache`。该迁移已完成；下列 YAML 只是当时的设计草案，不是当前配置：
 
 ```yaml
 datasets:

@@ -173,10 +173,3 @@ def add_evidence_status(board: pd.DataFrame, data_status_col: str | None = None)
     board = board.copy()
     board["evidence_status"] = statuses
     return board
-
-
-def pnl_correlation(daily: pd.DataFrame) -> pd.DataFrame:
-    if daily.empty:
-        return pd.DataFrame()
-    wide = daily.pivot_table(index="trade_date", columns="strategy_id", values="net_return")
-    return wide.corr()
