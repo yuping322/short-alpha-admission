@@ -153,7 +153,7 @@ def test_candidate_profile_declares_both_slow_pit_refreshes() -> None:
     project = Path(__file__).resolve().parents[1]
     profile = (
         project / "extensions" / "src" / "short_alpha_admission_extensions" /
-        "resources" / "profiles" / "forward_paper_candidates_v2.yaml"
+        "resources" / "profiles" / "forward_paper_candidates_v3.yaml"
     )
 
     assert _profile_slow_pit_datasets(project, profile) == {"gdhs_daily", "fina_indicator"}

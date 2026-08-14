@@ -17,7 +17,7 @@ PROFILE = (
     / "short_alpha_admission_extensions"
     / "resources"
     / "profiles"
-    / "forward_paper_candidates_v2.yaml"
+    / "forward_paper_candidates_v3.yaml"
 )
 
 

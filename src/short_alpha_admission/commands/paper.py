@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         help="fixed replay start; existing books inherit book_config.json when omitted",
     )
     parser.add_argument("--output-root", default=str(paper_root(project)))
-    parser.add_argument("--profile", default=str(extension_resource("profiles", "forward_paper_daily_v7.yaml")))
+    parser.add_argument("--profile", default=str(extension_resource("profiles", "forward_paper_daily_v8.yaml")))
     parser.add_argument("--book-kind", choices=["REHEARSAL", "FORWARD"], default="REHEARSAL")
     parser.add_argument("--paper-init", action="store_true", help="freeze a book before its first forward signal")
     parser.add_argument("--first-eligible-trade-date")

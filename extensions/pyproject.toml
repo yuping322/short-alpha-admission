@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "short-alpha-admission-extensions"
-version = "0.1.0"
+version = "0.1.1"
 description = "Frequently changing strategies, data sources and policies for short-alpha-admission"
 requires-python = ">=3.10"
-dependencies = ["short-alpha-admission>=0.1.30,<1.0"]
+dependencies = ["short-alpha-admission>=0.1.31,<1.0"]
 
 [project.optional-dependencies]
 ops = ["tushare>=1.4", "akshare>=1.14"]

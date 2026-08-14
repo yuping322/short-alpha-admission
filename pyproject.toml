@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "short-alpha-admission"
-version = "0.1.30"
+version = "0.1.31"
 description = "Formal short-cycle alpha admission and activation runtime"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "pandas>=2.0", "pyarrow>=14", "pyyaml>=6", "scipy>=1.10"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.4", "pyright>=1.1", "build>=1.2"]
+dev = ["pytest>=8", "ruff>=0.4", "pyright>=1.1", "build>=1.2", "setuptools>=68"]
 
 [project.scripts]
 short-alpha-admission = "short_alpha_admission.cli:main"

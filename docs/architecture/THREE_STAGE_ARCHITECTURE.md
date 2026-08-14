@@ -785,8 +785,8 @@ optional_dependencies
 ```toml
 [project]
 name = "short-alpha-admission-extensions"
-version = "0.1.0"
-dependencies = ["short-alpha-admission>=0.1.30,<1.0"]
+version = "0.1.1"
+dependencies = ["short-alpha-admission>=0.1.31,<1.0"]
 
 [project.entry-points."short_alpha_admission.registry"]
 catalog = "short_alpha_admission_extensions.registry:plugin"

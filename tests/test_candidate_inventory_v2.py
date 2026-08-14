@@ -16,7 +16,7 @@ def test_registry_strategy_ids_are_unique() -> None:
 
 
 def test_candidate_inventory_has_no_archived_rows() -> None:
-    config = load_config(extension_resource("profiles", "forward_paper_candidates_v2.yaml"), project_root=PROJECT_ROOT)
+    config = load_config(extension_resource("profiles", "forward_paper_candidates_v3.yaml"), project_root=PROJECT_ROOT)
     assert len(config.allocations) == 104
     assert not any(item.run_state == "ARCHIVED" for item in config.allocations)
     assert sum(item.run_state == "ACTIVE" for item in config.allocations) == 5
@@ -27,7 +27,7 @@ def test_candidate_inventory_has_no_archived_rows() -> None:
 
 
 def test_active_candidates_are_never_registered_as_research_only() -> None:
-    config = load_config(extension_resource("profiles", "forward_paper_candidates_v2.yaml"), project_root=PROJECT_ROOT)
+    config = load_config(extension_resource("profiles", "forward_paper_candidates_v3.yaml"), project_root=PROJECT_ROOT)
     registry = build_registry(PROJECT_ROOT)
     research_only = [
         item.strategy_id for item in config.allocations
@@ -37,7 +37,7 @@ def test_active_candidates_are_never_registered_as_research_only() -> None:
 
 
 def test_formal_v7_allocation_is_fully_active() -> None:
-    config = load_config(extension_resource("profiles", "forward_paper_daily_v7.yaml"), project_root=PROJECT_ROOT)
+    config = load_config(extension_resource("profiles", "forward_paper_daily_v8.yaml"), project_root=PROJECT_ROOT)
     assert len(config.allocations) == 4
     assert all(item.run_state == "ACTIVE" for item in config.allocations)
     assert sum(item.allocation for item in config.allocations) == 0.75

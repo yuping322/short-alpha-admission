@@ -160,7 +160,7 @@ def test_zero_signal_diagnostic_respects_weekly_rebalance_contract() -> None:
 def test_forward_execution_uses_profile_eligibility_and_stop_controls() -> None:
     config = load_config(
         PROJECT_ROOT / "extensions" / "src" / "short_alpha_admission_extensions"
-        / "resources" / "profiles" / "forward_paper_daily_v7.yaml",
+        / "resources" / "profiles" / "forward_paper_daily_v8.yaml",
         project_root=PROJECT_ROOT,
     )
 

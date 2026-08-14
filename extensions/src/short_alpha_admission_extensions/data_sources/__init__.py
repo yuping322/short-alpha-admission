@@ -9,7 +9,7 @@ from .local_tushare import LocalTushareProvider
 class DataSourceCatalog:
     plugin_api_version = "1"
     catalog_id = "short_alpha_admission_extensions"
-    version = "0.1.0"
+    version = "0.1.1"
     default_provider_id = "local_tushare"
 
     def provider_factory(self, provider_id: str, *, root: Path, project_root: Path, config: Any):

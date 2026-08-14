@@ -22,8 +22,8 @@ FORMAL_STATE_ROOT="${SAA_FORMAL_STATE_ROOT:-$HOME/.short-alpha-admission/formal-
 export SAA_STATE_ROOT="$STATE_ROOT"
 PYTHON="${SAA_CANDIDATE_PYTHON:-$PROJECT/.venv/bin/python}"
 RESOURCE_ROOT="$("$PYTHON" -c 'from short_alpha_admission.plugins.resources import extension_resources_root; print(extension_resources_root())')"
-PROFILE="${SAA_CANDIDATE_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_candidates_v2.yaml}"
-BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v2_main}"
+PROFILE="${SAA_CANDIDATE_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_candidates_v3.yaml}"
+BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v3_main}"
 PREVIOUS_BOOK_ID="${SAA_CANDIDATE_SUPERSEDES_BOOK_ID:-}"
 POLICY="${SAA_CANDIDATE_REGIME_POLICY:-$RESOURCE_ROOT/config/regime/activation_policy.forward_holdout_v1.yaml}"
 BASELINE_RUN_ID="${SAA_CANDIDATE_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
@@ -75,7 +75,7 @@ fi
 # successful paper session: expose it as ERROR_BLOCKED in the daily index.
 INDEX_PROFILE="$PROFILE"
 if [ -n "$BLOCKED_STRATEGIES" ]; then
-    INDEX_PROFILE="$STATE_ROOT/operational_profiles/forward_paper_candidates_v2_${TRADE_DATE}.yaml"
+    INDEX_PROFILE="$STATE_ROOT/operational_profiles/forward_paper_candidates_v3_${TRADE_DATE}.yaml"
     mkdir -p "$(dirname "$INDEX_PROFILE")"
     "$PYTHON" - "$PROFILE" "$INDEX_PROFILE" "$BLOCKED_STRATEGIES" <<'PY'
 import sys

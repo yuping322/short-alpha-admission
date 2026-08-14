@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.client import HTTPConnection
 from pathlib import Path
 from socket import socket
@@ -20,6 +21,20 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
+def _connect_when_ready(port: int, timeout: float = 2.0) -> HTTPConnection:
+    deadline = time.monotonic() + timeout
+    while True:
+        connection = HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            connection.connect()
+            return connection
+        except ConnectionRefusedError:
+            connection.close()
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 def test_review_server_serves_packet_files_and_rejects_traversal(tmp_path: Path) -> None:
     packet = tmp_path / "packet"
     packet.mkdir()
@@ -31,14 +46,14 @@ def test_review_server_serves_packet_files_and_rejects_traversal(tmp_path: Path)
     thread = threading.Thread(target=serve, args=(packet, "127.0.0.1", port), daemon=True)
     thread.start()
 
-    connection = HTTPConnection("127.0.0.1", port, timeout=2)
+    connection = _connect_when_ready(port)
     connection.request("GET", "/packet/index.html")
     response = connection.getresponse()
     assert response.status == 200
     assert response.read() == b"<h1>review</h1>"
     connection.close()
 
-    connection = HTTPConnection("127.0.0.1", port, timeout=2)
+    connection = _connect_when_ready(port)
     connection.request("GET", "/packet/../review_manifest.json")
     response = connection.getresponse()
     assert response.status in {403, 404}

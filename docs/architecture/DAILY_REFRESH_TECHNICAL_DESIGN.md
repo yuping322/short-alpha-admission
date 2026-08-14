@@ -38,8 +38,8 @@ There are two different receipts on purpose:
 |---|---|---|---|
 | Operational refresh receipt | `var/short_alpha_review/daily_refresh_runs/trade_date=T/` | retryable | per-source staging, validation, publish progress |
 | Formal data release | `var/short_alpha_review/data_refresh/trade_date=T/` | immutable | profile, source snapshot and `DATA_READY` decision used by forward paper |
-| Formal paper session | `var/short_alpha_review/paper/forward_paper_daily_v7_standalone_v1/sessions/trade_date=T/` | immutable | selected paper roster status, signals, orders, fills and PnL |
-| Candidate paper session | `var/short_alpha_review/paper/forward_paper_candidates_v2_standalone_v1/sessions/trade_date=T/` | immutable | explicit candidate inventory; zero-weight entries remain observable only |
+| Formal paper session | `var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1/sessions/trade_date=T/` | immutable | selected paper roster status, signals, orders, fills and PnL |
+| Candidate paper session | `var/short_alpha_review/paper/forward_paper_candidates_v3_standalone_v1/sessions/trade_date=T/` | immutable | explicit candidate inventory; zero-weight entries remain observable only |
 | Rolling review | `var/short_alpha_review/longitudinal/rolling/<book_id>/trade_date=T/` | versioned | fixed baseline, paper sessions and forward gate evidence |
 
 Keeping the first two paths separate prevents an interrupted download receipt
@@ -93,8 +93,8 @@ paper book plus the forward gate evidence board. A retry for the same trade date
 may rebuild this derived directory with explicit `--overwrite`; it never
 overwrites the fixed baseline directory.
 
-`forward_paper_daily_v7_standalone_v1` is the default formal forward-paper
-book and `forward_paper_candidates_v2_standalone_v1` is the default candidate
+`forward_paper_daily_v8_standalone_v1` is the default formal forward-paper
+book and `forward_paper_candidates_v3_standalone_v1` is the default candidate
 book. Both are paper-only and use the profile explicitly passed by the
 pipeline; neither can place real orders. Earlier books remain read-only and
 cannot be appended to.

@@ -14,7 +14,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 WORKSPACE = PROJECT
 DEFAULT_RUN = "framework_smoke_batch1_20260713b"
 DEFAULT_REVIEW = "four_strategy_baseline_20260713"
-DEFAULT_BOOK = "forward_paper_daily_v7_standalone_v1"
+DEFAULT_BOOK = "forward_paper_daily_v8_standalone_v1"
 DEFAULT_BASELINE = "four_strategy_baseline_20260713"
 DEFAULT_FORWARD_POLICY = "activation_policy.forward_holdout_v1.yaml"
 

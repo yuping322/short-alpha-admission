@@ -13,7 +13,7 @@ from short_alpha_admission.plugins.resources import extension_resources_root
 
 
 PLUGIN_DISTRIBUTION = "short-alpha-admission-extensions"
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.1.1"
 
 
 def _source_hash(project_root: Path) -> str:
@@ -932,7 +932,7 @@ class StrategyCatalog:
 
     plugin_api_version = "1"
     catalog_id = "short_alpha_admission_extensions"
-    version = "0.1.0"
+    version = "0.1.1"
 
     @staticmethod
     def build_registry(project_root: Path) -> dict[str, StrategySpec]:

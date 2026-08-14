@@ -10,7 +10,7 @@ from importlib import import_module
 class PolicyCatalog:
     plugin_api_version = "1"
     catalog_id = "short_alpha_admission_extensions"
-    version = "0.1.0"
+    version = "0.1.1"
 
     @staticmethod
     def resolve_policy(policy_id: str):

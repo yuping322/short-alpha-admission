@@ -3,9 +3,9 @@
 ## Purpose
 
 The formal book records forward observations for the installed profile
-`forward_paper_daily_v7.yaml` (owned by the extension resource catalog) and book
-`forward_paper_daily_v7_standalone_v1`. A separate
-`forward_paper_candidates_v2` inventory records all 104 unique registry entries:
+`forward_paper_daily_v8.yaml` (owned by the extension resource catalog) and book
+`forward_paper_daily_v8_standalone_v1`. A separate
+`forward_paper_candidates_v3` inventory records all 104 unique registry entries:
 five candidate ACTIVE sleeves, 97 SHADOW sleeves, one ERROR_BLOCKED row, and
 one REJECTED row. Neither book routes live orders.
 It is not broker routing, not a live account, and not a place to optimize a
@@ -60,7 +60,7 @@ After the market closes and data updates complete, run the freshness gate:
 
 .venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v7_standalone_v1 --book-kind FORWARD --check-only
+  --run-id forward_paper_daily_v8_standalone_v1 --book-kind FORWARD --check-only
 ```
 
 `BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
@@ -73,7 +73,7 @@ When the preflight passes, create the session:
 ```bash
 .venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v7_standalone_v1 --book-kind FORWARD
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v8_standalone_v1 --book-kind FORWARD
 ```
 
 The command is idempotent for the same date and frozen configuration.  It
@@ -86,7 +86,7 @@ repairs from the newest committed session rather than from partial files.
 ## Book Layout
 
 ```text
-var/short_alpha_review/paper/forward_paper_daily_v7_standalone_v1/
+var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1/
   state.json
   manifest.json
   sessions/trade_date=YYYY-MM-DD/
@@ -218,7 +218,7 @@ For the current book's first settlement on `2026-07-28`:
 
 ```bash
 .venv/bin/python -m ops.forward_paper_check \
-  --book ../var/short_alpha_review/paper/forward_paper_daily_v7_standalone_v1 \
+  --book ../var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1 \
   --trade-date 2026-07-28
 ```
 
