@@ -3,11 +3,11 @@
 ## Purpose
 
 The formal book records forward observations for the installed profile
-`forward_paper_daily_v8.yaml` (owned by the extension resource catalog) and book
-`forward_paper_daily_v8_standalone_v1`. A separate
+`forward_paper_daily_v9.yaml` (owned by the extension resource catalog) and book
+`forward_paper_daily_v9_standalone_v1`. A separate
 `forward_paper_candidates_v3` inventory records all 104 unique registry entries:
-five candidate ACTIVE sleeves, 97 SHADOW sleeves, one ERROR_BLOCKED row, and
-one REJECTED row. Neither book routes live orders.
+96 SHADOW sleeves, three entries migrated to formal as SUPERSEDED, one
+ERROR_BLOCKED row, and four REJECTED rows. Neither book routes live orders.
 It is not broker routing, not a live account, and not a place to optimize a
 strategy after each bad day.  A session is created only after T-day data has
 arrived; the resulting signal is a T+1 planned order.
@@ -21,19 +21,17 @@ The new formal baseline is defined by the frozen paper profile:
 
 | Strategy | Allocation | Entry | Holding period |
 |---|---:|---|---:|
-| E5c Top 30 | 35% / Active | T+1 VWAP | D10 |
-| Industry Heat | 15% / Active | T+1 VWAP | D3 |
-| Moneyflow repair (legacy control) | 20% | T+1 VWAP | D5 |
-| LHB overlay | 5% / Active | T+1 VWAP | D3 |
-| Cash | 25% | - | - |
+| Micro-cap core v2 | 10% / Active | T+1 VWAP | D5 |
+| Industry Heat | 0% / Shadow | T+1 VWAP | D3 |
+| PEAD profit gap v1 | 0% / Shadow | T+1 VWAP | D30 |
+| Cash | 90% | - | - |
 
-No regime rule changes these weights in the first forward book. Moneyflow's
-20% is paper-NAV evidence only; its card remains `legacy_baseline`, its
-admission status is `NOT_APPROVED`, and it cannot route live orders. Regime
-and activation remain observational outputs. The candidate book runs five
-ACTIVE research allocations and measures SHADOW standalone sleeves
-independently. Inventory-only rows retain explicit ERROR_BLOCKED or REJECTED
-reasons; their NAV is never combined with formal NAV.
+No regime rule changes these weights. The 10% micro-cap allocation is a capped
+forward-paper experiment, not production approval. Regime and activation remain
+observational outputs. The candidate book has no ACTIVE portfolio after the
+review and measures remaining SHADOW sleeves independently. Inventory-only rows
+retain explicit SUPERSEDED, ERROR_BLOCKED or REJECTED reasons; their NAV is
+never combined with formal NAV.
 
 ## Start Conditions
 
@@ -60,7 +58,7 @@ After the market closes and data updates complete, run the freshness gate:
 
 .venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v8_standalone_v1 --book-kind FORWARD --check-only
+  --run-id forward_paper_daily_v9_standalone_v1 --book-kind FORWARD --check-only
 ```
 
 `BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
@@ -73,7 +71,7 @@ When the preflight passes, create the session:
 ```bash
 .venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v8_standalone_v1 --book-kind FORWARD
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v9_standalone_v1 --book-kind FORWARD
 ```
 
 The command is idempotent for the same date and frozen configuration.  It
@@ -86,7 +84,7 @@ repairs from the newest committed session rather than from partial files.
 ## Book Layout
 
 ```text
-var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1/
+var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1/
   state.json
   manifest.json
   sessions/trade_date=YYYY-MM-DD/
@@ -130,7 +128,7 @@ receipt and cannot resume. Its pending orders are recorded as
 
 The scheduler reuses the formal job's daily market-data refresh, rebuilds the
 GDHS PIT panel through the trade date, records same-day after-close receipts,
-and publishes a candidate-profile release. The 102 runnable rows each have a
+and publishes a candidate-profile release. The 96 runnable SHADOW rows each have a
 frozen book and run in a separate process with bounded parallelism. This
 prevents one large strategy from exhausting memory or erasing results already
 produced by other strategies. The two `ERROR_BLOCKED`/`REJECTED` definitions
@@ -218,13 +216,13 @@ For the current book's first settlement on `2026-07-28`:
 
 ```bash
 .venv/bin/python -m ops.forward_paper_check \
-  --book ../var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1 \
+  --book ../var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1 \
   --trade-date 2026-07-28
 ```
 
 Weekly: per-strategy returns, drawdown, turnover, signal count, empty-signal
-days, fill ratio, capacity rejects, and overlap across the four formal sleeves
-and 102 runnable candidate sleeves. Candidate results remain a separate table.
+days, fill ratio, capacity rejects, and overlap across the three formal sleeves
+and 96 runnable candidate sleeves. Candidate results remain a separate table.
 
 Monthly: compare forward results with the frozen review expectation. Do not
 change parameters from a short run of losses. Record a hypothesis first, test

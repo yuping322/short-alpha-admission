@@ -30,8 +30,9 @@ fi
 RESOURCE_ROOT="$("$PYTHON" -c 'from short_alpha_admission.plugins.resources import extension_resources_root; print(extension_resources_root())')"
 RELEASE_MANIFEST="${SAA_RELEASE_MANIFEST:-$PROJECT/../release-manifest.json}"
 REQUIRE_RELEASE_MANIFEST="${SAA_REQUIRE_RELEASE_MANIFEST:-0}"
-PROFILE="${SAA_PAPER_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_daily_v8.yaml}"
-BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v8_standalone_v1}"
+PROFILE="${SAA_PAPER_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_daily_v9.yaml}"
+BOOK_ID="${SAA_PAPER_BOOK_ID:-forward_paper_daily_v9_standalone_v1}"
+FORMAL_DECISION="${SAA_FORMAL_DECISION:-$RESOURCE_ROOT/config/formal_promotion_decisions_v1.yaml}"
 CANDIDATE_PROFILE="${SAA_CANDIDATE_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_candidates_v3.yaml}"
 CANDIDATE_BOOK_ID="${SAA_CANDIDATE_BOOK_ID:-forward_paper_candidates_v3_standalone_v1}"
 BASELINE_RUN_ID="${SAA_BASELINE_RUN_ID:-unified_four_strategy_long_v1_20260718c}"
@@ -57,7 +58,7 @@ HISTORY_START="$("$PYTHON" -u "$PROJECT/ops/book_history_start.py" \
     --book "$OUTPUT_ROOT/$BOOK_ID" --default "$DEFAULT_HISTORY_START")"
 PIPELINE_DEGRADED=0
 
-for required_path in "$PYTHON" "$PROFILE" "$CANDIDATE_PROFILE" "$REGIME_POLICY"; do
+for required_path in "$PYTHON" "$PROFILE" "$FORMAL_DECISION" "$CANDIDATE_PROFILE" "$REGIME_POLICY"; do
     if [ ! -e "$required_path" ]; then
         echo "required pipeline input is missing: $required_path" >&2
         exit 2
@@ -168,6 +169,8 @@ run_once() {
 }
 
 cd "$ROOT"
+run_once formal_profile_check "$PYTHON" -u "$PROJECT/ops/formal_profile_check.py" \
+    --project-root "$PROJECT" --profile "$PROFILE" --decision "$FORMAL_DECISION"
 if "$PYTHON" -u "$PROJECT/ops/run_with_timeout.py" --timeout 120 -- \
     "$PYTHON" -u "$PROJECT/ops/trading_day.py" \
     --calendar "${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}/tushare/trade_cal/all.parquet" \

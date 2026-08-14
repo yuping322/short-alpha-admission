@@ -1,12 +1,29 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-08-13`。
+盘点日期：`2026-08-14`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper 观察和事后 `OK` 是不同的结论；本文只报告有代码或产物证据支持的事实。当前不存在生产交易阶段。
 
 ## 一句话状态
 
 统一 admission 框架、配置权重、执行会计、review、数据 release 和 forward paper book 已具备。策略、数据源、profile 和 card 属于 `extensions/` 的可变内容；运行结果均保留 manifest、版本、hash、成本和数据快照信息，不代表已经允许实盘。
+
+2026-08-14 准入与成本复核：正式默认 profile 已切换为
+`forward_paper_daily_v9.yaml`，对应新账本 ID
+`forward_paper_daily_v9_standalone_v1`。只有 `micro_cap_core_v2` 以 10% 权重
+进入正式 Forward Paper ACTIVE，`industry_heat` 与 `pead_profit_gap_v1` 以零权重
+SHADOW 迁入，剩余 90% 保持现金。三档参与率（0.5%/1%/2%）和四档单边成本
+（0/15/30/50bp）均已真实重跑；微盘 v2 在 15/30bp 的 lockbox 为正，但 validation
+为负且 50bp lockbox 转负，因此只允许小权重 forward 验证，不具备 broker-live 资格。
+Industry validation 为负且 50bp lockbox 失败；PEAD 平均资金使用不足 1% 且 validation
+为负，二者仅观察。启动前 `ops/formal_profile_check.py` 会按已审查决策 fail-closed，
+阻止未审查策略或权重进入正式盘。
+
+同次修复补齐了 CSI1000 历史成分缺少的 36 份 Tushare `namechange` PIT 历史；
+所有依赖 `st_flags_pit` 的策略卡现在必须声明覆盖股票池。Industry Heat 对供应商
+`turnover_rate_f` 单点空值改为排除该股票日并记录排除数，不再把空值插补，也不再
+让一条非关键缺失使整段策略失败。执行会计分别使用买入和卖出腿成本，已支持未来
+非对称费率或卖出税费，避免把买入成本错误镜像到卖出腿。
 
 2026-08-13 复核更新：日级自动补数已覆盖至最后一个完整交易日 `2026-08-12`；
 `stock_daily` 增量刷新会联动同步股票主表和缺失的 `namechange` PIT 历史，本轮自动修复
@@ -62,7 +79,7 @@ Card 最大组合权重为 0 的 4 个 LHB 变体会标记为 `OBSERVATION_ONLY`
 非零退出。供应商极少数旧记录缺公告日时，以交易所生效日作为保守最早可用日，并在
 缓存中保留 `ann_date_imputed=true`，不会提前暴露 ST 状态。
 
-发布链路：正式盘默认使用 `forward_paper_daily_v8_standalone_v1`，候选盘默认使用 `forward_paper_candidates_v3_standalone_v1`。控制器会在结算前按账本中的待处理订单补齐缺失的 Tushare namechange PIT 历史，但不改写冻结策略、执行参数或旧 session。B 股订单在执行会计中必然拒绝，不进入 namechange 结算预检；其他代码缺少权威历史仍保持 fail-closed。候选研究策略的连续无信号是诊断信息，不作为整批 cron 失败条件。控制层和计算层在 manifest 中分别留痕，控制层升级不得把新计算源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
+发布链路：正式盘默认使用 `forward_paper_daily_v9_standalone_v1`，候选盘默认使用 `forward_paper_candidates_v3_standalone_v1`。控制器会在结算前按账本中的待处理订单补齐缺失的 Tushare namechange PIT 历史，但不改写冻结策略、执行参数或旧 session。B 股订单在执行会计中必然拒绝，不进入 namechange 结算预检；其他代码缺少权威历史仍保持 fail-closed。候选研究策略的连续无信号是诊断信息，不作为整批 cron 失败条件。控制层和计算层在 manifest 中分别留痕，控制层升级不得把新计算源码直接套到旧账本。发布 runtime 必须通过 `tools/create_runtime_release.sh` 的包版本、pipeline hash 和 CLI shebang 校验。
 
 ## 正式运行边界
 
@@ -82,10 +99,10 @@ Registry 中存在大量策略和变体，它们是扩展项目中的登记项�
 
 | 策略 | 代码接入 | 当前结论 | 启用状态 |
 |---|---|---|---|
-| E5c Top 30 | 已接入统一 runner / paper | `Watch`，固定 Top 30 解决整手成交粒度；长期成本后表现仍弱 | Formal paper ACTIVE 35% / 仅模拟观察 |
-| Industry Heat | 已接入统一 runner / paper | 窗口型、稀疏 alpha；保持小权重 paper 观测 | Formal paper ACTIVE 15% / 仅模拟观察 |
-| LHB overlay | 已接入统一 runner / paper | `PAUSE_CANDIDATE`，真实发布时间和长期收益均未通过 | Formal paper ACTIVE 5% / 仅模拟观察 |
-| Moneyflow repair | 已接入统一 runner / paper | legacy 对照；当前 paper NAV 20%，不属于已获准策略 | Formal paper ACTIVE 20% / 仅模拟观察 |
+| Micro-cap core v2 | 已接入统一 runner / paper | 15/30bp lockbox 为正；validation 为负、50bp 失败 | Formal Forward Paper ACTIVE 10% / 非实盘 |
+| Industry Heat | 已接入统一 runner / paper | validation 为负，50bp lockbox 失败 | Formal SHADOW 0% |
+| PEAD profit gap v1 | 已接入统一 runner / paper | validation 为负，平均资金使用不足 1% | Formal SHADOW 0% |
+| E5c / LHB / Moneyflow | 已接入统一 runner / paper | 旧正式权重证据不足或已否决 | 不在 v9 正式 roster |
 
 系统没有 live trading，也没有 broker routing；所有订单和成交均为模拟。任何 production eligibility 字段都不能绕过三阶段状态和人工审核。
 
@@ -109,7 +126,7 @@ CSI1000 成分逐股票校验 namechange 文件。本轮先验证缺失时会在
 
 日期边界已统一：当前各 admission profile 的 Lockbox 截止日均为 `2026-07-10`；`2026-07-11` 起的观测数据不再计入 Lockbox，而作为 OOS/forward 前置观察，不能回写或用于调参。
 
-旧 forward books 不再继续运行，历史 session 和 state 均不重写；版本切换时只追加 `book_closure.json` 与 `cancelled_at_cutover.csv`，明确记录未进入后继账本的 T+1 待处理订单。历史版本账本只读保留；当前命令默认使用 `forward_paper_daily_v8_standalone_v1` 和 `forward_paper_candidates_v3_standalone_v1`。
+旧 forward books 不再继续运行，历史 session 和 state 均不重写；版本切换时只追加 `book_closure.json` 与 `cancelled_at_cutover.csv`，明确记录未进入后继账本的 T+1 待处理订单。历史版本账本只读保留；当前命令默认使用 `forward_paper_daily_v9_standalone_v1` 和 `forward_paper_candidates_v3_standalone_v1`。
 
 每日收盘后的市场状态检查已经可以用真实本地数据运行：
 
@@ -162,7 +179,7 @@ policy、有效 forward book、60 个 qualifying sessions 和 regime snapshot �
 
 # 首个交易日前或每日收盘后检查冻结账本
 .venv/bin/python -m ops.forward_paper_check \
-  --book var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1
+  --book var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1
 
 # 需要 TUSHARE_TOKEN；刷新 core 数据并发布不可变 release
 .venv/bin/short-alpha-admission data-refresh refresh --trade-date YYYY-MM-DD
@@ -170,12 +187,12 @@ policy、有效 forward book、60 个 qualifying sessions 和 regime snapshot �
 # 市场数据出现前冻结一本 forward book
 .venv/bin/short-alpha-admission paper --paper-init --book-kind FORWARD \
   --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v8_standalone_v1 --first-eligible-trade-date 2026-08-17
+  --run-id forward_paper_daily_v9_standalone_v1 --first-eligible-trade-date 2026-08-17
 
 # 只有 DATA_READY 后才允许写 forward session
 .venv/bin/short-alpha-admission paper --book-kind FORWARD --trade-date YYYY-MM-DD \
   --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v8_standalone_v1
+  --history-start YYYY-MM-DD --run-id forward_paper_daily_v9_standalone_v1
 ```
 
 每日 forward session 只结算前一 session 保存的 `planned_orders.parquet`；不会在 T+1 重算昨日信号。每个 session 保存 profile、Card、代码、release 和前序 session 的关联证据。

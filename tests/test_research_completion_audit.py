@@ -86,7 +86,7 @@ def test_data_or_methodology_change_blocks_direct_baseline_comparison() -> None:
 
 def test_default_audit_targets_match_current_state_documents() -> None:
     assert DEFAULT_RUN == "framework_smoke_batch1_20260713b"
-    assert DEFAULT_BOOK == "forward_paper_daily_v8_standalone_v1"
+    assert DEFAULT_BOOK == "forward_paper_daily_v9_standalone_v1"
     assert DEFAULT_BASELINE == "four_strategy_baseline_20260713"
 
 

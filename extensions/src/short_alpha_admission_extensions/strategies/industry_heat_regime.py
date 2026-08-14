@@ -55,8 +55,23 @@ def build_industry_heat_regime(
     ).replace(0, np.nan)
 
     basic = data_provider.read("daily_basic", request)
+    valid_turnover_keys = basic.loc[
+        pd.to_numeric(basic.get("turnover_rate_f_pct"), errors="coerce").notna(),
+        ["stock_code", "trade_date"],
+    ].drop_duplicates()
+    turnover_coverage = panel[["stock_code", "trade_date"]].merge(
+        valid_turnover_keys.assign(_turnover_evidenced=True),
+        on=["stock_code", "trade_date"], how="left", validate="one_to_one",
+    )
+    turnover_exclusions = (
+        turnover_coverage.assign(
+            excluded_missing_turnover=turnover_coverage["_turnover_evidenced"].isna().astype(int),
+        )
+        .groupby("trade_date", as_index=False)["excluded_missing_turnover"].sum()
+    )
     panel = merge_required_features(
         panel, basic, ["turnover_rate_f_pct"], dataset_id="daily_basic",
+        coverage="available",
     )
     panel["turnover_reverse"] = -pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
 
@@ -144,6 +159,12 @@ def build_industry_heat_regime(
         n_universe=("stock_code", "nunique"),
         n_top_industry=("in_top_industry", lambda values: int(values.fillna(False).sum())),
     ).reset_index()
+    diagnostics = diagnostics.merge(
+        turnover_exclusions, on="trade_date", how="left", validate="one_to_one",
+    )
+    diagnostics["excluded_missing_turnover"] = (
+        diagnostics["excluded_missing_turnover"].fillna(0).astype(int)
+    )
     candidate_counts = candidates.groupby("trade_date")["stock_code"].nunique()
     diagnostics["n_candidates"] = diagnostics["trade_date"].map(candidate_counts).fillna(0).astype(int)
     diagnostics["gate_limit_hot"] = diagnostics["limit_hot"].fillna(False)

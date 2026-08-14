@@ -220,7 +220,7 @@ run 也会原子发布状态目录；`.staging/` 主要用于异常终止、尚�
 .venv/bin/short-alpha-admission paper \
   --paper-init \
   --book-kind FORWARD \
-  --run-id forward_paper_daily_v8_standalone_v1 \
+  --run-id forward_paper_daily_v9_standalone_v1 \
   --first-eligible-trade-date 2026-08-17
 ```
 
@@ -229,7 +229,7 @@ run 也会原子发布状态目录；`.staging/` 主要用于异常终止、尚�
 ```bash
 .venv/bin/short-alpha-admission paper \
   --book-kind FORWARD \
-  --run-id forward_paper_daily_v8_standalone_v1 \
+  --run-id forward_paper_daily_v9_standalone_v1 \
   --trade-date 2026-08-06 \
   --regime-check-dir var/short_alpha_review/regime_checks/trade_date=2026-08-06
 ```
@@ -253,7 +253,7 @@ run 也会原子发布状态目录；`.staging/` 主要用于异常终止、尚�
 ```bash
 .venv/bin/short-alpha-admission review build \
   --run-dir var/short_alpha_review/runs/four_strategy_v1 \
-  --paper-dir var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1 \
+  --paper-dir var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1 \
   --output-dir var/short_alpha_review/reviews/four_strategy_v1 \
   --overwrite
 ```
@@ -515,7 +515,7 @@ ops/bin/daily_paper_pipeline.sh 2026-08-06
 
 ```bash
 .venv/bin/python -m ops.forward_paper_check \
-  --book var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1 \
+  --book var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1 \
   --trade-date 2026-08-06 \
   --min-active-fill-ratio 0.80 \
   --max-active-lot-too-small-ratio 0.05
@@ -525,7 +525,7 @@ ops/bin/daily_paper_pipeline.sh 2026-08-06
 
 ```bash
 .venv/bin/python -m ops.paper_evidence_audit \
-  --book var/short_alpha_review/paper/forward_paper_daily_v8_standalone_v1
+  --book var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1
 ```
 
 常用脚本清单：

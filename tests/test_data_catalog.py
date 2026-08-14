@@ -56,6 +56,14 @@ class TestFreshnessRules:
             sources = {str(item.get("logical_name")) for item in card.data_sources}
             assert required.issubset(sources)
 
+    def test_every_st_flags_source_declares_its_coverage_universe(self):
+        cards = _HERE / "extensions" / "src" / "short_alpha_admission_extensions" / "resources" / "strategy_cards"
+        for path in sorted(cards.glob("*.yaml")):
+            card = load_card(path)
+            for source in card.data_sources:
+                if source.get("logical_name") == "st_flags_pit":
+                    assert source.get("coverage_universe") == "csi1000", path.name
+
     def test_industry_pit_canonical_alias_is_discoverable(self, tmp_path):
         path = tmp_path / "data" / "industry_pit" / "sw2021_membership_daily.parquet"
         path.parent.mkdir(parents=True)

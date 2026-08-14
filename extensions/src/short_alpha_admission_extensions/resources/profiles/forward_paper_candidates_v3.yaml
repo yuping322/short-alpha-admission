@@ -2,9 +2,8 @@ schema_version: admission_config/1.1
 mode: paper_daily
 
 # Full candidate inventory. Every registry entry is recorded here.
-# ACTIVE entries form the small candidate portfolio; SHADOW entries are
-# measured independently; inventory-only states explain why a definition
-# is not executed yet without hiding it as ARCHIVED.
+# Candidate-only inventory after the 2026-08-14 formal-paper review. Strategies
+# migrated to v9 are SUPERSEDED here; rejected evidence is kept explicit.
 data:
   provider: local_tushare
   root: data
@@ -14,7 +13,7 @@ run: {run_id: forward_paper_candidates_v3, start: 2021-01-01, end: null}
 
 strategies:
   - {strategy_id: e5c, version: d10_v2_top30, allocation: 0, run_state: SHADOW, family_id: e5c}
-  - {strategy_id: industry_heat, version: tradable_diffusion_v1r1, allocation: 0.15, run_state: ACTIVE, family_id: industry_heat}
+  - {strategy_id: industry_heat, version: tradable_diffusion_v1r1, allocation: 0, run_state: SUPERSEDED, family_id: industry_heat}
   - {strategy_id: industry_heat_v2, version: tradable_diffusion_v2, allocation: 0, run_state: REJECTED, family_id: industry_heat}
   - {strategy_id: industry_heat_v3, version: tradable_diffusion_v3, allocation: 0, run_state: SHADOW, family_id: industry_heat}
   - {strategy_id: industry_heat_v4, version: tradable_diffusion_v4, allocation: 0, run_state: SHADOW, family_id: industry_heat}
@@ -23,7 +22,7 @@ strategies:
   - {strategy_id: lhb_overlay_variants, version: vendor_event_v2, allocation: 0, run_state: SHADOW, family_id: lhb_overlay}
   - {strategy_id: lhb_union, version: vendor_event_v2, allocation: 0, run_state: SHADOW, family_id: lhb_overlay}
   - {strategy_id: lhb_enhancement_variants, version: vendor_event_v2, allocation: 0, run_state: SHADOW, family_id: lhb_enhancement}
-  - {strategy_id: lhb_inst_buy_top30, version: vendor_event_v1, allocation: 0.02, run_state: ACTIVE, family_id: lhb_inst_buy}
+  - {strategy_id: lhb_inst_buy_top30, version: vendor_event_v1, allocation: 0, run_state: REJECTED, family_id: lhb_inst_buy}
   - {strategy_id: lhb_inst_buy_neglect_hi, version: vendor_event_v1, allocation: 0, run_state: SHADOW, family_id: lhb_inst_buy}
   - {strategy_id: lhb_inst_buy_neglect_hi_variants, version: vendor_event_v2, allocation: 0, run_state: SHADOW, family_id: lhb_inst_buy}
   - {strategy_id: lhb_best_reasons_neglect_hi, version: vendor_event_v1, allocation: 0, run_state: SHADOW, family_id: lhb_inst_buy}
@@ -33,13 +32,13 @@ strategies:
   - {strategy_id: lhb_gap_controlled_5pct, version: vendor_event_v1, allocation: 0, run_state: SHADOW, family_id: lhb_inst_buy}
   - {strategy_id: lhb_inst_buy_pos, version: vendor_event_v1, allocation: 0, run_state: SHADOW, family_id: lhb_inst_buy}
   - {strategy_id: lhb_net_buy_ratio_10, version: vendor_event_v1, allocation: 0, run_state: SHADOW, family_id: lhb_inst_buy}
-  - {strategy_id: moneyflow_repair, version: v2_local_tushare, allocation: 0.1, run_state: ACTIVE, family_id: moneyflow_repair}
+  - {strategy_id: moneyflow_repair, version: v2_local_tushare, allocation: 0, run_state: REJECTED, family_id: moneyflow_repair}
   - {strategy_id: structure_repair, version: v1, allocation: 0, run_state: SHADOW, family_id: moneyflow_family}
   - {strategy_id: moneyflow_confirm, version: v1, allocation: 0, run_state: SHADOW, family_id: moneyflow_family}
   - {strategy_id: flow_netmf_tech, version: v1, allocation: 0, run_state: SHADOW, family_id: moneyflow_family}
   - {strategy_id: flow_calm_flow_turn, version: v1, allocation: 0, run_state: SHADOW, family_id: moneyflow_family}
   - {strategy_id: f7_f15_resonance, version: v1_pure_resonance, allocation: 0, run_state: SHADOW, family_id: f7_f15_resonance}
-  - {strategy_id: f7_f15_resonance_v8, version: v8_improved, allocation: 0.05, run_state: ACTIVE, family_id: f7_f15_resonance}
+  - {strategy_id: f7_f15_resonance_v8, version: v8_improved, allocation: 0, run_state: SHADOW, family_id: f7_f15_resonance}
   - {strategy_id: zhihu_gdhs_small_cap, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_zhihu_small}
   - {strategy_id: zhihu_momentum_fusion, version: v1, allocation: 0, run_state: SHADOW, family_id: gdhs_zhihu_small}
   - {strategy_id: pure_small_mv, version: v1, allocation: 0, run_state: SHADOW, family_id: pure_small_cap}
@@ -58,7 +57,7 @@ strategies:
   - {strategy_id: limit_up_continuation_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: limit_up_ecology}
   - {strategy_id: lhb_cross_sectional_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: lhb_cross_sectional}
   - {strategy_id: c7_regime_adaptive_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: c7_regime_adaptive}
-  - {strategy_id: micro_cap_core_v2, version: v2, allocation: 0, run_state: SHADOW, family_id: micro_cap_core}
+  - {strategy_id: micro_cap_core_v2, version: v2, allocation: 0, run_state: SUPERSEDED, family_id: micro_cap_core}
   - {strategy_id: broken_board_reversal_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: limit_up_ecology}
   - {strategy_id: cascade_regime_v1, version: v1, allocation: 0, run_state: ERROR_BLOCKED, family_id: cascade_regime}
   - {strategy_id: panic_rebound_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: panic_rebound}
@@ -69,7 +68,7 @@ strategies:
   - {strategy_id: limit_up_leader_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: limit_up_ecology}
   - {strategy_id: limit_up_leader_gated_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: limit_up_ecology}
   - {strategy_id: board_reject_rebound_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: limit_up_ecology}
-  - {strategy_id: pead_profit_gap_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: pead_event}
+  - {strategy_id: pead_profit_gap_v1, version: v1, allocation: 0, run_state: SUPERSEDED, family_id: pead_event}
   - {strategy_id: max_lottery_demand_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: lottery_demand}
   - {strategy_id: industry_reversal_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: industry_reversal}
   - {strategy_id: industry_composite_rotation_v1, version: v1, allocation: 0, run_state: SHADOW, family_id: industry_rotation}
@@ -95,7 +94,7 @@ strategies:
   - {strategy_id: e5c_value_momentum_gate, version: d10_value_momentum_gate, allocation: 0, run_state: SHADOW, family_id: e5c}
   - {strategy_id: e5c_value_gate_40_60, version: d10_value_gate_40_60, allocation: 0, run_state: SHADOW, family_id: e5c}
   - {strategy_id: e5c_value_gate_80_20, version: d10_value_gate_80_20, allocation: 0, run_state: SHADOW, family_id: e5c}
-  - {strategy_id: e5c_e6_gate_60_40, version: d10_e6_gate_60_40, allocation: 0.25, run_state: ACTIVE, family_id: e5c}
+  - {strategy_id: e5c_e6_gate_60_40, version: d10_e6_gate_60_40, allocation: 0, run_state: REJECTED, family_id: e5c}
   - {strategy_id: e5c_e6_gate_40_60, version: d10_e6_gate_40_60, allocation: 0, run_state: SHADOW, family_id: e5c}
   - {strategy_id: e5c_e6_plus_extra, version: d10_e6_plus_extra, allocation: 0, run_state: SHADOW, family_id: e5c}
   - {strategy_id: e5c_e6_s4_hybrid, version: d10_e6_s4_hybrid, allocation: 0, run_state: SHADOW, family_id: e5c}

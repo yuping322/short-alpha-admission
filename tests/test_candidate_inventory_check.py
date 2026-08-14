@@ -41,7 +41,7 @@ def test_candidate_inventory_check_rejects_inventory_only_execution(tmp_path: Pa
     result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
     assert result["status"] == "FAIL"
     assert result["expected_strategy_count"] == 104
-    assert result["observed_strategy_count"] == 102
+    assert result["observed_strategy_count"] == 96
     assert any("inventory_only_session_exists" in item for item in result["inventory_errors"])
 
 
@@ -76,8 +76,17 @@ def test_inventory_only_rows_do_not_require_synthetic_not_run_sessions(tmp_path:
             session.rmdir()
     result = check_candidate_inventory(tmp_path, "candidate", PROFILE, trade_date)
     assert result["status"] == "PASS"
-    assert result["observed_strategy_count"] == 102
-    assert set(result["inventory_only_strategy_ids"]) == {"cascade_regime_v1", "industry_heat_v2"}
+    assert result["observed_strategy_count"] == 96
+    assert set(result["inventory_only_strategy_ids"]) == {
+        "cascade_regime_v1",
+        "e5c_e6_gate_60_40",
+        "industry_heat",
+        "industry_heat_v2",
+        "lhb_inst_buy_top30",
+        "micro_cap_core_v2",
+        "moneyflow_repair",
+        "pead_profit_gap_v1",
+    }
 
 
 def test_candidate_inventory_check_rejects_status_book_swap(tmp_path: Path) -> None:

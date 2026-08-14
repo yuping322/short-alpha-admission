@@ -19,11 +19,12 @@ def test_candidate_inventory_has_no_archived_rows() -> None:
     config = load_config(extension_resource("profiles", "forward_paper_candidates_v3.yaml"), project_root=PROJECT_ROOT)
     assert len(config.allocations) == 104
     assert not any(item.run_state == "ARCHIVED" for item in config.allocations)
-    assert sum(item.run_state == "ACTIVE" for item in config.allocations) == 5
-    assert sum(item.run_state == "SHADOW" for item in config.allocations) == 97
+    assert sum(item.run_state == "ACTIVE" for item in config.allocations) == 0
+    assert sum(item.run_state == "SHADOW" for item in config.allocations) == 96
     assert sum(item.run_state == "DATA_BLOCKED" for item in config.allocations) == 0
     assert sum(item.run_state == "ERROR_BLOCKED" for item in config.allocations) == 1
-    assert sum(item.run_state == "REJECTED" for item in config.allocations) == 1
+    assert sum(item.run_state == "REJECTED" for item in config.allocations) == 4
+    assert sum(item.run_state == "SUPERSEDED" for item in config.allocations) == 3
 
 
 def test_active_candidates_are_never_registered_as_research_only() -> None:
@@ -36,8 +37,8 @@ def test_active_candidates_are_never_registered_as_research_only() -> None:
     assert research_only == []
 
 
-def test_formal_v7_allocation_is_fully_active() -> None:
-    config = load_config(extension_resource("profiles", "forward_paper_daily_v8.yaml"), project_root=PROJECT_ROOT)
-    assert len(config.allocations) == 4
-    assert all(item.run_state == "ACTIVE" for item in config.allocations)
-    assert sum(item.allocation for item in config.allocations) == 0.75
+def test_formal_v9_has_one_capped_active_and_two_shadow_sleeves() -> None:
+    config = load_config(extension_resource("profiles", "forward_paper_daily_v9.yaml"), project_root=PROJECT_ROOT)
+    assert len(config.allocations) == 3
+    assert [item.strategy_id for item in config.allocations if item.run_state == "ACTIVE"] == ["micro_cap_core_v2"]
+    assert sum(item.allocation for item in config.allocations) == 0.10

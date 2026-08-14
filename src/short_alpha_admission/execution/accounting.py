@@ -104,7 +104,11 @@ def daily_pnl(
         entry_price = float(order.entry_price)
         previous_price = entry_price
         peak_close = entry_price
-        one_way_cost = float(cost) if cost is not None else float(order.entry_cost / order.filled_weight)
+        if cost is not None:
+            entry_cost_rate = exit_cost_rate = float(cost)
+        else:
+            entry_cost_rate = float(order.entry_cost / order.filled_weight)
+            exit_cost_rate = float(order.get("exit_cost", order.entry_cost) / order.filled_weight)
 
         # Keep enough subsequent bars to model a stop observed at a close. A
         # stop can never fill on that same close: its earliest executable bar
@@ -152,8 +156,8 @@ def daily_pnl(
 
             gross_return = close / previous_price - 1 if previous_price else np.nan
             previous_price = close
-            entry_cost = one_way_cost * float(order.filled_weight) if day_index == 0 else 0.0
-            exit_cost = one_way_cost * float(order.filled_weight) if exit_status != "open_at_end" and is_exit else 0.0
+            entry_cost = entry_cost_rate * float(order.filled_weight) if day_index == 0 else 0.0
+            exit_cost = exit_cost_rate * float(order.filled_weight) if exit_status != "open_at_end" and is_exit else 0.0
 
             holdings.append(
                 {

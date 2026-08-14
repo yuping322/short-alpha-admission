@@ -1,0 +1,49 @@
+schema_version: admission_config/1.1
+mode: admission
+
+# Decision profile for promoting candidate strategies into the formal paper
+# roster.  It is deliberately separate from the daily paper profile: all
+# declared cost scenarios are recomputed from the same frozen signals and the
+# results are used only for admission/promotion decisions.
+data:
+  provider: local_tushare
+  root: data
+  strict: true
+
+run: {run_id: formal_candidate_cost_sensitivity_v1, start: 2021-01-01, end: 2026-07-10}
+
+strategies:
+  - {strategy_id: micro_cap_core_v2, version: v2, allocation: 0.10, run_state: ACTIVE, family_id: micro_cap_core}
+  - {strategy_id: pead_profit_gap_v1, version: v1, allocation: 0.06, run_state: ACTIVE, family_id: pead_event}
+  - {strategy_id: industry_heat, version: tradable_diffusion_v1r1, allocation: 0.10, run_state: ACTIVE, family_id: industry_heat}
+
+periods:
+  research: [2021-01-01, 2022-12-31]
+  validation: [2023-01-01, 2024-06-30]
+  lockbox: [2024-07-01, 2026-07-10]
+
+evaluation:
+  sleeve_mode: portfolio
+  benchmark: csi1000
+
+execution:
+  default_entry: next_vwap
+  scenarios: [next_vwap]
+  # 15bp is the formal base assumption.  30/50bp are adverse stress cases;
+  # zero cost exists only to measure drag and is never a promotion basis.
+  one_way_costs: [0.0, 0.0015, 0.0030, 0.0050]
+  primary_scenario: next_vwap_15bp_2pct
+  participation_rate: 0.02
+  min_amount_cny: 20000000
+  max_open_gap: 0.07
+  stop_loss_pct: 0.05
+  trailing_stop_pct: 0.05
+  block_st: true
+  block_suspended: true
+  block_limit_locked: true
+  block_b_share: true
+  block_star_board: true
+  renormalize_after_reject: false
+
+portfolio: {capital_base_cny: 10000000}
+outputs: {root: var/short_alpha_review/runs, fingerprint_inputs: true}

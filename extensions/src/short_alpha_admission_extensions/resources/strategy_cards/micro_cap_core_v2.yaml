@@ -50,6 +50,8 @@ data:
     known_at: T_close
   - logical_name: st_flags_pit
     known_at: T_after_close
+    coverage_universe: csi1000
+    coverage_lookback_calendar_days: 0
   - logical_name: fina_indicator
     known_at: T_after_close
   point_in_time_risks:

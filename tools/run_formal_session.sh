@@ -21,7 +21,7 @@ TRADE_DATE="${1:?trade date is required}"
 FORMAL_INDEX_ROOT="${SAA_FORMAL_INDEX_ROOT:-$STATE_ROOT/short_alpha_review/formal-index}"
 DAILY_INDEX_ROOT="${SAA_DAILY_INDEX_ROOT:-$STATE_ROOT/short_alpha_review/daily-index}"
 CANDIDATE_INDEX_ROOT="${SAA_CANDIDATE_INDEX_ROOT:-$HOME/.short-alpha-admission/candidate-state/candidate-index}"
-PROFILE="${SAA_PAPER_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_daily_v8.yaml}"
+PROFILE="${SAA_PAPER_PROFILE:-$RESOURCE_ROOT/profiles/forward_paper_daily_v9.yaml}"
 "$PYTHON" -u "$CONTROL_PROJECT/ops/formal_index.py" \
     --output-root "$STATE_ROOT/short_alpha_review/paper" --book-id "$BOOK_ID" \
     --trade-date "$TRADE_DATE" --profile "$PROFILE" --index-root "$FORMAL_INDEX_ROOT"

@@ -607,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trade-date", required=True)
     parser.add_argument("--only", help="comma-separated core datasets")
     parser.add_argument("--with-extended", action="store_true", help="also refresh PCR, CSI 500 and PIT industry membership")
-    parser.add_argument("--profile", type=Path, default=resource_path("profiles", "forward_paper_daily_v8.yaml"))
+    parser.add_argument("--profile", type=Path, default=resource_path("profiles", "forward_paper_daily_v9.yaml"))
     parser.add_argument("--resume", action="store_true", help="rerun safely after a partial failure; published T rows are merged idempotently")
     parser.add_argument(
         "--backfill-start",

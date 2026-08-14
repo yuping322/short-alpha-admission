@@ -157,7 +157,7 @@ def test_wheels_contain_commands_resources_and_run_without_repository_pythonpath
         names = set(archive.namelist())
         assert "short_alpha_admission_extensions/commands/data_refresh.py" in names
         assert "short_alpha_admission_extensions/resources/config/paper_roster_v1.yaml" in names
-        assert "short_alpha_admission_extensions/resources/profiles/forward_paper_daily_v8.yaml" in names
+        assert "short_alpha_admission_extensions/resources/profiles/forward_paper_daily_v9.yaml" in names
 
     venv = tmp_path / "venv"
     # The wheel test must be runnable in an offline checkout. Reuse only the
