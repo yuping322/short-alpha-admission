@@ -6,6 +6,13 @@ import numpy as np
 import pandas as pd
 
 
+_A_SHARE_PREFIXES = (
+    "000", "001", "002", "003", "300", "301",
+    "600", "601", "603", "605", "688", "689",
+)
+_BEIJING_A_SHARE_PREFIXES = ("43", "83", "87", "88", "92")
+
+
 def require_unique(frame: pd.DataFrame, keys: list[str], source: str) -> pd.DataFrame:
     """Fail before a many-to-many join can silently inflate holdings or PnL."""
     if frame.empty:
@@ -34,6 +41,29 @@ def normalize_stock_code(value: object) -> str:
     return f"{exchange}.{digits}"
 
 
+def is_a_share_stock_code(value: object) -> bool:
+    """Return whether *value* identifies an exchange-listed mainland A share.
+
+    LHB feeds also contain convertible bonds, ETFs and B shares.  Their bare
+    six-digit codes can otherwise be normalized into plausible-looking stock
+    codes and reach the equity settlement pipeline.
+    """
+    text = str(value).strip()
+    if "." in text:
+        left, right = text.split(".", 1)
+        if left.lower() in {"sh", "sz", "bj"}:
+            digits = re.sub(r"\D", "", right)
+        elif right.upper() in {"SH", "SZ", "BJ"}:
+            digits = re.sub(r"\D", "", left)
+        else:
+            return False
+    else:
+        digits = re.sub(r"\D", "", text)
+    if len(digits) != 6:
+        return False
+    return digits.startswith(_A_SHARE_PREFIXES + _BEIJING_A_SHARE_PREFIXES)
+
+
 def zscore(values: pd.Series) -> pd.Series:
     std = values.std(ddof=0)
     if not np.isfinite(std) or std == 0:
@@ -41,4 +71,4 @@ def zscore(values: pd.Series) -> pd.Series:
     return (values - values.mean()) / std
 
 
-__all__ = ["normalize_stock_code", "require_unique", "zscore"]
+__all__ = ["is_a_share_stock_code", "normalize_stock_code", "require_unique", "zscore"]

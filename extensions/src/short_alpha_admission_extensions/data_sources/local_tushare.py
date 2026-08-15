@@ -19,7 +19,7 @@ from short_alpha_admission.market_data.contracts import (
     contract_for,
     validate_contract,
 )
-from short_alpha_admission.data import normalize_stock_code
+from short_alpha_admission.data import is_a_share_stock_code, normalize_stock_code
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.refresh.receipts import receipt_for
 
@@ -679,7 +679,9 @@ class LocalTushareProvider:
         if frames:
             raw = pd.concat(frames, ignore_index=True)
             raw["trade_date"] = pd.to_datetime(raw.get("上榜日"), errors="coerce")
-            raw["stock_code"] = raw.get("代码", pd.Series("", index=raw.index)).map(normalize_stock_code)
+            source_codes = raw.get("代码", pd.Series("", index=raw.index))
+            raw = raw.loc[source_codes.map(is_a_share_stock_code)].copy()
+            raw["stock_code"] = source_codes.loc[raw.index].map(normalize_stock_code)
             raw["net_buy_ratio"] = pd.to_numeric(raw.get("净买额占总成交比"), errors="coerce")
             raw["reason_text"] = raw.get("上榜原因", pd.Series(pd.NA, index=raw.index))
             raw["pct_change"] = pd.to_numeric(raw.get("涨跌幅"), errors="coerce")
@@ -716,7 +718,9 @@ class LocalTushareProvider:
             base = base.loc[~base["trade_date"].isin(overlay_dates)]
         if not overlay.empty:
             overlay["trade_date"] = pd.to_datetime(overlay["trade_date"], errors="coerce")
-            overlay["stock_code"] = overlay["stock_code"].map(normalize_stock_code)
+            source_codes = overlay["stock_code"]
+            overlay = overlay.loc[source_codes.map(is_a_share_stock_code)].copy()
+            overlay["stock_code"] = source_codes.loc[overlay.index].map(normalize_stock_code)
             overlay = overlay[[column for column in keep if column in overlay.columns]].dropna(subset=["trade_date", "stock_code"])
         result = pd.concat([base, overlay], ignore_index=True)
         result = self._date_filter(result, request)

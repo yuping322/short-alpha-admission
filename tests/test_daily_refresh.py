@@ -616,3 +616,16 @@ def test_prepared_publication_is_invisible_until_commit(tmp_path: Path) -> None:
     assert not target.exists()
     commit_staged_publications(tmp_path / "data", stage)
     assert target.exists()
+
+
+def test_lhb_refresh_filters_non_a_share_instruments() -> None:
+    frame = pd.DataFrame({
+        "上榜日": ["2026-07-31"] * 5,
+        "代码": ["600000", "000001", "113707", "510300", "200016"],
+        "龙虎榜净买额": [1.0] * 5,
+        "上榜原因": ["test"] * 5,
+    })
+
+    result = normalize("lhb_detail_summary", frame)
+
+    assert result["stock_code"].tolist() == ["sh.600000", "sz.000001"]

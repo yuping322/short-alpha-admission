@@ -18,18 +18,24 @@ REQUIRED_COLUMNS = {
 }
 
 
-def _is_b_share(stock_code: str) -> bool:
-    """Return whether a code is a Shanghai/Shenzhen B-share.
+_A_SHARE_PREFIXES = (
+    "000", "001", "002", "003", "300", "301",
+    "600", "601", "603", "605", "688", "689",
+    "43", "83", "87", "88", "92",
+)
 
-    B-shares are rejected by the execution contract before settlement and do
-    not have a complete Tushare ``namechange`` history in every account. They
-    must not turn the PIT preflight into a false hard failure.
+
+def _is_a_share(stock_code: str) -> bool:
+    """Return whether a canonical code can enter equity settlement.
+
+    Keep this check local instead of importing the core helper: a newer
+    controller is allowed to guard an older frozen computation environment.
     """
     try:
         _, code = stock_code.split(".", 1)
     except ValueError:
         return False
-    return code.startswith(("200", "900"))
+    return len(code) == 6 and code.isdigit() and code.startswith(_A_SHARE_PREFIXES)
 
 
 def pending_codes(books_root: Path, book_prefix: str, trade_date: str) -> list[str]:
@@ -45,7 +51,7 @@ def pending_codes(books_root: Path, book_prefix: str, trade_date: str) -> list[s
             code = str(order.get("stock_code") or "")
             if (
                 code
-                and not _is_b_share(code)
+                and _is_a_share(code)
                 and not pd.isna(planned)
                 and planned.normalize() <= target
             ):

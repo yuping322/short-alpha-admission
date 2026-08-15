@@ -36,7 +36,7 @@ def test_pending_codes_only_includes_orders_due_through_target(tmp_path: Path) -
     assert pending_codes(tmp_path, "candidate", "2026-07-30") == ["sz.002212"]
 
 
-def test_pending_codes_ignores_b_shares_rejected_before_settlement(tmp_path: Path) -> None:
+def test_pending_codes_ignores_non_a_shares_rejected_before_settlement(tmp_path: Path) -> None:
     books_root = tmp_path / "books"
     book = books_root / "candidate_alpha"
     book.mkdir(parents=True)
@@ -44,6 +44,9 @@ def test_pending_codes_ignores_b_shares_rejected_before_settlement(tmp_path: Pat
         "pending_t_plus_1": [
             {"stock_code": "sh.900916", "planned_entry_date": "2026-07-31"},
             {"stock_code": "sz.200016", "planned_entry_date": "2026-07-31"},
+            {"stock_code": "sz.113707", "planned_entry_date": "2026-07-31"},
+            {"stock_code": "sh.510300", "planned_entry_date": "2026-07-31"},
+            {"stock_code": "sz.159915", "planned_entry_date": "2026-07-31"},
             {"stock_code": "sz.002212", "planned_entry_date": "2026-07-31"},
         ],
     }), encoding="utf-8")

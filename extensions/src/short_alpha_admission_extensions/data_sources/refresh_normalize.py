@@ -6,6 +6,8 @@ import hashlib
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.data import is_a_share_stock_code
+
 
 EMPTY_COLUMNS = {
     "trade_calendar": ["exchange", "trade_date", "is_open", "pretrade_date"],
@@ -84,7 +86,9 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
                 "source_download_batch", "source_attempt_id", "source_payload_sha256",
             ])
         out["trade_date"] = pd.to_datetime(out.get("上榜日", out.get("trade_date")), errors="coerce")
-        out["stock_code"] = out.get("代码", out.get("stock_code", pd.Series("", index=out.index))).map(canonical_code)
+        source_codes = out.get("代码", out.get("stock_code", pd.Series("", index=out.index)))
+        out = out.loc[source_codes.map(is_a_share_stock_code)].copy()
+        out["stock_code"] = source_codes.loc[out.index].map(canonical_code)
         out["net_buy_cny"] = pd.to_numeric(out.get("龙虎榜净买额", out.get("net_buy_cny")), errors="coerce")
         out["float_mv_cny"] = pd.to_numeric(out.get("流通市值", out.get("float_mv_cny")), errors="coerce")
         out["net_buy_ratio"] = pd.to_numeric(out.get("净买额占总成交比", out.get("net_buy_ratio")), errors="coerce")

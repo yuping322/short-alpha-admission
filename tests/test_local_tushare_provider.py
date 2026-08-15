@@ -8,7 +8,7 @@ import pytest
 from short_alpha_admission.market_data import DataContractError, DataRequest
 from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
 from short_alpha_admission.market_data.contracts import contract_for
-from short_alpha_admission.data import normalize_stock_code
+from short_alpha_admission.data import is_a_share_stock_code, normalize_stock_code
 
 
 def _write_fixture(root: Path, *, duplicate_price: bool = False) -> None:
@@ -296,3 +296,29 @@ def test_provider_records_missing_requested_symbol_file(tmp_path: Path) -> None:
 def test_normalize_stock_code_canonicalizes_beijing_prefix() -> None:
     assert normalize_stock_code("sz.920000") == "bj.920000"
     assert normalize_stock_code("920000.BJ") == "bj.920000"
+
+
+def test_a_share_classifier_rejects_other_exchange_instruments() -> None:
+    assert is_a_share_stock_code("600000.SH")
+    assert is_a_share_stock_code("sz.000001")
+    assert is_a_share_stock_code("920000.BJ")
+    assert not is_a_share_stock_code("113707.SH")
+    assert not is_a_share_stock_code("sh.510300")
+    assert not is_a_share_stock_code("sz.200016")
+
+
+def test_lhb_provider_filters_convertible_bonds_and_funds(tmp_path: Path) -> None:
+    directory = tmp_path / "data" / "tushare" / "lhb_detail"
+    directory.mkdir(parents=True)
+    pd.DataFrame({
+        "上榜日": ["2026-07-31"] * 4,
+        "代码": ["600000", "000001", "113707", "510300"],
+        "龙虎榜净买额": [1.0] * 4,
+        "上榜原因": ["test", "test", "可转债上市首日", "ETF"]
+    }).to_parquet(directory / "lhb_detail_full.parquet", index=False)
+
+    result = LocalTushareProvider(tmp_path).read(
+        "lhb_detail_summary", DataRequest.build("2026-07-31", "2026-07-31"),
+    )
+
+    assert result["stock_code"].tolist() == ["sh.600000", "sz.000001"]
