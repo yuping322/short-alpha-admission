@@ -793,7 +793,14 @@ class LocalTushareProvider:
             frame = frame[frame["pub_date"].ge(pd.Timestamp(request.start))]
         if request.end:
             frame = frame[frame["pub_date"].le(pd.Timestamp(request.end))]
-        frame = frame.sort_values(["stock_code", "pub_date"])
+        # Vendors can publish corrections for an already reported fiscal
+        # period.  The canonical contract has one row per stock/report period,
+        # so expose the latest revision known by the request end date.  Doing
+        # this after the PIT cutoff preserves historical as-of semantics.
+        frame = (
+            frame.sort_values(["stock_code", "stat_date", "pub_date"])
+            .drop_duplicates(["stock_code", "stat_date"], keep="last")
+        )
         keep = ["stock_code", "pub_date", "stat_date", "roe_waa",
                 "netprofit_yoy", "ocf_to_profit", "grossprofit_margin"]
         return frame[[c for c in keep if c in frame.columns]], paths, issues

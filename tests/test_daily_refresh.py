@@ -337,6 +337,12 @@ class FakeTushare:
                 "净买额占总成交比": [10.0, 8.0], "涨跌幅": [3.0, 3.0], "换手率": [5.0, 5.0],
                 "解读": ["机构买入", "普通席位买入"],
             })
+        if dataset_id == "option_pcr":
+            return pd.DataFrame({
+                "trade_date": [day],
+                "option_symbol": ["SSE_ALL"],
+                "pcr_volume": [0.9],
+            })
         base = {"ts_code": ["600000.SH", "000001.SZ"], "trade_date": [day, day]}
         if dataset_id == "stock_daily":
             return pd.DataFrame({**base, "open": [10.0, 11.0], "high": [11.0, 12.0], "low": [9.0, 10.0], "close": [10.5, 11.5], "vol": [100.0, 100.0], "amount": [105.0, 115.0], "pct_chg": [1.0, 2.0]})

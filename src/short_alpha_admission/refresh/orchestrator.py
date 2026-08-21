@@ -21,12 +21,12 @@ from ..plugins.data_sources import data_source_catalog
 
 CORE_DATASETS = (
     "trade_calendar", "stock_daily", "stk_limit", "daily_basic", "moneyflow",
-    "benchmark_csi1000", "lhb_detail_summary",
+    "benchmark_csi1000", "lhb_detail_summary", "option_pcr",
 )
 # Industry membership is a slow-moving PIT mapping.  The provider carries the
 # latest known mapping forward with its effective date, so it is deliberately
 # not a daily source gate. PCR is a daily paper input.
-EXTENDED_DATASETS = ("option_pcr", "benchmark_zz500", "industry_pit")
+EXTENDED_DATASETS = ("benchmark_zz500", "industry_pit")
 EVENT_DATASETS = {"lhb_detail_summary"}
 
 
