@@ -88,8 +88,12 @@ def build_small_cap_enhanced(
 
     # Price-derived features
     g = panel.groupby("stock_code", group_keys=False)
-    panel["range_pct"] = (panel["high"] - panel["low"]) / panel["close"].replace(0, np.nan) * 100.0
-    panel["narrow_5d"] = g["range_pct"].transform(lambda s: s.rolling(5, min_periods=3).mean())
+    panel["range_pct"] = (
+        (panel["high"] - panel["low"]) / panel["close"].replace(0, np.nan) * 100.0
+    )
+    panel["narrow_5d"] = g["range_pct"].transform(
+        lambda s: s.rolling(5, min_periods=3).mean()
+    )
     panel["narrow_5d"] = -panel["narrow_5d"]
 
     # Rolling price-volume correlation for flow_tech component
@@ -99,33 +103,50 @@ def build_small_cap_enhanced(
     # Load daily_basic
     db = data_provider.read("daily_basic", request)
     panel = merge_required_features(
-        panel, db, ["circ_mv_cny", "turnover_rate_f_pct"], dataset_id="daily_basic",
+        panel,
+        db,
+        ["circ_mv_cny", "turnover_rate_f_pct"],
+        dataset_id="daily_basic",
+        coverage="available",
     )
     panel["turnover"] = pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
 
     # Low turnover (5-day mean)
     g2 = panel.groupby("stock_code", group_keys=False)
-    panel["lowTO_5d"] = -g2["turnover"].transform(lambda s: s.rolling(5, min_periods=3).mean())
+    panel["lowTO_5d"] = -g2["turnover"].transform(
+        lambda s: s.rolling(5, min_periods=3).mean()
+    )
 
     # Load moneyflow for flow_tech component
     mf = data_provider.read("moneyflow", request)
     panel = merge_required_features(
-        panel, mf, ["net_mf_amount_cny"], dataset_id="moneyflow",
+        panel,
+        mf,
+        ["net_mf_amount_cny"],
+        dataset_id="moneyflow",
+        coverage="available",
     )
     amount = pd.to_numeric(panel["amount_cny"], errors="coerce").replace(0, np.nan)
-    panel["flow_intensity"] = pd.to_numeric(panel["net_mf_amount_cny"], errors="coerce") / amount
+    panel["flow_intensity"] = (
+        pd.to_numeric(panel["net_mf_amount_cny"], errors="coerce") / amount
+    )
 
     # Load GDHS data
     gdhs = data_provider.read("gdhs.daily", request)
     panel = merge_required_features(
-        panel, gdhs, ["gdhs_count_current", "top10_herfindahl", "gdhs_change_pct"],
-        dataset_id="gdhs.daily", coverage="available",
+        panel,
+        gdhs,
+        ["gdhs_count_current", "top10_herfindahl", "gdhs_change_pct"],
+        dataset_id="gdhs.daily",
+        coverage="available",
     )
 
     # Component definitions
     gdhs_composite = gdhs_score(panel)
     components = {
-        "gdhs": gdhs_composite.reindex(panel.index) if gdhs_composite is not None else pd.Series(index=panel.index, dtype=float),
+        "gdhs": gdhs_composite.reindex(panel.index)
+        if gdhs_composite is not None
+        else pd.Series(index=panel.index, dtype=float),
         "lowTO": panel["lowTO_5d"],
         "narrow": panel["narrow_5d"],
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
@@ -141,8 +162,12 @@ def build_small_cap_enhanced(
 
     signals = normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),
-        "small_cap_enhanced", STRATEGY_VERSION, 5, "window",
-        "local_contract_v1", "local_tushare:small_cap_enhanced",
+        "small_cap_enhanced",
+        STRATEGY_VERSION,
+        5,
+        "window",
+        "local_contract_v1",
+        "local_tushare:small_cap_enhanced",
         entry_model="next_vwap",
     )
     signals["beta_tag"] = "small_cap_enhanced"
@@ -153,7 +178,11 @@ def build_small_cap_enhanced(
         "capacity_small;regime_sensitive;moneyflow_dependency"
     )
 
-    daily = selected.groupby("trade_date").agg(n_names=("stock_code", "nunique")).reset_index()
+    daily = (
+        selected.groupby("trade_date")
+        .agg(n_names=("stock_code", "nunique"))
+        .reset_index()
+    )
     daily["strategy_id"] = "small_cap_enhanced"
     daily["strategy_version"] = STRATEGY_VERSION
     daily["source_quality"] = "research_derived"

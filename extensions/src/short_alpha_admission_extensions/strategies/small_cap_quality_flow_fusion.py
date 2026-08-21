@@ -81,14 +81,21 @@ def build_small_cap_quality_flow_fusion(
     # Load daily_basic: circ_mv_cny, pb, turnover_rate_f_pct
     basic = data_provider.read("daily_basic", request)
     panel = merge_required_features(
-        panel, basic, ["circ_mv_cny", "pb", "turnover_rate_f_pct"],
+        panel,
+        basic,
+        ["circ_mv_cny", "pb", "turnover_rate_f_pct"],
         dataset_id="daily_basic",
+        coverage="available",
     )
 
     # Load moneyflow: net_mf_volume_shares
     mf = data_provider.read("moneyflow", request)
     panel = merge_required_features(
-        panel, mf, ["net_mf_volume_shares"], dataset_id="moneyflow",
+        panel,
+        mf,
+        ["net_mf_volume_shares"],
+        dataset_id="moneyflow",
+        coverage="available",
     )
 
     # --- Components (all z-scored cross-sectionally daily) ---
@@ -102,7 +109,9 @@ def build_small_cap_quality_flow_fusion(
     panel["value_raw"] = -pd.to_numeric(panel["pb"], errors="coerce")
 
     # stability: -turnover_rate_f_pct (lower turnover = more stable/quality)
-    panel["stability_raw"] = -pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce")
+    panel["stability_raw"] = -pd.to_numeric(
+        panel["turnover_rate_f_pct"], errors="coerce"
+    )
 
     components = {
         "small": panel["small_raw"],
@@ -112,10 +121,14 @@ def build_small_cap_quality_flow_fusion(
     }
 
     for name, values in components.items():
-        panel[name] = values.groupby(panel["trade_date"], group_keys=False).transform(zscore)
+        panel[name] = values.groupby(panel["trade_date"], group_keys=False).transform(
+            zscore
+        )
 
     # Equal-weight composite
-    panel["score"] = (panel["small"] + panel["flow"] + panel["value"] + panel["stability"]) / 4.0
+    panel["score"] = (
+        panel["small"] + panel["flow"] + panel["value"] + panel["stability"]
+    ) / 4.0
 
     # Apply PIT universe
     panel = apply_universe_history(panel, universe_history)
@@ -132,7 +145,9 @@ def build_small_cap_quality_flow_fusion(
         return pd.DataFrame(), pd.DataFrame()
 
     selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
+    selected["target_weight"] = 1.0 / selected.groupby("trade_date")[
+        "stock_code"
+    ].transform("count")
 
     source_names = ["stock_daily", "daily_basic", "moneyflow"]
     selected["known_at"] = data_provider.known_at(source_names, selected["trade_date"])
@@ -152,10 +167,14 @@ def build_small_cap_quality_flow_fusion(
     signals["capacity_tag"] = "small"
     signals["defect_tags"] = "capacity_small;regime_sensitive;moneyflow_dependency"
 
-    daily = selected.groupby("trade_date").agg(
-        n_names=("stock_code", "nunique"),
-        mean_score=("score", "mean"),
-    ).reset_index()
+    daily = (
+        selected.groupby("trade_date")
+        .agg(
+            n_names=("stock_code", "nunique"),
+            mean_score=("score", "mean"),
+        )
+        .reset_index()
+    )
     daily["strategy_id"] = "small_cap_quality_flow_fusion"
     daily["strategy_version"] = STRATEGY_VERSION
     daily["source_quality"] = "research_derived_full_metric_path"
