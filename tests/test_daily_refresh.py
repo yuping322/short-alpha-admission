@@ -269,6 +269,52 @@ def test_fina_indicator_refresh_does_not_promote_partial_batch(tmp_path: Path) -
     assert not (tmp_path / "tushare" / "fina_indicator_refresh_receipt.json").exists()
 
 
+def test_fina_indicator_refresh_resumes_successful_staged_stocks(tmp_path: Path) -> None:
+    master = tmp_path / "tushare" / "stock_basic"
+    master.mkdir(parents=True)
+    pd.DataFrame({
+        "stock_code": ["sz.000001", "sz.000002"],
+        "list_date": ["19910403", "19910403"], "delist_date": [None, None],
+    }).to_parquet(master / "static.parquet", index=False)
+    first_calls: list[str] = []
+
+    class PartialPro:
+        def fina_indicator(self, **kwargs):
+            first_calls.append(kwargs["ts_code"])
+            if kwargs["ts_code"] == "000002.SZ":
+                raise ConnectionError("offline")
+            return pd.DataFrame({
+                "ts_code": [kwargs["ts_code"]], "ann_date": ["20260430"],
+                "end_date": ["20260331"],
+            })
+
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        refresh_fina_indicator(PartialPro(), tmp_path, "2026-08-12", sleep_seconds=0)
+
+    retry_calls: list[str] = []
+
+    class RecoveredPro:
+        def fina_indicator(self, **kwargs):
+            retry_calls.append(kwargs["ts_code"])
+            return pd.DataFrame({
+                "ts_code": [kwargs["ts_code"]], "ann_date": ["20260430"],
+                "end_date": ["20260331"],
+            })
+
+    payload = refresh_fina_indicator(
+        RecoveredPro(), tmp_path, "2026-08-12", sleep_seconds=0,
+    )
+
+    assert first_calls.count("000001.SZ") == 1
+    assert retry_calls == ["000002.SZ"]
+    assert payload["resumed_stock_count"] == 1
+    assert (tmp_path / "tushare" / "fina_indicator" / "sz_000001.parquet").is_file()
+    assert (tmp_path / "tushare" / "fina_indicator" / "sz_000002.parquet").is_file()
+    assert not any((tmp_path / "tushare" / ".fina_indicator_refresh").glob(
+        "through_date=2026-08-12/request=*",
+    ))
+
+
 class FakeTushare:
     source_id = "fake_tushare"
 

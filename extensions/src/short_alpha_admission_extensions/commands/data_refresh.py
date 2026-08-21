@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -20,7 +22,7 @@ from short_alpha_admission.infrastructure.paths import canonical_output_root, re
 from short_alpha_admission.refresh import DailyRefresh
 from short_alpha_admission.refresh.orchestrator import CORE_DATASETS, EXTENDED_DATASETS
 from short_alpha_admission.refresh.sources import RoutedSource
-from short_alpha_admission.refresh.receipts import receipt_for
+from short_alpha_admission.refresh.receipts import receipt_file_lock, receipt_for
 from short_alpha_admission.market_data.contracts import canonical_dataset_id
 from short_alpha_admission.plugins.registry import build_registry
 from short_alpha_admission_extensions.data_sources.refresh_sources import (
@@ -141,7 +143,31 @@ def _normalise_fina(frame: pd.DataFrame, stock_code: str) -> pd.DataFrame:
     )
 
 
-def refresh_fina_indicator(
+def _fina_refresh_stage(
+    data_root: Path,
+    target: pd.Timestamp,
+    codes: list[str],
+) -> Path:
+    request_identity = hashlib.sha256(
+        json.dumps({
+            "through_date": str(target.date()),
+            "codes": codes,
+            "fields": FINA_FIELDS,
+        }, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:20]
+    return (
+        data_root / "tushare" / ".fina_indicator_refresh"
+        / f"through_date={target.date()}" / f"request={request_identity}"
+    )
+
+
+def _write_empty_marker(path: Path) -> None:
+    temporary = path.with_suffix(path.suffix + ".writing")
+    temporary.write_text("", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _refresh_fina_indicator_locked(
     pro: object,
     data_root: Path,
     through_date: str,
@@ -156,9 +182,6 @@ def refresh_fina_indicator(
     Empty responses are valid for stocks without reports; transport/API failures
     fail the entire refresh and leave the prior cache and receipt authoritative.
     """
-    receipt_path = data_root / "tushare" / "fina_indicator_refresh_receipt.json"
-    if skip_if_current and _raw_receipt_is_current(receipt_path, through_date):
-        return json.loads(receipt_path.read_text(encoding="utf-8"))
     master_path = data_root / "tushare" / "stock_basic" / "static.parquet"
     if not master_path.is_file():
         raise FileNotFoundError(f"stock_basic not found: {master_path}")
@@ -177,60 +200,100 @@ def refresh_fina_indicator(
 
     output_dir = data_root / "tushare" / "fina_indicator"
     output_dir.mkdir(parents=True, exist_ok=True)
-    stage_dir = Path(tempfile.mkdtemp(prefix=".fina_indicator_refresh.", dir=output_dir.parent))
+    stage_dir = _fina_refresh_stage(data_root, target, codes)
+    data_stage = stage_dir / "data"
+    empty_stage = stage_dir / "empty"
+    data_stage.mkdir(parents=True, exist_ok=True)
+    empty_stage.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
-    nonempty = 0
-    max_pub_date = pd.NaT
     start_date = (target - pd.Timedelta(days=550)).strftime("%Y%m%d")
     end_date = target.strftime("%Y%m%d")
-    try:
-        for index, code in enumerate(codes):
-            if index:
-                time.sleep(sleep_seconds)
-            exchange, digits = code.split(".", 1)
-            ts_code = f"{digits}.{exchange.upper()}"
-            incoming = None
-            for attempt in range(3):
-                try:
-                    incoming = pro.fina_indicator(
-                        ts_code=ts_code, start_date=start_date, end_date=end_date,
-                        fields=FINA_FIELDS,
-                    )
-                    break
-                except Exception as exc:
-                    if attempt == 2:
-                        errors.append(f"{code}:{type(exc).__name__}:{str(exc)[:120]}")
-                    else:
-                        time.sleep(float(attempt + 1))
-            if incoming is None:
-                continue
-            if not isinstance(incoming, pd.DataFrame):
-                errors.append(f"{code}:invalid_response")
-                continue
-            path = output_dir / f"{code.replace('.', '_')}.parquet"
-            if incoming.empty:
-                continue
+    completed_before = sum(
+        (data_stage / f"{code.replace('.', '_')}.parquet").is_file()
+        or (empty_stage / f"{code.replace('.', '_')}.empty").is_file()
+        for code in codes
+    )
+    if completed_before:
+        print(
+            f"fina_indicator refresh resume: completed={completed_before}/{len(codes)}",
+            flush=True,
+        )
+    queried = 0
+    for code in codes:
+        stem = code.replace(".", "_")
+        staged_path = data_stage / f"{stem}.parquet"
+        empty_path = empty_stage / f"{stem}.empty"
+        if staged_path.is_file() or empty_path.is_file():
+            continue
+        if queried:
+            time.sleep(sleep_seconds)
+        queried += 1
+        exchange, digits = code.split(".", 1)
+        ts_code = f"{digits}.{exchange.upper()}"
+        incoming = None
+        for attempt in range(3):
+            try:
+                incoming = pro.fina_indicator(
+                    ts_code=ts_code, start_date=start_date, end_date=end_date,
+                    fields=FINA_FIELDS,
+                )
+                break
+            except Exception as exc:
+                if attempt == 2:
+                    errors.append(f"{code}:{type(exc).__name__}:{str(exc)[:120]}")
+                else:
+                    time.sleep(float(attempt + 1))
+        if incoming is None:
+            continue
+        if not isinstance(incoming, pd.DataFrame):
+            errors.append(f"{code}:invalid_response")
+            continue
+        if incoming.empty:
+            _write_empty_marker(empty_path)
+        else:
             normalised = _normalise_fina(incoming, code)
             if normalised.empty:
                 errors.append(f"{code}:invalid_dates")
                 continue
-            if path.is_file():
-                existing = pd.read_parquet(path)
-                normalised = _normalise_fina(pd.concat([existing, normalised], ignore_index=True), code)
-            normalised.to_parquet(stage_dir / path.name, index=False)
-            nonempty += 1
-            observed_pub = normalised["pub_date"].max()
-            max_pub_date = observed_pub if pd.isna(max_pub_date) else max(max_pub_date, observed_pub)
-        if errors:
-            raise RuntimeError(
-                f"fina_indicator refresh failed for {len(errors)} stocks: {','.join(errors[:10])}"
+            output_path = output_dir / f"{stem}.parquet"
+            if output_path.is_file():
+                existing = pd.read_parquet(output_path)
+                normalised = _normalise_fina(
+                    pd.concat([existing, normalised], ignore_index=True), code,
+                )
+            temporary = staged_path.with_suffix(staged_path.suffix + ".writing")
+            normalised.to_parquet(temporary, index=False)
+            os.replace(temporary, staged_path)
+        completed = completed_before + queried - len(errors)
+        if completed % 250 == 0 or completed == len(codes):
+            print(
+                f"fina_indicator refresh progress: completed={completed}/{len(codes)}",
+                flush=True,
             )
-        for staged in stage_dir.glob("*.parquet"):
-            os.replace(staged, output_dir / staged.name)
-    finally:
-        for staged in stage_dir.glob("*"):
-            staged.unlink(missing_ok=True)
-        stage_dir.rmdir()
+    if errors:
+        raise RuntimeError(
+            f"fina_indicator refresh failed for {len(errors)} stocks: {','.join(errors[:10])}"
+        )
+    missing = [
+        code for code in codes
+        if not (data_stage / f"{code.replace('.', '_')}.parquet").is_file()
+        and not (empty_stage / f"{code.replace('.', '_')}.empty").is_file()
+    ]
+    if missing:
+        raise RuntimeError(
+            f"fina_indicator resumable stage is incomplete for {len(missing)} stocks: "
+            f"{','.join(missing[:10])}"
+        )
+
+    max_pub_date = pd.NaT
+    staged_files = list(data_stage.glob("*.parquet"))
+    for staged in staged_files:
+        frame = pd.read_parquet(staged, columns=["pub_date"])
+        observed_pub = pd.to_datetime(frame["pub_date"], errors="coerce").max()
+        if pd.notna(observed_pub):
+            max_pub_date = observed_pub if pd.isna(max_pub_date) else max(max_pub_date, observed_pub)
+    for staged in staged_files:
+        os.replace(staged, output_dir / staged.name)
 
     payload = {
         "schema_version": "fina_indicator_raw_refresh/1.0",
@@ -239,9 +302,11 @@ def refresh_fina_indicator(
         "through_date": str(target.date()),
         "complete": max_stocks is None,
         "requested_stock_count": len(codes),
-        "nonempty_response_count": nonempty,
+        "nonempty_response_count": len(staged_files),
+        "resumed_stock_count": completed_before,
         "max_pub_date": str(max_pub_date.date()) if pd.notna(max_pub_date) else None,
     }
+    receipt_path = data_root / "tushare" / "fina_indicator_refresh_receipt.json"
     descriptor, temporary = tempfile.mkstemp(prefix=f".{receipt_path.name}.", dir=receipt_path.parent)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
@@ -251,7 +316,34 @@ def refresh_fina_indicator(
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+    shutil.rmtree(stage_dir)
     return payload
+
+
+def refresh_fina_indicator(
+    pro: object,
+    data_root: Path,
+    through_date: str,
+    *,
+    sleep_seconds: float = 0.13,
+    max_stocks: int | None = None,
+    skip_if_current: bool = False,
+) -> dict[str, object]:
+    """Refresh financial indicators atomically, resuming interrupted full sweeps."""
+    receipt_path = data_root / "tushare" / "fina_indicator_refresh_receipt.json"
+    if skip_if_current and _raw_receipt_is_current(receipt_path, through_date):
+        return json.loads(receipt_path.read_text(encoding="utf-8"))
+    with receipt_file_lock(receipt_path):
+        if skip_if_current and _raw_receipt_is_current(receipt_path, through_date):
+            return json.loads(receipt_path.read_text(encoding="utf-8"))
+        return _refresh_fina_indicator_locked(
+            pro,
+            data_root,
+            through_date,
+            sleep_seconds=sleep_seconds,
+            max_stocks=max_stocks,
+            skip_if_current=skip_if_current,
+        )
 
 
 def _run_fundamentals(argv: list[str]) -> int:

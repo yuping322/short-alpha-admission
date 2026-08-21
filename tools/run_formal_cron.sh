@@ -22,7 +22,10 @@ BOOK_ID="${SAA_PAPER_BOOK_ID:?SAA_PAPER_BOOK_ID is required}"
 PYTHON="${SAA_FORMAL_PYTHON:?SAA_FORMAL_PYTHON must point to the frozen computation Python}"
 export SAA_PYTHON="$PYTHON"
 TRADE_DATE="${1:-$(date +%F)}"
-LOG_FILE="$STATE_ROOT/logs/forward_paper_${TRADE_DATE//-/}.log"
+# The scheduler may catch up an earlier trade date than the invocation date.
+# Point guard state and alerts at the controller log, which always exists;
+# the scheduler output identifies the date-specific pipeline log.
+LOG_FILE="$STATE_ROOT/logs/cron.log"
 
 for required_path in "$PROJECT/ops/bin/daily_paper_pipeline.sh" "$PYTHON" "$CONTROL_PROJECT/ops/job_guard.py" "$CONTROL_PROJECT/ops/formal_schedule.py" "$CONTROL_PROJECT/ops/pending_namechange.py" "$CONTROL_PROJECT/tools/run_formal_session.sh"; do
     if [ ! -e "$required_path" ]; then

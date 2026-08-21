@@ -22,7 +22,9 @@ PYTHON="${SAA_CANDIDATE_PYTHON:?SAA_CANDIDATE_PYTHON is required}"
 DATA_ROOT="${SAA_DATA_ROOT:?SAA_DATA_ROOT is required}"
 BOOK_ID="${SAA_CANDIDATE_BOOK_ID:?SAA_CANDIDATE_BOOK_ID is required}"
 TRADE_DATE="${1:-$(date +%F)}"
-LOG_FILE="$STATE_ROOT/logs/candidate_main_${TRADE_DATE//-/}.log"
+# Catch-up may execute an earlier trade date, so keep guard evidence on the
+# stable controller log instead of a target-date file that may never be made.
+LOG_FILE="$STATE_ROOT/logs/cron.log"
 mkdir -p "$STATE_ROOT/logs" "$STATE_ROOT/alerts" "$STATE_ROOT/scheduler"
 
 cd "$CONTROL_PROJECT"
