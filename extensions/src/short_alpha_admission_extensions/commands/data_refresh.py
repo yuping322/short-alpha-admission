@@ -746,7 +746,7 @@ def main(argv: list[str] | None = None) -> int:
         routes["industry_pit"] = tushare
     if "option_pcr" in selected:
         routes["option_pcr"] = AksharePCRSource()
-    refresher = DailyRefresh(root, RoutedSource(routes))
+    refresher = DailyRefresh(root, RoutedSource(routes), data_root=data_root)
     dates = [args.trade_date]
     candidates: list[str] = []
     if args.command == "backfill":

@@ -386,6 +386,26 @@ def test_refresh_publishes_a_complete_core_release(tmp_path: Path) -> None:
     assert first.loc[0, "trade_date"] == pd.Timestamp("2026-07-17")
 
 
+def test_refresh_publishes_to_explicit_nonstandard_data_root(tmp_path: Path) -> None:
+    data_root = tmp_path / "shared" / "qsearch-data"
+
+    result = DailyRefresh(
+        tmp_path / "shared",
+        FakeTushare(),
+        output_root=tmp_path / "runs",
+        data_root=data_root,
+    ).run("2026-07-17")
+
+    assert result.status == "DATA_READY"
+    assert (
+        data_root
+        / "daily_refresh"
+        / "stock_daily"
+        / "trade_date=2026-07-17.parquet"
+    ).exists()
+    assert not (tmp_path / "shared" / "data" / "daily_refresh").exists()
+
+
 def test_refresh_archives_an_interrupted_attempt_before_retry(tmp_path: Path) -> None:
     output = tmp_path / "runs" / "trade_date=2026-07-17"
     output.mkdir(parents=True)

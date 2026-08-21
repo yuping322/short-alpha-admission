@@ -41,9 +41,21 @@ class RefreshResult:
 class DailyRefresh:
     """Refresh a date as an auditable release with per-sleeve event isolation."""
 
-    def __init__(self, root: Path, source: DailySource, output_root: Path | None = None, *, catalog=None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        source: DailySource,
+        output_root: Path | None = None,
+        *,
+        catalog=None,
+        data_root: Path | None = None,
+    ) -> None:
         self.root = Path(root)
-        self.data_root = self.root / "data"
+        # ``SAA_DATA_ROOT`` may point at a shared cache whose directory name is
+        # not literally ``data``.  Keep the historical root/data default for
+        # callers that do not supply an explicit location, while allowing the
+        # refresh command to publish into the exact configured cache.
+        self.data_root = Path(data_root) if data_root is not None else self.root / "data"
         self.source = source
         self.catalog = catalog or data_source_catalog()
         # Keep mutable operational receipts separate from immutable,
