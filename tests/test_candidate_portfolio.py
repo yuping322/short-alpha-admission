@@ -39,6 +39,25 @@ def test_candidate_portfolio_aggregates_active_shards_and_checks_contracts(tmp_p
     assert len(pd.read_parquet(destination / "holdings.parquet")) == 1
 
 
+def test_candidate_portfolio_accepts_shadow_only_roster(tmp_path: Path, monkeypatch) -> None:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("unused", encoding="utf-8")
+    monkeypatch.setattr(candidate_portfolio, "load_config", lambda _, **_kwargs: SimpleNamespace(allocations=(
+        SimpleNamespace(strategy_id="shadow", participates_in_portfolio=False, allocation=0.0),
+    )))
+
+    destination = candidate_portfolio.build_candidate_portfolio(
+        tmp_path, "book", profile, "2026-07-28",
+        project_root=tmp_path, destination=tmp_path / "portfolio",
+    )
+
+    manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "COMPLETE"
+    assert manifest["errors"] == []
+    assert manifest["active_strategy_ids"] == []
+    assert pd.read_parquet(destination / "portfolio_daily_pnl.parquet").loc[0, "net_return"] == 0.0
+
+
 def test_candidate_portfolio_rejects_mixed_data_releases(tmp_path: Path, monkeypatch) -> None:
     profile = tmp_path / "profile.yaml"
     profile.write_text("unused", encoding="utf-8")

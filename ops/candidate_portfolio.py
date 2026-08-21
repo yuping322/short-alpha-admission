@@ -97,12 +97,16 @@ def build_candidate_portfolio(output_root: Path, book_prefix: str, profile: Path
     release_ids = {str(payload.get("data_release_id", "")) for _, payload in manifests}
     contract_hashes = {str(payload.get("computation_contract_hash", "")) for _, payload in manifests}
     history_starts = {str(payload.get("history_start", ""))[:10] for _, payload in manifests}
-    if len(release_ids) != 1 or "" in release_ids:
-        errors.append("inconsistent_data_release_id")
-    if len(contract_hashes) != 1 or "" in contract_hashes:
-        errors.append("inconsistent_computation_contract_hash")
-    if len(history_starts) != 1 or "" in history_starts:
-        errors.append("inconsistent_history_start")
+    # A shadow-only candidate roster intentionally has no portfolio
+    # participants.  Its empty aggregate is valid; contract consistency only
+    # applies when at least one active shard contributed a manifest.
+    if manifests:
+        if len(release_ids) != 1 or "" in release_ids:
+            errors.append("inconsistent_data_release_id")
+        if len(contract_hashes) != 1 or "" in contract_hashes:
+            errors.append("inconsistent_computation_contract_hash")
+        if len(history_starts) != 1 or "" in history_starts:
+            errors.append("inconsistent_history_start")
 
     fills_frame = pd.concat(fills, ignore_index=True) if fills else pd.DataFrame()
     holdings_frame = pd.concat(holdings, ignore_index=True) if holdings else pd.DataFrame()
