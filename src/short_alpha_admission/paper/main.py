@@ -395,6 +395,26 @@ def _chain_session_nav(book: Path, daily: pd.DataFrame, trade_date: str) -> pd.D
     return out
 
 
+def _annotate_daily_run_state(
+    daily: pd.DataFrame,
+    specs: list[object],
+    states: dict[str, str],
+    weights: dict[str, float],
+) -> pd.DataFrame:
+    """Attach paper-state attribution without mutating an indexless empty frame."""
+    if daily.empty:
+        return daily
+    for spec in specs:
+        state_value = states.get(spec.strategy_id, "ACTIVE")
+        mask = daily["strategy_id"].eq(spec.strategy_id) if "strategy_id" in daily else pd.Series(False, index=daily.index)
+        daily.loc[mask, "run_state"] = state_value
+        daily.loc[mask, "measurement_scope"] = "portfolio" if state_value == "ACTIVE" else "standalone_shadow"
+        daily.loc[mask, "portfolio_contribution"] = daily.loc[mask, "net_return"] * (
+            weights[spec.strategy_id] if state_value == "ACTIVE" else 0.0
+        )
+    return daily
+
+
 def _signal_expectation(spec, card) -> str:
     """Normalize the card's rebalance contract for status/alert consumers."""
     explicit = spec.metadata.get("signal_expectation")
@@ -997,12 +1017,7 @@ def run_paper_daily(
         daily, holdings = daily_pnl(all_fills[all_fills["can_enter"]].copy(), prices, cost=None, max_exit_delay=5)
         daily = daily[daily["trade_date"].eq(pd.Timestamp(date))].copy()
         holdings = holdings[holdings["trade_date"].eq(pd.Timestamp(date))].copy()
-        for spec in specs:
-            state_value = states.get(spec.strategy_id, "ACTIVE")
-            mask = daily["strategy_id"].eq(spec.strategy_id) if "strategy_id" in daily else pd.Series(False, index=daily.index)
-            daily.loc[mask, "run_state"] = state_value
-            daily.loc[mask, "measurement_scope"] = "portfolio" if state_value == "ACTIVE" else "standalone_shadow"
-            daily.loc[mask, "portfolio_contribution"] = daily.loc[mask, "net_return"] * (weights[spec.strategy_id] if state_value == "ACTIVE" else 0.0)
+        daily = _annotate_daily_run_state(daily, specs, states, weights)
         if not holdings.empty:
             holdings["run_state"] = holdings["strategy_id"].map(states).fillna("ACTIVE")
         if not daily.empty:
