@@ -21,7 +21,56 @@ def _experiment_family(cards: list) -> dict[str, str]:
 
 
 def _wide(daily: pd.DataFrame, value: str = "net_return") -> pd.DataFrame:
-    return daily.pivot_table(index="trade_date", columns="strategy_id", values=value, aggfunc="sum").fillna(0.0)
+    return daily.pivot_table(index="trade_date", columns="strategy_id", values=value, aggfunc="sum")
+
+
+def _active_wide(daily: pd.DataFrame, returns: pd.DataFrame) -> pd.DataFrame:
+    """Return a strategy/date mask for days with actual exposure.
+
+    Calendarized PnL contains zero-filled rows for inactive days.  Those rows
+    are useful for NAV accounting but are not observations of strategy
+    co-movement.  Prefer explicit exposure fields and fall back to non-zero
+    returns for older inputs that do not carry an activity field.
+    """
+    exposure_columns = [column for column in ("active_positions", "capital_usage") if column in daily]
+    explicit = pd.DataFrame(False, index=returns.index, columns=returns.columns)
+    for activity_column in exposure_columns:
+        activity = daily.pivot_table(
+            index="trade_date",
+            columns="strategy_id",
+            values=activity_column,
+            aggfunc="max",
+        ).reindex(index=returns.index, columns=returns.columns)
+        explicit |= activity.fillna(0.0).gt(0.0)
+    if not exposure_columns and "is_active" in daily:
+        activity = daily.pivot_table(
+            index="trade_date",
+            columns="strategy_id",
+            values="is_active",
+            aggfunc="max",
+        ).reindex(index=returns.index, columns=returns.columns)
+        explicit = activity.fillna(False).astype(bool)
+    return explicit | (returns.notna() & returns.ne(0.0))
+
+
+def _both_active(
+    returns: pd.DataFrame,
+    active: pd.DataFrame,
+    left: object,
+    right: object,
+) -> pd.DataFrame:
+    mask = active[left] & active[right] & returns[left].notna() & returns[right].notna()
+    return returns.loc[mask, [left, right]]
+
+
+def _pair_corr(pair: pd.DataFrame) -> float:
+    if len(pair) <= 2:
+        return np.nan
+    left = pair.iloc[:, 0]
+    right = pair.iloc[:, 1]
+    if left.nunique(dropna=True) < 2 or right.nunique(dropna=True) < 2:
+        return np.nan
+    return float(left.corr(right))
 
 
 def _drawdown(values: pd.Series) -> pd.Series:
@@ -31,9 +80,13 @@ def _drawdown(values: pd.Series) -> pd.Series:
 
 def pnl_overlap(daily: pd.DataFrame, crash_quantile: float = 0.05, market_quantile: float = 0.10,
                 cards: list | None = None) -> pd.DataFrame:
-    wide = _wide(daily)
-    if wide.empty:
+    returns = _wide(daily)
+    if returns.empty:
         return pd.DataFrame()
+    active_wide = _active_wide(daily, returns)
+    # Zero-filled calendar returns remain appropriate for market-stress and
+    # crash-day calculations, but not for pairwise correlation estimates.
+    wide = returns.fillna(0.0)
     family_map: dict[str, str] = {}
     if cards:
         family_map = _experiment_family(cards)
@@ -44,6 +97,8 @@ def pnl_overlap(daily: pd.DataFrame, crash_quantile: float = 0.05, market_quanti
     rows = []
     for left in wide.columns:
         for right in wide.columns:
+            active_pair = _both_active(returns, active_wide, left, right)
+            active_corr = _pair_corr(active_pair)
             left_family = family_map.get(str(left), "")
             right_family = family_map.get(str(right), "")
             same_family = left_family == right_family and bool(left_family)
@@ -52,15 +107,10 @@ def pnl_overlap(daily: pd.DataFrame, crash_quantile: float = 0.05, market_quanti
             market_bad = wide.mean(axis=1).le(wide.mean(axis=1).quantile(market_quantile))
             row = {
                 "left_strategy_id": left, "right_strategy_id": right,
-                "pnl_corr": float(wide[left].corr(wide[right])),
-                "both_active_corr": float(
-                    wide.loc[(wide[left] != 0) & (wide[right] != 0), left].corr(
-                        wide.loc[(wide[left] != 0) & (wide[right] != 0), right]
-                    )
-                ) if ((wide[left] != 0) & (wide[right] != 0)).sum() > 2 else np.nan,
-                "worst_market_10pct_corr": float(
-                    wide.loc[market_bad, left].corr(wide.loc[market_bad, right])
-                ) if market_bad.sum() > 2 else np.nan,
+                "pnl_corr": active_corr,
+                # Retained as a compatibility alias for existing consumers.
+                "both_active_corr": active_corr,
+                "worst_market_10pct_corr": _pair_corr(wide.loc[market_bad, [left, right]]),
                 "same_crash_jaccard": float(
                     (left_bad & right_bad).sum() / (left_bad | right_bad).sum()
                 ) if (left_bad | right_bad).any() else 0.0,
@@ -68,7 +118,7 @@ def pnl_overlap(daily: pd.DataFrame, crash_quantile: float = 0.05, market_quanti
                 "same_crash_days": int((left_bad & right_bad).sum()),
                 "same_experiment_family": same_family,
                 "family_variant_corr": (
-                    float(wide[left].corr(wide[right])) if same_family and len(wide) > 2 else None
+                    active_corr if same_family else None
                 ),
             }
             rows.append(row)
@@ -76,11 +126,26 @@ def pnl_overlap(daily: pd.DataFrame, crash_quantile: float = 0.05, market_quanti
 
 
 def drawdown_overlap(daily: pd.DataFrame) -> pd.DataFrame:
-    wide = _wide(daily)
-    dd = pd.DataFrame({column: _drawdown(wide[column]) for column in wide})
-    return dd.corr().rename_axis("left_strategy_id").reset_index().melt(
-        id_vars="left_strategy_id", var_name="right_strategy_id", value_name="drawdown_corr"
-    )
+    returns = _wide(daily)
+    if returns.empty:
+        return pd.DataFrame()
+    active_wide = _active_wide(daily, returns)
+    rows = []
+    for left in returns.columns:
+        for right in returns.columns:
+            active_pair = _both_active(returns, active_wide, left, right)
+            if len(active_pair) > 2:
+                left_drawdown = _drawdown(active_pair.iloc[:, 0])
+                right_drawdown = _drawdown(active_pair.iloc[:, 1])
+                corr = _pair_corr(pd.concat([left_drawdown, right_drawdown], axis=1))
+            else:
+                corr = np.nan
+            rows.append({
+                "left_strategy_id": left,
+                "right_strategy_id": right,
+                "drawdown_corr": corr,
+            })
+    return pd.DataFrame(rows)
 
 
 def holding_overlap(holdings: pd.DataFrame) -> pd.DataFrame:

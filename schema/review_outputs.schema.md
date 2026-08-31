@@ -63,6 +63,11 @@ position_jaccard, weight_overlap, active_day_overlap,
 same_experiment_family, family_variant_corr
 ```
 
+相关性指标的统计总体必须是两策略的共同活跃日（优先以持仓数或资金占用判断）。
+`pnl_corr`、`family_variant_corr` 和 `drawdown_corr` 不得把共同空仓日补成 `(0, 0)` 后纳入 Pearson 相关；
+其中 `drawdown_corr` 应在共同活跃日收益上分别重建回撤路径。`both_active_corr` 作为兼容字段，口径与
+`pnl_corr` 相同。共同活跃样本不足 3 日时，相关性输出为空值。
+
 `combo_marginal_board` 必须报告候选加入前后的 Sharpe、return、max drawdown、crash-day loss、capital usage 及其 delta。不能只输出一个优化后的最终权重。
 
 Gate 记录使用 `gate_id + gate_version + target_strategy_id`；Gate 不是 admission role。

@@ -400,13 +400,15 @@ promote = (
 ### 9.1 收益相关
 
 ```python
-pnl_corr = corr(daily_excess_ret)
+pnl_corr = corr(daily_excess_ret | both_strategies_active)
 ```
+
+共同空仓日不是策略共振观测，不得以 `(0, 0)` 纳入 Pearson 相关。
 
 ### 9.2 回撤相关
 
 ```python
-drawdown_corr = corr(drawdown_series)
+drawdown_corr = corr(drawdown_series_rebuilt_on_both_active_returns)
 ```
 
 ### 9.3 大亏日重叠
