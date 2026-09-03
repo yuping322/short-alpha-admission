@@ -606,6 +606,38 @@ class TestDecisionTableSchema:
             ["Promote", "Watch", "Reject", "DataBlocked", "NotEvaluated"]
         ).all()
 
+    def test_non_finite_historical_metrics_cannot_pass(self):
+        strategy = pd.DataFrame([{"strategy_id": "alpha", "strategy_version": "v1"}])
+        periods = pd.DataFrame([
+            {
+                "strategy_id": "alpha",
+                "period_label": "validation",
+                "n_days": 20,
+                "mean": 0.01,
+                "sharpe": 1.0,
+                "max_drawdown": -0.05,
+            },
+            {
+                "strategy_id": "alpha",
+                "period_label": "lockbox",
+                "n_days": 20,
+                "mean": 0.01,
+                "sharpe": np.nan,
+                "max_drawdown": -0.05,
+            },
+        ])
+        engineering = pd.DataFrame([{
+            "strategy_id": "alpha",
+            "engineering_status": "PASS",
+            "trial_census_status": "complete",
+        }])
+
+        table = decision_table(strategy, periods, engineering)
+
+        assert table.loc[0, "admission_decision"] == "Watch"
+        assert "validation_or_lockbox_insufficient_sample" in table.loc[0, "decision_reason"]
+        assert "historical_gates_passed" not in table.loc[0, "decision_reason"]
+
 
 class TestEvidenceStatusCoverage:
     """evidence_status must appear on all boards."""

@@ -125,6 +125,22 @@ class TestValidateRiskBudget:
         assert any("single_name_weight" in v for v in violations["strat_a"])
         assert "strat_b" not in violations or not violations["strat_b"]
 
+    def test_single_name_limit_aggregates_same_day_tranches(self, mock_specs):
+        trade_date = pd.Timestamp("2025-01-15")
+        holdings = pd.DataFrame([
+            {"strategy_id": "strat_a", "stock_code": "sz.000001", "weight": 0.03,
+             "trade_date": trade_date, "industry": "finance"},
+            {"strategy_id": "strat_a", "stock_code": "sz.000001", "weight": 0.03,
+             "trade_date": trade_date, "industry": "finance"},
+        ])
+
+        violations = validate_risk_budget(holdings, mock_specs, trade_date)
+
+        assert any(
+            "single_name_weight=0.0600" in item
+            for item in violations["strat_a"]
+        )
+
     def test_industry_violations_detected(self, holdings_industry_violations, mock_specs):
         violations = validate_risk_budget(
             holdings_industry_violations, mock_specs,
@@ -156,7 +172,7 @@ class TestValidateRiskBudget:
         assert not violations
 
     def test_no_industry_column(self, mock_specs):
-        """No industry violation when column is missing."""
+        """Missing industry evidence must fail closed."""
         trade_date = pd.Timestamp("2025-01-15")
         holdings = pd.DataFrame({
             "strategy_id": ["strat_a", "strat_a"],
@@ -165,10 +181,26 @@ class TestValidateRiskBudget:
             "trade_date": [trade_date, trade_date],
         })
         violations = validate_risk_budget(holdings, mock_specs, trade_date)
-        # No industry violations since no industry column
-        assert "strat_a" not in violations or all(
-            "industry" not in v.lower() for v in violations.get("strat_a", [])
+        assert "strat_a" in violations
+        assert any(
+            "industry_weight_unverifiable" in item for item in violations["strat_a"]
         )
+
+    def test_industry_weights_are_checked_per_day(self, mock_specs):
+        holdings = pd.DataFrame([
+            {"strategy_id": "strat_a", "stock_code": "sz.000001", "weight": 0.04,
+             "trade_date": pd.Timestamp("2025-01-15"), "industry": "tech"},
+            {"strategy_id": "strat_a", "stock_code": "sz.000002", "weight": 0.04,
+             "trade_date": pd.Timestamp("2025-01-15"), "industry": "tech"},
+            {"strategy_id": "strat_a", "stock_code": "sz.000001", "weight": 0.04,
+             "trade_date": pd.Timestamp("2025-01-16"), "industry": "tech"},
+            {"strategy_id": "strat_a", "stock_code": "sz.000002", "weight": 0.04,
+             "trade_date": pd.Timestamp("2025-01-16"), "industry": "tech"},
+        ])
+
+        violations = validate_risk_budget(holdings, mock_specs)
+
+        assert not violations
 
     def test_missing_spec_skipped(self, holdings_no_violations):
         """Unknown strategy IDs (no matching spec) are skipped."""

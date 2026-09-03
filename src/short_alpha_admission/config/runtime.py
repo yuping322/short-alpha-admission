@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
+import math
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,24 @@ class PeriodSpec:
     research: tuple[str, str] = ("2021-01-01", "2023-12-31")
     validation: tuple[str, str] = ("2024-01-01", "2024-12-31")
     lockbox: tuple[str, str] = ("2025-01-01", "2026-12-31")
+
+    def __post_init__(self) -> None:
+        parsed: dict[str, tuple[date, date]] = {}
+        for name in ("research", "validation", "lockbox"):
+            pair = getattr(self, name)
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise ValueError(f"{name} period must contain start and end")
+            try:
+                start, end = (date.fromisoformat(str(value)[:10]) for value in pair)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{name} period must contain valid ISO dates") from exc
+            if start > end:
+                raise ValueError(f"{name} period start must not be after end")
+            parsed[name] = (start, end)
+        if parsed["research"][1] >= parsed["validation"][0]:
+            raise ValueError("research and validation periods must not overlap")
+        if parsed["validation"][1] > parsed["lockbox"][0]:
+            raise ValueError("validation and lockbox periods must not overlap beyond their boundary")
 
     def label(self, date: Any) -> str:
         value = str(date)[:10]
@@ -116,8 +136,10 @@ class RunConfig:
 
 
 def _as_pair(value: Any, default: tuple[str, str]) -> tuple[str, str]:
-    if not isinstance(value, (list, tuple)) or len(value) != 2:
+    if value is None:
         return default
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError("period must be a two-item [start, end] sequence")
     return str(value[0])[:10], str(value[1])[:10]
 
 
@@ -216,13 +238,24 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None, st
         primary = preferred[0].scenario_id if preferred else scenario_set[0].scenario_id
     if primary is None:
         primary = scenario_set[0].scenario_id
+    raw_max_exit_delay = execution.get("max_exit_delay", 5)
+    if (
+        isinstance(raw_max_exit_delay, bool)
+        or not isinstance(raw_max_exit_delay, int)
+        or raw_max_exit_delay < 0
+    ):
+        raise ValueError("max_exit_delay must be a non-negative integer")
+    configured_end = end if end is not None else run.get("end")
+    if configured_end is None:
+        lockbox_period = period_raw.get("lockbox")
+        if isinstance(lockbox_period, (list, tuple)) and len(lockbox_period) == 2:
+            configured_end = lockbox_period[1]
     config = RunConfig(
         schema_version=str(raw.get("schema_version", "admission_config/1.1")),
         mode=str(run.get("mode", raw.get("mode", "admission"))),
         run_id=str(run_id or run.get("run_id", "admission_run")),
         start=str(start or run.get("start", period_raw.get("research", ["2021-01-01"])[0]))[:10],
-        end=(str(end or run.get("end", period_raw.get("lockbox", [None, None])[1]))[:10]
-             if (end or run.get("end") or period_raw.get("lockbox")) else None),
+        end=str(configured_end)[:10] if configured_end is not None else None,
         periods=_periods(period_raw), benchmark_id=str(evaluation.get("benchmark", "csi1000")),
         sleeve_mode=str(evaluation.get("sleeve_mode", "portfolio")), allocations=allocations,
         scenarios=scenario_set, primary_scenario=str(primary),
@@ -232,7 +265,7 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None, st
         block_limit_locked=bool(execution.get("block_limit_locked", True)),
         block_b_share=bool(execution.get("block_b_share", True)),
         block_star_board=bool(execution.get("block_star_board", True)),
-        max_exit_delay=int(execution.get("max_exit_delay", 5)),
+        max_exit_delay=raw_max_exit_delay,
         renormalize_after_reject=bool(execution.get("renormalize_after_reject", False)),
         output_root=resolve_output_root(
             project_root,
@@ -254,8 +287,33 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None, st
 def validate_config(config: RunConfig) -> None:
     if config.mode not in {"engineering", "backtest", "admission", "paper_replay", "paper_daily"}:
         raise ValueError(f"unsupported run mode: {config.mode}")
-    if config.start > (config.end or config.start):
+    try:
+        run_start = date.fromisoformat(config.start)
+        run_end = date.fromisoformat(config.end) if config.end else run_start
+    except (TypeError, ValueError) as exc:
+        raise ValueError("run start/end must be valid ISO dates") from exc
+    if run_start > run_end:
         raise ValueError("run start must not be after end")
+    parsed_periods: dict[str, tuple[date, date]] = {}
+    for name in ("research", "validation", "lockbox"):
+        raw_start, raw_end = getattr(config.periods, name)
+        try:
+            period_start = date.fromisoformat(raw_start)
+            period_end = date.fromisoformat(raw_end)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} period must contain valid ISO dates") from exc
+        if period_start > period_end:
+            raise ValueError(f"{name} period start must not be after end")
+        parsed_periods[name] = (period_start, period_end)
+    research = parsed_periods["research"]
+    validation = parsed_periods["validation"]
+    lockbox = parsed_periods["lockbox"]
+    if research[1] >= validation[0]:
+        raise ValueError("research and validation periods must not overlap")
+    # A shared validation/lockbox boundary is an established profile
+    # convention; PeriodSpec.label assigns that single day to lockbox.
+    if validation[1] > lockbox[0]:
+        raise ValueError("validation and lockbox periods must not overlap beyond their boundary")
     if config.sleeve_mode not in {"standalone", "portfolio"}:
         raise ValueError("sleeve_mode must be standalone or portfolio")
     if not config.scenarios:
@@ -264,8 +322,8 @@ def validate_config(config: RunConfig) -> None:
     ids = [item.strategy_id for item in config.allocations]
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate strategy allocations are not allowed")
-    if any(item.allocation < 0 for item in config.allocations):
-        raise ValueError("strategy allocations must be non-negative")
+    if any(not math.isfinite(item.allocation) or item.allocation < 0 for item in config.allocations):
+        raise ValueError("strategy allocations must be finite and non-negative")
     invalid_states = sorted({item.run_state for item in config.allocations} - {
         "ACTIVE", "SHADOW", "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED",
         "SUPERSEDED", "ARCHIVED",
@@ -279,8 +337,40 @@ def validate_config(config: RunConfig) -> None:
         active_sum = sum(item.allocation for item in config.allocations if item.participates_in_portfolio)
         if active_sum > 1.000001:
             raise ValueError(f"portfolio allocations must sum to at most one (got {active_sum:.6f})")
-    if any(s.participation_rate <= 0 or s.participation_rate > 1 for s in config.scenarios):
+    if not math.isfinite(config.capital_base_cny) or config.capital_base_cny <= 0:
+        raise ValueError("capital_base_cny must be finite and positive")
+    if any(
+        not math.isfinite(s.one_way_cost) or s.one_way_cost < 0 or s.one_way_cost >= 1
+        for s in config.scenarios
+    ):
+        raise ValueError("one-way cost must be finite and in [0, 1)")
+    if any(
+        not math.isfinite(s.participation_rate)
+        or s.participation_rate <= 0
+        or s.participation_rate > 1
+        for s in config.scenarios
+    ):
         raise ValueError("participation rate must be in (0, 1]")
+    if any(
+        not math.isfinite(s.min_amount_cny) or s.min_amount_cny < 0
+        for s in config.scenarios
+    ):
+        raise ValueError("minimum amount must be finite and non-negative")
+    if any(
+        not math.isfinite(s.max_open_gap) or s.max_open_gap < 0 or s.max_open_gap >= 1
+        for s in config.scenarios
+    ):
+        raise ValueError("maximum open gap must be finite and in [0, 1)")
+    allowed_entries = {"next_open", "next_vwap", "next_close"}
+    invalid_entries = sorted({s.entry_model for s in config.scenarios} - allowed_entries)
+    if invalid_entries:
+        raise ValueError("unsupported entry model(s): " + ", ".join(invalid_entries))
+    if any(
+        not math.isfinite(value) or value < 0 or value >= 1
+        for scenario in config.scenarios
+        for value in (scenario.stop_loss_pct, scenario.trailing_stop_pct)
+    ):
+        raise ValueError("stop-loss thresholds must be finite and in [0, 1)")
     if config.max_exit_delay < 0:
         raise ValueError("max_exit_delay must be non-negative")
     if config.renormalize_after_reject:

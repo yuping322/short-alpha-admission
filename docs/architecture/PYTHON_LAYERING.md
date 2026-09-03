@@ -28,6 +28,8 @@ src/short_alpha_admission/
   control/         # 稳定 allocation 控制；具体 policy 位于 extensions
   execution/       # 成交、成本、可交易性、容量、tranche accounting
   review/          # 单策略评审、gate、重叠、归因、组合边际贡献、decision
+  similarity/      # 目标：alpha source 相似性、family 和冗余分类；当前尚未建立
+  portfolio/       # 目标：股票层约束优化、目标持仓和账户级风险；当前尚未建立
   paper/           # paper book、状态和证据协议；复用通用 execution/accounting
   artifacts/       # hash、manifest、原子发布和 baseline
   refresh/         # 当前已存在：数据刷新、校验和发布编排

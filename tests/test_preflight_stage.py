@@ -93,6 +93,12 @@ def test_blocked_run_publishes_no_run_or_review_artifacts(tmp_path: Path) -> Non
     assert not (result / "signal_board.parquet").exists()
 
 
+@pytest.mark.parametrize("run_id", ["../escaped", "/tmp/escaped", "nested/run", "nested\\run"])
+def test_prepare_run_rejects_path_traversal(tmp_path: Path, run_id: str) -> None:
+    with pytest.raises(ValueError, match="single relative path component"):
+        prepare_run(tmp_path, run_id)
+
+
 def test_setup_failure_is_published_as_preflight_block(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[1]
     result = run_registered(

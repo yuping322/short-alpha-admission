@@ -14,10 +14,33 @@ def load_universe(
     end: str | None,
 ) -> tuple[list[str], pd.DataFrame]:
     history_reader = getattr(provider, "universe_history", None)
-    if callable(history_reader):
-        history = history_reader(pool, start, end)
-        if isinstance(history, pd.DataFrame) and not history.empty:
-            return sorted(history["stock_code"].dropna().unique()), history
+    history_implementation = getattr(type(provider), "universe_history", None)
+    # ``MarketDataProvider`` is a Protocol whose stub method is callable but
+    # returns ``None``.  Lightweight providers that only implement the legacy
+    # ``universe`` method therefore need the compatibility path below; a real
+    # history implementation must still fail closed on malformed/empty data.
+    has_history_implementation = (
+        callable(history_reader)
+        and history_implementation is not MarketDataProvider.universe_history
+    )
+    if has_history_implementation:
+        # Builders need membership snapshots for their rolling warmup as well
+        # as the requested signal interval.  The longest registered warmup is
+        # 400 calendar days; use a conservative common envelope so helpers can
+        # enforce membership before any cross-sectional factor is computed.
+        history_start = (pd.Timestamp(start) - pd.Timedelta(days=800)).strftime("%Y-%m-%d")
+        history = history_reader(pool, history_start, end)
+        required = {"snapshot_date", "stock_code"}
+        if not isinstance(history, pd.DataFrame) or history.empty or not required.issubset(history.columns):
+            raise ValueError(f"{pool} point-in-time universe history is required")
+        snapshots = pd.to_datetime(history["snapshot_date"], errors="coerce")
+        signal_members = history.loc[snapshots.ge(pd.Timestamp(start)), "stock_code"]
+        if signal_members.empty:
+            latest_before = snapshots.loc[snapshots.le(pd.Timestamp(start))].max()
+            signal_members = history.loc[snapshots.eq(latest_before), "stock_code"]
+        if signal_members.dropna().empty:
+            raise ValueError(f"{pool} has no point-in-time members for {start}..{end}")
+        return sorted(signal_members.dropna().unique()), history
     return provider.universe(pool, as_of=end or start), pd.DataFrame()
 
 

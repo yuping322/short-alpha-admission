@@ -326,7 +326,12 @@ class LocalTushareProvider:
         candidates.sort(key=lambda item: item[0])
         limit = pd.Timestamp(as_of) if as_of else candidates[-1][0]
         chosen = [item for item in candidates if item[0] <= limit]
-        snapshot_date, path = chosen[-1] if chosen else candidates[0]
+        if not chosen:
+            raise DataContractError(
+                f"no CSI1000 universe snapshot is available as of {limit.date()}; "
+                f"earliest snapshot is {candidates[0][0].date()}"
+            )
+        snapshot_date, path = chosen[-1]
         codes = [normalize_stock_code(value) for value in path.read_text(encoding="utf-8").splitlines()]
         codes = sorted({code for code in codes if code})
         if not codes:

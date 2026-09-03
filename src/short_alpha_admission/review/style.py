@@ -22,12 +22,16 @@ def style_attribution(holdings: pd.DataFrame, prices: pd.DataFrame | None = None
     rows = []
     for (sid, date), group in frame.groupby(["strategy_id", "trade_date"], dropna=False):
         weight = pd.to_numeric(group.get("weight"), errors="coerce").fillna(0.0)
-        total = weight.sum()
         row = {"strategy_id": sid, "trade_date": date, "exposure_status": "PASS"}
         for col in candidates:
             if col in group:
                 values = pd.to_numeric(group[col], errors="coerce")
-                row[col] = float((values * weight).sum() / total) if total and values.notna().any() else np.nan
+                valid = values.notna() & weight.gt(0)
+                covered_weight = float(weight.loc[valid].sum())
+                row[col] = (
+                    float((values.loc[valid] * weight.loc[valid]).sum() / covered_weight)
+                    if covered_weight > 0 else np.nan
+                )
             else:
                 row[col] = np.nan
         if all(pd.isna(row[col]) for col in candidates):

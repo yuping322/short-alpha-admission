@@ -7,10 +7,11 @@
 1. [当前状态](operations/CURRENT_STATE.md)：程序当前真实完成度和可信边界。
 2. [Schema 契约](../schema/)：字段、主键、时间规则和输出格式。
 3. [三阶段稳定架构](architecture/THREE_STAGE_ARCHITECTURE.md)：事前、事中、事后的稳定边界和状态契约。
-4. [架构与技术设计](architecture/ARCHITECTURE.md)：模块边界和数据流。
-5. [详细技术设计](architecture/TECHNICAL_DESIGN.md)：接口、配置和运行约束。
-6. [实施计划（历史）](plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)：早期施工记录，不覆盖当前实现。
-7. `archive/`：只保留历史依据，不覆盖当前实现判断。
+4. [策略接入、相似性治理与统一 Alpha](architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)：Card 定位、相似策略治理、目标优化链路和当前工作总盘点。
+5. [架构与技术设计](architecture/ARCHITECTURE.md)：模块边界和数据流。
+6. [详细技术设计](architecture/TECHNICAL_DESIGN.md)：接口、配置和运行约束。
+7. [实施计划（历史）](plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)：早期施工记录，不覆盖当前实现。
+8. `archive/`：只保留历史依据，不覆盖当前实现判断。
 
 ## 目录
 
@@ -23,6 +24,7 @@
 - [市场状态与启停](architecture/MARKET_REGIME_AND_ACTIVATION.md)
 - [Python 代码分层整理建议](architecture/PYTHON_LAYERING.md)
 - [三阶段稳定架构](architecture/THREE_STAGE_ARCHITECTURE.md)
+- [策略接入、相似性治理与统一 Alpha](architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)
 - [项目术语表](architecture/GLOSSARY.md)
 
 ### 指南

@@ -11,6 +11,9 @@ run:
   start: 2021-01-01
   end: 2026-07-10
 
+admission:
+  forward_paper_book: var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1
+
 # ACTIVE contributes to the paper portfolio. SHADOW is rebuilt, executed and
 # reviewed at standalone scale, but cannot change portfolio NAV.
 strategies:

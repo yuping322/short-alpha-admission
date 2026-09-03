@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,30 @@ from short_alpha_admission.infrastructure.files import sha256_file
 
 class ReviewSourceError(RuntimeError):
     """Raised when an immutable run cannot be safely used for reporting."""
+
+
+_STRATEGY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
+
+
+def validate_strategy_id(value: Any) -> str:
+    """Validate an identifier before using it as a directory or file name."""
+    if not isinstance(value, str) or not _STRATEGY_ID.fullmatch(value):
+        raise ReviewSourceError(f"invalid strategy_id: {value!r}")
+    return value
+
+
+def _contained_path(root: Path, relative: str) -> Path:
+    """Resolve a relative artifact path without allowing namespace escape."""
+    if not isinstance(relative, str) or not relative:
+        raise ReviewSourceError(f"invalid relative artifact path: {relative!r}")
+    root = root.resolve()
+    candidate = Path(relative)
+    if candidate.is_absolute():
+        raise ReviewSourceError(f"artifact path escapes run directory: {relative}")
+    resolved = (root / candidate).resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ReviewSourceError(f"artifact path escapes run directory: {relative}")
+    return resolved
 
 
 def _read_json(path: Path, default: Any = None) -> Any:
@@ -37,18 +62,32 @@ class RunSource:
         if not isinstance(manifest, dict):
             raise ReviewSourceError("manifest.json must contain an object")
         warnings: list[str] = []
-        artifacts = manifest.get("artifacts", {})
-        if not isinstance(artifacts, dict):
+        artifacts = manifest.get("artifacts")
+        if not isinstance(artifacts, dict) or not artifacts:
             warnings.append("ARTIFACT_HASHES_MISSING")
             artifacts = {}
         if verify_hashes:
+            if not artifacts:
+                raise ReviewSourceError("manifest must contain non-empty artifact hashes")
             for relative, expected in artifacts.items():
-                artifact = path / relative
+                artifact = _contained_path(path, relative)
+                if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+                    raise ReviewSourceError(f"invalid artifact hash: {relative}")
                 if not artifact.exists():
                     raise ReviewSourceError(f"manifest artifact is missing: {relative}")
                 actual = sha256_file(artifact)
                 if actual != expected:
                     raise ReviewSourceError(f"artifact hash mismatch: {relative}")
+            actual_files = {
+                str(item.relative_to(path))
+                for item in path.rglob("*")
+                if item.is_file() and item.name != "manifest.json" and "__pycache__" not in item.parts
+            }
+            undeclared = sorted(actual_files - set(artifacts))
+            if undeclared:
+                raise ReviewSourceError(
+                    "run contains unhashed artifact(s): " + ", ".join(undeclared[:5])
+                )
         if not manifest.get("run_id"):
             warnings.append("RUN_ID_MISSING")
         return cls(path, manifest, sha256_file(manifest_path), tuple(warnings))
@@ -59,21 +98,28 @@ class RunSource:
 
     @property
     def strategy_ids(self) -> list[str]:
-        return [str(item["strategy_id"]) for item in self.manifest.get("strategies", [])]
+        strategies = self.manifest.get("strategies", [])
+        if not isinstance(strategies, list):
+            raise ReviewSourceError("manifest strategies must contain a list")
+        try:
+            return [validate_strategy_id(item["strategy_id"]) for item in strategies]
+        except (KeyError, TypeError) as exc:
+            raise ReviewSourceError("every manifest strategy must declare strategy_id") from exc
 
     def optional_json(self, name: str, default: Any = None) -> Any:
-        return _read_json(self.path / name, default)
+        return _read_json(_contained_path(self.path, name), default)
 
     def optional_csv(self, name: str) -> pd.DataFrame:
-        path = self.path / name
+        path = _contained_path(self.path, name)
         return pd.read_csv(path) if path.exists() else pd.DataFrame()
 
     def optional_parquet(self, name: str) -> pd.DataFrame:
-        path = self.path / name
+        path = _contained_path(self.path, name)
         return pd.read_parquet(path) if path.exists() else pd.DataFrame()
 
     def strategy_path(self, strategy_id: str) -> Path:
-        path = self.path / "strategies" / strategy_id
+        strategy_id = validate_strategy_id(strategy_id)
+        path = _contained_path(self.path / "strategies", strategy_id)
         if not path.is_dir():
             raise ReviewSourceError(f"strategy directory is missing: {strategy_id}")
         return path
@@ -85,7 +131,7 @@ class RunSource:
         primary = str(self.manifest.get("primary_scenario", "")).strip()
         if not primary:
             raise ReviewSourceError("manifest primary_scenario is missing")
-        return scenarios_dir / primary / name
+        return _contained_path(scenarios_dir, str(Path(primary) / name))
 
     def strategy_parquet(self, strategy_id: str, name: str) -> pd.DataFrame:
         path = self.strategy_artifact_path(strategy_id, name)

@@ -23,9 +23,33 @@ from short_alpha_admission.paper import (
     _write_rollup,
 )
 from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.paper.evidence import SESSION_ARTIFACTS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _seal_rehearsal_session(session: Path, trade_date: str, **manifest_fields) -> None:
+    """Build a minimal but cryptographically valid immutable test session."""
+    parquet_names = {name for name in SESSION_ARTIFACTS if name.endswith(".parquet")}
+    csv_names = {name for name in SESSION_ARTIFACTS if name.endswith(".csv")}
+    for name in parquet_names:
+        path = session / name
+        if not path.exists():
+            pd.DataFrame().to_parquet(path, index=False)
+    for name in csv_names:
+        path = session / name
+        if not path.exists():
+            pd.DataFrame().to_csv(path, index=False)
+    manifest = {
+        "book_kind": "REHEARSAL", "status": "COMPLETE", "trade_date": trade_date,
+        **manifest_fields,
+    }
+    manifest["artifacts"] = {
+        name: sha256_file(session / name) for name in SESSION_ARTIFACTS
+    }
+    (session / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def test_missing_open_sessions_detects_a_skipped_exchange_day() -> None:
@@ -123,11 +147,11 @@ def test_daily_paper_nav_chains_from_last_immutable_session(tmp_path: Path) -> N
     book = tmp_path / "book"
     prior = book / "sessions" / "trade_date=2026-08-05"
     prior.mkdir(parents=True)
-    (prior / "manifest.json").write_text("{}", encoding="utf-8")
     pd.DataFrame([{
         "strategy_id": "alpha", "strategy_version": "v1", "scenario_id": "base",
         "trade_date": pd.Timestamp("2026-08-05"), "net_return": 0.02, "nav": 1.037245,
     }]).to_parquet(prior / "daily_pnl.parquet", index=False)
+    _seal_rehearsal_session(prior, "2026-08-05")
     reconstructed_today = pd.DataFrame([{
         "strategy_id": "alpha", "strategy_version": "v1", "scenario_id": "base",
         "trade_date": pd.Timestamp("2026-08-06"), "net_return": -0.01,
@@ -279,10 +303,10 @@ def test_rollup_ignores_uncommitted_session_and_state_repairs_to_latest_commit(t
     second = book / "sessions" / "trade_date=2026-07-29"
     first.mkdir(parents=True)
     second.mkdir(parents=True)
-    (first / "manifest.json").write_text(json.dumps({"trade_date": "2026-07-28", "config_sha256": "first"}), encoding="utf-8")
-    (second / "manifest.json").write_text(json.dumps({"trade_date": "2026-07-29", "config_sha256": "second"}), encoding="utf-8")
     pd.DataFrame([{"strategy_id": "alpha", "trade_date": "2026-07-28"}]).to_parquet(first / "signals.parquet", index=False)
     pd.DataFrame([{"strategy_id": "alpha", "trade_date": "2026-07-29"}]).to_parquet(second / "signals.parquet", index=False)
+    _seal_rehearsal_session(first, "2026-07-28", config_sha256="first")
+    _seal_rehearsal_session(second, "2026-07-29", config_sha256="second")
     # A staging-like directory has no manifest and must never enter rollups.
     uncommitted = book / "sessions" / "trade_date=2026-07-30"
     uncommitted.mkdir()

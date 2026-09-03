@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 
 
@@ -40,9 +41,9 @@ def build_runtime_spec(
     hold_days = getattr(card, "hold_days", 0)
     entry_model = getattr(card, "entry_model", "")
     allowed = getattr(card, "allowed_entry_models", frozenset([entry_model] if entry_model else []))
-    if isinstance(allowed, (list, tuple)):
+    if isinstance(allowed, (list, tuple, set, frozenset)):
         allowed = frozenset(allowed)
-    elif not isinstance(allowed, frozenset):
+    else:
         allowed = frozenset([entry_model] if entry_model else [])
 
     # Risk budget from card.raw or card
@@ -53,11 +54,10 @@ def build_runtime_spec(
     max_industry_weight = risk_budget.get("max_industry_weight")
 
     # Config allocation is the only runtime source of truth.
-    if sleeve_mode != "standalone":
-        if config_allocation < 0:
-            raise ValueError(
-                f"allocation must be non-negative: config_allocation={config_allocation} for {sid}"
-            )
+    if not math.isfinite(config_allocation) or config_allocation < 0:
+        raise ValueError(
+            f"allocation must be finite and non-negative: config_allocation={config_allocation} for {sid}"
+        )
 
     # Validate hold_days consistency
     card_hold_days = hold_days
@@ -74,12 +74,16 @@ def build_runtime_spec(
     rb_serialized = json.dumps(risk_budget, sort_keys=True, default=str)
     risk_budget_hash = hashlib.sha256(rb_serialized.encode()).hexdigest()
 
+    card_role = getattr(card, "role", None)
+    if not card_role and isinstance(raw, dict):
+        card_role = raw.get("role") or raw.get("admission", {}).get("requested_role")
+
     return RuntimeSpec(
         strategy_id=str(sid),
         strategy_version=str(ver),
         card_sha256=str(sha256),
         allocation=float(config_allocation),
-        role=str(raw.get("role", "unknown")),
+        role=str(card_role or "unknown"),
         hold_days=int(hold_days),
         entry_model=str(entry_model),
         allowed_entry_models=allowed,
@@ -96,5 +100,19 @@ def validate_runtime_spec(spec: RuntimeSpec, sleeve_mode: str = "portfolio") -> 
         raise ValueError(f"max_portfolio_weight is required in portfolio mode for {spec.strategy_id}")
     if not spec.allowed_entry_models and sleeve_mode == "portfolio":
         raise ValueError(f"allowed_entry_models must not be empty for {spec.strategy_id}")
+    supported_entries = {"next_open", "next_vwap", "next_close"}
+    invalid_entries = set(spec.allowed_entry_models) - supported_entries
+    if invalid_entries or spec.entry_model not in supported_entries:
+        raise ValueError(f"unsupported entry model contract for {spec.strategy_id}")
+    if spec.entry_model not in spec.allowed_entry_models:
+        raise ValueError(f"entry_model is not allowed for {spec.strategy_id}")
     if spec.hold_days <= 0:
         raise ValueError(f"hold_days must be positive for {spec.strategy_id}: {spec.hold_days}")
+    if spec.role not in {"Core", "Window", "Overlay"}:
+        raise ValueError(f"unsupported strategy role for {spec.strategy_id}: {spec.role}")
+    if not math.isfinite(spec.allocation) or spec.allocation < 0 or spec.allocation > 1:
+        raise ValueError(f"allocation must be in [0, 1] for {spec.strategy_id}")
+    for name in ("max_portfolio_weight", "max_single_name_weight", "max_industry_weight"):
+        value = getattr(spec, name)
+        if value is not None and (not math.isfinite(value) or value < 0 or value > 1):
+            raise ValueError(f"{name} must be in [0, 1] for {spec.strategy_id}")

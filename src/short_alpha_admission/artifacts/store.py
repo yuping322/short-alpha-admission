@@ -75,7 +75,24 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def validate_run_id(run_id: str) -> str:
+    run_id = str(run_id)
+    run_component = Path(run_id)
+    if (
+        not run_id
+        or run_component.is_absolute()
+        or run_component.parts != (run_id,)
+        or run_id in {".", ".."}
+        or "/" in run_id
+        or "\\" in run_id
+    ):
+        raise ValueError("run_id must be a single relative path component")
+    return run_id
+
+
 def prepare_run(output_root: Path, run_id: str) -> tuple[Path, Path]:
+    run_id = validate_run_id(run_id)
+    output_root = Path(output_root).expanduser().resolve()
     final = output_root / run_id
     staging = output_root / ".staging" / run_id
     if final.exists() or staging.exists():

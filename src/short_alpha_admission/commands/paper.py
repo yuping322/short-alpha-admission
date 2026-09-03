@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 from short_alpha_admission.infrastructure.paths import paper_root, resolve_project_path
+from short_alpha_admission.artifacts.store import validate_run_id
+from short_alpha_admission.execution.simulator import ExecutionConfig
 from short_alpha_admission.paper import paper_preflight, run_paper_daily, run_paper_session
 from short_alpha_admission.paper.book import init_book
 from short_alpha_admission.paper.report import generate_paper_book_report, generate_paper_session_report
@@ -77,6 +79,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strategies-from-config", action="store_true", help="use all ACTIVE and SHADOW strategies from the configured roster")
     parser.add_argument("--inventory-from-config", action="store_true", help="freeze the complete configured inventory, including non-runnable rows")
     args = parser.parse_args(argv)
+    args.run_id = validate_run_id(args.run_id)
+    ExecutionConfig(
+        one_way_cost=args.cost,
+        capital_base_cny=args.capital_base_cny,
+        min_amount_cny=args.min_amount_cny,
+        max_open_gap=args.max_open_gap,
+        participation_rate=args.participation_rate,
+        entry_model="next_vwap",
+        slippage_mode="fixed",
+        fixed_slippage_bps=args.paper_slippage_bps,
+    )
     args.output_root = resolve_project_path(project, args.output_root)
     args.profile = resolve_project_path(project, args.profile)
     args.activation_policy = resolve_project_path(project, args.activation_policy)

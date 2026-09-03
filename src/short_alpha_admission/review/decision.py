@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import pandas as pd
 
 
@@ -7,6 +9,19 @@ def _rows(frame: pd.DataFrame | None, strategy_id: str) -> pd.DataFrame:
     if frame is None or frame.empty or "strategy_id" not in frame:
         return pd.DataFrame()
     return frame[frame["strategy_id"].eq(strategy_id)]
+
+
+def _period_metrics_ready(frame: pd.DataFrame) -> bool:
+    """Return whether one period has enough finite evidence for admission."""
+    required = {"n_days", "mean", "sharpe", "max_drawdown"}
+    if frame.empty or not required.issubset(frame.columns):
+        return False
+    values = pd.to_numeric(frame.iloc[0][list(required)], errors="coerce")
+    return bool(
+        values.notna().all()
+        and values.map(lambda value: math.isfinite(float(value))).all()
+        and float(values["n_days"]) >= 2
+    )
 
 
 def decision_table(
@@ -52,6 +67,9 @@ def decision_table(
         elif validation.empty or lockbox.empty:
             decision = "Watch"
             reasons.append("validation_or_lockbox_missing")
+        elif not _period_metrics_ready(validation) or not _period_metrics_ready(lockbox):
+            decision = "Watch"
+            reasons.append("validation_or_lockbox_insufficient_sample")
         elif float(validation["mean"].iloc[0]) <= 0 or float(lockbox["mean"].iloc[0]) <= 0:
             decision = "Watch" if defer_return_gate else "Reject"
             reasons.append("historical_return_gate_deferred" if defer_return_gate else "validation_or_lockbox_mean_non_positive")

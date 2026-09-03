@@ -52,10 +52,13 @@ def gdhs_score(panel: pd.DataFrame) -> pd.Series:
     if not isinstance(change, pd.Series):
         change = pd.Series(change, index=panel.index) if isinstance(change, (int, float)) else pd.Series(np.nan, index=panel.index)
     # Winsorize at 1%/99% to handle extreme outliers (-6054 to +8788)
-    change_clipped = change.clip(
-        lower=change.quantile(0.01) if not change.dropna().empty else 0,
-        upper=change.quantile(0.99) if not change.dropna().empty else 0,
-    )
+    if change.dropna().empty:
+        change_clipped = change
+    else:
+        grouped_change = change.groupby(panel["trade_date"], group_keys=False)
+        lower = grouped_change.transform("quantile", 0.01)
+        upper = grouped_change.transform("quantile", 0.99)
+        change_clipped = change.clip(lower=lower, upper=upper)
     components["gdhs_mom"] = change_clipped.groupby(panel["trade_date"], group_keys=False).transform(zscore)
 
     # Combine equal-weight (NaN-safe mean)

@@ -271,7 +271,7 @@ def gate_evidence_status_board(
     periods=None,
     *,
     policy_frozen_before: str | None = None,
-    forward_paper_days: int = 0,
+    forward_paper_days: int | dict[str, int] = 0,
 ) -> pd.DataFrame:
     """Declare whether an activation policy has independent evidence.
 
@@ -299,13 +299,19 @@ def gate_evidence_status_board(
     plan["period_label"] = labels
     rows = []
     for sid, group in plan.groupby("strategy_id", dropna=False):
+        strategy_forward_days = (
+            int(forward_paper_days.get(str(sid), 0))
+            if isinstance(forward_paper_days, dict)
+            else int(forward_paper_days)
+        )
         counts = group["period_label"].value_counts()
         version = str(group["policy_version"].dropna().iloc[0]) if "policy_version" in group and group["policy_version"].notna().any() else ""
         mode = str(group["gate_mode"].dropna().iloc[0]) if "gate_mode" in group and group["gate_mode"].notna().any() else "unknown"
         frozen = str(policy_frozen_before or "")
-        frozen_ok = bool(frozen) and frozen < str(group["trade_date"].max().date())
+        frozen_date = pd.to_datetime(frozen, errors="coerce") if frozen else pd.NaT
+        frozen_ok = pd.notna(frozen_date) and frozen_date < group["trade_date"].min()
         has_lockbox = int(counts.get("lockbox", 0)) > 0
-        has_forward = int(forward_paper_days) > 0
+        has_forward = strategy_forward_days > 0
         independent = frozen_ok and has_lockbox and has_forward and mode not in {"research_counterfactual", "unknown"}
         if mode == "research_counterfactual":
             reason = "research_counterfactual policy; no independent frozen holdout"
@@ -324,7 +330,7 @@ def gate_evidence_status_board(
             "research_days": int(counts.get("research", 0)),
             "validation_days": int(counts.get("validation", 0)),
             "lockbox_days": int(counts.get("lockbox", 0)),
-            "forward_paper_days": int(forward_paper_days),
+            "forward_paper_days": strategy_forward_days,
             "policy_frozen_before": frozen,
             "independent_holdout_status": "PASS" if independent else "NOT_INDEPENDENT",
             "reason": reason,
@@ -360,7 +366,7 @@ def forward_gate_evidence_status_board(
     book_dir,
     *,
     policy_frozen_before: str | None,
-    forward_paper_days: int,
+    forward_paper_days: int | dict[str, int],
     min_forward_days: int = 60,
 ) -> pd.DataFrame:
     """Governance status for the frozen candidate policy's forward evidence.
@@ -395,27 +401,32 @@ def forward_gate_evidence_status_board(
     rows = []
     frozen = pd.to_datetime(policy_frozen_before, errors="coerce") if policy_frozen_before else pd.NaT
     for sid, group in plan.groupby("strategy_id", dropna=False):
+        strategy_forward_days = (
+            int(forward_paper_days.get(str(sid), 0))
+            if isinstance(forward_paper_days, dict)
+            else int(forward_paper_days)
+        )
         first_date = group["trade_date"].min()
         last_date = group["trade_date"].max()
         modes = set(group.get("gate_mode", pd.Series(dtype="object")).dropna().astype(str))
         versions = group.get("policy_version", pd.Series(dtype="object")).dropna().astype(str)
         frozen_ok = pd.notna(frozen) and first_date > frozen
         candidate_ok = modes == {"forward_holdout_candidate"}
-        enough_days = int(forward_paper_days) >= int(min_forward_days)
+        enough_days = strategy_forward_days >= int(min_forward_days)
         independent = bool(frozen_ok and candidate_ok and enough_days)
         if not frozen_ok:
             reason = "policy_frozen_before is missing or not before forward plans"
         elif not candidate_ok:
             reason = "forward plans are not marked forward_holdout_candidate"
         elif not enough_days:
-            reason = f"forward paper has {forward_paper_days} days; {min_forward_days} required"
+            reason = f"forward paper has {strategy_forward_days} days; {min_forward_days} required"
         else:
             reason = "frozen policy has sufficient independent forward evidence"
         rows.append({
             "strategy_id": sid,
             "policy_version": ",".join(sorted(versions.unique())),
             "gate_mode": ",".join(sorted(modes)),
-            "forward_paper_days": int(forward_paper_days),
+            "forward_paper_days": strategy_forward_days,
             "policy_frozen_before": str(policy_frozen_before or ""),
             "first_forward_plan_date": str(first_date.date()),
             "last_forward_plan_date": str(last_date.date()),

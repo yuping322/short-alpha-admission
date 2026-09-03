@@ -43,6 +43,7 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 from .factor_utils import merge_required_features
 
@@ -126,12 +127,15 @@ def build_cgo_disposition(
         (``cgo_disposition_v1_d10``). Not a free research parameter --
         both are separately registered and evaluated, not searched.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     # Extend the read window backwards so RP_t has lookback history from
     # the very first requested signal date.
     lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=int(N_LOOKBACK * 1.6))).strftime("%Y-%m-%d")
     request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

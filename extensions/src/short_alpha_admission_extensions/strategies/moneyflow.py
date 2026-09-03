@@ -31,6 +31,7 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 from .factor_utils import rolling_price_volume_correlation, select_top, zscore_components
 
@@ -57,9 +58,12 @@ def build_moneyflow_repair(
     This migration deliberately leaves the factor formula and selection count
     untouched.  Source units and availability timestamps are now explicit.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     g = panel.groupby("stock_code", group_keys=False)
@@ -129,9 +133,12 @@ def build_structure_repair(
     Research shows this structure-only version is stronger (Rank IC 0.093 vs 0.087)
     and does not depend on the short-history moneyflow cache.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     g = panel.groupby("stock_code", group_keys=False)
@@ -197,9 +204,12 @@ def build_moneyflow_confirm(
     standalone (ablation result).  The overlay value comes from boosting
     structure_repair weights on stocks with strongest flow confirmation.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     mf = data_provider.read("moneyflow", request)
@@ -255,9 +265,12 @@ def build_flow_netmf_tech(
     Higher turnover and cost sensitive — suitable as a small Window carve-out
     during active repair windows.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     panel["pv_corr20"] = rolling_price_volume_correlation(panel)
@@ -313,9 +326,12 @@ def build_flow_calm_flow_turn(
     Emphasises calm, low-crowding stocks with steady price structure.
     Suitable as a low-weight always-on overlay (3-5% allocation).
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     g = panel.groupby("stock_code", group_keys=False)

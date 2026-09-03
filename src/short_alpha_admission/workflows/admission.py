@@ -22,8 +22,9 @@ from short_alpha_admission.plugins.policies import resolve_policy
 from short_alpha_admission.market_data import DataRequest, local_provider_from_config
 from short_alpha_admission.market_data.contracts import canonical_dataset_id
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from short_alpha_admission.paper.evidence import forward_evidence_table
 from short_alpha_admission.data.pit import validate_known_at
-from short_alpha_admission.infrastructure.paths import resolve_output_root
+from short_alpha_admission.infrastructure.paths import resolve_output_root, resolve_project_path
 from short_alpha_admission.plugins.resources import extension_resource
 from short_alpha_admission.plugins.registry import StrategySpec, resolve_registry
 from short_alpha_admission.plugins.discovery import PluginCompatibilityError
@@ -47,7 +48,11 @@ from short_alpha_admission.contracts.status import (
 )
 from short_alpha_admission.review.trial_census import produce_trial_census_report
 from short_alpha_admission.contracts.runtime import build_runtime_spec, validate_runtime_spec
-from short_alpha_admission.execution.risk import validate_risk_budget, write_risk_budget_violations
+from short_alpha_admission.execution.risk import (
+    attach_pit_industry,
+    validate_risk_budget,
+    write_risk_budget_violations,
+)
 from short_alpha_admission.workflows.preflight import (
     PreflightIssue,
     PreflightReport,
@@ -157,11 +162,12 @@ def _scenario_run(root: Path, spec: StrategySpec, signals: pd.DataFrame, prices:
         block_star_board=config.block_star_board, scenario_id=scenario.scenario_id,
         stop_loss_pct=effective_stop_loss,
         trailing_stop_pct=effective_trailing_stop,
-    ))
+    ), calendar=calendar)
     daily, holdings = daily_pnl(
         executions, prices, cost=None, max_exit_delay=config.max_exit_delay,
         block_exit_limit_down=config.block_limit_locked,
         block_exit_suspended=config.block_suspended,
+        calendar=calendar,
     )
     if daily.empty:
         raise RuntimeError(f"{spec.strategy_id}/{spec.version} has no held tranches")
@@ -248,9 +254,9 @@ def _publish_blocked_run(
         "review_decision": None,
         "overall_status": PreflightStatus.BLOCKED.value,
     })
+    manifest["artifacts"] = artifact_hashes(staging)
+    write_json(staging / "manifest.json", manifest)
     publish_run(staging, final)
-    manifest["artifacts"] = artifact_hashes(final)
-    write_json(final / "manifest.json", manifest)
     return final
 
 
@@ -390,9 +396,9 @@ def _publish_setup_blocked(
         "review_decision": None,
         "overall_status": PreflightStatus.BLOCKED.value,
     })
+    manifest["artifacts"] = artifact_hashes(staging)
+    write_json(staging / "manifest.json", manifest)
     publish_run(staging, final)
-    manifest["artifacts"] = artifact_hashes(final)
-    write_json(final / "manifest.json", manifest)
     return final
 
 
@@ -1021,6 +1027,7 @@ def run_registered(
         all_holdings = pd.DataFrame()
         if primary_holdings_frames:
             all_holdings = pd.concat(primary_holdings_frames, ignore_index=True)
+            all_holdings = attach_pit_industry(all_holdings, provider)
             all_holdings.to_parquet(staging / "portfolio_holdings.parquet", index=False)
         all_daily.to_parquet(staging / "all_strategy_daily_pnl.parquet", index=False)
         all_executions = pd.concat(
@@ -1058,7 +1065,6 @@ def run_registered(
         contribution.to_csv(staging / review_artifact_filename("portfolio_contribution_board"), index=False)
         style = pd.DataFrame()
         if primary_holdings_frames:
-            all_holdings = pd.concat(primary_holdings_frames, ignore_index=True)
             held_keys = all_holdings[["stock_code", "trade_date"]].drop_duplicates()
             style_prices = []
             held_codes = held_keys["stock_code"].drop_duplicates().tolist()
@@ -1191,12 +1197,21 @@ def run_registered(
             engineering = pd.DataFrame(strategy_rows)
             engineering.to_csv(staging / "engineering_status.csv", index=False)
 
+        admission_config = config.extra.get("admission", {})
+        forward_book_value = admission_config.get("forward_paper_book")
+        forward_evidence = (
+            forward_evidence_table(resolve_project_path(project_root, forward_book_value))
+            if forward_book_value
+            else pd.DataFrame(columns=["strategy_id", "complete_sessions"])
+        )
+        forward_evidence.to_csv(staging / "forward_evidence.csv", index=False)
+
         decisions = decision_table(
             strategy_frame, periods, engineering, primary_scenario=config.primary_scenario,
             combo_marginal=combo, capacity=capacity, style_attribution=style,
-            forward_evidence=pd.DataFrame(), risk_violations=risk_violation_frame,
+            forward_evidence=forward_evidence, risk_violations=risk_violation_frame,
             overlap_risk=pd.read_csv(staging / review_artifact_filename("overlap_risk_board")),
-            defer_return_gate=bool(config.extra.get("admission", {}).get("defer_return_gate", False)),
+            defer_return_gate=bool(admission_config.get("defer_return_gate", False)),
         )
         decisions.to_csv(staging / review_artifact_filename("decision_table"), index=False)
         allocation_ledger(base_allocation).to_csv(staging / "allocation_ledger.csv", index=False)
@@ -1344,9 +1359,9 @@ def run_registered(
                                                    "run_status": workflow_run_status,
                                                    "review_decision": review_decision,
                                                    "overall_status": overall_status})
+        manifest["artifacts"] = artifact_hashes(staging)
+        write_json(staging / "manifest.json", manifest)
         publish_run(staging, final)
-        manifest["artifacts"] = artifact_hashes(final)
-        write_json(final / "manifest.json", manifest)
         return final
     except Exception as exc:
         failed_run_status = (

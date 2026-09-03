@@ -23,6 +23,10 @@ def fake_alpha_card(monkeypatch):
         paper_book, "strategy_card_hashes",
         lambda _project, _ids: {"alpha": "card-v1"},
     )
+    monkeypatch.setattr(
+        paper_book, "strategy_plugin_hashes",
+        lambda _project, _ids: {"alpha": "plugin-v1"},
+    )
 
 
 def test_relative_output_paths_are_project_relative(tmp_path: Path) -> None:
@@ -96,6 +100,10 @@ def test_forward_book_rejects_strategy_card_change(tmp_path: Path, monkeypatch) 
         paper_book, "strategy_card_hashes",
         lambda _project, _ids: {"alpha": current["sha"]},
     )
+    monkeypatch.setattr(
+        paper_book, "strategy_plugin_hashes",
+        lambda _project, _ids: {"alpha": "plugin-v1"},
+    )
     book = tmp_path / "book"
     init_book(book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
               book_kind="FORWARD", first_eligible_trade_date="2026-07-20", history_start="2021-01-01", execution_contract=EXECUTION)
@@ -103,6 +111,34 @@ def test_forward_book_rejects_strategy_card_change(tmp_path: Path, monkeypatch) 
     with pytest.raises(RuntimeError, match="strategy card changed"):
         require_book(book, project_root=project, profile_path=profile,
                      strategy_ids=["alpha"], require_forward=True)
+
+
+def test_forward_book_rejects_strategy_plugin_source_change(tmp_path: Path, monkeypatch) -> None:
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("strategies: []\n", encoding="utf-8")
+    current = {"sha": "plugin-v1"}
+    monkeypatch.setattr(
+        paper_book, "strategy_card_hashes",
+        lambda _project, _ids: {"alpha": "card-v1"},
+    )
+    monkeypatch.setattr(
+        paper_book, "strategy_plugin_hashes",
+        lambda _project, _ids: {"alpha": current["sha"]},
+    )
+    book = tmp_path / "book"
+    init_book(
+        book, project_root=project, profile_path=profile, strategy_ids=["alpha"],
+        book_kind="FORWARD", first_eligible_trade_date="2026-07-20",
+        history_start="2021-01-01", execution_contract=EXECUTION,
+    )
+    current["sha"] = "plugin-v2"
+    with pytest.raises(RuntimeError, match="strategy plugin source changed"):
+        require_book(
+            book, project_root=project, profile_path=profile,
+            strategy_ids=["alpha"], require_forward=True,
+        )
 
 
 def test_forward_book_freezes_execution_contract(tmp_path: Path, fake_alpha_card) -> None:

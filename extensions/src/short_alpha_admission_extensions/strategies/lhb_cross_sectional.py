@@ -49,6 +49,7 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 
 
@@ -70,10 +71,13 @@ def build_lhb_cross_sectional(
     **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build the LHB cross-sectional smart-money signal."""
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=45)).strftime("%Y-%m-%d")
     request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
     events = data_provider.read("lhb_detail_summary", request)
+    if events.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    events = apply_universe_history(events, universe_history)
     if events.empty:
         return pd.DataFrame(), pd.DataFrame()
 

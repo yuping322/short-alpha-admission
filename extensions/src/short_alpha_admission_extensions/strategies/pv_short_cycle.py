@@ -33,6 +33,7 @@ from pathlib import Path
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 from .factor_utils import (
     attach_complete_industry,
@@ -114,10 +115,13 @@ def build_pv_short_cycle(
     **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build the price-volume short-cycle composite signal."""
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=45)).strftime("%Y-%m-%d")
     request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

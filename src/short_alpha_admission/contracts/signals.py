@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 SIGNAL_COLUMNS = [
@@ -72,6 +73,8 @@ def validate_signals(df: pd.DataFrame) -> None:
     known_at = pd.to_datetime(df["known_at"], errors="coerce", utc=True)
     decision_at = pd.to_datetime(df["decision_at"], errors="coerce", utc=True)
     signal_dates = pd.to_datetime(df["signal_date"], errors="coerce", utc=True)
+    if signal_dates.isna().any():
+        raise ValueError("signal_date is required for every signal")
     if known_at.isna().any():
         raise ValueError("known_at is required for every signal")
     if decision_at.isna().any():
@@ -80,8 +83,30 @@ def validate_signals(df: pd.DataFrame) -> None:
         raise ValueError("known_at cannot be later than decision_at")
     if (known_at.dt.date != signal_dates.dt.date).any():
         raise ValueError("known_at must be on the signal date")
-    if (df["hold_days"] <= 0).any() or (df["target_weight"] < 0).any():
+    if (decision_at.dt.date != signal_dates.dt.date).any():
+        raise ValueError("decision_at must be on the signal date")
+    side = df["side"].astype(str).str.lower()
+    if not side.isin({"long", "short"}).all():
+        raise ValueError("side must be long or short")
+    if not df["entry_model"].astype(str).isin({"next_open", "next_vwap", "next_close"}).all():
+        raise ValueError("unsupported entry_model")
+    holds = pd.to_numeric(df["hold_days"], errors="coerce")
+    weights = pd.to_numeric(df["target_weight"], errors="coerce")
+    if (
+        not np.isfinite(holds).all()
+        or not np.isfinite(weights).all()
+        or (holds <= 0).any()
+        or (holds % 1 != 0).any()
+        or (weights < 0).any()
+        or (weights > 1).any()
+    ):
         raise ValueError("invalid hold_days or target_weight")
-    sums = df.groupby(["strategy_id", "strategy_version", "signal_date"])["target_weight"].sum()
+    for column in (
+        "run_id", "schema_version", "strategy_id", "strategy_version", "stock_code",
+        "signal_instance", "signal_type",
+    ):
+        if df[column].isna().any() or df[column].astype(str).str.strip().eq("").any():
+            raise ValueError(f"{column} is required for every signal")
+    sums = weights.groupby([df["strategy_id"], df["strategy_version"], df["signal_date"]]).sum()
     if (sums > 1.000001).any():
         raise ValueError("daily target weights exceed one")

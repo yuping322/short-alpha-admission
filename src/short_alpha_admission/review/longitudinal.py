@@ -12,6 +12,7 @@ import yaml
 
 from short_alpha_admission.config.runtime import PeriodSpec
 from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.reporting.source import RunSource
 from short_alpha_admission.review.core import add_evidence_status, strategy_board, strategy_board_extended
 from short_alpha_admission.review.disposition import strategy_disposition_board
 from short_alpha_admission.review.health import health_check_board
@@ -43,7 +44,8 @@ def _periods(manifest: dict[str, Any]) -> PeriodSpec:
 
 
 def _read_run(path: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, Any]]:
-    manifest = _manifest(path)
+    source = RunSource.open(path, verify_hashes=True)
+    manifest = source.manifest
     daily_path = path / "all_strategy_daily_pnl.parquet"
     execution_path = path / "all_execution_board.parquet"
     holdings_path = path / "portfolio_holdings.parquet"
@@ -101,6 +103,26 @@ def _complete_forward_session_days(book_dir: Path) -> int:
     )
 
 
+def _forward_session_days_by_strategy(book_dir: Path) -> dict[str, int]:
+    """Count qualifying forward observations independently per strategy."""
+    counts: dict[str, int] = {}
+    sessions_dir = book_dir / "sessions"
+    if not sessions_dir.exists():
+        return counts
+    for session in sessions_dir.glob("trade_date=*"):
+        if not is_qualifying_forward_session(session):
+            continue
+        plan_path = session / "activation_candidate_plan.csv"
+        if not plan_path.is_file():
+            continue
+        plan = pd.read_csv(plan_path)
+        if "strategy_id" not in plan:
+            continue
+        for strategy_id in plan["strategy_id"].dropna().astype(str).unique():
+            counts[strategy_id] = counts.get(str(strategy_id), 0) + 1
+    return counts
+
+
 def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir: Path | None = None,
                               activation_policy_path: Path | None = None,
                               overwrite: bool = False) -> Path:
@@ -125,6 +147,15 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
         if not holdings.empty:
             holding_parts.append(holdings)
         manifests.append(manifest)
+    canonical_contract = {
+        "primary_scenario": manifests[0].get("primary_scenario"),
+        "periods": manifests[0].get("periods"),
+        "benchmark_id": manifests[0].get("benchmark_id"),
+    }
+    for path, manifest in zip(runs[1:], manifests[1:]):
+        candidate = {key: manifest.get(key) for key in canonical_contract}
+        if candidate != canonical_contract:
+            raise ValueError(f"longitudinal source contract mismatch: {path}")
     daily = pd.concat(daily_parts, ignore_index=True)
     executions = pd.concat(execution_parts, ignore_index=True) if execution_parts else pd.DataFrame()
     holdings = pd.concat(holding_parts, ignore_index=True) if holding_parts else pd.DataFrame()
@@ -133,12 +164,30 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
         ["net_return", "gross_return", "capital_usage", "active_positions"],
     )
     if not executions.empty and {"strategy_id", "signal_date", "stock_code", "scenario_id"}.issubset(executions.columns):
+        execution_keys = [
+            column for column in (
+                "strategy_id", "strategy_version", "signal_date", "stock_code",
+                "scenario_id", "signal_instance", "tranche_id",
+            ) if column in executions.columns
+        ]
         executions, execution_conflicts = _deduplicate(
-            executions, ["strategy_id", "signal_date", "stock_code", "scenario_id"],
+            executions, execution_keys,
             ["entry_price", "fill_ratio", "can_enter"],
         )
     else:
         execution_conflicts = pd.DataFrame()
+    if not holdings.empty and {"strategy_id", "trade_date", "stock_code"}.issubset(holdings.columns):
+        holding_keys = [
+            column for column in (
+                "strategy_id", "strategy_version", "scenario_id", "trade_date",
+                "stock_code", "tranche_id",
+            ) if column in holdings.columns
+        ]
+        holdings, holding_conflicts = _deduplicate(
+            holdings, holding_keys, ["weight", "market_value", "unrealized_pnl"],
+        )
+    else:
+        holding_conflicts = pd.DataFrame()
     periods = _periods(manifests[0])
     regime_parts = []
     activation_parts = []
@@ -189,7 +238,7 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
             activation.to_csv(output_dir / "activation_plan_daily.csv", index=False)
     gate = activation_gate_board(primary, activation, periods=periods)
     gate.to_csv(output_dir / "review_activation_gate_board.csv", index=False)
-    forward_paper_days = 0
+    forward_paper_days: int | dict[str, int] = 0
     if paper_dir:
         book_config_path = paper_dir / "book_config.json"
         paper_path = paper_dir / "paper_daily_pnl.parquet"
@@ -199,7 +248,7 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
             except (OSError, json.JSONDecodeError):
                 book_config = {}
             if str(book_config.get("book_kind", "")).upper() == "FORWARD":
-                forward_paper_days = _complete_forward_session_days(paper_dir)
+                forward_paper_days = _forward_session_days_by_strategy(paper_dir)
     gate_evidence = gate_evidence_status_board(
         activation,
         periods=periods,
@@ -239,7 +288,8 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
                          "validation": "validation" in labels, "lockbox": "lockbox" in labels,
                          "evidence_status": "ok" if {"research", "validation", "lockbox"}.issubset(labels) else "incomplete_history"})
     pd.DataFrame(coverage).to_csv(output_dir / "longitudinal_coverage_board.csv", index=False)
-    conflicts = pd.concat([daily_conflicts, execution_conflicts], ignore_index=True) if not daily_conflicts.empty or not execution_conflicts.empty else pd.DataFrame()
+    conflict_parts = [frame for frame in (daily_conflicts, execution_conflicts, holding_conflicts) if not frame.empty]
+    conflicts = pd.concat(conflict_parts, ignore_index=True) if conflict_parts else pd.DataFrame()
     conflicts.to_csv(output_dir / "longitudinal_conflicts.csv", index=False)
     source_rows = []
     for path, manifest in zip(runs, manifests):
@@ -331,6 +381,7 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
         "date_max": str(primary.trade_date.max().date()) if not primary.empty else None,
         "daily_conflict_count": int(len(daily_conflicts)),
         "execution_conflict_count": int(len(execution_conflicts)),
+        "holding_conflict_count": int(len(holding_conflicts)),
         "paper": paper_summary,
         "artifacts": {},
     }

@@ -109,6 +109,13 @@ _FILTER_PRESETS: dict[str, dict[str, object]] = {
         "display": "机构买入提示且净买额为正",
         "filters": [("inst_hint", "eq", True), ("net_buy_cny", "gt", 0)],
     },
+    "inst_buy_top30": {
+        "display": "机构买入且净买额位于逐日前 30%",
+        "type": "hybrid",
+        "filters": [("inst_hint", "eq", True), ("net_buy_cny", "gt", 0)],
+        "composite_type": "top_quantile",
+        "composite_params": {"column": "net_buy_cny", "quantile": 0.7, "direction": "high"},
+    },
     "s_grade": {
         "display": "S 级: 最佳原因 + 净买占比 > 10% + 净买额为正",
         "filters": [
@@ -123,27 +130,35 @@ _FILTER_PRESETS: dict[str, dict[str, object]] = {
     },
     "inst_buy_pos_neglect_hi": {
         "display": "机构买入 + 净买额为正 + 高忽视",
-        "filters": [
-            ("inst_hint", "eq", True),
-            ("net_buy_cny", "gt", 0),
-            ("net_buy_ratio", "gt", 2),
-        ],
+        "type": "hybrid",
+        "filters": [("inst_hint", "eq", True), ("net_buy_cny", "gt", 0)],
+        "composite_type": "neglect",
+        "composite_params": {"quantile": 0.3, "direction": "low"},
     },
     "net_buy_pos_neglect_hi": {
         "display": "净买额为正 + 高忽视（净买占比 2-10%）",
-        "filters": [
-            ("net_buy_cny", "gt", 0),
-            ("net_buy_ratio", "gt", 2),
-            ("net_buy_ratio", "lt", 30),
-        ],
+        "type": "hybrid",
+        "filters": [("net_buy_cny", "gt", 0)],
+        "composite_type": "neglect",
+        "composite_params": {"quantile": 0.3, "direction": "low"},
     },
     "best_reasons_neglect_hi": {
         "display": "最佳原因 + 净买额为正 + 低拥挤",
+        "type": "hybrid",
+        "filters": [("reason_text", "isin_best", None), ("net_buy_cny", "gt", 0)],
+        "composite_type": "neglect",
+        "composite_params": {"quantile": 0.3, "direction": "low"},
+    },
+    "s_grade_neglect_hi": {
+        "display": "S 级 + 低换手率前 30%",
+        "type": "hybrid",
         "filters": [
             ("reason_text", "isin_best", None),
+            ("net_buy_ratio", "gt", 10),
             ("net_buy_cny", "gt", 0),
-            ("net_buy_ratio", "gt", 2),
         ],
+        "composite_type": "neglect",
+        "composite_params": {"quantile": 0.3, "direction": "low"},
     },
     "union": {
         "display": "所有满足净买额>0的上榜事件",
@@ -248,11 +263,28 @@ def _apply_composite_filter(events: pd.DataFrame, composite_type: str, params: d
         col = "turnover_rate"
         if col in events.columns:
             valid = pd.to_numeric(events[col], errors="coerce")
-            threshold = valid.quantile(quantile)
+            if "trade_date" in events:
+                threshold = valid.groupby(events["trade_date"]).transform("quantile", quantile)
+            else:
+                threshold = valid.quantile(quantile)
             if direction == "low":
                 return events[valid <= threshold].copy()
             return events[valid >= threshold].copy()
         return events.copy()
+
+    if composite_type == "top_quantile":
+        column = str(params.get("column", "net_buy_cny"))
+        quantile = float(params.get("quantile", 0.7))
+        direction = str(params.get("direction", "high"))
+        if column not in events:
+            raise ValueError(f"top_quantile requires column: {column}")
+        valid = pd.to_numeric(events[column], errors="coerce")
+        if "trade_date" in events:
+            threshold = valid.groupby(events["trade_date"]).transform("quantile", quantile)
+        else:
+            threshold = valid.quantile(quantile)
+        mask = valid.ge(threshold) if direction == "high" else valid.le(threshold)
+        return events[mask].copy()
 
     if composite_type == "triple_day":
         min_consecutive = int(params.get("min_consecutive", 3))
@@ -647,8 +679,12 @@ def _rebrand_signals(
     """Override strategy_id and strategy_version on returned signals."""
     signals, daily = result
     signals = signals.copy()
+    daily = daily.copy()
     signals["strategy_id"] = strategy_id
     signals["strategy_version"] = strategy_version
+    if not daily.empty:
+        daily["strategy_id"] = strategy_id
+        daily["strategy_version"] = strategy_version
     return signals, daily
 
 
@@ -683,7 +719,7 @@ def build_lhb_inst_buy_top30(root: Path, start: str, end: str | None = None,
                              *, data_provider=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     return _rebrand_signals(
         "lhb_inst_buy_top30", "vendor_event_v1",
-         build_lhb_overlay(root, start, end, data_provider=data_provider, variant="inst_buy_enhanced"),
+         build_lhb_overlay(root, start, end, data_provider=data_provider, variant="inst_buy_top30"),
     )
 
 
@@ -699,7 +735,7 @@ def build_lhb_inst_buy_neglect_hi_variants(root: Path, start: str, end: str | No
                                           *, data_provider=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     return _rebrand_signals(
         "lhb_inst_buy_neglect_hi_variants", "vendor_event_v2",
-         build_lhb_overlay(root, start, end, data_provider=data_provider, variant="best_reasons_neglect_hi"),
+         build_lhb_overlay(root, start, end, data_provider=data_provider, variant="inst_buy_pos_neglect_hi"),
     )
 
 
@@ -715,7 +751,7 @@ def build_lhb_s_grade_neglect_hi(root: Path, start: str, end: str | None = None,
                                 *, data_provider=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     return _rebrand_signals(
         "lhb_s_grade_neglect_hi", "vendor_event_v1",
-         build_lhb_enhancement(root, start, end, data_provider=data_provider, variant="s_grade"),
+         build_lhb_enhancement(root, start, end, data_provider=data_provider, variant="s_grade_neglect_hi"),
     )
 
 

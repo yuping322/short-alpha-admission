@@ -20,6 +20,7 @@ from pathlib import Path
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 from .factor_utils import (
     attach_complete_industry,
@@ -113,9 +114,12 @@ def build_rolling_ic_fusion(
     Volatility risk control: 4-tier position sizing.
     Price limit filter: remove stocks near +/-9.5%.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

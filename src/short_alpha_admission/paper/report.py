@@ -12,6 +12,14 @@ from short_alpha_admission.market_data.contracts import contract_for
 from short_alpha_admission.paper.evidence import session_evidence_class
 
 
+def _read_csv_or_empty(path: Path) -> pd.DataFrame:
+    """Read an optional report input without failing on a zero-byte CSV."""
+    try:
+        return pd.read_csv(path)
+    except (OSError, ValueError):
+        return pd.DataFrame()
+
+
 def _esc(value: Any) -> str:
     if value is None:
         return ""
@@ -839,10 +847,10 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         health = pd.read_parquet(hp)
     sp = session_dir / "strategy_status.csv"
     if sp.exists():
-        status_df = pd.read_csv(sp)
+        status_df = _read_csv_or_empty(sp)
     dp = session_dir / "deviation_summary.csv"
     if dp.exists():
-        s = pd.read_csv(dp)
+        s = _read_csv_or_empty(dp)
         if not s.empty:
             summary_row = s.iloc[0].to_dict()
     sigp = session_dir / "signals.parquet"
@@ -1001,10 +1009,9 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
     for session_dir in session_dirs:
         status_path = session_dir / "strategy_status.csv"
         if status_path.exists():
-            try:
-                status_frames.append(pd.read_csv(status_path))
-            except (OSError, ValueError):
-                pass
+            status = _read_csv_or_empty(status_path)
+            if not status.empty:
+                status_frames.append(status)
         for artifact, key in (("research_signals.parquet", "research_signals"), ("research_observations.parquet", "research_observations")):
             path = session_dir / artifact
             if path.exists():
@@ -1028,7 +1035,7 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
     summary: dict[str, Any] = {}
     rp = book_dir / "paper_rollup_summary.csv"
     if rp.exists():
-        s = pd.read_csv(rp)
+        s = _read_csv_or_empty(rp)
         if not s.empty:
             summary = s.iloc[0].to_dict()
     manifest = {}
@@ -1102,7 +1109,7 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
         dp = sd / "deviation_summary.csv"
         summ = {}
         if dp.exists():
-            s = pd.read_csv(dp)
+            s = _read_csv_or_empty(dp)
             if not s.empty:
                 summ = s.iloc[0].to_dict()
         session_summaries.append([

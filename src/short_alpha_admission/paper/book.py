@@ -24,6 +24,18 @@ def strategy_card_hashes(project_root: Path, strategy_ids: list[str]) -> dict[st
     return {spec.strategy_id: sha256_file(spec.card_path) for spec in specs}
 
 
+def strategy_plugin_hashes(project_root: Path, strategy_ids: list[str]) -> dict[str, str]:
+    """Return the computation-plugin source contract for a frozen roster."""
+    specs = resolve_registry(project_root, strategy_ids)
+    hashes = {spec.strategy_id: str(spec.plugin_source_hash) for spec in specs}
+    missing = sorted(strategy_id for strategy_id, digest in hashes.items() if not digest)
+    if missing:
+        raise RuntimeError(
+            "strategy plugins do not expose a source hash: " + ", ".join(missing)
+        )
+    return hashes
+
+
 def _canonical_sha256(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -39,12 +51,27 @@ def read_book_closure(book: Path) -> dict:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {"status": "INVALID_CLOSURE", "reason": "invalid_json"}
-    orders_path = book / str(payload.get("cancelled_orders_path", "cancelled_at_cutover.csv"))
-    state_path = book / "state.json"
+    book_root = book.expanduser().resolve()
+    orders_path = (
+        book_root
+        / str(payload.get("cancelled_orders_path", "cancelled_at_cutover.csv"))
+    ).resolve()
+    state_path = book_root / "state.json"
     reasons = []
     if payload.get("status") != "CLOSED_AT_CUTOVER":
         reasons.append("invalid_status")
-    if not orders_path.is_file() or sha256_file(orders_path) != payload.get("cancelled_orders_sha256"):
+    try:
+        orders_path.relative_to(book_root)
+    except ValueError:
+        reasons.append("cancelled_orders_path_outside_book")
+        orders_path = None
+    if (
+        orders_path is not None
+        and (
+            not orders_path.is_file()
+            or sha256_file(orders_path) != payload.get("cancelled_orders_sha256")
+        )
+    ):
         reasons.append("cancelled_orders_hash_mismatch")
     source_state_present = bool(payload.get("source_state_present", True))
     if source_state_present:
@@ -176,7 +203,7 @@ def init_book(
     book.mkdir(parents=True, exist_ok=True)
     path = book_metadata_path(book)
     payload = {
-        "schema_version": "paper_book_config/1.3",
+        "schema_version": "paper_book_config/1.4",
         "book_kind": kind,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "profile_path": str(profile_path),
@@ -185,6 +212,7 @@ def init_book(
         "computation_source_sha256": computation_source_hash(project_root / "src"),
         "strategies": sorted(strategy_ids),
         "strategy_card_sha256": strategy_card_hashes(project_root, strategy_ids),
+        "strategy_plugin_source_sha256": strategy_plugin_hashes(project_root, strategy_ids),
         "first_eligible_trade_date": first_eligible_trade_date,
         "history_start": str(history_start)[:10] if history_start else None,
         "execution_contract": execution_contract,
@@ -193,7 +221,7 @@ def init_book(
     }
     if path.exists():
         existing = json.loads(path.read_text(encoding="utf-8"))
-        comparable = ("book_kind", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "first_eligible_trade_date", "history_start", "execution_contract",
+        comparable = ("book_kind", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "strategy_plugin_source_sha256", "first_eligible_trade_date", "history_start", "execution_contract",
                       "activation_policy_sha256")
         if any(existing.get(key) != payload.get(key) for key in comparable):
             raise FileExistsError(f"paper book is already frozen with another contract: {book}")
@@ -241,6 +269,11 @@ def require_book(
         raise RuntimeError("forward paper book does not freeze strategy cards; start a new book")
     if expected_cards and expected_cards != strategy_card_hashes(project_root, strategy_ids):
         raise RuntimeError("strategy card changed after book freeze; start a new book")
+    expected_plugins = payload.get("strategy_plugin_source_sha256")
+    if require_forward and not expected_plugins:
+        raise RuntimeError("forward paper book does not freeze strategy plugin source; start a new book")
+    if expected_plugins and expected_plugins != strategy_plugin_hashes(project_root, strategy_ids):
+        raise RuntimeError("strategy plugin source changed after book freeze; start a new book")
     if require_forward and activation_policy_path:
         if payload.get("activation_policy_sha256") != sha256_file(activation_policy_path.resolve()):
             raise RuntimeError("activation policy changed after book freeze; start a new book")

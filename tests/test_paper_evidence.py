@@ -3,21 +3,37 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from ops.paper_evidence_audit import classify_book
 from short_alpha_admission.paper.evidence import (
+    FORWARD_CONTEXT_ARTIFACTS,
     HISTORICAL_CATCHUP,
     SAME_DAY_FORWARD,
+    SESSION_ARTIFACTS,
+    forward_evidence_table,
     is_qualifying_forward_session,
     session_evidence_class,
 )
+from short_alpha_admission.infrastructure.files import sha256_file
 
 
 def _session(book: Path, trade_date: str, created_at: str) -> Path:
     session = book / "sessions" / f"trade_date={trade_date}"
     session.mkdir(parents=True)
+    for name in (*SESSION_ARTIFACTS, *FORWARD_CONTEXT_ARTIFACTS):
+        path = session / name
+        if name == "regime_check_manifest.json":
+            path.write_text(json.dumps({"status": "PASS"}), encoding="utf-8")
+        else:
+            path.write_bytes(name.encode())
     (session / "manifest.json").write_text(json.dumps({
         "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": trade_date,
         "created_at": created_at,
+        "artifacts": {
+            name: sha256_file(session / name)
+            for name in (*SESSION_ARTIFACTS, *FORWARD_CONTEXT_ARTIFACTS)
+        },
     }), encoding="utf-8")
     return session
 
@@ -30,6 +46,41 @@ def test_same_day_and_catchup_are_distinct_evidence(tmp_path: Path) -> None:
     assert session_evidence_class(catchup) == HISTORICAL_CATCHUP
     assert is_qualifying_forward_session(current)
     assert not is_qualifying_forward_session(catchup)
+
+
+def test_missing_declared_artifact_cannot_qualify(tmp_path: Path) -> None:
+    session = _session(
+        tmp_path / "book",
+        "2026-07-27",
+        "2026-07-27T19:00:00+08:00",
+    )
+    (session / "fills.parquet").unlink()
+
+    assert not is_qualifying_forward_session(session)
+
+
+def test_forward_evidence_counts_completed_strategy_sessions(tmp_path: Path) -> None:
+    first = _session(tmp_path / "book", "2026-07-27", "2026-07-27T19:00:00+08:00")
+    second = _session(tmp_path / "book", "2026-07-28", "2026-07-28T19:00:00+08:00")
+    for session, rows in (
+        (first, [
+            {"strategy_id": "alpha", "status": "READY"},
+            {"strategy_id": "beta", "status": "FAILED"},
+        ]),
+        (second, [
+            {"strategy_id": "alpha", "status": "NO_SIGNAL"},
+            {"strategy_id": "beta", "status": "DATA_BLOCKED"},
+        ]),
+    ):
+        pd.DataFrame(rows).to_csv(session / "strategy_status.csv", index=False)
+        manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
+        manifest["artifacts"]["strategy_status.csv"] = sha256_file(session / "strategy_status.csv")
+        (session / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    evidence = forward_evidence_table(tmp_path / "book").set_index("strategy_id")
+
+    assert evidence.loc["alpha", "complete_sessions"] == 2
+    assert evidence.loc["beta", "complete_sessions"] == 0
 
 
 def test_evidence_sidecar_is_bound_to_immutable_manifest(tmp_path: Path) -> None:

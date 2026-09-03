@@ -2,12 +2,14 @@
 
 ## 1. 作用
 
-Strategy card 是迁入后正式策略定义的登记源。公式、入选规则、持有期或 gate 语义改变时必须产生新版本；仅改变成本压测、运行日期或输出目录不产生新策略版本。
+Strategy Card 是迁入后正式策略定义的**接入说明书和版本合同**。它回答系统怎样运行、解释、限制和追踪这个策略，不负责重新证明外部策略是否有效。公式、参数、入选规则、股票池、持有期或进出场语义改变时必须产生新版本；仅改变成本压测、运行日期或输出目录不产生新策略版本。
 
-本文件中的 `status`、`minimum_decision` 和 `requested_role` 是 card 的治理/证据元数据，
+本文件中的 hypothesis、regime、历史 evidence、`status`、`minimum_decision` 和 `requested_role` 是推荐的治理/研究元数据，
 不是运行状态。运行状态只写入 Run manifest：事先 `READY/BLOCKED`、事中
 `SUCCEEDED/FAILED`、事后 `OK/REJECT/NO_DECISION`。外部研究完成前不进入本项目运行，
 也不会产生 `RESEARCH` 或 `LIVE` 阶段。
+
+策略级技术结论与运行状态分离：技术合同完整时可以记为 `INTEGRATION_READY`；具备统一 alpha、风险、容量和成本输入时可以记为 `OPTIMIZER_ELIGIBLE`；是否 `SELECTED/ACTIVE` 由 profile 或未来优化器决定。完整定义见 [策略接入与相似性治理](../docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。
 
 主键：`strategy_id + version`。进入 `import_validation` 后该版本不可修改，只能派生新版本。
 
@@ -87,20 +89,24 @@ ownership:
   notes: focused beta_mom5 + limit_hot + low_turn alpha
 ```
 
-## 3. 必需字段组
+## 3. 接入字段与推荐元数据
 
-| 字段组 | 必需内容 |
-|---|---|
-| identity | schema_version, strategy_id, version, display_name, status |
-| hypothesis | economic_logic, expected_edge, falsification |
-| signal_definition | beta, alpha, selection, side, hold_days, rebalance |
-| regime | expected, forbidden |
-| execution | decision_time, entry_model, participation, reject renormalization |
-| data | 每个数据源及 known_at、PIT 风险 |
-| evidence | 外部来源、最终证据 ID、代码版本、experiment family、trial census 状态、三段日期 |
-| defects | 至少一个预期缺点；若声称没有，card 拒绝 |
-| admission | minimum decision、requested role 和 hard blocks |
-| ownership | owner、created_at、code/artifact entrypoint |
+下表区分技术接入所需字段和研究/治理推荐字段。当前代码的 `load_card` 只硬校验 `strategy_id + version`，运行前还会核对 hold days、entry model、role 和部分风险上限；因此“Schema 推荐”不应被误读为当前程序已经逐字段强制执行。
+
+| 字段组 | 技术接入级别 | 内容 |
+|---|---|---|
+| identity | 必需 | schema_version, strategy_id, version, display_name |
+| signal_definition | 必需 | selection/score语义、side、hold_days、rebalance、股票池 |
+| execution | 必需 | decision_time、entry_model、允许的退出语义、participation、reject renormalization |
+| data | 必需 | 每个数据源及 known_at、PIT 风险 |
+| risk_budget | 必需 | 适用的单策略/单票/行业/容量硬上限；无上限时显式声明 |
+| lineage | 必需 | experiment/family ID、父版本、参数档案或代码版本 |
+| ownership | 必需 | owner、created_at、code/artifact entrypoint |
+| hypothesis | 推荐 | economic_logic、expected_edge、falsification |
+| regime | 推荐 | expected、forbidden |
+| evidence | 推荐 | 外部证据 ID、trial census 状态、research/validation/lockbox 日期与指标 |
+| expected_defects | 推荐 | 已知缺点和可监控指标；缺失降低治理信息，不阻止技术接入 |
+| admission | 兼容元数据 | minimum decision、requested role、历史 hard blocks；不等于技术接入或优化选择 |
 
 ## 4. Enum
 
@@ -144,10 +150,12 @@ Card 本身不推进运行状态，也不提供 live 生命周期。每次运行
 三个阶段分别写入状态；`Promote/Watch/Reject/DataBlocked` 只允许出现在兼容的
 `decision_table` 证据明细中，不能写入运行总状态。
 
+`Promote/Watch/Reject` 也不应再作为“能否进入系统”的唯一结论。新接入流程使用 `INTEGRATION_READY/BLOCKED`，统一 alpha 输入完整后使用 `OPTIMIZER_ELIGIBLE`，最终 `SELECTED/ACTIVE` 由组合层产生。
+
 `Gate` 不属于普通持仓 requested role。纯开关使用独立 `gate_id + gate_version` 登记并进入 `gate_review_board`；策略引用或修改 gate 时，策略版本仍必须更新。`Watch` 是评审结论，不是策略角色。
 
 ## 8. 校验
 
-硬错误：ID/版本重复、日期重叠或倒序、known_at 缺失、无 falsification、无 defects、lockbox 与研究期重叠、entry 早于数据可知时间。
+技术接入硬错误：ID/版本冲突、hold days 或 entry model 与 runtime 不一致、known_at/decision_at 无法满足 PIT、输入或参数无法冻结、信号语义不明确、entry 早于数据可知时间、风险上限非法、精确重复实现使用不同身份注册。
 
-警告：requested Core 但容量未知、Overlay 未声明语义、正式数据源使用个人绝对路径、owner/entrypoint 不存在。
+研究/治理警告：无 falsification、无 defects、trial census 缺失、研究日期缺失、requested Core 但容量未知、Overlay 未声明语义。正式数据源使用个人绝对路径或 owner/entrypoint 不存在仍属于技术错误。

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 import pandas as pd
@@ -36,6 +37,40 @@ class ExecutionConfig:
     stop_loss_pct: float = 0.0
     trailing_stop_pct: float = 0.0
 
+    def __post_init__(self) -> None:
+        numeric_bounds = (
+            ("one_way_cost", self.one_way_cost, 0.0, 1.0),
+            ("capital_base_cny", self.capital_base_cny, 0.0, None),
+            ("min_amount_cny", self.min_amount_cny, 0.0, None),
+            ("max_open_gap", self.max_open_gap, 0.0, 1.0),
+            ("participation_rate", self.participation_rate, 0.0, 1.0),
+            ("fixed_slippage_bps", self.fixed_slippage_bps, 0.0, 10000.0),
+            ("stop_loss_pct", self.stop_loss_pct, 0.0, 1.0),
+            ("trailing_stop_pct", self.trailing_stop_pct, 0.0, 1.0),
+        )
+        for name, value, lower, upper in numeric_bounds:
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be finite")
+            if name in {"capital_base_cny", "participation_rate"}:
+                if value <= lower:
+                    raise ValueError(f"{name} must be positive")
+            elif value < lower:
+                raise ValueError(f"{name} must be non-negative")
+            if upper is not None and value > upper:
+                raise ValueError(f"{name} must be <= {upper}")
+            if name in {"stop_loss_pct", "trailing_stop_pct"} and value >= upper:
+                raise ValueError(f"{name} must be < {upper}")
+            if name in {"one_way_cost", "max_open_gap", "fixed_slippage_bps"} and value >= upper:
+                raise ValueError(f"{name} must be < {upper}")
+        if self.entry_model not in {"next_open", "next_vwap", "next_close"}:
+            raise ValueError(f"unsupported entry model: {self.entry_model}")
+        if self.slippage_mode not in {"adv", "fixed", "none"}:
+            raise ValueError(f"unsupported slippage mode: {self.slippage_mode}")
+        if isinstance(self.max_exit_delay, bool) or not isinstance(self.max_exit_delay, int) or self.max_exit_delay < 0:
+            raise ValueError("max_exit_delay must be a non-negative integer")
+        if isinstance(self.lot_size, bool) or not isinstance(self.lot_size, int) or self.lot_size <= 0:
+            raise ValueError("lot_size must be a positive integer")
+
 
 
 def _estimate_slippage_bps(adv_percentile: float) -> int:
@@ -59,12 +94,30 @@ def _estimate_slippage_bps(adv_percentile: float) -> int:
     return 80
 
 
-def _next_bar(prices: pd.DataFrame, config: ExecutionConfig | None = None) -> pd.DataFrame:
+def _open_dates(prices: pd.DataFrame, calendar: pd.DataFrame | pd.Series | None) -> pd.DatetimeIndex:
+    if calendar is None:
+        values = prices["trade_date"]
+    elif isinstance(calendar, pd.DataFrame):
+        if "trade_date" not in calendar:
+            raise ValueError("execution calendar requires trade_date")
+        values = calendar["trade_date"]
+        if "is_open" in calendar:
+            values = values.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1)]
+    else:
+        values = calendar
+    dates = pd.to_datetime(values, errors="coerce")
+    return pd.DatetimeIndex(dates.dropna().unique()).sort_values()
+
+
+def _next_bar(
+    prices: pd.DataFrame,
+    config: ExecutionConfig | None = None,
+    calendar: pd.DataFrame | pd.Series | None = None,
+) -> pd.DataFrame:
     p = require_unique(prices.copy(), ["stock_code", "trade_date"], "execution price panel")
     p = p.sort_values(["stock_code", "trade_date"])
     if "amount_cny" not in p and "amount" in p:
         p["amount_cny"] = p["amount"]
-    grouped = p.groupby("stock_code", group_keys=False)
     next_columns = {
         "trade_date": "entry_date",
         "open": "entry_open",
@@ -76,10 +129,16 @@ def _next_bar(prices: pd.DataFrame, config: ExecutionConfig | None = None) -> pd
         "down_limit": "entry_down_limit",
         "is_st_static": "entry_is_st_static",
     }
+    open_dates = _open_dates(p, calendar)
+    next_session = pd.Series(open_dates[1:].to_numpy(), index=open_dates[:-1])
+    p["entry_date"] = pd.to_datetime(p["trade_date"], errors="coerce").map(next_session)
+    available = [source for source in next_columns if source != "trade_date" and source in p.columns]
+    next_bars = p[["stock_code", "trade_date", *available]].rename(
+        columns={"trade_date": "entry_date", **{source: next_columns[source] for source in available}},
+    )
+    p = p.merge(next_bars, on=["stock_code", "entry_date"], how="left", validate="many_to_one")
     for source, target in next_columns.items():
-        if source in p.columns:
-            p[target] = grouped[source].shift(-1)
-        else:
+        if target not in p:
             p[target] = np.nan
     p["signal_amount_cny"] = pd.to_numeric(p["amount_cny"], errors="coerce")
     p["signal_adv20_cny"] = (
@@ -120,11 +179,17 @@ def _next_bar(prices: pd.DataFrame, config: ExecutionConfig | None = None) -> pd
                "adv_percentile", "slippage_bps", "adaptive_min_amount_cny"]]
 
 
-def apply_execution(signals: pd.DataFrame, prices: pd.DataFrame, config: ExecutionConfig) -> pd.DataFrame:
+def apply_execution(
+    signals: pd.DataFrame,
+    prices: pd.DataFrame,
+    config: ExecutionConfig,
+    *,
+    calendar: pd.DataFrame | pd.Series | None = None,
+) -> pd.DataFrame:
     """Apply T+1 tradability and finite ADV capacity without changing signals."""
     if signals.empty:
         return signals.copy()
-    bars = _next_bar(prices, config)
+    bars = _next_bar(prices, config, calendar)
     out = signals.merge(
         bars,
         left_on=["stock_code", "signal_date"],
@@ -174,9 +239,9 @@ def apply_execution(signals: pd.DataFrame, prices: pd.DataFrame, config: Executi
     if "side" in out.columns:
         _is_long = out["side"].str.lower() == "long"
         _is_short = out["side"].str.lower() == "short"
-        reject(_is_long & (out["open_gap"] < -config.max_open_gap), "GAP_TOO_HIGH")
-        reject(_is_short & (out["open_gap"] > config.max_open_gap), "GAP_TOO_HIGH")
-        reject(~_is_long & ~_is_short & (out["open_gap"].abs() > config.max_open_gap), "GAP_TOO_HIGH")
+        reject(_is_long & (out["open_gap"] > config.max_open_gap), "GAP_TOO_HIGH")
+        reject(_is_short & (out["open_gap"] < -config.max_open_gap), "GAP_TOO_HIGH")
+        reject(~_is_long & ~_is_short, "UNSUPPORTED_SIDE")
     else:
         reject(out["open_gap"].abs() > config.max_open_gap, "GAP_TOO_HIGH")
     # ── Signal-level gap-up protection (方向二) ──
@@ -233,6 +298,8 @@ def apply_execution(signals: pd.DataFrame, prices: pd.DataFrame, config: Executi
     ).clip(lower=0.0, upper=1.0)
     out["notional_fill_ratio"] = out["fill_ratio"]
     reject(out["requested_shares"].le(0), "LOT_TOO_SMALL")
+    reject(out["filled_shares"].le(0), "ZERO_CAPACITY_LOT")
+    out.loc[~out["can_enter"], ["filled_shares", "filled_notional", "filled_weight"]] = 0.0
     out["entry_cost"] = out["filled_weight"] * config.one_way_cost
     out["exit_cost"] = out["filled_weight"] * config.one_way_cost
     if config.slippage_mode not in {"adv", "fixed", "none"}:

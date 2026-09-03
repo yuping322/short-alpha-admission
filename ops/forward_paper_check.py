@@ -16,8 +16,18 @@ import pandas as pd
 PROJECT = Path(__file__).resolve().parents[1]
 from short_alpha_admission.artifacts import computation_source_hash, source_tree_hash
 from short_alpha_admission.infrastructure.files import sha256_file
-from short_alpha_admission.paper.book import read_book_closure, strategy_card_hashes
-from short_alpha_admission.paper.evidence import SAME_DAY_FORWARD, session_evidence_class
+from short_alpha_admission.paper.book import (
+    read_book_closure,
+    strategy_card_hashes,
+    strategy_plugin_hashes,
+)
+from short_alpha_admission.paper.evidence import (
+    FORWARD_CONTEXT_ARTIFACTS,
+    SAME_DAY_FORWARD,
+    SESSION_ARTIFACTS,
+    session_artifact_issues,
+    session_evidence_class,
+)
 
 
 def _frame(path: Path) -> pd.DataFrame:
@@ -40,14 +50,8 @@ def _model_filled_notional(fills: pd.DataFrame) -> pd.Series:
     return covered.clip(lower=0.0).where(covered.le(requested), requested)
 
 
-_SESSION_ARTIFACTS = (
-    "data_health.parquet", "strategy_status.csv", "signals.parquet",
-    "planned_orders.parquet", "fills.parquet", "holdings.parquet",
-    "daily_pnl.parquet", "portfolio_daily_pnl.parquet", "deviation_summary.csv",
-)
-_FORWARD_CONTEXT_ARTIFACTS = (
-    "regime_snapshot.json", "activation_candidate_plan.csv", "regime_check_manifest.json",
-)
+_SESSION_ARTIFACTS = SESSION_ARTIFACTS
+_FORWARD_CONTEXT_ARTIFACTS = FORWARD_CONTEXT_ARTIFACTS
 
 
 def _session_integrity(book: Path, sessions: list[Path], book_kind: str) -> dict[str, object]:
@@ -57,19 +61,12 @@ def _session_integrity(book: Path, sessions: list[Path], book_kind: str) -> dict
     qualifying_forward = 0
     evidence_class_counts: dict[str, int] = {}
     for session in sessions:
+        issue_start = len(issues)
         evidence_class = session_evidence_class(session)
         evidence_class_counts[evidence_class] = evidence_class_counts.get(evidence_class, 0) + 1
         missing = [name for name in _SESSION_ARTIFACTS if not (session / name).is_file()]
         if str(book_kind).upper() == "FORWARD":
             missing.extend(name for name in _FORWARD_CONTEXT_ARTIFACTS if not (session / name).is_file())
-            regime_manifest_path = session / "regime_check_manifest.json"
-            if regime_manifest_path.is_file():
-                try:
-                    regime_payload = json.loads(regime_manifest_path.read_text(encoding="utf-8"))
-                    if regime_payload.get("status") == "BLOCK":
-                        issues.append({"session": session.name, "reason": "regime_data_blocked"})
-                except (OSError, json.JSONDecodeError):
-                    issues.append({"session": session.name, "reason": "invalid_regime_manifest"})
         manifest_path = session / "manifest.json"
         manifest = {}
         if not manifest_path.is_file():
@@ -79,17 +76,15 @@ def _session_integrity(book: Path, sessions: list[Path], book_kind: str) -> dict
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 issues.append({"session": session.name, "reason": "invalid_manifest"})
-            artifact_hashes = manifest.get("artifacts", {}) or {}
-            required_hashes = list(_SESSION_ARTIFACTS)
-            if str(book_kind).upper() == "FORWARD":
-                required_hashes.extend(_FORWARD_CONTEXT_ARTIFACTS)
-            missing_hashes = [name for name in required_hashes if name not in artifact_hashes]
-            if missing_hashes:
-                issues.append({"session": session.name, "reason": "missing_artifact_hashes", "artifacts": missing_hashes})
-            for name, expected in artifact_hashes.items():
-                artifact = session / name
-                if artifact.is_file() and sha256_file(artifact) != str(expected):
-                    issues.append({"session": session.name, "reason": "artifact_hash_mismatch", "artifact": name})
+            else:
+                issues.extend(
+                    {"session": session.name, **issue}
+                    for issue in session_artifact_issues(
+                        session,
+                        manifest,
+                        require_forward_context=str(book_kind).upper() == "FORWARD",
+                    )
+                )
         manifest_date = str(manifest.get("trade_date", ""))[:10]
         session_date = session.name.removeprefix("trade_date=")[:10]
         if manifest_date and manifest_date != session_date:
@@ -98,11 +93,7 @@ def _session_integrity(book: Path, sessions: list[Path], book_kind: str) -> dict
             issues.append({"session": session.name, "reason": "non_complete_session", "status": manifest.get("status")})
         if missing:
             issues.append({"session": session.name, "reason": "missing_artifacts", "artifacts": sorted(set(missing))})
-        elif not any(item.get("session") == session.name and item.get("reason") in {
-            "invalid_manifest", "artifact_hash_mismatch", "missing_artifact_hashes",
-            "manifest_date_mismatch", "non_complete_session", "regime_data_blocked",
-            "invalid_regime_manifest",
-        } for item in issues):
+        if len(issues) == issue_start:
             complete += 1
             if str(book_kind).upper() == "FORWARD" and evidence_class == SAME_DAY_FORWARD:
                 qualifying_forward += 1
@@ -219,6 +210,20 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
     except Exception:
         actual_cards = None
     cards_match = expected_cards == actual_cards if expected_cards else None
+    expected_plugins = config.get("strategy_plugin_source_sha256")
+    try:
+        actual_plugins = (
+            strategy_plugin_hashes(project_root, list(config.get("strategies") or []))
+            if expected_plugins
+            else None
+        )
+    except Exception:
+        actual_plugins = None
+    plugins_match = (
+        expected_plugins == actual_plugins
+        if expected_plugins is not None
+        else None
+    )
     policy_path_value = config.get("activation_policy_path")
     expected_policy = str(config.get("activation_policy_sha256", ""))
     policy_path = Path(policy_path_value).expanduser() if policy_path_value else None
@@ -238,6 +243,8 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
         status = "INVALID_COMPUTATION"
     elif cards_match is False:
         status = "INVALID_CARDS"
+    elif plugins_match is False:
+        status = "INVALID_PLUGIN_SOURCE"
     elif policy_match is False:
         status = "INVALID_POLICY"
     elif integrity["status"] == "NOT_READY":
@@ -265,6 +272,9 @@ def build_book_status(book: Path, project_root: Path = PROJECT) -> dict[str, obj
         "expected_strategy_card_sha256": expected_cards,
         "actual_strategy_card_sha256": actual_cards,
         "strategy_cards_match": cards_match,
+        "expected_strategy_plugin_source_sha256": expected_plugins,
+        "actual_strategy_plugin_source_sha256": actual_plugins,
+        "strategy_plugins_match": plugins_match,
         "activation_policy_path": str(policy_path) if policy_path else None,
         "expected_activation_policy_sha256": expected_policy or None,
         "actual_activation_policy_sha256": sha256_file(policy_path) if policy_path and policy_path.exists() else None,

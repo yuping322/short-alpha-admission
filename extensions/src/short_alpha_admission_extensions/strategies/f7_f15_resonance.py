@@ -28,6 +28,7 @@ import pandas as pd
 from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 from .factor_utils import merge_required_features
 from .strategy_utils import calendar_lookback_date
@@ -73,12 +74,15 @@ def build_f7_f15_resonance(
     daily : pd.DataFrame
         Per-date summary (n_names, strategy_id, etc.).
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     lb_start = calendar_lookback_date(start, _WARMUP_LOOKBACK)
     request = DataRequest.build(start=lb_start, end=end, stock_codes=codes)
 
     # ── Load stock_daily for F7 (close, high) ──
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

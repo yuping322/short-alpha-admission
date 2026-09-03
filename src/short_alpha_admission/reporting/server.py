@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import mimetypes
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import unquote, urlsplit
 
 
@@ -13,6 +15,7 @@ class _Handler(BaseHTTPRequestHandler):
     packet_name: str
     expected_run_id: str
     notes_lock = threading.Lock()
+    max_note_bytes = 64 * 1024
 
     def log_message(self, format: str, *args: object) -> None:
         print(f"review-server: {format % args}")
@@ -57,13 +60,22 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > self.max_note_bytes:
+                raise ValueError(f"request body must be 1..{self.max_note_bytes} bytes")
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("Content-Type must be application/json")
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("request payload must be an object")
             required = ["note_id", "run_id", "reviewer", "action", "comment", "created_at"]
             missing = [key for key in required if not payload.get(key)]
             if missing:
                 raise ValueError(f"missing fields: {', '.join(missing)}")
             if payload["run_id"] != self.expected_run_id:
                 raise ValueError("note run_id does not match served packet")
+            for key in required:
+                if len(str(payload[key])) > 10_000:
+                    raise ValueError(f"field is too long: {key}")
             notes = self.packet_root / self.packet_name / "review_notes.jsonl"
             with self.notes_lock, notes.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
@@ -82,7 +94,24 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
 
+class _LoopbackThreadingHTTPServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
+
+
 def serve(packet: Path, host: str = "127.0.0.1", port: int = 8765) -> None:
+    normalized_host = host.strip().strip("[]")
+    if normalized_host != "localhost":
+        try:
+            if not ipaddress.ip_address(normalized_host).is_loopback:
+                raise ValueError("review server may bind only to a loopback address")
+        except ValueError as exc:
+            if "loopback" in str(exc):
+                raise
+            raise ValueError("review server host must be localhost or a loopback IP") from exc
     packet = packet.expanduser().resolve()
     if not (packet / "index.html").exists():
         raise FileNotFoundError(f"review packet is missing index.html: {packet}")
@@ -91,7 +120,7 @@ def serve(packet: Path, host: str = "127.0.0.1", port: int = 8765) -> None:
     handler.packet_name = packet.name
     manifest = json.loads((packet / "review_manifest.json").read_text(encoding="utf-8"))
     handler.expected_run_id = str(manifest["source_run_id"])
-    server = ThreadingHTTPServer((host, port), handler)
+    server = _LoopbackThreadingHTTPServer((host, port), handler)
     print(f"Review packet: http://{host}:{port}/{packet.name}/index.html")
     print("Press Ctrl-C to stop. Notes are appended to review_notes.jsonl.")
     try:

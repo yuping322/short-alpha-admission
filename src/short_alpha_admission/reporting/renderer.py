@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .builder import REPORT_VERSION
-from .source import json_safe
+from .source import json_safe, validate_strategy_id
 
 
 def _esc(value: Any) -> str:
@@ -313,6 +313,7 @@ def _quality_page(views: dict[str, Any]) -> str:
 
 
 def render_packet(views: dict[str, Any], output_dir: Path) -> Path:
+    strategy_ids = [validate_strategy_id(item.get("strategy_id")) for item in views["strategies"]]
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "strategy").mkdir(exist_ok=True)
     (output_dir / "assets").mkdir(exist_ok=True)
@@ -324,8 +325,10 @@ def render_packet(views: dict[str, Any], output_dir: Path) -> Path:
     (output_dir / "execution.html").write_text(_execution_page(views), encoding="utf-8")
     (output_dir / "overlap.html").write_text(_overlap_page(views), encoding="utf-8")
     (output_dir / "data_quality.html").write_text(_quality_page(views), encoding="utf-8")
-    for strategy in views["strategies"]:
-        (output_dir / "strategy" / f'{strategy["strategy_id"]}.html').write_text(_strategy_page(views, strategy), encoding="utf-8")
+    for strategy, strategy_id in zip(views["strategies"], strategy_ids):
+        (output_dir / "strategy" / f"{strategy_id}.html").write_text(
+            _strategy_page(views, strategy), encoding="utf-8"
+        )
     notes = output_dir / "review_notes.jsonl"
     notes.touch(exist_ok=True)
     review_manifest = {

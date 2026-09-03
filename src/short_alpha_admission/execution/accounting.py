@@ -6,21 +6,32 @@ import pandas as pd
 from short_alpha_admission.data import require_unique
 
 
-def _exit_tradable(bar: pd.Series, block_limit_down: bool = True, block_suspended: bool = True) -> bool:
+def _exit_tradable(
+    bar: pd.Series,
+    side: str = "long",
+    block_limit_down: bool = True,
+    block_suspended: bool = True,
+) -> bool:
+    if not bool(bar.get("_has_market_bar", True)):
+        return False
     volume = pd.to_numeric(pd.Series([bar.get("volume")]), errors="coerce").iloc[0]
     if block_suspended and pd.notna(volume) and volume <= 0:
         return False
-    down_limit = pd.to_numeric(pd.Series([bar.get("down_limit")]), errors="coerce").iloc[0]
     close = pd.to_numeric(pd.Series([bar.get("close")]), errors="coerce").iloc[0]
+    if str(side).lower() == "short":
+        up_limit = pd.to_numeric(pd.Series([bar.get("up_limit")]), errors="coerce").iloc[0]
+        return not (block_limit_down and pd.notna(up_limit) and pd.notna(close) and close >= up_limit * 0.999)
+    down_limit = pd.to_numeric(pd.Series([bar.get("down_limit")]), errors="coerce").iloc[0]
     return not (block_limit_down and pd.notna(down_limit) and pd.notna(close) and close <= down_limit * 1.001)
 
 
 def _check_stop_loss(
     close: float,
     entry_price: float,
-    peak_close: float,
+    favorable_close: float,
     stop_loss_pct: float,
     trailing_stop_pct: float,
+    side: str = "long",
 ) -> str | None:
     """Return stop-loss exit status if triggered, None otherwise.
 
@@ -37,13 +48,56 @@ def _check_stop_loss(
     trailing_stop_pct : float
         Trailing stop threshold as fraction (e.g. 0.05 = 5% drop from peak).
     """
-    if stop_loss_pct > 0 and entry_price > 0:
-        if close <= entry_price * (1.0 - stop_loss_pct):
+    if str(side).lower() == "short":
+        if stop_loss_pct > 0 and entry_price > 0 and close >= entry_price * (1.0 + stop_loss_pct):
             return "stop_loss"
-    if trailing_stop_pct > 0 and peak_close > 0:
-        if close <= peak_close * (1.0 - trailing_stop_pct):
+        if trailing_stop_pct > 0 and favorable_close > 0 and close >= favorable_close * (1.0 + trailing_stop_pct):
+            return "trailing_stop"
+    else:
+        if stop_loss_pct > 0 and entry_price > 0 and close <= entry_price * (1.0 - stop_loss_pct):
+            return "stop_loss"
+        if trailing_stop_pct > 0 and favorable_close > 0 and close <= favorable_close * (1.0 - trailing_stop_pct):
             return "trailing_stop"
     return None
+
+
+def _open_session_dates(prices: pd.DataFrame, calendar: pd.DataFrame | pd.Series | None) -> pd.DatetimeIndex:
+    if calendar is None:
+        values = prices["trade_date"]
+    elif isinstance(calendar, pd.DataFrame):
+        if "trade_date" not in calendar:
+            raise ValueError("accounting calendar requires trade_date")
+        values = calendar["trade_date"]
+        if "is_open" in calendar:
+            values = values.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1)]
+    else:
+        values = calendar
+    dates = pd.to_datetime(values, errors="coerce")
+    return pd.DatetimeIndex(dates.dropna().unique()).sort_values()
+
+
+def _session_bars(
+    stock_prices: pd.DataFrame,
+    sessions: pd.DatetimeIndex,
+    entry_date: pd.Timestamp,
+    entry_price: float,
+) -> pd.DataFrame:
+    dates = sessions[sessions >= pd.Timestamp(entry_date).normalize()]
+    if dates.empty:
+        return pd.DataFrame()
+    source = stock_prices.copy()
+    source["trade_date"] = pd.to_datetime(source["trade_date"], errors="coerce").dt.normalize()
+    source["_has_market_bar"] = True
+    bars = pd.DataFrame({"trade_date": dates}).merge(
+        source, on="trade_date", how="left", validate="one_to_one",
+    )
+    bars["_has_market_bar"] = bars["_has_market_bar"].fillna(False).astype(bool)
+    bars["stock_code"] = bars.get("stock_code", pd.Series(index=bars.index, dtype=object)).ffill().bfill()
+    close = pd.to_numeric(bars.get("close"), errors="coerce")
+    bars["close"] = close.ffill().fillna(float(entry_price))
+    if "volume" in bars:
+        bars.loc[~bars["_has_market_bar"], "volume"] = 0.0
+    return bars
 
 
 def daily_pnl(
@@ -53,6 +107,7 @@ def daily_pnl(
     max_exit_delay: int = 5,
     block_exit_limit_down: bool = True,
     block_exit_suspended: bool = True,
+    calendar: pd.DataFrame | pd.Series | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build a no-leverage rolling-tranche ledger from actual filled orders.
 
@@ -64,6 +119,7 @@ def daily_pnl(
         return pd.DataFrame(), pd.DataFrame()
     p = require_unique(prices.copy(), ["stock_code", "trade_date"], "accounting price panel")
     p = p.sort_values(["stock_code", "trade_date"])
+    sessions = _open_session_dates(p, calendar)
     price_by_stock = {
         code: group.reset_index(drop=True)
         for code, group in p.groupby("stock_code", sort=False)
@@ -74,36 +130,43 @@ def daily_pnl(
         stock_prices = price_by_stock.get(order.stock_code)
         if stock_prices is None:
             continue
-        start_index = stock_prices["trade_date"].searchsorted(order.entry_date, side="left")
-        desired_end = start_index + int(order.hold_days)
-        bars = stock_prices.iloc[start_index:desired_end].copy()
+        entry_price = float(order.entry_price)
+        side = str(order.get("side", "long")).lower()
+        bars = _session_bars(stock_prices, sessions, order.entry_date, entry_price)
         if len(bars) == 0:
             continue
-        is_open_at_end = len(bars) < int(order.hold_days)
-        exit_status = "open_at_end" if is_open_at_end else "scheduled"
-        delay = 0
-        while (not is_open_at_end and len(bars) and
-               not _exit_tradable(bars.iloc[-1], block_exit_limit_down, block_exit_suspended) and
-               delay < max_exit_delay):
-            next_index = desired_end + delay
-            if next_index >= len(stock_prices):
-                exit_status = "open_at_end"
-                break
-            bars = stock_prices.iloc[start_index:next_index + 1].copy()
-            delay += 1
-        if exit_status != "open_at_end" and len(bars) and not _exit_tradable(bars.iloc[-1], block_exit_limit_down, block_exit_suspended):
-            exit_status = "forced_exit_after_delay"
-        elif exit_status != "open_at_end" and delay:
-            exit_status = "delayed_exit"
+        scheduled_exit_index = int(order.hold_days) - 1
+        exit_bar_index = min(len(bars) - 1, scheduled_exit_index)
+        if len(bars) <= scheduled_exit_index:
+            exit_status = "open_at_end"
+        elif _exit_tradable(
+            bars.iloc[scheduled_exit_index], side, block_exit_limit_down, block_exit_suspended,
+        ):
+            exit_status = "scheduled"
+            exit_bar_index = scheduled_exit_index
+        else:
+            last_allowed = min(len(bars) - 1, scheduled_exit_index + max_exit_delay)
+            executable = next(
+                (index for index in range(scheduled_exit_index + 1, last_allowed + 1)
+                 if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
+                None,
+            )
+            if executable is not None:
+                exit_status = "delayed_exit"
+                exit_bar_index = executable
+            else:
+                exit_status = "scheduled_exit_pending_untradable"
+                exit_bar_index = len(bars) - 1
 
         # ── Read stop-loss parameters from execution output ──
         stop_loss_pct = float(order.get("stop_loss_pct", 0.0))
         trailing_stop_pct = float(order.get("trailing_stop_pct", 0.0))
 
-        tranche_id = f"{order.strategy_id}:{order.strategy_version}:{order.signal_date:%Y%m%d}:{order.stock_code}:{sequence}"
-        entry_price = float(order.entry_price)
+        tranche_id = str(order.get(
+            "tranche_id",
+            f"{order.strategy_id}:{order.strategy_version}:{order.signal_date:%Y%m%d}:{order.stock_code}:{sequence}",
+        ))
         previous_price = entry_price
-        peak_close = entry_price
         if cost is not None:
             entry_cost_rate = exit_cost_rate = float(cost)
         else:
@@ -113,28 +176,23 @@ def daily_pnl(
         # Keep enough subsequent bars to model a stop observed at a close. A
         # stop can never fill on that same close: its earliest executable bar
         # is the following tradable session.
-        scheduled_exit_index = len(bars) - 1
-        extra_end = min(len(stock_prices), len(bars) + max_exit_delay + 1)
-        bars = stock_prices.iloc[start_index:start_index + extra_end].copy()
-        exit_bar_index = scheduled_exit_index
-        exit_override = False
         stop_trigger_date = pd.NaT
         stop_exit_reason = ""
-
-        for day_index, (_, bar) in enumerate(bars.iterrows()):
+        favorable_close = entry_price
+        for day_index in range(min(scheduled_exit_index, len(bars))):
+            bar = bars.iloc[day_index]
             close = float(bar.close)
-            peak_close = max(peak_close, close)
-
-            # ── Check stop-loss / trailing-stop ──
-            stop_triggered = _check_stop_loss(close, entry_price, peak_close, stop_loss_pct, trailing_stop_pct)
-            is_last_scheduled = day_index == scheduled_exit_index
-            if stop_triggered and not exit_override and day_index <= scheduled_exit_index:
+            favorable_close = min(favorable_close, close) if side == "short" else max(favorable_close, close)
+            stop_triggered = _check_stop_loss(
+                close, entry_price, favorable_close, stop_loss_pct, trailing_stop_pct, side,
+            )
+            if stop_triggered:
                 stop_trigger_date = bar.trade_date
                 first_exit = day_index + 1
                 last_exit = min(len(bars) - 1, first_exit + max_exit_delay)
                 executable = next(
                     (index for index in range(first_exit, last_exit + 1)
-                     if _exit_tradable(bars.iloc[index], block_exit_limit_down, block_exit_suspended)),
+                     if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
                     None,
                 )
                 if executable is None:
@@ -147,14 +205,17 @@ def daily_pnl(
                     exit_status = stop_triggered if executable == first_exit else f"{stop_triggered}_delayed"
                     exit_bar_index = executable
                     stop_exit_reason = "next_tradable_bar"
-                exit_override = True
+                break
 
-            # Only exit if this is the exit bar
-            is_exit = is_last_scheduled if not exit_override else (
-                day_index == exit_bar_index and not exit_status.endswith("pending_untradable")
-            )
+        pending_exit = exit_status == "open_at_end" or exit_status.endswith("pending_untradable")
+        final_ledger_index = len(bars) - 1 if pending_exit else exit_bar_index
+        recorded_exit_date = pd.NaT if pending_exit else bars.iloc[exit_bar_index].trade_date
+        for day_index, (_, bar) in enumerate(bars.iloc[:final_ledger_index + 1].iterrows()):
+            close = float(bar.close)
+            is_exit = day_index == exit_bar_index and not pending_exit
 
-            gross_return = close / previous_price - 1 if previous_price else np.nan
+            price_return = close / previous_price - 1 if previous_price else np.nan
+            gross_return = -price_return if side == "short" else price_return
             previous_price = close
             entry_cost = entry_cost_rate * float(order.filled_weight) if day_index == 0 else 0.0
             exit_cost = exit_cost_rate * float(order.filled_weight) if exit_status != "open_at_end" and is_exit else 0.0
@@ -166,7 +227,7 @@ def daily_pnl(
                     "strategy_version": order.strategy_version,
                     "signal_date": order.signal_date,
                     "entry_date": order.entry_date,
-                    "exit_date": bars.iloc[exit_bar_index].trade_date,
+                    "exit_date": recorded_exit_date,
                     "exit_status": exit_status,
                     "stop_trigger_date": stop_trigger_date,
                     "stop_exit_reason": stop_exit_reason,
@@ -187,10 +248,6 @@ def daily_pnl(
                     "day_index": day_index,
                 }
             )
-
-            # ── If stop-loss triggered, stop processing remaining bars ──
-            if exit_override and (is_exit or day_index == len(bars) - 1):
-                break
 
     ledger = pd.DataFrame(holdings)
     if ledger.empty:
@@ -220,8 +277,16 @@ def daily_pnl(
         )
         tranche_info["entry_date"] = pd.to_datetime(tranche_info["entry_date"])
         tranche_info["exit_date"] = pd.to_datetime(tranche_info["exit_date"])
+        # ``NaT`` is the canonical ledger marker for an open tranche.  For
+        # capital-allocation events it must behave like an exit in the
+        # indefinite future, otherwise comparisons against ``NaT`` expire the
+        # tranche immediately and allow later entries to reuse occupied cash.
+        tranche_info["allocation_exit_date"] = tranche_info["exit_date"].fillna(pd.Timestamp.max)
         opening_dates = tranche_info.groupby("entry_date", sort=True).groups
-        expiry_order = sorted(tranche_info.index, key=lambda tid: tranche_info.at[tid, "exit_date"])
+        expiry_order = sorted(
+            tranche_info.index,
+            key=lambda tid: tranche_info.at[tid, "allocation_exit_date"],
+        )
         dates = sorted(pd.to_datetime(scoped["trade_date"]).unique())
         factors: dict[object, float] = {}
         active_weight = 0.0
@@ -230,7 +295,7 @@ def daily_pnl(
             trade_date = pd.Timestamp(trade_date)
             while expiry_cursor < len(expiry_order):
                 tranche_id = expiry_order[expiry_cursor]
-                if tranche_info.at[tranche_id, "exit_date"] >= trade_date:
+                if tranche_info.at[tranche_id, "allocation_exit_date"] >= trade_date:
                     break
                 active_weight -= float(tranche_info.at[tranche_id, "base_weight"]) * factors.get(tranche_id, 1.0)
                 expiry_cursor += 1
@@ -306,7 +371,9 @@ def daily_pnl(
                 "capital_base_cny": float(group.get("capital_base_cny", pd.Series([1.0])).max()),
             }
         )
-    daily = pd.DataFrame(rows).sort_values(["strategy_id", "strategy_version", "trade_date"])
+    daily = pd.DataFrame(rows).sort_values(
+        ["strategy_id", "strategy_version", "scenario_id", "trade_date"]
+    )
     capital = daily["capital_base_cny"].replace(0, np.nan)
     daily["entry_turnover"] = (daily["filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     daily["exit_turnover"] = (daily["exit_filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
@@ -314,7 +381,9 @@ def daily_pnl(
     # Canonical turnover is reported on a one-way basis.
     daily["one_way_turnover"] = daily["gross_turnover"] / 2.0
     daily["turnover"] = daily["one_way_turnover"]
-    daily["nav"] = daily.groupby(["strategy_id", "strategy_version"])["net_return"].transform(lambda x: (1 + x).cumprod())
+    daily["nav"] = daily.groupby(
+        ["strategy_id", "strategy_version", "scenario_id"]
+    )["net_return"].transform(lambda x: (1 + x).cumprod())
     return daily, ledger
 
 

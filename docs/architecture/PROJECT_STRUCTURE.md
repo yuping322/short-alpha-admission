@@ -1,6 +1,8 @@
 # 项目文件与产物结构
 
 > 文档状态：当前目录与产物索引。稳定核心、扩展项目和真实运行边界以本文及 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准；下方标注“历史”的内容不作为开发路径。
+>
+> 组合口径：当前 `review/combination.py`、`review_combo_marginal_board.csv` 和候选聚合产物属于固定 sleeve 诊断，不是统一 alpha 优化器。目标相似性、优化和共用账户模块见 [策略接入与相似性治理](STRATEGY_ADMISSION_AND_SIMILARITY.md)。
 
 ## 1. 目录目标
 
@@ -177,7 +179,7 @@ src/short_alpha_admission/
     gate.py
     attribution.py
     overfitting.py
-    combination.py
+    combination.py             # 当前固定 sleeve/add-one/leave-one-out 诊断
     decision.py
 
   regime/
@@ -407,7 +409,7 @@ admission:
 
 ## 6. 外部策略迁入
 
-本项目不放外部研发代码，也不要求外部项目采用本项目目录和开发流程。候选准备终审时只提供一次性 `import_package`，本项目完成 schema/PIT/信号差异和统一收益重算。
+本项目不放外部研发代码，也不要求外部项目采用本项目目录和开发流程。候选准备技术接入时只提供一次性 `import_package`，本项目完成 schema/PIT、固定 fixture 信号差异和统一执行验证；不重新证明策略研究结论。
 
 迁入通过后，只保留正式 card、approved profiles、策略模块、测试和 admission run。临时 import package 可归档到外部制品存储，不进入正式源码目录。
 
@@ -425,7 +427,7 @@ admission:
 7. 历史 paper replay
 ```
 
-下一阶段最小可交付是 generic review boards、PIT/data health、组合重叠/边际贡献、regime/activation 接入和增量 paper。新增策略与 HTML review packet 暂缓，详见 `CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md`。
+下一阶段最小可交付是策略级结论分层、统一 alpha source、独立 similarity layer、股票层约束优化、账户级风险和合并订单执行。完整26项工作见 [策略接入与相似性治理](STRATEGY_ADMISSION_AND_SIMILARITY.md)。
 
 ## 8. 目录所有权规则
 

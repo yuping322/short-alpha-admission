@@ -1,5 +1,7 @@
 # Review Outputs Schema 1.1
 
+> 口径说明：本版本记录现有固定 sleeve admission/review 产物，供兼容代码和历史 Run 审计使用。`combo_marginal_board` 是固定权重 base 上的 leave-one-out/add-one 诊断，不是统一 alpha 优化器；`Promote/Watch/Reject` 是历史复核标签，不应再代表策略能否技术接入。目标分层见 [策略接入、相似性治理与统一 Alpha 工作盘点](../docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。
+
 ## 1. 必需终审表
 
 | 文件 | 主键/粒度 | 核心用途 |
@@ -11,8 +13,8 @@
 | `overlap_risk_board.csv` | strategy pair + regime | PnL/回撤/同亏/持仓重叠 |
 | `gate_review_board.csv` | strategy + gate + period | gate on/off 与误判 |
 | `style_attribution_board.csv` | strategy + exposure + period | 风格暴露和残差收益 |
-| `combo_marginal_board.csv` | base combo + candidate + scenario | 边际贡献 |
-| `decision_table.csv` | strategy version + run ID | 标签、置信度、原因 |
+| `combo_marginal_board.csv` | fixed sleeve base + candidate + scenario | 固定权重边际诊断，不产生优化权重 |
+| `decision_table.csv` | strategy version + run ID | 历史复核标签、置信度、原因 |
 
 ## 1.1 Artifact filename mapping
 
@@ -34,7 +36,7 @@
 | `gate_review_board` | `review_gate_board.csv` | gate on/off 终审表 |
 | `activation_gate_board` | `review_activation_gate_board.csv` | 激活 gate 辅助表 |
 | `style_attribution_board` | `review_style_attribution_board.csv` | 风格归因表 |
-| `combo_marginal_board` | `review_combo_marginal_board.csv` | 组合边际贡献表 |
+| `combo_marginal_board` | `review_combo_marginal_board.csv` | 固定 sleeve 边际诊断表 |
 | `portfolio_contribution_board` | `review_portfolio_contribution_board.csv` | 组合贡献辅助表 |
 | `health_check_board` | `review_health_check_board.csv` | 健康检查辅助表 |
 | `lhb_diagnosis_board` | `review_lhb_diagnosis.csv` | 龙虎榜诊断辅助表 |
@@ -68,7 +70,7 @@ same_experiment_family, family_variant_corr
 其中 `drawdown_corr` 应在共同活跃日收益上分别重建回撤路径。`both_active_corr` 作为兼容字段，口径与
 `pnl_corr` 相同。共同活跃样本不足 3 日时，相关性输出为空值。
 
-`combo_marginal_board` 必须报告候选加入前后的 Sharpe、return、max drawdown、crash-day loss、capital usage 及其 delta。不能只输出一个优化后的最终权重。
+`combo_marginal_board` 必须报告候选加入前后的 Sharpe、return、max drawdown、crash-day loss、capital usage 及其 delta。它只描述预先声明的 sleeve 权重情景，不能被命名或解释为“优化后的最终权重”。未来统一优化应另行输出 alpha source、相似性、优化目标、约束、股票级目标持仓和求解结果。
 
 Gate 记录使用 `gate_id + gate_version + target_strategy_id`；Gate 不是 admission role。
 
@@ -88,6 +90,16 @@ evidence_status, warning_codes
 `Promote/Watch/DataBlocked/Reject` 标签。它不是运行总状态。运行总状态写在
 `manifest.json` 的 `preflight_status`、`run_status` 和 `review_decision`，其值域
 固定为 `READY/BLOCKED`、`SUCCEEDED/FAILED` 和 `OK/REJECT/NO_DECISION`。
+
+新架构中还必须把策略级结论拆开：
+
+```text
+integration_decision: INTEGRATION_READY | BLOCKED
+optimizer_eligibility: ELIGIBLE | INELIGIBLE | NOT_EVALUATED
+portfolio_selection: SELECTED | ZERO_WEIGHT | NOT_RUN
+```
+
+这三个字段属于 vNext 目标合同，当前 1.1 runner 尚未生成。历史 `admission_decision` 在迁移完成前保留，不得映射成上述任一字段的隐式同义词。
 
 必需字段：
 

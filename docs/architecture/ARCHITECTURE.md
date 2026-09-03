@@ -1,6 +1,8 @@
 # 系统架构图
 
 > 文档状态：稳定架构与当前边界。它定义模块边界和数据流；具体运行结果以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为准。
+>
+> 2026-09-01 边界修正：Strategy Card 是接入说明书，不是策略有效性证明；技术接入、优化资格和正式选择必须分开。当前代码的固定 sleeve、overlap 和 combo marginal 属于诊断能力，统一 alpha 优化与共用账户执行仍是目标能力。详见 [策略接入与相似性治理](STRATEGY_ADMISSION_AND_SIMILARITY.md)。
 
 ## 1. 总体架构
 
@@ -9,35 +11,32 @@ flowchart TD
   X["External Final Import Package"] --> Y["Preflight"]
   Y --> A["Extension Strategy Plugin"]
   A --> B["Strategy Card Registry"]
-  B --> C["Formal Strategy Layer"]
+  B --> C["Integration Contract"]
   C --> D["Unified signal_board"]
 
   D --> E["Point-in-time / Known-time Check"]
-  E --> F["Tradability Filter"]
-  F --> G["Execution + Tranche Accounting"]
-  G --> H["daily_strategy_pnl"]
+  E --> F["Standardized Alpha Sources (target)"]
+  F --> G["Similarity / Family Governance (target)"]
+  G --> H["Stock-level Constrained Optimizer (target)"]
+  H --> Q["Target Holdings + Net Orders (target)"]
+  Q --> R["Shared-account Execution + Accounting (target)"]
 
-  H --> I["Single Strategy Review"]
-  H --> J["Gate Review"]
-  H --> K["Overlap Risk Review"]
-  H --> L["Style Attribution"]
-  H --> M["Combo Marginal Review"]
+  E --> P["Current Independent Execution + Tranche Accounting"]
+  P --> I["Current daily_strategy_pnl"]
+  I --> J["Execution / Capacity Review"]
+  I --> K["Overlap / Similarity Diagnostics"]
+  I --> L["Fixed-sleeve Combo Marginal"]
 
-  I --> N["Decision Engine"]
   J --> N
   K --> N
   L --> N
-  M --> N
+  N["Run Evidence Review"] --> O["Review: OK / REJECT / NO_DECISION"]
+  O --> PO["Paper observation"]
 
-  N --> O["Review: OK / REJECT / NO_DECISION"]
-  O --> P["Paper observation or return"]
-
-  S["Daily Market Data"] --> T["Regime Snapshot"]
+  MD["Daily Market Data"] --> T["Regime Snapshot"]
   T --> U["Activation Policy"]
-  O --> U
   V["Approved Parameter Profiles"] --> U
-  U --> W["Daily Activation Plan"]
-  W --> C
+  U --> W["Daily Activation Plan / fixed sleeves today"]
 ```
 
 ## 2. 数据流
@@ -45,23 +44,22 @@ flowchart TD
 ```mermaid
 flowchart LR
   subgraph Inputs["Inputs"]
-    I1["qsearch data/stocks"]
-    I2["qsearch output/d1d3_alpha_poc"]
-    I3["qsearch var/short_alpha_review"]
-    I4["analysis_v2 factor cache"]
-    I5["analysis_v2 backtesting/evaluation"]
-    I6["Tushare/LHB/Moneyflow caches"]
+    I1["Versioned Market-data Release"]
+    I2["Installed Strategy/Data Plugins"]
+    I3["Frozen Cards and Profiles"]
+    I4["Optional External Import Evidence"]
+    I5["Optional pinned analysis_v2"]
   end
 
   subgraph Admission["Short Alpha Admission"]
-    A1["Formal Strategies"]
-    A2["Schema Validation"]
-    A3["Execution Filters"]
-    A4["Daily PnL Builder"]
-    A5["Review Boards"]
-    A6["Decision Memo"]
-    A7["Regime Classifier"]
-    A8["Activation Planner"]
+    A1["Plugin/Card Resolution"]
+    A2["Signal + PIT Contract"]
+    A3["Current Independent Execution"]
+    A4["Current Tranche/Daily PnL"]
+    A5["Review and Similarity Diagnostics"]
+    A6["Immutable Run/Review Receipts"]
+    A7["Regime Observation"]
+    A8["Fixed-profile Activation"]
   end
 
   subgraph Outputs["Outputs"]
@@ -69,8 +67,8 @@ flowchart LR
     O2["daily_strategy_pnl"]
     O3["review csv boards"]
     O4["decision_table"]
-    O5["decision_memo"]
-    O6["review_decision"]
+    O5["manifest + hashes"]
+    O6["paper/forward evidence"]
     O7["regime_snapshot"]
     O8["activation_plan"]
   end
@@ -83,14 +81,13 @@ flowchart LR
   A4 --> O2
   O2 --> A5
   A5 --> O3
+  A5 --> O4
   A5 --> A6
-  A6 --> O4
   A6 --> O5
-  O4 --> O6
+  A6 --> O6
   Inputs --> A7
   A7 --> O7
   O7 --> A8
-  O6 --> A8
   A8 --> O8
 ```
 
@@ -104,6 +101,7 @@ flowchart LR
 - 转成统一 `signal_board`；
 - 不做终审判断；
 - 不在正式策略模块内调参。
+- 不声明自己应获得多少正式组合仓位。
 
 第一批正式策略模块：
 
@@ -150,21 +148,23 @@ flowchart LR
 
 职责：
 
-- 单策略表现；
+- 技术接入和运行完整性；
+- 单策略表现（研究/监控证据，不等于技术接入门槛）；
 - 分年 / 分阶段表现；
 - 成本与执行敏感；
 - gate on/off；
 - 风格归因；
 - 相关与同亏；
-- 组合边际贡献。
+- 固定 sleeve 组合边际诊断；
+- 未来读取 alpha similarity、optimizer 和共用账户执行产物，不在 Review 内重新求解。
 
 ### 3.6 Decision Layer
 
 职责：
 
-- 把 review boards 变成 `OK/REJECT/NO_DECISION`；
+- 把 RunBundle 的完整性和证据复核变成 `OK/REJECT/NO_DECISION`；
 - 记录证据不足和失败原因；
-- 生成 decision table 和 review memo，不负责 live 启停。
+- 生成 decision table 和 review memo，不负责证明外部策略有效，也不负责求解优化权重或 live 启停。
 
 ### 3.7 Regime Layer
 
@@ -199,11 +199,11 @@ flowchart LR
 
 用途：
 
-- 正式准入；
+- 技术接入和统一执行验证；
 - 必须有 strategy_card；
 - 必须有 tradability；
 - 必须有 daily PnL；
-- 必须有 lockbox。
+- 不要求本项目重新证明策略历史有效；lockbox/trial census 作为可选研究证据。
 
 ### Paper Observation Mode
 

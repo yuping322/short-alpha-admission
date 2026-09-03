@@ -8,6 +8,7 @@ import pandas as pd
 from short_alpha_admission.data import require_unique, zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 
 from .factor_utils import attach_complete_industry, merge_required_features
@@ -40,11 +41,18 @@ def build_industry_heat_regime(
     market trend/PCR gate limits activation to an observable risk-on window.
     All inputs are known at T close; execution and D3 accounting are external.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     requested_start = pd.Timestamp(start)
-    lookback_start = calendar_lookback_date(start, 90)
+    # Twenty trading sessions are sufficient for the longest stock-level
+    # feature here (amount_rel20); the benchmark/PCR gate loads its own longer
+    # history.  Avoid demanding unrelated limit files for a 90-day stock
+    # warmup that never enters the signal formula.
+    lookback_start = calendar_lookback_date(start, 45)
     request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).copy()
@@ -79,9 +87,15 @@ def build_industry_heat_regime(
     panel = attach_complete_industry(panel, ind)
 
     limits = data_provider.read("stk_limit", request)
-    panel = merge_required_features(
-        panel, limits, ["up_limit", "down_limit"], dataset_id="stk_limit",
-    )
+    required_limits = {"stock_code", "trade_date", "up_limit", "down_limit"}
+    if limits.empty or not required_limits.issubset(limits.columns):
+        return pd.DataFrame(), pd.DataFrame()
+    panel = panel.merge(
+        limits[["stock_code", "trade_date", "up_limit", "down_limit"]], on=["stock_code", "trade_date"],
+        how="left", validate="one_to_one",
+    ).dropna(subset=["up_limit", "down_limit"])
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
     panel["is_limit_up"] = panel["up_limit"].notna() & panel["close"].ge(panel["up_limit"] * 0.999)
     panel["is_limit_down"] = panel["down_limit"].notna() & panel["close"].le(panel["down_limit"] * 1.001)
     panel["limit_proximity"] = panel["close"] / panel["up_limit"].replace(0, np.nan)

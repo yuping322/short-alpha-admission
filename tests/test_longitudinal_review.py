@@ -4,6 +4,11 @@ import json
 
 import pandas as pd
 
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.paper.evidence import (
+    FORWARD_CONTEXT_ARTIFACTS,
+    SESSION_ARTIFACTS,
+)
 from short_alpha_admission.review.longitudinal import _complete_forward_session_days, build_longitudinal_review
 from short_alpha_admission.review.health import health_check_board
 from short_alpha_admission.review.gate import (
@@ -15,6 +20,22 @@ from short_alpha_admission.review.gate import (
 )
 from short_alpha_admission.review.lhb import lhb_horizon_diagnosis_board
 from short_alpha_admission.config import PeriodSpec
+
+
+def _seal_forward_session(session, payload: dict) -> None:
+    for name in (*SESSION_ARTIFACTS, *FORWARD_CONTEXT_ARTIFACTS):
+        path = session / name
+        if path.exists():
+            continue
+        if name == "regime_check_manifest.json":
+            path.write_text(json.dumps({"status": "PASS"}), encoding="utf-8")
+        else:
+            path.write_bytes(name.encode())
+    payload["artifacts"] = {
+        name: sha256_file(session / name)
+        for name in (*SESSION_ARTIFACTS, *FORWARD_CONTEXT_ARTIFACTS)
+    }
+    (session / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
 def _write_run(root, run_id: str, value: float) -> None:
@@ -36,6 +57,18 @@ def _write_run(root, run_id: str, value: float) -> None:
     daily.to_parquet(root / "all_strategy_daily_pnl.parquet", index=False)
     pd.DataFrame({"strategy_id": "test_strategy", "trade_date": dates, "net_return": [value, value]}).to_parquet(root / "regime_history.parquet", index=False)
     pd.DataFrame({"trade_date": dates, "strategy_id": "test_strategy", "weight_multiplier": [1.0, 0.0], "regime_status": ["RISK_ON_DIFFUSION", "STRESS"], "enabled": [True, False]}).to_csv(root / "activation_plan_daily.csv", index=False)
+    _seal_run(root)
+
+
+def _seal_run(root) -> None:
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["artifacts"] = {
+        str(path.relative_to(root)): sha256_file(path)
+        for path in root.rglob("*")
+        if path.is_file() and path.name != "manifest.json"
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def test_longitudinal_review_keeps_conflict_and_health_evidence(tmp_path):
@@ -150,10 +183,10 @@ def test_forward_gate_board_reads_immutable_session_plans(tmp_path):
         "enabled": [True], "gate_mode": ["forward_holdout_candidate"],
         "policy_version": ["p1"],
     }).to_csv(book / "activation_candidate_plan.csv", index=False)
-    (book / "manifest.json").write_text(json.dumps({
+    _seal_forward_session(book, {
         "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-20",
         "created_at": "2026-07-20T18:00:00+08:00",
-    }), encoding="utf-8")
+    })
     paper = pd.DataFrame({"strategy_id": ["s"], "trade_date": pd.to_datetime(["2026-07-20"]), "net_return": [-0.1]})
     board = forward_gate_board(paper, book.parent.parent)
     assert board.period_label.tolist() == ["forward_paper"]
@@ -168,10 +201,10 @@ def test_forward_gate_evidence_requires_frozen_candidate_and_observation_window(
         "trade_date": ["2026-07-20"], "strategy_id": ["s"],
         "gate_mode": ["forward_holdout_candidate"], "policy_version": ["p1"],
     }).to_csv(session / "activation_candidate_plan.csv", index=False)
-    (session / "manifest.json").write_text(json.dumps({
+    _seal_forward_session(session, {
         "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-20",
         "created_at": "2026-07-20T18:00:00+08:00",
-    }), encoding="utf-8")
+    })
 
     short = forward_gate_evidence_status_board(
         tmp_path / "book", policy_frozen_before="2026-07-18", forward_paper_days=10,
@@ -192,15 +225,27 @@ def test_forward_session_days_count_complete_sessions_without_pnl(tmp_path):
     second = sessions / "trade_date=2026-07-21"
     first.mkdir(parents=True)
     second.mkdir(parents=True)
-    (first / "manifest.json").write_text(json.dumps({
+    _seal_forward_session(first, {
         "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-20",
         "created_at": "2026-07-20T18:00:00+08:00",
-    }), encoding="utf-8")
-    (second / "manifest.json").write_text(json.dumps({
+    })
+    _seal_forward_session(second, {
         "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-21",
         "created_at": "2026-07-27T18:00:00+08:00",
-    }), encoding="utf-8")
+    })
     assert _complete_forward_session_days(tmp_path / "book") == 1
+
+
+def test_forward_session_days_exclude_manifest_only_sessions(tmp_path):
+    session = tmp_path / "book" / "sessions" / "trade_date=2026-07-20"
+    session.mkdir(parents=True)
+    (session / "manifest.json").write_text(json.dumps({
+        "book_kind": "FORWARD", "status": "COMPLETE", "trade_date": "2026-07-20",
+        "created_at": "2026-07-20T18:00:00+08:00",
+        "artifacts": {"missing.parquet": "deadbeef"},
+    }), encoding="utf-8")
+
+    assert _complete_forward_session_days(tmp_path / "book") == 0
 
 
 def test_longitudinal_review_does_not_overwrite_existing_packet(tmp_path):
@@ -231,6 +276,7 @@ def test_paper_comparison_marks_version_mismatch(tmp_path):
                   "trade_date": pd.to_datetime(["2025-01-02"]), "net_return": [0.01],
                   "gross_return": [0.01], "active_positions": [1], "capital_usage": [0.1]}).to_parquet(
                       run / "all_strategy_daily_pnl.parquet", index=False)
+    _seal_run(run)
     paper = tmp_path / "paper"
     paper.mkdir()
     pd.DataFrame({"strategy_id": ["s"], "strategy_version": ["v1"], "trade_date": pd.to_datetime(["2025-01-02"]),

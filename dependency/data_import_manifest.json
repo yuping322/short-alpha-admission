@@ -1,0 +1,160 @@
+{
+  "schema_version": "data_import_manifest/1.0",
+  "imported_at": "2026-08-06T03:08:14.457324+00:00",
+  "source_root": "/Users/yuping/Downloads/git/qsearch/data",
+  "destination_root": "/Users/yuping/Downloads/git/short-alpha-admission/var/command_execution/import_preview",
+  "dry_run": true,
+  "datasets": [
+    {
+      "dataset_id": "benchmark_csi1000",
+      "relative_path": "benchmark/benchmark_csi1000.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 478341,
+      "sha256": "15d7cc0ab44f2cf83535a86c61a6b0c08048233a280031bf9254b5b708a15690",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "daily_basic",
+      "relative_path": "tushare/daily_basic/all_daily_basic.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 236072349,
+      "sha256": "38efe06da721739c4007d6f97b55fdbcf460b84fb22ac48d58ca0d16c71d29e8",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "e5c_factor_cache",
+      "relative_path": "factor_cache/e5c_embedded_v2",
+      "found_in_source": true,
+      "file_count": 14,
+      "total_bytes": 2737671,
+      "sha256": "82e8550879f507ee29022c5ffa54654cff6640fd06ef5690c9979d6709950365",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "fina_indicator",
+      "relative_path": "tushare/fina_indicator",
+      "found_in_source": true,
+      "file_count": 5528,
+      "total_bytes": 114473741,
+      "sha256": "ee08c05cffb14f07bcf8689c03196c6dac9a8397758a432c67a8ad32c5287fcf",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "gdhs_daily",
+      "relative_path": "tushare/gdhs_daily_rebuilt.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 57861332,
+      "sha256": "409474a64a9421af92307eb79b1433d2e89f4c3483b5b8121ef174db758158cb",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "industry_pit",
+      "relative_path": "industry_pit/sw2021_membership_daily.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 52747785,
+      "sha256": "46113319500a1a8d6e5338ec372686c2ee1184240c66c6e435c2dd9bf05a7521",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "lhb_detail",
+      "relative_path": "tushare/lhb_detail/lhb_detail_full.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 21227568,
+      "sha256": "1075b94d1bc5336ed7d2e963c997066ef3849418a83e60245328b50968866f7f",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "moneyflow",
+      "relative_path": "tushare/moneyflow/moneyflow_full.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 439291956,
+      "sha256": "0afd411f0bf01f11356083c7ceaef0ae4013097fc68f2c5005ab41161e028b55",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "namechange",
+      "relative_path": "tushare/namechange",
+      "found_in_source": true,
+      "file_count": 4532,
+      "total_bytes": 19579576,
+      "sha256": "21ef948d82c896ae1476bba80033e8a180dc0c47c49c92338a03f1b6bd56e7d5",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "option_pcr",
+      "relative_path": "cross_asset/option_pcr.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 202537,
+      "sha256": "7cceea032c85c6274d86d2827e8f5e886b645124fbeeb504bfa57b72ee4f1b0d",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "stk_limit",
+      "relative_path": "tushare/stk_limit/stk_limit_full.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 235152947,
+      "sha256": "ea4b94ad90de6c14cacec24be4db15e85a7d254f618dedfaaa62a74e220cb2af",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "stock_basic",
+      "relative_path": "tushare/stock_basic/static.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 130441,
+      "sha256": "2a356c5ed339cf904db4cd51f8044a9c0ed952e582e3af39fd4b75b540848cef",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "stock_daily",
+      "relative_path": "stocks/stock_daily_full.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 149468751,
+      "sha256": "1f9111a445103effe29312fdd06f360753675e82ed9bb0be07db29aae17aa3c5",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "trade_calendar",
+      "relative_path": "tushare/trade_cal/all.parquet",
+      "found_in_source": true,
+      "file_count": 1,
+      "total_bytes": 154843,
+      "sha256": "59d62a732c085eb66e11fefe29c7c9582520f864ec9cdb3da22b30a5aacfdb2d",
+      "copied": false,
+      "issues": []
+    },
+    {
+      "dataset_id": "universe_csi1000",
+      "relative_path": "universe",
+      "found_in_source": true,
+      "file_count": 34,
+      "total_bytes": 1165366,
+      "sha256": "226a1712b0ef791d908b9f4beb1d338e8b90af595e9c890f5062108e3834ae14",
+      "copied": false,
+      "issues": []
+    }
+  ],
+  "missing_datasets": []
+}

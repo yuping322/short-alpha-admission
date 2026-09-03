@@ -915,10 +915,10 @@ class TestExecutionParameters:
             Path("/tmp"), "2024-03-01", "2024-04-30",
             data_provider=mock_provider,
         )
-        assert signals["e5c_variant"].iloc[0] == "value_defensive"
+        assert signals["e5c_variant"].iloc[0] == _REGIME_VARIANT_MAP[signals["regime"].iloc[0]]
         assert signals["strategy_version"].iloc[0] == "d10_v1"
-        assert signals["beta_tag"].iloc[0] == "value_defensive"
-        assert signals["alpha_tag"].iloc[0] == "value_defensive"
+        assert signals["beta_tag"].iloc[0] == signals["e5c_variant"].iloc[0]
+        assert signals["alpha_tag"].iloc[0] == signals["e5c_variant"].iloc[0]
         assert signals["capacity_tag"].iloc[0] == "medium"
 
     def test_beta_alpha_tags_match_card(self, mock_provider: MarketDataProvider) -> None:
@@ -927,8 +927,8 @@ class TestExecutionParameters:
             Path("/tmp"), "2024-03-01", "2024-04-30",
             data_provider=mock_provider,
         )
-        assert signals["beta_tag"].iloc[0] == "value_defensive"
-        assert signals["alpha_tag"].iloc[0] == "value_defensive"
+        assert signals["beta_tag"].iloc[0] == signals["e5c_variant"].iloc[0]
+        assert signals["alpha_tag"].iloc[0] == signals["e5c_variant"].iloc[0]
 
     def test_regime_tag_present_when_auto_detected(self, mock_provider: MarketDataProvider) -> None:
         """When regime=0 (auto), regime tag must be in output."""
@@ -937,7 +937,7 @@ class TestExecutionParameters:
             data_provider=mock_provider, variant="e5c",
         )
         assert "regime" in signals.columns
-        assert signals["regime"].iloc[0] in ("RISK_ON", "STRESS", "NEUTRAL_ROTATION")
+        assert signals["regime"].iloc[0] in _REGIME_VARIANT_MAP
 
     def test_regime_not_present_when_legacy_variant(self, mock_provider: MarketDataProvider) -> None:
         """Explicit non-e5c variant → regime column absent (no regime override)."""

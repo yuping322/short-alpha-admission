@@ -1,8 +1,16 @@
 # 当前程序进展与可信边界
 
-盘点日期：`2026-08-14`。
+运行证据盘点日期：`2026-08-14`。架构边界复核日期：`2026-09-01`。
 
 这是 short-alpha admission 的权威状态文档。运行完成、回测有收益、允许 paper 观察和事后 `OK` 是不同的结论；本文只报告有代码或产物证据支持的事实。当前不存在生产交易阶段。
+
+## 2026-09-01 架构边界修正
+
+Strategy Card 现统一定位为接入说明书和版本合同，本项目假定外部策略研究已经完成。技术接入不再等同于证明策略历史有效，也不等同于正式组合选择。目标策略级结论拆为 `INTEGRATION_READY`、`OPTIMIZER_ELIGIBLE` 和 `SELECTED/ACTIVE`；当前代码尚未生成这三个正式字段，现有 `Promote/Watch/Reject` 继续作为兼容复核标签。
+
+当前组合实现仍是配置拥有的固定 sleeve 权重、独立策略执行、重叠分析和 add-one/leave-one-out 边际诊断。它**没有**实现跨策略统一 alpha、相似性治理、股票层约束优化、组合账户级风险和合并订单后重新执行。相似策略不能只依赖普通优化器自动去重；目标架构在入库前阻止精确重复，在优化前建立独立 alpha similarity 层，在优化器中使用 family 上限/冗余约束，并在 Forward 期间监控漂移。
+
+完整目标、文档审查结果和26项工作盘点见 [策略接入、相似性治理与统一 Alpha 工作盘点](../architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。以下2026-08-14运行事实继续保留，不因目标架构调整而改写。
 
 ## 一句话状态
 
@@ -229,6 +237,8 @@ policy、有效 forward book、60 个 qualifying sessions 和 regime snapshot �
 - `tools/rebuild_stock_daily_cache.py`：按官方开市日分片下载、可续跑、原子合并并同时生成 aggregate/per-symbol 日线缓存；用于共享股票日线损坏或丢失后的审计式恢复。
 
 ## 下一步的唯一顺序
+
+本节以下项目是既有 Forward/研究运维顺序；统一 alpha 主链的工程顺序以 [26项工作盘点](../architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md#6-工作总盘点) 为准，两者并行但不得互相冒充完成。Forward 可继续积累，不阻止技术合格策略进入候选池。
 
 1. 每个新交易日先执行数据 release、`regime_check` 和四策略 paper session；累计至少 60 个同版本、同日生成的 `same_day_forward` 交易日后，再评价回测偏差。
 2. 完成当前版本的成本/执行敏感性和容量审计，确认收益是否依赖理想成交。

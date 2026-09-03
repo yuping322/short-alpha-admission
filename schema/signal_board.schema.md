@@ -34,6 +34,8 @@ run_id + strategy_id + strategy_version + signal_date + stock_code + signal_inst
 | `source_quality` | string | yes | `external_unverified/proxy/external_research/import_validated/admission_validated/paper_observed`；当前没有 `live` |
 | `source_artifact` | string | yes | 输入 run ID 或相对 artifact 路径 |
 
+当前 `score/score_raw/rank_pct` 只保证**策略内部**语义，不保证跨策略可比较；缺失时现有适配器还可能填零。它们不能直接相加后称为统一 alpha。未来进入 `OPTIMIZER_ELIGIBLE` 前，策略必须另行声明 alpha 方向、标准化方法、有效期、置信度和缺失值语义，详见 [策略接入与相似性治理](../docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。
+
 ## 3. 分类与追踪字段
 
 | 字段 | 类型 | 说明 |

@@ -63,23 +63,27 @@ def _top_n_day_contribution(returns: pd.Series, n: int = 5) -> float:
 
 
 def _top_n_name_contribution(holdings: pd.DataFrame, returns: pd.Series, n: int = 10) -> float:
-    """Return concentration of net return in top n names."""
+    """Return absolute PnL concentration in the top ``n`` names.
+
+    Daily portfolio returns cannot be allocated back to names by multiplying
+    each holding weight: that double-counts the portfolio result and ignores
+    name-level moves.  Only canonical holding ``net_contribution`` is valid
+    evidence for this metric.
+    """
     if holdings.empty or returns.empty:
         return np.nan
     h = holdings.copy()
-    h["trade_date"] = pd.to_datetime(h["trade_date"])
-    date_weighted = h.merge(
-        returns.reset_index(name="daily_return"),
-        left_on="trade_date", right_on="trade_date", how="inner",
-    )
-    if date_weighted.empty:
+    if "net_contribution" not in h or "stock_code" not in h:
         return np.nan
-    date_weighted["contrib"] = date_weighted["weight"] * date_weighted["daily_return"]
-    total_contrib = date_weighted["contrib"].sum()
-    if total_contrib == 0:
+    contribution = pd.to_numeric(h["net_contribution"], errors="coerce").dropna()
+    if contribution.empty:
         return np.nan
-    top_n = date_weighted.groupby("stock_code")["contrib"].sum().nlargest(n).sum()
-    return float(top_n / total_contrib)
+    by_name = h.assign(net_contribution=pd.to_numeric(h["net_contribution"], errors="coerce")) \
+        .groupby("stock_code")["net_contribution"].sum().abs()
+    denominator = float(by_name.sum())
+    if denominator <= 0:
+        return np.nan
+    return float(by_name.nlargest(n).sum() / denominator)
 
 
 def _weak_period_regime_tags(

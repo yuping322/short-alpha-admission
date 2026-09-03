@@ -135,7 +135,8 @@ def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwar
                               top_n=30,
                               capacity_adaptation=True,
                               enforce_industry=True,
-                              evaluation_mode="portfolio_candidate")
+                              evaluation_mode="portfolio_candidate",
+                              regime_map=kwargs.get("regime_map"))
     if not signals.empty:
         signals = signals.copy()
         signals["strategy_id"] = "e5c"

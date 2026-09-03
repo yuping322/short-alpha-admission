@@ -2,7 +2,8 @@
 
 > 文档状态：历史计划与备忘，不是当前实现清单。当前执行顺序、状态和入口以
 > [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 与
-> [THREE_STAGE_ARCHITECTURE.md](../architecture/THREE_STAGE_ARCHITECTURE.md) 为准。
+> [THREE_STAGE_ARCHITECTURE.md](../architecture/THREE_STAGE_ARCHITECTURE.md) 为准。2026-09-01 后的 Card 定位、相似策略治理、统一 alpha 和26项工作盘点以
+> [STRATEGY_ADMISSION_AND_SIMILARITY.md](../architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md) 为准；本文正文保留当时历史判断，不作为当前待办。
 
 盘点日期：`2026-07-13`。
 

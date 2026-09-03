@@ -792,6 +792,7 @@ def build_e5c(
     # ─ Dynamic variant selection by regime (方向二) ─
     # Defer variant resolution when regime isn't provided explicitly:
     # we need panel data to auto-detect the regime first.
+    auto_regime_history = False
     if variant == "e5c" and regime is None and regime_map is None:
         resolved_variant = None  # resolved after panel load + regime detection
     else:
@@ -839,13 +840,14 @@ def build_e5c(
         if panel.empty:
             return pd.DataFrame(), pd.DataFrame()
 
-    # ─ Auto-detect regime and resolve variant (方向二 fix) ─
-    # Without an explicit regime, detect it from the panel before routing to
-    # the per-regime variant defined by the strategy contract.
+    # ─ Auto-detect regime without using future observations ─
+    # A historical panel must be routed independently on every signal date.
+    # Detecting once from the terminal row would leak the final market state
+    # backwards through the complete backtest.
     if resolved_variant is None:
-        _detected = detect_regime(panel)
-        resolved_variant = _resolve_regime_variant(variant, _detected)
-        regime = _detected   # used later for signal tagging (line 814)
+        regime_map = detect_regime_history(panel)
+        resolved_variant = "e5c"
+        auto_regime_history = True
 
     if capacity_adaptation:
         if "amount_cny" not in panel.columns:
@@ -947,9 +949,6 @@ def build_e5c(
         "e5c", "d10_v1", hold_days, "core",
         "embedded_factor_computation", artifact,
     )
-    # Remove internal tracking column that leaked through normalization
-    if "date_variant" in signals.columns:
-        signals.pop("date_variant")
     # Remove internal tracking columns that leaked through normalization.
     # score / rank_pct are required by validate_signals (SIGNAL_COLUMNS contract),
     # so keep them. amount / trailing_avg_amount_20d are internal diagnostics
@@ -959,8 +958,20 @@ def build_e5c(
             signals.pop(_col)
     signals["beta_tag"] = "mom_ic+mtrend_lowvol"
     signals["alpha_tag"] = "ic_sma20"
-    # Override with actual resolved variant when it differs from the default
-    if resolved_variant != "e5c":
+    # Override with the actual resolved variant. Automatic historical routing
+    # is date-specific, so every signal carries its own regime and variant.
+    if regime_map is not None:
+        date_strs = signals["signal_date"].dt.strftime("%Y-%m-%d")
+        mapped_regime = date_strs.map(regime_map)
+        date_variant = mapped_regime.map(
+            lambda value: _resolve_regime_variant("e5c", value) if pd.notna(value) else "e5c"
+        )
+        signals["regime"] = mapped_regime.fillna("UNMAPPED")
+        signals["e5c_date_variant"] = date_variant
+        signals["e5c_variant"] = date_variant if auto_regime_history else "per_date"
+        signals["beta_tag"] = date_variant
+        signals["alpha_tag"] = date_variant
+    elif resolved_variant != "e5c":
         signals["beta_tag"] = resolved_variant
         signals["alpha_tag"] = resolved_variant
     signals["capacity_tag"] = "medium"
@@ -968,29 +979,22 @@ def build_e5c(
     if evaluation_mode != "factor_research":
         signals["tradable_universe_policy"] = (tradable_policy or TradableUniversePolicy()).policy_id
         signals["eligibility_reason"] = "eligible"
-    signals["e5c_variant"] = "per_date" if regime_map is not None else resolved_variant
-    # Per-date variant tracking (方向二 enhancement)
-    if regime_map is not None:
-        date_to_variant = {
-            ds: _resolve_regime_variant("e5c", r)
-            for ds, r in regime_map.items()
-        }
-        date_strs = signals["signal_date"].dt.strftime("%Y-%m-%d").values
-        signals["e5c_date_variant"] = [date_to_variant.get(ds, "e5c") for ds in date_strs]
-    if regime:
+    if regime_map is None:
+        signals["e5c_variant"] = resolved_variant
+    if regime_map is None and regime:
         signals["regime"] = regime
-    elif variant == "e5c":
+    elif regime_map is None and variant == "e5c":
         regime_detected = detect_regime(panel)
         signals["regime"] = regime_detected
 
     # Observations
     daily = selected.groupby("trade_date").agg(
         n_names=("stock_code", "nunique"),
+        variant=("date_variant", "first"),
     ).reset_index()
     daily["strategy_id"] = "e5c"
     daily["strategy_version"] = "d10_v1"
     daily["source_quality"] = "embedded_factor_computation"
-    daily["variant"] = resolved_variant
     daily["evaluation_mode"] = evaluation_mode
     if not eligibility_audit.empty:
         eligible_counts = eligibility_audit.groupby("trade_date", as_index=False).agg(
@@ -1346,16 +1350,26 @@ def detect_regime(panel: pd.DataFrame) -> str:
     if len(cs_vol) < 5:
         return "RISK_ON"
 
+    daily_mean = df.groupby("trade_date")["ret"].mean()
+    return _classify_regime(cs_vol, daily_mean)
+
+
+def _classify_regime(cs_vol: pd.Series, daily_mean: pd.Series) -> str:
+    """Classify one point using only the supplied history."""
+    if len(cs_vol) < 5:
+        return "RISK_ON"
+
     last_cs_vol = cs_vol.iloc[-1]
     hist_median = cs_vol.median()
     hist_60pct = cs_vol.quantile(0.60)
     hist_80pct = cs_vol.quantile(0.80)
 
-    # Average daily return over windows
-    avg_ret_10d = df[df["trade_date"].isin(cs_vol.index[-10:])].groupby("trade_date")["ret"].mean().mean()
-    avg_ret_15d = df[df["trade_date"].isin(cs_vol.index[-15:])].groupby("trade_date")["ret"].mean().mean()
-    avg_ret_20d = df[df["trade_date"].isin(cs_vol.index[-20:])].groupby("trade_date")["ret"].mean().mean()
-    recent_5d = df[df["trade_date"].isin(cs_vol.index[-5:])].groupby("trade_date")["ret"].mean().mean()
+    # Match ``detect_regime`` exactly: return windows are keyed to dates that
+    # have a valid cross-sectional volatility observation.
+    avg_ret_10d = daily_mean.reindex(cs_vol.index[-10:]).mean()
+    avg_ret_15d = daily_mean.reindex(cs_vol.index[-15:]).mean()
+    avg_ret_20d = daily_mean.reindex(cs_vol.index[-20:]).mean()
+    recent_5d = daily_mean.reindex(cs_vol.index[-5:]).mean()
 
     # STRESS: vol spike or sustained decline
     if last_cs_vol > hist_80pct or avg_ret_20d < -0.02:
@@ -1376,6 +1390,26 @@ def detect_regime(panel: pd.DataFrame) -> str:
         return "REPAIR_WINDOW"
 
     return "NEUTRAL_ROTATION"
+
+
+def detect_regime_history(panel: pd.DataFrame) -> dict[str, str]:
+    """Return a point-in-time regime for every panel date.
+
+    Each classification sees only volatility and returns available on or
+    before that date.  This is the historical equivalent of
+    :func:`detect_regime` and prevents terminal-regime look-ahead.
+    """
+    if panel.empty or "close" not in panel.columns:
+        return {}
+    df = panel.sort_values(["stock_code", "trade_date"]).copy()
+    df["ret"] = df.groupby("stock_code")["close"].pct_change()
+    cs_vol = df.groupby("trade_date")["ret"].std().dropna().sort_index()
+    daily_mean = df.groupby("trade_date")["ret"].mean().sort_index()
+    result: dict[str, str] = {}
+    for date in pd.DatetimeIndex(pd.to_datetime(df["trade_date"].dropna().unique())).sort_values():
+        history = cs_vol.loc[cs_vol.index <= date]
+        result[str(pd.Timestamp(date).date())] = _classify_regime(history, daily_mean)
+    return result
 
 # ── Variant comparison utility (方向一/六) ─────────────────────────────
 

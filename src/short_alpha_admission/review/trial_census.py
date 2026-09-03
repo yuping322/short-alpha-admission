@@ -41,19 +41,21 @@ def trial_census(cards, signal_frames: dict[str, pd.DataFrame] | None = None) ->
         })
         if signal_frames is not None and card.strategy_id in signal_frames:
             sig = signal_frames[card.strategy_id]
-            # Compute census status from actual signal data
+            # Signal observations are outcomes of the selected strategy, not a
+            # census of the experiments that were tried before it was selected.
+            # Keep the card's declared census status immutable.
             if not sig.empty:
                 n_signals = len(sig)
                 n_dates = sig["signal_date"].nunique() if "signal_date" in sig.columns else 0
                 n_stocks = sig["stock_code"].nunique() if "stock_code" in sig.columns else 0
-                rows[-1]["trial_census_status"] = "populated"
-                rows[-1]["selection_count"] = int(n_stocks)
-                rows[-1]["tested_variants"] = 1
-                rows[-1]["reason"] = f"trial census captured {n_signals} signals across {n_dates} dates, {n_stocks} unique stocks"
+                rows[-1]["observed_signal_count"] = int(n_signals)
+                rows[-1]["observed_signal_dates"] = int(n_dates)
+                rows[-1]["observed_signal_stocks"] = int(n_stocks)
             # Keep the same compact detail contract, but build it column-wise.
             # Iterating every signal row made multi-scenario runs spend minutes
             # materializing Python dictionaries, especially for long event text.
             detail_columns = [
+                ("scenario_id", pd.NA), ("signal_instance", pd.NA), ("tranche_id", pd.NA),
                 ("signal_date", pd.NA), ("stock_code", pd.NA),
                 ("target_weight", 0.0), ("score", 0.0), ("rank_pct", 0.0),
                 ("alpha_tag", ""), ("beta_tag", ""), ("capacity_tag", ""),
@@ -108,13 +110,22 @@ def census_signal_outcomes(
     if holdings is None or holdings.empty:
         return pd.DataFrame()
 
-    required = ["strategy_id", "signal_date", "stock_code", "net_contribution", "exit_status"]
+    required = [
+        "strategy_id", "signal_date", "stock_code", "net_contribution",
+        "gross_contribution", "exit_status", "entry_date", "exit_date", "day_index",
+    ]
     missing = [c for c in required if c not in holdings.columns]
     if missing:
         raise ValueError(f"holdings missing required columns: {missing}")
 
+    outcome_keys = [
+        column for column in (
+            "strategy_id", "strategy_version", "scenario_id", "signal_date",
+            "stock_code", "tranche_id",
+        ) if column in holdings
+    ]
     outcomes = (
-        holdings.groupby(["strategy_id", "signal_date", "stock_code"], as_index=False)
+        holdings.groupby(outcome_keys, as_index=False, dropna=False)
         .agg(
             net_pnl=("net_contribution", "sum"),
             gross_pnl=("gross_contribution", "sum"),
@@ -136,10 +147,17 @@ def census_signal_outcomes(
         ]
         available_enrich = [c for c in enrich_cols if c in signal_detail.columns]
         if available_enrich:
+            merge_keys = [
+                column for column in (
+                    "strategy_id", "strategy_version", "scenario_id", "signal_date",
+                    "stock_code", "signal_instance", "tranche_id",
+                )
+                if column in outcomes and column in signal_detail
+            ]
             outcomes = outcomes.merge(
-                signal_detail[["strategy_id", "signal_date", "stock_code"] + available_enrich]
-                    .drop_duplicates(subset=["strategy_id", "signal_date", "stock_code"]),
-                on=["strategy_id", "signal_date", "stock_code"],
+                signal_detail[merge_keys + available_enrich]
+                    .drop_duplicates(subset=merge_keys),
+                on=merge_keys,
                 how="left",
             )
 

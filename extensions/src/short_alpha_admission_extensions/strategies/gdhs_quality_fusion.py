@@ -23,6 +23,7 @@ import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
+from .small_cap_universe import apply_universe_history, load_universe
 from short_alpha_admission.contracts.signals import normalise_signals
 from .factor_utils import merge_required_features, select_top, zscore_components
 from .gdhs_factors import gdhs_score
@@ -51,9 +52,12 @@ def build_gdhs_quality_fusion(
     Selection: Top-25 daily from CSI1000.
     Entry: next_vwap, Hold: 5 days, Role: Window.
     """
-    codes = data_provider.universe(pool, as_of=end or start)
+    codes, universe_history = load_universe(data_provider, pool, start, end)
     request = DataRequest.build(start=start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

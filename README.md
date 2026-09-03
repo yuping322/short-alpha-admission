@@ -1,6 +1,8 @@
 # 短周期进攻策略准入系统
 
-本项目负责把外部研究候选转换成可审计的短周期策略准入证据：统一 Strategy Card、PIT 数据约束、可成交模拟、Holdout/Lockbox、组合边际贡献、人工复核和 forward paper 生命周期。
+本项目负责把外部已经冻结的研究策略转换成可审计、可执行的系统输入：统一 Strategy Card、PIT 数据约束、信号契约、可成交模拟、账户证据和 forward paper 生命周期。这里的“准入”首先表示策略在技术上能够接入系统，不表示系统重新证明策略优秀，也不等于它已经被正式组合选中。
+
+当前组合能力仍以固定 sleeve 权重、重叠分析和边际诊断为主；尚未实现“多策略生成统一 alpha → 相似性治理 → 股票层约束优化 → 共用账户合并订单”的完整优化链路。目标边界和工作盘点见 [策略接入、相似性治理与统一 Alpha 工作盘点](docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。
 
 它不是因子挖掘器、通用回测框架或实盘交易系统。项目没有 broker routing；所有订单和成交均为模拟。
 
@@ -105,7 +107,7 @@ Strategy Card 随扩展包发布，源码位置为：
 extensions/src/short_alpha_admission_extensions/resources/strategy_cards/
 ```
 
-它描述策略身份、公式、版本、数据、执行假设、缺点和准入状态，不是策略代码。
+它是策略的接入说明书和版本合同，描述身份、公式/参数版本、数据可知时间、信号语义、执行假设、风险限制和 family/lineage；它不是策略代码，也不是策略有效性证明书。
 
 ## 运行状态与产物
 
@@ -146,6 +148,7 @@ var/short_alpha_review/
 | [Forward Paper 操作](docs/operations/FORWARD_PAPER_TRADING.md) | 正式 paper 日常运行规则 |
 | [项目结构](docs/architecture/PROJECT_STRUCTURE.md) | 目录和产物职责 |
 | [三阶段架构](docs/architecture/THREE_STAGE_ARCHITECTURE.md) | 核心/扩展边界与运行阶段 |
+| [策略接入与相似性治理](docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md) | Card 定位、重复策略处理、统一 Alpha 目标架构和26项工作盘点 |
 | [Python 分层](docs/architecture/PYTHON_LAYERING.md) | 依赖方向和模块规则 |
 | [术语表](docs/architecture/GLOSSARY.md) | 项目术语与禁止混用概念 |
 | [策略迁入指南](docs/guides/STRATEGY_IMPORT_GUIDE.md) | 外部候选进入扩展项目的标准流程 |
@@ -153,7 +156,7 @@ var/short_alpha_review/
 | [Schema](schema/) | Strategy Card、signal、PnL、review 和 import package 契约 |
 | [历史文档](docs/archive/) | 已结束的迁移、批次计划和审计记录 |
 
-权威顺序：当前能力看 `CURRENT_STATE.md`，字段语义看 `schema/`，架构边界看 `THREE_STAGE_ARCHITECTURE.md`。`docs/archive/` 只作历史证据，不可作为现行命令或目录规范。
+权威顺序：当前能力看 `CURRENT_STATE.md`，字段语义看 `schema/`，运行阶段看 `THREE_STAGE_ARCHITECTURE.md`，策略接入/相似性/统一优化目标看 `STRATEGY_ADMISSION_AND_SIMILARITY.md`。`docs/archive/` 只作历史证据，不可作为现行命令或目录规范。
 
 ## 开发验证
 

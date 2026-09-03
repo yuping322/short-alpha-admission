@@ -11,6 +11,7 @@ from short_alpha_admission.paper.book import (
     read_book_closure,
     require_book,
 )
+from short_alpha_admission.infrastructure.files import sha256_file
 
 
 def _book(root: Path) -> Path:
@@ -82,6 +83,24 @@ def test_cutover_receipt_detects_state_tampering(tmp_path: Path) -> None:
     close_book_at_cutover(book, successor_book="new", cutover_trade_date="2026-07-27")
     (book / "state.json").write_text("{}", encoding="utf-8")
     assert read_book_closure(book)["status"] == "INVALID_CLOSURE"
+
+
+def test_cutover_receipt_rejects_cancelled_orders_outside_book(tmp_path: Path) -> None:
+    book = tmp_path / "book"
+    book.mkdir()
+    outside = tmp_path / "outside.csv"
+    outside.write_text("disposition\nCANCELLED_AT_CUTOVER\n", encoding="utf-8")
+    (book / "book_closure.json").write_text(json.dumps({
+        "status": "CLOSED_AT_CUTOVER",
+        "cancelled_orders_path": "../outside.csv",
+        "cancelled_orders_sha256": sha256_file(outside),
+        "source_state_present": False,
+    }), encoding="utf-8")
+
+    receipt = read_book_closure(book)
+
+    assert receipt["status"] == "INVALID_CLOSURE"
+    assert "cancelled_orders_path_outside_book" in receipt["reasons"]
 
 
 def test_cutover_rejects_an_invalid_contract(tmp_path: Path) -> None:

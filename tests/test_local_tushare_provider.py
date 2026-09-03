@@ -77,6 +77,14 @@ def test_provider_normalizes_units_and_records_sources(tmp_path: Path) -> None:
     assert snapshot["snapshot_sha256"]
 
 
+def test_provider_never_uses_a_future_static_universe_snapshot(tmp_path: Path) -> None:
+    _write_fixture(tmp_path)
+    provider = LocalTushareProvider(tmp_path)
+
+    with pytest.raises(DataContractError, match="no CSI1000 universe snapshot is available as of"):
+        provider.universe("csi1000", "2024-12-31")
+
+
 def test_provider_prefers_authoritative_pit_universe_over_static_snapshot(tmp_path: Path) -> None:
     _write_fixture(tmp_path)
     index_dir = tmp_path / "data" / "tushare" / "index_weight"

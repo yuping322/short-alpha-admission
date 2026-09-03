@@ -4,9 +4,18 @@ import sys
 
 import pandas as pd
 
+import ops.forward_paper_check as forward_check
 from ops.alert_state import supersede_open_alerts
-from ops.forward_paper_check import build_book_status, build_report, daily_zero_signal_streak, main
+from ops.forward_paper_check import (
+    _session_integrity,
+    build_book_status,
+    build_report,
+    daily_zero_signal_streak,
+    main,
+)
+from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.paper.book import release_manifest
+from short_alpha_admission.paper.evidence import SESSION_ARTIFACTS
 
 
 def test_forward_paper_check_reports_lot_rejections_and_active_usage(tmp_path: Path) -> None:
@@ -179,6 +188,60 @@ def test_forward_paper_book_counts_only_complete_hashed_sessions(tmp_path: Path)
     assert status["session_count"] == 1
     assert status["complete_session_count"] == 0
     assert status["session_integrity"]["status"] == "NOT_READY"
+
+
+def test_session_integrity_rejects_deleted_declared_artifact(tmp_path: Path) -> None:
+    session = tmp_path / "sessions" / "trade_date=2026-07-20"
+    session.mkdir(parents=True)
+    for name in (*SESSION_ARTIFACTS, "optional_evidence.csv"):
+        (session / name).write_bytes(name.encode())
+    artifacts = {
+        name: sha256_file(session / name)
+        for name in (*SESSION_ARTIFACTS, "optional_evidence.csv")
+    }
+    (session / "manifest.json").write_text(json.dumps({
+        "book_kind": "REHEARSAL", "status": "COMPLETE",
+        "trade_date": "2026-07-20", "artifacts": artifacts,
+    }), encoding="utf-8")
+    (session / "optional_evidence.csv").unlink()
+
+    integrity = _session_integrity(tmp_path, [session], "REHEARSAL")
+
+    assert integrity["status"] == "NOT_READY"
+    assert any(
+        item["reason"] == "missing_manifest_artifact"
+        and item["artifact"] == "optional_evidence.csv"
+        for item in integrity["issues"]
+    )
+
+
+def test_book_status_detects_strategy_plugin_source_drift(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    from short_alpha_admission.artifacts import computation_source_hash, source_tree_hash
+
+    book = tmp_path / "book"
+    book.mkdir()
+    (book / "book_config.json").write_text(json.dumps({
+        "book_kind": "FORWARD",
+        "strategies": ["alpha"],
+        "runtime_source_sha256": source_tree_hash(project / "src"),
+        "computation_source_sha256": computation_source_hash(project / "src"),
+        "strategy_plugin_source_sha256": {"alpha": "plugin-v1"},
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        forward_check,
+        "strategy_plugin_hashes",
+        lambda _project, _strategies: {"alpha": "plugin-v2"},
+    )
+
+    status = build_book_status(book, project)
+
+    assert status["status"] == "INVALID_PLUGIN_SOURCE"
+    assert status["strategy_plugins_match"] is False
 
 
 def test_forward_paper_book_does_not_count_partial_session(tmp_path: Path) -> None:

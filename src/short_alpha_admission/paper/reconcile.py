@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 
 import numpy as np
 import pandas as pd
@@ -114,21 +115,37 @@ def reconcile_pending(
     if pending.empty:
         return pd.DataFrame()
 
-    today = pd.Timestamp(today_date)
-    due = pending[pending.get("planned_entry_date", pd.NaT) == today].copy()
+    today = pd.Timestamp(today_date).normalize()
+    if "planned_entry_date" not in pending:
+        raise ValueError("pending orders require planned_entry_date")
+    planned_dates = pd.to_datetime(pending["planned_entry_date"], errors="coerce").dt.normalize()
+    due = pending[planned_dates.eq(today)].copy()
     if due.empty:
         return pd.DataFrame()
 
-    fill_keys = set()
+    use_tranche = "tranche_id" in due and "tranche_id" in today_fills
+    fill_keys: Counter[tuple[str, ...]] = Counter()
     if not today_fills.empty:
         for _, frow in today_fills.iterrows():
-            fill_keys.add((str(frow.get("strategy_id", "")), str(frow.get("stock_code", ""))))
+            settled_date = pd.to_datetime(
+                frow.get("scheduled_entry_date", frow.get("entry_date")), errors="coerce",
+            )
+            if pd.isna(settled_date) or settled_date.normalize() != today:
+                continue
+            key = (str(frow.get("strategy_id", "")), str(frow.get("stock_code", "")))
+            if use_tranche:
+                key += (str(frow.get("tranche_id", "")),)
+            fill_keys[key] += 1
 
     broken = []
     for _, drow in due.iterrows():
         key = (str(drow.get("strategy_id", "")), str(drow.get("stock_code", "")))
-        if key not in fill_keys:
+        if use_tranche:
+            key += (str(drow.get("tranche_id", "")),)
+        if fill_keys[key] <= 0:
             broken.append(drow.to_dict())
+        else:
+            fill_keys[key] -= 1
 
     result = pd.DataFrame(broken)
     if not result.empty:

@@ -1,6 +1,6 @@
 # Short-Alpha Admission 术语表
 
-把"短周期进攻策略"统一放进同一套先验登记、可成交过滤、Holdout 锁箱、组合边际贡献、上线降级纪律里。它不是因子挖掘器，也不是大回测框架。
+把外部已冻结的短周期策略转换成统一、可审计、可执行的 alpha 输入。它不是因子挖掘器，也不重新证明外部策略是否优秀。当前固定 sleeve 组合只用于运行和诊断；目标统一优化边界见 [策略接入与相似性治理](STRATEGY_ADMISSION_AND_SIMILARITY.md)。
 
 ## Language
 
@@ -11,15 +11,33 @@
 _Avoid_: 长周期持有、全天候、拿红利当 alpha、低波防御
 
 **Strategy Card**:
-策略进入终审前的先验登记文档；包含 hypothesis、requested_role、expected_regime、expected_defects、forbidden_use、data_sources、known_time。
-_Avoid_: 回测报告、研究脚本
+策略接入说明书和版本合同；至少记录身份、参数/代码版本、数据/PIT、信号语义、进出场、风险限制、family/lineage 和 owner。hypothesis、regime、trial census 和历史研究是推荐元数据。
+_Avoid_: 把 Card 当成回测报告、策略有效性证明或正式仓位批准
 
 **Admission Role**:
-通过评审后在组合里的用途：Core / Window / Overlay / None。
-_Avoid_: 仓位数字、生命周期阶段
+历史兼容的策略用途建议：Core / Window / Overlay / None。它不表示技术接入状态，也不应直接决定优化权重。
+_Avoid_: 仓位数字、运行状态、优化选择
 
 **Lifecycle**:
-同一策略从 imported 到 retired 的运行阶段：imported / admission_validated / paper / shadow / small_live / scale / degrade / retired。
+本项目不维护一套从研究到 live 的统一生命周期。一次运行只使用 Preflight、Run、Review 三阶段；`ACTIVE/SHADOW` 是 profile 参与方式。
+
+**Integration Ready**:
+插件、版本、数据、PIT、信号和执行合同完整，策略技术上可以进入系统。它不说明历史收益好坏。
+
+**Optimizer Eligible**:
+策略已经提供可比较的 alpha、风险、容量、成本和相似性输入，可以交给组合优化器。它不保证获得非零权重。
+
+**Selected / Active**:
+优化器或冻结 profile 在本次运行中给予该策略/alpha 来源非零贡献。它不是 Card 状态，也不是永久批准。
+
+**Alpha Similarity Layer**:
+位于信号/PIT之后、组合优化之前的独立层；比较 score、选股、持仓、PnL、风险、容量和 lineage，并输出相似性关系供优化器约束使用。
+
+**Fixed Sleeve Portfolio**:
+各策略独立生成仓位和成交，再按配置权重相加。当前系统主要使用该模式。
+
+**Unified Alpha Optimization**:
+多个策略先生成标准化 alpha，经相似性治理后合成股票预期收益，再由股票层优化器产生最终目标持仓。当前尚未实现完整链路。
 
 ### 暴露与风险术语
 
@@ -32,19 +50,21 @@ README §5.2 列举的 8 类：容量小、成本敏感、经常选不满、弱�
 **同亏日 (Same Crash Day)**:
 多个策略在同一天大幅亏损。比 pnl_corr 更能识别真实分散度。
 
-### 准入决策术语
+### 历史复核标签
+
+以下标签仅用于现有 `decision_table` 兼容和历史证据，不再作为技术接入、优化资格或正式选择的同义词。
 
 **Promote**:
-证据允许推进到下一生命周期阶段。
+历史复核证据允许继续观察或推进；不自动变成 `INTEGRATION_READY`、`OPTIMIZER_ELIGIBLE` 或 `ACTIVE`。
 
 **Watch**:
-证据不足或边际贡献不明显，保留观察但不推进。
+历史复核证据不足或需要继续观察。
 
 **DataBlocked**:
 证据被数据、PIT、执行或会计问题阻塞；不是策略逻辑失败。
 
 **Reject**:
-成本后收益消失、lockbox 反向、gate 事后调参、高度重叠但更差。
+历史复核标签。技术接入错误应使用 `BLOCKED`；优化器给零权重应使用 `ZERO_WEIGHT`，不能都写成 Reject。
 
 ### 候选边界
 
@@ -57,21 +77,16 @@ hold_days ≤ 10 个交易日。10 天已经够"短周期窗口锋利"，再长�
 **小盘 (Small Cap)**:
 不是按"全市场后 30% 分位"硬筛，而是按策略进攻性需求选股。允许在统一 universe 里选大盘股，只要进攻性足够、风险收益比划算。是否更小分位 / 更小宇宙由策略自己决定。
 
-**进攻性 (Offensiveness) — 中等版硬标准**:
-策略过 fail-closed 门的硬阈值，三选三全过：
-1. **持仓周期上限**：hold_days ≤ 10 个交易日。超过即归"长周期持有"，与项目目标冲突。
-2. **lockbox 风险阈值**：lockbox 期 Sharpe ≥ 0.6 且 max_drawdown ≥ -20%（沿用 `decision.py:57` 现有阈值）。
-3. **经济逻辑可解释性**：风格中性化后 alpha 不要求为正，但 strategy_card 必须写得出 economic_logic 解释"为什么赚这风格暴露的钱"。review 阶段对此做人工对账；写不出就退回。
+**进攻性 (Offensiveness)**:
+项目范围标签，通常表示短持有期和较高交易敏感性。它不是技术接入硬门槛，也不由单一 Sharpe/回撤阈值定义；最终风险暴露由组合优化和账户约束管理。
 
-任何策略声明"进攻"必须三全过。`decision.py` 检查第 1、2 条，第 3 条由 admission review 人工审核。
-
-_Avoid_: 进攻性由策略自个声明、进攻性=小盘、进攻性=能过fail-closed门就行
+_Avoid_: 进攻性=小盘、进攻性=历史 Sharpe 过线、进攻性=自动批准仓位
 
 **风格 timing (Style Timing)**:
 在某风格暴露上做时机切换的策略。允许进入，但必须配 Gate，gate 由 `regime.py:activation_plan` 控制 on/off 和 weight_multiplier。自身不需要是纯 alpha。
 
 **纯 alpha (Pure Alpha)**:
-风格中性化后仍有正 alpha 的策略。最理想，可不配 Gate 直接做 Core。
+风格中性化后仍有剩余预测信息的 alpha 来源。是否获得仓位仍由相似性治理、优化约束和成本共同决定。
 
 ### Gate 与失效期降权 / 风格归因定位
 

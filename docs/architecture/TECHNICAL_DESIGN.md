@@ -5,9 +5,11 @@
 本文是混合文档：同时包含稳定设计、当前已实现事实和早期迁移阶段留下的历史伪代码。为避免误用，阅读时请按以下优先级解释：
 
 1. **当前实现事实**：只以 [CURRENT_STATE.md](../operations/CURRENT_STATE.md) 为权威来源；本文凡涉及已完成能力、正式 run、paper book、artifact 根目录和生产边界，均应回到该文件核对。
-2. **当前实施计划**：当前阶段的逐批实施、接口和验收只以 [CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md](../plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md) 为准。
+2. **当前实施计划**：2026-09-01 后以 [策略接入、相似性治理与统一 Alpha 工作盘点](STRATEGY_ADMISSION_AND_SIMILARITY.md) 为准；`CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md` 只保留早期施工记录。
 3. **目标设计**：本文中的目标 schema、目标接口和目标运行目录表示希望收敛到的边界，不自动代表代码已经具备。
 4. **历史设计草图**：本文保留的 class、目录、CLI 和伪代码若尚未出现在代码中，均是历史设计说明或待实现接口，不是当前文件名、函数名或产物名的权威清单。
+
+2026-09-01 后，Card 定位、相似策略治理、统一 alpha 和共用账户目标架构优先以 [策略接入、相似性治理与统一 Alpha 工作盘点](STRATEGY_ADMISSION_AND_SIMILARITY.md) 为准。本文中的 Core/Window/Overlay、Promote/Watch/Reject、lockbox 收益和 combo delta 规则属于旧的“策略有效性终审”设计，不再定义技术接入门槛。
 
 > 快速校验：当前输出根目录、paper profile、三阶段状态和仍待完成事项，请先看 [CURRENT_STATE.md](../operations/CURRENT_STATE.md)。
 
@@ -80,7 +82,7 @@ runner.py
 
 用途：
 
-先验登记，防止事后解释。
+接入说明书和版本合同，保证系统能够稳定运行、解释和限制该策略；可继续保存先验研究说明，但不负责重新证明策略有效。
 
 稳定对象至少需要下列字段；完整定义只以 [schema/strategy_card.schema.md](../../schema/strategy_card.schema.md) 为准：
 
@@ -89,12 +91,12 @@ runner.py
 class StrategyCard:
     strategy_id: str
     version: str
-    hypothesis: StrategyHypothesis
-    expected_regimes: tuple[str, ...]
-    expected_defects: list[str]
+    family_id: str
+    parent_version: str | None
+    signal_semantics: SignalSemantics
     execution: ExecutionIntent
-    evidence: EvidenceDeclaration
-    admission: AdmissionRequest
+    risk_budget: RiskBudget
+    evidence: EvidenceDeclaration | None
     status: str
 ```
 
@@ -477,6 +479,8 @@ analysis_v2/backtesting/attribution.py
 
 ## 11. Decision Engine
 
+> 历史设计提醒：本节保留旧的策略有效性终审规则，用于解释现有 `decision_table`。它不再作为目标技术接入或统一优化合同；新分层使用 `INTEGRATION_READY`、`OPTIMIZER_ELIGIBLE` 和 `SELECTED/ZERO_WEIGHT`。
+
 复核明细中的历史决策标签与运行总状态分开保存：
 
 ```text
@@ -489,7 +493,7 @@ Gate 是独立评审和激活规则，不作为普通持仓 admission role。`Da
 历史 decision table 中表示证据阻塞；正式运行状态使用 `BLOCKED` 或 `NO_DECISION`。
 当前系统没有 live trading 生命周期。
 
-### Core 规则
+### Core 规则（历史兼容）
 
 ```python
 Core if:
@@ -500,7 +504,7 @@ Core if:
     and combo_delta_sharpe > 0
 ```
 
-### Window 规则
+### Window 规则（历史兼容）
 
 ```python
 Window if:
@@ -509,7 +513,7 @@ Window if:
     and tradable_return > 0
 ```
 
-### Overlay 规则
+### Overlay 规则（历史兼容）
 
 ```python
 Overlay if:
@@ -519,7 +523,7 @@ Overlay if:
     and crash_overlap not worse
 ```
 
-### Reject 规则
+### Reject 规则（历史兼容）
 
 ```python
 Reject if:
@@ -740,20 +744,20 @@ tests/test_allocation_activation.py
 - 四策略组合 PnL、持仓、现金和 manifest 可以生成；
 - 历史 paper signal/order/fill 日志可以生成。
 
-但它仍是 engineering replay，不是完整 admission-grade。
+它已经是可审计的独立策略接入和执行证据链，但固定 sleeve 聚合仍不是统一 alpha 优化或共用账户执行。
 
-要升级 admission-grade，最重要的不是新策略，而是补：
+下一架构阶段最重要的不是继续增加旧式终审门槛，而是补：
 
 ```text
-generic period/cost/tradability review boards
-overlap and marginal contribution
-source-level PIT and data health
-lockbox/overfitting/style evidence
-market regime and activation plan
-incremental paper and human review packet
+integration/optimizer/selection 三种策略级结论
+standardized alpha source contract
+alpha similarity and family governance
+stock-level constrained optimizer
+shared-account target holdings, order netting and aggregate risk
+exit-side capacity, partial fills and impact
 ```
 
-这些补完后，才适合接收更多外部已验证候选的正式迁入。
+外部已验证候选可以先按技术合同迁入候选池；上述能力完成后，才适合把它们统一交给优化器并解释为共用账户组合结果。
 
 ## 18. 当前实现到目标实现的差距
 
@@ -1020,7 +1024,7 @@ class ParameterProfile:
     status: Literal["approved", "retired"]
 ```
 
-Profile 读取后不可修改，内容 hash 写入 activation plan。正式工程不提供 optimizer、grid search 或最近收益自动调参接口。参数变化必须从外部以新 profile 或新 strategy version 重新迁入。
+Profile 读取后不可修改，内容 hash 写入 activation plan。当前 activation policy 不提供 optimizer、grid search 或最近收益自动调参接口；未来股票层组合优化器是独立模块，只使用冻结 alpha/风险/成本输入，不修改策略参数。参数变化仍必须从外部以新 profile 或新 strategy version 重新迁入。
 
 ## 29. 每日正式输出
 
