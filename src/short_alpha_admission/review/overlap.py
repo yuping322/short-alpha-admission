@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from quant_core.evaluation.performance import cumulative_nav, drawdown_series
 
 
 def _experiment_family(cards: list) -> dict[str, str]:
@@ -74,8 +75,7 @@ def _pair_corr(pair: pd.DataFrame) -> float:
 
 
 def _drawdown(values: pd.Series) -> pd.Series:
-    nav = (1 + values.fillna(0)).cumprod()
-    return nav / nav.cummax() - 1
+    return drawdown_series(cumulative_nav(values)).series
 
 
 def pnl_overlap(daily: pd.DataFrame, crash_quantile: float = 0.05, market_quantile: float = 0.10,
