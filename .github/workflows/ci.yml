@@ -18,6 +18,18 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
+      # quant-core is a private repo (yuping322/quant-core), pinned by commit
+      # SHA in pyproject.toml as a git+https dependency. The default
+      # GITHUB_TOKEN this workflow gets is scoped to this repo only, so
+      # pip's underlying `git clone` of quant-core fails with "could not
+      # read Username for 'https://github.com'" unless a PAT/App token with
+      # read access to quant-core is provided here. Add one as the
+      # QUANT_CORE_CHECKOUT_TOKEN repo secret; without it this step is
+      # skipped and the next one fails with that same clone error.
+      - name: Configure quant-core private-repo credentials
+        if: ${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
       - run: python -m pip install -e '.[dev]' -e './extensions[dev,ops]'
       - run: python -m ruff check .
       - run: python -m pytest -q
@@ -30,6 +42,11 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install --upgrade pip build
+      # See the same-named step in the test job above for why this is here.
+      - name: Configure quant-core private-repo credentials
+        if: ${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
       - run: python -m build
       - run: python -m build extensions
       - run: python -m venv /tmp/saa-venv
