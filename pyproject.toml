@@ -7,7 +7,17 @@ name = "short-alpha-admission"
 version = "0.1.38"
 description = "Formal short-cycle alpha admission and activation runtime"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "pandas>=2.0", "pyarrow>=14", "pyyaml>=6", "scipy>=1.10"]
+dependencies = [
+  "numpy>=1.24",
+  "pandas>=2.0",
+  "pyarrow>=14",
+  "pyyaml>=6",
+  "scipy>=1.10",
+  # Pinned to a commit, not a branch: quant-core has no tagged release yet
+  # (see quant-core CHANGELOG.md Batch 15). Bump this SHA deliberately, not
+  # as a side effect of an unrelated change.
+  "quant-core @ git+https://github.com/yuping322/quant-core.git@d343350f38378b205665b8d9857c479ef350555c",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.4", "pyright>=1.1", "build>=1.2", "setuptools>=68"]

@@ -18,6 +18,29 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
+      # quant-core is a private repo (yuping322/quant-core), pinned by commit
+      # SHA in pyproject.toml as a git+https dependency. The default
+      # GITHUB_TOKEN this workflow gets is scoped to this repo only, so
+      # pip's underlying `git clone` of quant-core fails with "could not
+      # read Username for 'https://github.com'" unless a PAT/App token with
+      # read access to quant-core is provided here. Add one as the
+      # QUANT_CORE_CHECKOUT_TOKEN repo secret; without it this step is
+      # skipped and the next one fails with that same clone error.
+      #
+      # IMPORTANT: the `if:` below reads a prior step's $GITHUB_OUTPUT, not
+      # `secrets.QUANT_CORE_CHECKOUT_TOKEN` directly. Referencing an
+      # unconfigured secret name straight inside a step-level `if:` was
+      # empirically found (see quant-core's own CI fix, 2026-09-08) to make
+      # GitHub reject the *entire workflow file* at schedule time -- zero
+      # jobs, zero billed time, no logs. Do not revert this to a direct
+      # `secrets.*` reference in an `if:`.
+      - name: check for quant-core token
+        id: quant_core_token
+        run: echo "value=${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+      - name: Configure quant-core private-repo credentials
+        if: steps.quant_core_token.outputs.value == 'true'
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
       - run: python -m pip install -e '.[dev]' -e './extensions[dev,ops]'
       - run: python -m ruff check .
       - run: python -m pytest -q
@@ -30,6 +53,15 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install --upgrade pip build
+      # See the same-named step in the test job above for why this is here,
+      # and why the `if:` reads a step output rather than `secrets.*` directly.
+      - name: check for quant-core token
+        id: quant_core_token
+        run: echo "value=${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+      - name: Configure quant-core private-repo credentials
+        if: steps.quant_core_token.outputs.value == 'true'
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
       - run: python -m build
       - run: python -m build extensions
       - run: python -m venv /tmp/saa-venv
