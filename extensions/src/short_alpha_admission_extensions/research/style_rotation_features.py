@@ -3,7 +3,7 @@
 Ports the core signal from `jk2bt-main/strategies/39 干积分-大小盘反复横跳V2.0.txt`
 (MarioC), Phase A only -- signal computation and tests, following the
 same incremental pattern as ``cascade_features.py`` (Phase A: research
-signal only, no wiring into ``ops/regime_check.py``'s runtime, no
+signal only, no wiring into the current runtime, no
 tradeable sleeve, no PnL). Whether/how to wire this into the activation
 research channel is left as a documented next step, not implemented in
 this pass.

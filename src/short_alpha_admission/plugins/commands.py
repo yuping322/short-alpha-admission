@@ -3,11 +3,13 @@ from __future__ import annotations
 from importlib.metadata import EntryPoint
 from typing import Callable
 
-from .discovery import discover, load
+from .discovery import load
 
 
 BUILTIN_COMMANDS = {
-    "run": "short_alpha_admission.commands.admission:main",
+    "daily": "short_alpha_admission.commands.daily:main",
+    "admission": "short_alpha_admission.commands.admission:main",
+    "data-refresh": "short_alpha_admission.commands.data_refresh:main",
     "paper": "short_alpha_admission.commands.paper:main",
     "review": "short_alpha_admission.commands.review:main",
 }
@@ -19,10 +21,6 @@ def command_entry_points() -> dict[str, EntryPoint]:
         name: EntryPoint(name=name, value=value, group=COMMAND_GROUP)
         for name, value in BUILTIN_COMMANDS.items()
     }
-    for entry in discover(COMMAND_GROUP):
-        if entry.name in entries:
-            raise RuntimeError(f"duplicate CLI command is installed: {entry.name}")
-        entries[entry.name] = entry
     return entries
 
 

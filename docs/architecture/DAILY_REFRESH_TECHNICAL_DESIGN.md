@@ -69,23 +69,17 @@ to contract validation.
 The single operator command is:
 
 ```bash
-.venv/bin/short-alpha-admission data-refresh refresh \
-  --trade-date YYYY-MM-DD \
-  --with-extended
+.venv/bin/short-alpha-admission data-refresh --date YYYY-MM-DD
 ```
 
 It invokes the unified staged refresh with PCR and the explicitly requested PIT
 industry overlay, then publishes the profile-aware release.  A non-`DATA_READY`
 refresh exits before paper can run.
 
-`tools/run_formal_cron.sh [YYYY-MM-DD]` is the stable scheduler entrypoint. Its
-job guard bounds total runtime, persists terminal state, detects a previous
-reboot/interruption, and invokes `ops/formal_schedule.py` to backfill missing
-open sessions oldest-first. Each `ops/bin/daily_paper_pipeline.sh` child takes the
-book lock, bounds refresh attempts, performs the read-only `regime_check`, and
-appends one formal session. Candidate books use the separate guarded
-`tools/run_candidate_cron.sh`; one strategy failure does not prevent remaining
-books from running. Credentials are never written to artifacts or logs.
+`short-alpha-admission daily` is the only scheduler entrypoint. The Python
+workflow owns locking, retry, gap detection, release verification, regime,
+the single unified portfolio Book, review and alerts. Credentials are never
+written to artifacts or logs.
 
 After the paper session, the wrapper creates a dated rolling review directory.
 This is separate from the fixed baseline directory and contains the current
@@ -93,11 +87,8 @@ paper book plus the forward gate evidence board. A retry for the same trade date
 may rebuild this derived directory with explicit `--overwrite`; it never
 overwrites the fixed baseline directory.
 
-`forward_paper_daily_v9_standalone_v1` is the default formal forward-paper
-book and `forward_paper_candidates_v3_standalone_v1` is the default candidate
-book. Both are paper-only and use the profile explicitly passed by the
-pipeline; neither can place real orders. Earlier books remain read-only and
-cannot be appended to.
+`unified_portfolio_v1` is the only writable forward-paper Book. Earlier Formal
+and Candidate books remain read-only and cannot be appended to.
 
 ## Failure Rules
 

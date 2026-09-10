@@ -46,6 +46,11 @@ class DataSourceCatalog:
         from .refresh_publish import publish_dataset
         return publish_dataset(data_root, dataset_id, incoming, **kwargs)
 
+    @staticmethod
+    def refresh_runtime(*, project_root: Path, data_root: Path, profile, trade_date: str, settings):
+        from short_alpha_admission_extensions.commands.data_refresh import run_runtime_refresh
+        return run_runtime_refresh(project_root, data_root, profile, trade_date, settings)
+
 
 plugin = DataSourceCatalog()
 

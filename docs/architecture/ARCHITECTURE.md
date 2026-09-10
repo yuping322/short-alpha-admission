@@ -227,7 +227,8 @@ flowchart LR
 当前通用入口：
 
 ```text
-short-alpha-admission run
+short-alpha-admission daily
+short-alpha-admission admission
 short-alpha-admission paper
 ```
 

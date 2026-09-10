@@ -398,7 +398,13 @@ available_for_decision_at
 以上时间均不得晚于 `decision_at`；`F` 和 `D` 的估计窗口也受 known-at 与成熟日约束。
 稠密 `Sigma` 只允许存在于小型测试夹具和审计对照中。
 
+`PortfolioState` 除权重和现金外，必须按资产保存 `total_quantity`、`sellable_quantity`、
+`bought_today_quantity`、冻结原因和 settlement date。A 股现货 T+1 下，当日买入数量不得被同日卖出；
+优化器和可行性投影都只能使用可卖数量，不能仅凭总持仓推断可交易空间。
+
 Factor target 必须分别保存长期 core、Timing 偏离、最终目标、容许区间、风险预算、置信度和生成证据。
+它是 `FactorPremiumSnapshot + factor policy + risk snapshot` 的派生产物，必须引用三者哈希，不允许被
+另一个上游系统独立手填成第二份因子观点。
 
 Policy 必须保存目标函数系数及单位、硬约束、软约束及放松顺序、role/factor/family budgets、成本容量、anchor、fallback、solver 和人工批准范围。
 
@@ -417,12 +423,14 @@ next_review_date: 2026-09-30
 rebalance_cadence: MONTHLY
 policy_hash: abc
 input_manifest_hash: def
-solver_status: OPTIMAL
+solve_quality: OPTIMAL
+feasibility_path: BASE
+gate_decision: ACCEPTABLE
+block_reason: NONE
 post_solve_audit_status: PASS
 selection: []
 expected_metrics: {}
 constraints: {}
-fallback_state: NONE
 optimizer_receipt_hash: ghi
 broker_live_eligible: false
 ```
@@ -494,6 +502,11 @@ Overlay 修改股票或权重后必须发布为新的派生策略版本。
 系统先在因子层使用 `FactorPremiumSnapshot` 决定批准的目标暴露：
 
 \[
+g^{core}=\arg\max_{g\in\mathcal G}
+\left((\pi^{core})^Tg-\frac{\lambda_f}{2}g^TFg-\eta_f K_f(g)\right)
+\]
+
+\[
 g_t^{target}=g^{core}+c_t\odot\Delta g_t,
 \qquad |\Delta g_{t,k}|\le b_k^{timing}
 \]
@@ -526,6 +539,9 @@ factor_return_in_stock_mu: false
 \[
 \hat\mu_j^{robust}=\hat\mu_j-\kappa_j\hat\sigma_{\mu_j}-capacity\_discount_j-search\_penalty_j
 \]
+
+上式只适用于 `COMPONENT_SHRINK`。若 Policy 选择 `ELLIPSOIDAL_SOC`，策略收益只先扣容量和搜索折扣，
+相关预测不确定性统一由 §10.3 的 SOC 项进入目标。
 
 核心风险溢价使用经济先验、跨时期证据、shrinkage、估计误差、拥挤和容量修正，更新慢且需审批。
 
@@ -636,6 +652,7 @@ r_{t+1}=B_t f_{t+1}+\epsilon_{t+1}
 \hat\mu_{robust}^Tq
 -\frac{\lambda}{2}q^T\Sigma_s q
 -\tau CVaR_{stress}(q)
+-\mathcal U_\mu(q)
 -C(q-q_0)
 -\zeta\lVert q-q_{anchor}\rVert_2^2
 -\eta K(q)
@@ -649,17 +666,22 @@ r_{t+1}=B_t f_{t+1}+\epsilon_{t+1}
 (\alpha^{specific}_{robust})^Tw
 -\frac{\lambda}{2}w^T\Sigma w
 -\tau CVaR_{stress}(w)
+-\mathcal U_\alpha(w)
 -C(w-w_0)
 -\zeta\lVert w-w_{anchor}\rVert_2^2
 -\eta K(w)
--\phi\lVert L(B^Tw-g^{target})\rVert_2^2
 -\sum_j p_js_j
 \]
 
 其中 `C` 已包含手续费、点差、冲击、期货展期和可适用的借券成本；不再另设重复的换手惩罚
 `T`。换手控制由真实成本函数和显式 `turnover <= cap` 共同完成。`K` 只覆盖未被协方差、
 CVaR 或硬上限表达的来源集中。`zeta` 是单一的 anchor 稳定项；真实输入敏感性属于解后审计，
-不伪装成单次求解中的 `I(x)`。
+不伪装成单次求解中的 `I(x)`。FactorTarget 只通过 §13.3 的一套带状约束和对应松弛罚项进入，
+不再额外放入第二个 target-distance 目标项。
+
+`COMPONENT_SHRINK` 时，保守折扣已在 `mu_robust/alpha_robust` 中，`U(x)=0`；
+`ELLIPSOIDAL_SOC` 时，不做逐分量 `kappa*sigma` 折扣，改用
+`U(x)=kappa*||S_mu^(1/2)x||_2`。这两个分支由 Policy 枚举校验保证互斥。
 
 原则：
 
@@ -687,6 +709,7 @@ gross/net/leverage
 单票和行业绝对上限
 不可买入和不可卖空清单
 停牌、涨跌停和冻结持仓
+T+1 可卖数量和结算状态
 最小现金和保证金
 借券可得性
 硬流动性参与率
@@ -709,6 +732,29 @@ family budget
 stress loss
 liquidity risk
 ```
+
+首版硬风险条件必须保持凸：
+
+\[
+g_k^{min}\le (B^Tw)_k\le g_k^{max},\qquad
+\lVert F^{1/2}B^Tw\rVert_2\le \sigma_{common}^{max},\qquad
+\left\lVert
+\begin{bmatrix}F^{1/2}B^Tw\\D^{1/2}w\end{bmatrix}
+\right\rVert_2\le \sigma_{total}^{max}
+\]
+
+令 `g=B^T w`。以总方差为分母的因子风险占比定义为：
+
+\[
+RCShare_k=\frac{g_k(Fg)_k}{w^T(BFB^T+D)w}
+\]
+
+该值可为负且关于权重通常形成非凸集合，所以默认只做解后审计。若产品政策明确要求某因子风险贡献
+必须是硬预算，采用有界外层修复：先求凸解，审计风险贡献；超限时只收紧相关因子暴露箱，再求解；
+最多 `max_rc_repair_iterations` 次。仍失败则进入 anchor 投影，不得无限循环或悄悄接受超限。
+同时记录共同风险占总方差 `g^T F g / total_variance`，避免在共同风险很小、specific risk 巨大时，
+只报告“因子内部占比”而忽视总风险。所有生产计算继续使用 `B/F/D`，上述总方差表达式不要求构造
+稠密 `Sigma`。
 
 ### 13.3 软约束
 
@@ -733,6 +779,9 @@ relaxation_priority
 approval_scope
 ```
 
+`风格目标区间` 只表示 `B^T w` 对 §10 唯一 `g_target` 的实现容差，不是第二套收益观点或第二个
+独立风格目标。其目标值、容差和 `FactorTargetSnapshot` 哈希必须完全一致。
+
 ### 13.4 角色约束
 
 ```text
@@ -754,6 +803,25 @@ TIMING          base/core 必须存在，偏离和换手受限
 4. 保存所有未选版本和原因。
 
 不得先用全样本选最佳版本，再把赢家当作未经搜索的单次假设。
+
+### 13.6 冻结持仓与剩余预算
+
+对完全冻结资产集合 `FZ`：
+
+\[
+w_i=w_{0,i}\quad(i\in FZ),\qquad
+\sum_{i\in TRADABLE}w_i=budget-\sum_{i\in FZ}w_{0,i}
+\]
+
+冻结资产的行业和因子暴露必须作为固定偏移带入所有约束：
+
+\[
+B^Tw=B_{FZ}^Tw_{0,FZ}+B_{TR}^Tw_{TR}
+\]
+
+部分冻结必须显式编码方向，例如停牌为等式、跌停卖不出为 `w_i >= w0_i`、涨停买不到为
+`w_i <= w0_i`。若固定偏移本身已违反硬约束，状态为 `FROZEN_HOLDING_INFEASIBLE`；系统只能
+在可交易资产上降低风险，不得假设冻结资产能卖出，也不得用全局归一化制造假可行。
 
 ---
 
@@ -777,6 +845,9 @@ sum(w_i) <= 1
 single-name / industry / factor / liquidity limits
 ```
 
+交易差额还必须受 `sellable_quantity` 约束；涨跌停、停牌和 T+1 形成的不可交易部分进入 §13.6 的
+冻结/方向限制，而不是优化后再删除订单。
+
 ### 14.3 指数增强
 
 令主动权重 \(a=w-w_b\)：
@@ -785,9 +856,56 @@ single-name / industry / factor / liquidity limits
 \max_a\quad \alpha^\top a-\frac{\lambda}{2}a^\top\Sigma a-C(a-a_0)
 \]
 
-主要控制跟踪误差、行业和风格相对暴露、主动单票、成分外权重和换手。
+这是主动权重简写；正式实现使用 §12.2 的 specific alpha、FactorTarget 实现项、anchor、压力和软约束。
 
-### 14.4 绝对收益多空
+必须同时满足：
+
+```text
+w_i >= 0
+a_i = w_i - w_bi
+benchmark member: a_i >= -w_bi
+benchmark outsider (w_bi = 0): a_i >= 0
+```
+
+若不留现金，`sum(a)=0`；若组合现金权重为 `c`、基准现金权重为 `c_b`，则
+`sum(a)=c_b-c`，不得机械强制为零。主要控制 tracking error、行业和风格相对暴露、主动单票、
+成分外权重和换手。
+
+### 14.4 A 股 Long + 股指期货对冲
+
+股票个股做空前，先支持 `LONG_PLUS_FUTURES_HEDGE`：股票现货保持 long-only，用 IF、IH、IC、IM
+中的批准合约管理市场和大小盘 Beta。期货决策变量以合约张数为主，映射为名义敞口：
+
+\[
+notional_c=n_c\times multiplier_c\times futures\_price_c
+\]
+
+约束和成本必须覆盖：
+
+```text
+integer contract count and minimum lot
+initial/maintenance margin and cash reserve
+daily variation margin stress
+expiry, roll window and roll cost
+basis and basis stress
+contract liquidity and participation
+index-to-cash-book hedge mismatch
+post-hedge market/size/industry residual exposure
+price limit and trading halt
+```
+
+这一顺序基于 A 股实际交易基础设施：中金所列示的股指期货包括 IF、IH、IC、IM，并对合约乘数、
+保证金、到期和交割作标准化规定；个股融券能力则可能受监管和券源变化影响，不能作为恒定可用能力。
+实现前必须重新核验当期规则与账户权限，而不是把本文中的产品代码视为静态事实。
+
+参考：[中国证监会 2024 年融券与转融券安排](https://www.csrc.gov.cn/csrc/c100028/c7493852/content.shtml)、
+[中金所股指期货品种说明](https://www.cffex.com.cn/cn/cjwtdy/20240614/38947.html)、
+[中金所上证 50 股指期货合约页](https://www.cffex.com.cn/cn/sz50gzqh.html)。
+
+合约主数据、保证金率和交易日规则均按 decision time 冻结。现货因冻结或跌停无法卖出时，期货只可
+降低已存在的组合风险，不得被用来掩盖超预算杠杆。
+
+### 14.5 个股多空（后续可选）
 
 后续支持：
 
@@ -801,7 +919,9 @@ borrow availability and cost
 squeeze and recall stress
 ```
 
-首个 MVP 不包含衍生品、跨币种和自动实盘下单。
+个股融券必须在每个标的、每个时点具备可借数量、费率、期限、召回和强平规则；缺失即不可卖空。
+首个 Strategy Budget MVP 和首个股票指数增强切片均不含衍生品；期货对冲是股票层后续独立里程碑，
+跨币种和自动实盘下单不在当前路线内。
 
 ---
 
@@ -810,7 +930,7 @@ squeeze and recall stress
 成本模型至少包括：
 
 \[
-C(u)=commission(u)+spread(u)+impact(u)+borrow(u)
+C(u)=commission(u)+spread(u)+impact(u)+borrow(u)+financing(u)+futures\_roll(u)
 \]
 
 冲击使用凸分段函数或平方根模型的凸近似。输入至少包括当时可知 ADV、成交额、波动、方向、参与率、持有期、停复牌、涨跌停、借券和预期退出天数。
@@ -847,18 +967,14 @@ tracking_error_to_target
 ### 16.2 结果状态
 
 ```text
-OPTIMAL
-OPTIMAL_INACCURATE
-SOFT_RELAXED
-ANCHOR_FALLBACK
-CASH_FALLBACK
-DATA_BLOCKED
-MODEL_BLOCKED
-INFEASIBLE
-SOLVER_FAILED
-AUDIT_FAILED
-NO_DECISION
+solve_quality    = OPTIMAL | INACCURATE | FAILED
+feasibility_path = BASE | SOFT_RELAXED | RC_REPAIRED | ANCHOR_PROJECTED | CASH
+gate_decision    = ACCEPTABLE | MANUAL_REVIEW | REJECT | NO_DECISION
+block_reason     = NONE | DATA | MODEL | INFEASIBLE | FROZEN_HOLDING_INFEASIBLE |
+                   SOLVER | AUDIT | CONTRACT
 ```
+
+三字段必须分别记录，禁止用一个 `solver_status` 混合“数值质量、采用了什么回退、能否进入 Paper”。
 
 ### 16.3 回退阶梯
 
@@ -866,16 +982,37 @@ NO_DECISION
 Level 0  完整目标和正常软约束
 Level 1  放松最低优先级软约束
 Level 2  放松到预批准最大边界
-Level 3  回退到上一期合法持仓或长期核心 anchor，只做必要风险压缩
-Level 4  转低风险现金 anchor
+Level 3  独立可行性投影到上一期合法持仓或长期核心 anchor
+Level 4  在冻结持仓不变的前提下，把可交易资产压缩到低风险/现金 anchor
 Level 5  硬约束仍不可满足，输出 BLOCKED 或 NO_DECISION
 ```
 
 每次松弛记录约束、原边界、新边界、原因、审批范围和结果影响。
 
-### 16.4 独立解后审计
+Level 3 必须调用独立于主目标的可行性 QP，即使主求解器失败也能运行：
 
-使用与优化器不同的代码路径重新计算：
+\[
+\min_w\;(w-w_{anchor})^TW(w-w_{anchor})
+\quad s.t.\quad 当前全部硬约束、冻结持仓等式和方向限制
+\]
+
+该投影不含 Alpha、因子观点和软约束。若冻结资产导致全现金不可实现，保留冻结资产，仅清理可交易
+风险；不得声称“已转现金”。投影仍不可行时不发布新目标，继续执行上一个已批准 book 的安全指令。
+
+### 16.4 状态转换与消费者动作
+
+| 条件 | 输出 | SAA 动作 |
+|---|---|---|
+| `OPTIMAL + BASE + audit PASS` | `ACCEPTABLE` | 仅生成待人工批准的 Paper candidate |
+| `INACCURATE`、`SOFT_RELAXED` 或 `RC_REPAIRED` | `MANUAL_REVIEW` | 不自动切 book，展示差异和松弛 |
+| `ANCHOR_PROJECTED` 或 `CASH` | `MANUAL_REVIEW` | 只允许安全续行/减风险，不新增风险 |
+| 数据、模型、不可行、求解器或审计失败 | `NO_DECISION` 或 `REJECT` | 保留最近合法 book，仅执行安全性限制 |
+
+允许的转换必须写入 state machine 测试；例如 `FAILED -> ACCEPTABLE` 不得绕过新的求解和审计。
+
+### 16.5 两级独立解后审计
+
+Level A 是实现一致性审计：使用同一份 `B/F/D` 和情景，但通过与优化器不同的代码路径重新计算：
 
 - 权重和、现金、gross 和 net；
 - 所有硬约束；
@@ -886,7 +1023,11 @@ Level 5  硬约束仍不可满足，输出 BLOCKED 或 NO_DECISION
 - 压力损失；
 - 依赖、版本、时间和 universe 一致性。
 
-审计未通过时不得发布 `OPTIMAL` 或 `SOFT_RELAXED`。
+Level B 是模型挑战：使用独立的历史情景、简化市场/行业/规模暴露和 realized volatility，必要时再用
+已获许可的商业风险模型对照。Level B 不追求逐数相等，而检查主模型是否系统性低估风险。
+
+审计等级、人员/代码所有者、共享输入和允许差异必须由 ADR 冻结。Level A 未通过不得发布
+`ACCEPTABLE`；Level B 严重异议进入 `MANUAL_REVIEW` 或 `REJECT`。
 
 ---
 
@@ -912,13 +1053,13 @@ Level 5  硬约束仍不可满足，输出 BLOCKED 或 NO_DECISION
 ### 17.2 Stock Target
 
 ```text
-1. 载入冻结 Universe、Alpha、Factor、Risk、Holdings 和 Policy
+1. 载入冻结 Universe、FactorPremium、SpecificAlpha、FactorExposure、Risk、Holdings 和 Policy
 2. 校验 PIT、known-at 和 forward mature_at
-3. 组合 core premium、timing 和 specific alpha
-4. 确定因子目标
+3. 因子层根据 core premium 和 timing 生成唯一 FactorTarget
+4. 股票层只读取 specific alpha，并校验未夹带 B*pi
 5. 求解前可行性检查
 6. 股票级凸优化
-7. 独立审计、压力和敏感性测试
+7. 凸风险约束、必要的有界 RC 修复、两级审计、压力和敏感性测试
 8. 发布股票目标、交易和 Portfolio Release
 9. SAA 不再调用策略 builder
 10. SAA 独立复核并生成执行可行目标
@@ -996,6 +1137,7 @@ runs/{run_id}/
     strategy_releases/
     role_evidence/
     universe.parquet
+    factor_premium.parquet
     alpha_forecast.parquet
     factor_exposure.parquet
     current_portfolio.parquet
@@ -1030,7 +1172,8 @@ runs/{run_id}/
 
 不存在的模式专属文件在 manifest 中标为 `NOT_APPLICABLE`，不得用空文件伪装成功。
 
-Manifest 至少记录输入输出哈希、Git 和 dirty 状态、运行环境、随机种子、策略/角色/因子/模型/policy 版本、decision time、known-at cutoff、solver/fallback/audit、审批状态和 replay 命令。
+Manifest 至少记录输入输出哈希、Git 和 dirty 状态、运行环境、随机种子、策略/角色/因子/模型/policy 版本、
+decision time、known-at cutoff、solve quality、feasibility path、gate decision、audit、审批状态和 replay 命令。
 
 ---
 
@@ -1039,8 +1182,19 @@ Manifest 至少记录输入输出哈希、Git 和 dirty 状态、运行环境、
 组合收益拆分：
 
 \[
-r_p=r_{market}+r_{industry}+r_{core\ factor}+r_{timing}+r_{specific\ alpha}+r_{unexplained}-cost
+r_p=r_{market}+r_{industry}+r_{core\ target}+r_{timing\ target}
++r_{exposure\ implementation\ gap}+r_{specific\ alpha}+r_{unexplained}-cost
 \]
+
+其中目标实现偏差单列：
+
+\[
+r_{exposure\ implementation\ gap,t}
+=\left(g_{actual,t-1}-g_{target,t-1}\right)^Tf_t
+\]
+
+因此“目标因子赚了多少”和“股票/交易没有准确实现目标造成多少”不会混为一项。归因使用期初已知暴露
+解释下一期因子收益；可行、成交和实际三层分别计算 implementation gap。
 
 必须生成：
 
@@ -1065,6 +1219,7 @@ factor-portfolio-engine/
       common.py
       strategy_release.py
       role_evidence.py
+      factor_premium.py
       alpha_forecast.py
       factor_exposure.py
       risk_snapshot.py
@@ -1105,6 +1260,7 @@ factor-portfolio-engine/
       constraints.py
       relaxation.py
       anchors.py
+      futures_hedge.py
     audit/
       independent_risk.py
       post_solve.py
@@ -1134,6 +1290,7 @@ factor-portfolio-engine/
     property/
     synthetic/
     golden/
+    performance/
     integration/
 ```
 
@@ -1245,12 +1402,41 @@ fpe replay --run-id ...
 ### 23.5 Golden 与集成测试
 
 - 固定小型 Strategy Budget 案例；
-- 固定 long-only、指数增强和多空案例；
+- 固定 long-only、指数增强和 Long+期货对冲案例；
 - 与独立风险计算器对照；
 - 与 SAA `admission_config/1.1` 兼容测试；
 - Strategy/Portfolio Release 契约测试；
 - formal decision candidate 不得被视为批准；
-- 完整 replay 和产物哈希测试。
+- replay 等价性和受控环境下的产物哈希测试。
+
+### 23.6 重放等级
+
+```text
+ARTIFACT_EXACT
+  仅在固定 OS/架构、求解器、BLAS、线程数和序列化版本的 CI/golden 环境要求逐字节哈希一致。
+
+DECISION_EQUIVALENT
+  生产验收默认；要求 max(abs(w-w_replay)) <= epsilon_weight，硬约束结论一致，
+  激活约束集合在 tolerance 内一致，候选选择、fallback path 和 gate decision 一致。
+```
+
+浮点求解不得在跨平台环境宣称天然逐字节确定。容差必须按权重、风险、成本和约束分别版本化；
+任何超差均输出 diff artifact，不能只给布尔值。
+
+### 23.7 性能与资源验收
+
+首个股票级基准场景固定为 5,000 只资产、至多 20 个风险因子、稀疏行业矩阵和凸分段成本。
+在 ADR 记录的单机参考硬件上：
+
+```text
+主股票求解 P95 <= 60s
+anchor feasibility projection P95 <= 10s
+单次求解峰值 RSS <= 4 GiB
+因子风险快照构建 P95 <= 5min（与优化时延分开统计）
+```
+
+CI 至少运行 300 资产/4 因子的小基准并防止明显回退；发布候选运行完整基准。生产路径必须直接用
+`B/F/D` 计算风险与梯度，不得构造 `N x N` 稠密 `Sigma`。
 
 ---
 
@@ -1291,6 +1477,11 @@ effective number of holdings/sources
 input sensitivity
 ```
 
+有效持仓数必须明确口径：long-only 且满投资时
+`N_eff = 1 / sum(w_i^2)`；long-short 时
+`N_eff = gross^2 / sum(w_i^2)`，其中 `gross = sum(abs(w_i))`。现金、期货和策略来源分别报告，
+不得把不同分母的数字混在一条时间序列。
+
 ### 24.4 运行健康
 
 ```text
@@ -1321,25 +1512,51 @@ SAA independent rejection rate
 
 ## 26. 实施路线
 
-### Phase 0：合同与可重放骨架
+### Phase -1：两条端到端垂直切片
 
-交付独立仓库、核心合同、JSON Schema、manifest、run store、hash/replay、最小凸优化、独立审计和 CI。
+先验证接口和运行闭环，再扩充抽象。
 
-完成标准：给定手工收益、协方差和约束，生成可重放合法 Release。
+**Slice A — 当前项目可立即消费**
 
-### Phase 1：角色资格与 Strategy Budget 兼容 MVP
+```text
+5 个冻结 Strategy Releases
+  -> 手工/样本协方差与简单成本
+  -> long-only Strategy Budget
+  -> Portfolio Release
+  -> 以已批准 base profile 生成 admission_config/1.1
+  -> 当前 SAA loader 完成 shadow/backtest
+```
 
-交付：
+只允许 `OPTIMAL` 或 `BLOCKED`，不做 family 枚举、角色奖励、分层 fallback 和在线参数搜索。
 
-- Strategy Release importer；
-- 多轴角色和 RoleEvidence；
-- RETURN/PROTECTION/DIVERSIFICATION/EXECUTION 资格；
-- 策略风险、成本、容量和 family 互斥；
-- walk-forward Strategy Budget；
-- `admission_config/1.1` writer；
-- optimizer receipt 和 decision candidate。
+**Slice B — 股票层架构可行性**
 
-完成标准：当前项目无需代码修改即可读取生成 profile 并完成 shadow/backtest。
+```text
+300 只股票 + 1 个基准
+  -> market/industry/size/momentum 四组风险因子
+  -> 手工给定 F 与 specific risk
+  -> specific alpha + 1 个 factor target + 1 个硬暴露边界
+  -> long-only index enhancement
+  -> Portfolio Release + 独立风险对照
+```
+
+Slice B 不含 Timing、期货、个股融券、风险贡献硬约束和分层松弛。完成标准是闭合收益来源、冻结持仓、
+指数增强边界、独立审计与 decision-equivalent replay。
+
+### Phase 0：阻塞性 ADR 与合同骨架
+
+在扩展实现前必须完成求解器许可、风险模型来源、两级审计独立性、Target-driven 单一路径、时间/单位
+口径和 replay 容差 ADR。随后交付独立仓库、核心合同、JSON Schema、manifest、run store、
+hash/replay、状态机、anchor feasibility projection 和 CI。
+
+完成标准：两条 Slice 均可由固定输入重放，合同错误 fail-closed，输出能被独立消费者解释。
+
+### Phase 1：Strategy Budget 兼容 MVP
+
+在 Slice A 上递增加入：RoleEvidence、RETURN/PROTECTION/DIVERSIFICATION/EXECUTION 配对资格、
+完整交易日策略风险、成本、容量、压力、family 外层选择、walk-forward 和 optimizer receipt。
+
+完成标准：当前项目无需代码修改即可读取生成 profile 并完成 shadow/backtest；所有 0 权重候选有原因。
 
 ### Phase 2：SAA 正式 Release 集成
 
@@ -1355,23 +1572,26 @@ P7  证据重跑与第一批真实 forward sessions
 
 完成标准：Release 哈希不匹配时 fail-closed；target、feasible、filled 和 actual 可追溯。
 
-### Phase 3：PIT 因子风险模型
+### Phase 3：四因子 PIT 风险模型
 
-交付首批市场、行业和风格因子、每日 PIT `B/F/D`、因子收益、协方差、特异风险、bias test 和风险快照。
+以 Slice B 为基线交付 market、industry、size、momentum 的每日 PIT `B/F/D`、因子收益、协方差、
+特异风险、bias test 和风险快照；通过后才增加 volatility、liquidity、value、quality。
 
 完成标准：解释真实组合主要共同风险，并通过独立计算对照。
 
-### Phase 4：股票级凸优化
+### Phase 4：股票级 Target-driven 指数增强
 
-交付 long-only 和指数增强、风险/成本/换手/流动性/容量、因子目标、硬软约束、relaxation、anchor、fallback、独立审计和 `STOCK_TARGET` Release。
+交付 long-only 指数增强、specific alpha、唯一 FactorTarget、风险/成本/换手/流动性/容量、冻结持仓、
+硬软约束、bounded RC repair、anchor projection、两级审计和 `STOCK_TARGET` Release。
 
 完成标准：正常、不可行和异常场景均有确定性结果。
 
-### Phase 5：Core Premium、Timing 与多空
+### Phase 5：Core Premium、Timing 与期货对冲
 
-交付 core factor portfolio、bounded timing、long-short gross/net/Beta、borrow/short cost、squeeze stress 和完整收益来源归因。
+先交付 core factor target 和 bounded timing，再交付 `LONG_PLUS_FUTURES_HEDGE`：IF/IH/IC/IM 合约、
+保证金、逐日盯市、基差、展期和错配压力。个股融券作为独立后续 ADR，不作为本阶段成功前提。
 
-完成标准：long-only 风险溢价、指数增强和市场中性三种政策可独立运行。
+完成标准：long-only 风险溢价、指数增强和现货+期货风险压缩三种政策可独立运行，归因含实现偏差。
 
 ### Phase 6：长期 Paper 与生产候选
 
@@ -1382,21 +1602,22 @@ P7  证据重跑与第一批真实 forward sessions
 
 ## 27. MVP 明确范围
 
-第一版支持：
+可交付的第一个 MVP 仅指 Phase -1 Slice A：
 
 - A 股日频；
 - `STRATEGY_BUDGET`；
-- long-only 策略预算；
+- 5 个冻结策略的 long-only 静态预算；
 - 静态 Portfolio Release；
-- 角色资格；
-- 完整交易日策略风险矩阵；
-- CVaR/压力、成本、容量、换手和稳定性；
-- family 互斥；
+- 手工或固定样本的收益、协方差和简单线性成本；
+- 预算平衡、单策略上限和现金；
+- `OPTIMAL | BLOCKED` 两种外部结果；
 - 文件合同；
 - 当前配置兼容输出；
 - Paper-only。
 
-第一版不做自动股票交易、高频/日内、在线学习、自动因子发现、无边界 Timing、衍生品、跨币种、Broker 实盘或无人工审批的预算变化。
+角色全套资格、CVaR、容量、family 互斥、股票风险模型、Timing、期货和多级 fallback 均按 Phase 递增，
+不塞进首个 MVP。所有阶段均不做自动股票交易、高频/日内、在线学习、自动因子发现、跨币种、
+Broker 实盘或无人工审批的预算变化。
 
 ---
 
@@ -1409,7 +1630,7 @@ P7  证据重跑与第一批真实 forward sessions
 - 硬约束零违规；
 - 风险、成本和归因恒等式闭合；
 - 时间、单位、horizon 和 known-at 明确；
-- 相同输入可完全 replay。
+- 相同输入达到 `DECISION_EQUIVALENT` replay；固定 CI 环境达到 `ARTIFACT_EXACT`。
 
 ### 28.2 组合质量
 
@@ -1434,6 +1655,7 @@ P7  证据重跑与第一批真实 forward sessions
 - 输出可由 SAA 独立验证；
 - 研究、运行和审批权限分离；
 - 新项目故障不损坏当前项目历史证据。
+- 满足 §23.7 的时延、内存和稠密矩阵禁用要求。
 
 ### 28.5 Paper 证据
 
@@ -1447,20 +1669,28 @@ P7  证据重跑与第一批真实 forward sessions
 
 ## 29. 必须形成 ADR 的问题
 
-1. Strategy Budget 首个求解器和数值容差；
-2. family 外层枚举的最大规模和剪枝方法；
-3. 稳健收益使用 bootstrap LCB、贝叶斯 posterior 或两者组合；
-4. 风险预算主尺度使用波动、方差贡献还是压力损失；
-5. Hedge 和 Diversifier 的标准参考组合集合；
-6. core premium 审批和更新周期；
-7. Timing 首批因子、最大偏离和最短持有期；
-8. 商业风险模型是否作为独立对照；
-9. 股票级首选求解器及许可；
-10. 文件合同是否增加 Arrow 或数据库传输；
-11. 多账户共享风险模型时的 policy 版本治理；
-12. SAA 接收 `STOCK_TARGET` 的最小 schema 和回滚边界。
+以下为 **Phase 0 阻塞项**，未批准不得进入股票层正式实现：
 
-ADR 未决定前使用最保守默认：离线文件、Paper-only、凸优化、静态预算、人工批准、失败留现金。
+1. Strategy Budget 与股票级首选求解器、开源/商业许可、部署环境和数值容差；
+2. 风险模型自建/供应商来源、数据许可、版本保留和模型中断回退；
+3. Level A/Level B 审计的代码、数据、人员独立边界和否决权；
+4. `TARGET_DRIVEN` 单一路径、FactorPremium/SpecificAlpha/FactorTarget 的字段和重复来源检测；
+5. 时间、收益类型、horizon、年化、币种、价格和成本口径；
+6. `DECISION_EQUIVALENT` 与 `ARTIFACT_EXACT` 的逐指标容差。
+
+以下可在对应阶段决策：
+
+7. family 外层枚举的最大规模和剪枝；
+8. 稳健收益使用 bootstrap LCB、贝叶斯 posterior 或其中一种；
+9. 风险预算主尺度和 RC repair 最大次数；
+10. Hedge/Diversifier 标准参考组合；
+11. core premium 审批周期以及 Timing 因子、偏离和最短持有期；
+12. IF/IH/IC/IM 可用集合、保证金和展期政策；
+13. 商业风险模型是否作为 Level B 对照；
+14. SAA 接收 `STOCK_TARGET` 的最小 schema 和回滚边界。
+
+ADR 未决定前使用最保守默认：离线文件、Paper-only、凸优化、静态预算、人工批准；失败时运行冻结持仓
+感知的 anchor 投影，投影仍不可行则保留最近合法 book，而不是笼统声称“留现金”。
 
 ---
 

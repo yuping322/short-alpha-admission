@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.config import load_config
+from short_alpha_admission.plugins.configs import run_config
 from short_alpha_admission.paper import (
     _apply_paper_fill_price,
     _missing_open_sessions,
@@ -182,11 +182,7 @@ def test_zero_signal_diagnostic_respects_weekly_rebalance_contract() -> None:
 
 
 def test_forward_execution_uses_profile_eligibility_and_stop_controls() -> None:
-    config = load_config(
-        PROJECT_ROOT / "extensions" / "src" / "short_alpha_admission_extensions"
-        / "resources" / "profiles" / "forward_paper_daily_v9.yaml",
-        project_root=PROJECT_ROOT,
-    )
+    config = run_config("forward_paper_daily_v9", project_root=PROJECT_ROOT)
 
     execution = _paper_execution_config(
         config, cost=0.0015, capital_base_cny=2_000_000.0,

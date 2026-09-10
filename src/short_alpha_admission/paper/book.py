@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from short_alpha_admission.artifacts.store import computation_source_hash, source_tree_hash, write_json
+from short_alpha_admission.config import RunConfig, config_payload, config_sha256
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.plugins.registry import resolve_registry
 
@@ -171,13 +172,18 @@ def init_book(
     book: Path,
     *,
     project_root: Path,
-    profile_path: Path,
+    profile_path: Path | None = None,
+    config: RunConfig | None = None,
+    config_id: str | None = None,
     strategy_ids: list[str],
     book_kind: str,
     first_eligible_trade_date: str | None = None,
     history_start: str | None = None,
     execution_contract: dict | None = None,
     activation_policy_path: Path | None = None,
+    activation_policy: dict | None = None,
+    activation_policy_id: str | None = None,
+    portfolio_release_path: Path | None = None,
     supersedes_book: Path | None = None,
 ) -> dict:
     kind = book_kind.upper()
@@ -194,20 +200,47 @@ def init_book(
         raise ValueError("a paper book cannot supersede itself")
     if previous is not None and not book_metadata_path(previous).is_file():
         raise FileNotFoundError(f"predecessor paper book config is missing: {previous}")
-    profile_path = profile_path.resolve()
-    if not profile_path.exists():
+    if (profile_path is None) == (config is None):
+        raise ValueError("provide exactly one of profile_path or config")
+    profile_path = profile_path.resolve() if profile_path is not None else None
+    if profile_path is not None and not profile_path.exists():
         raise FileNotFoundError(profile_path)
+    if activation_policy_path is not None and activation_policy is not None:
+        raise ValueError("activation policy must come from a path or Python config, not both")
     activation_policy_path = activation_policy_path.resolve() if activation_policy_path else None
     if activation_policy_path and not activation_policy_path.exists():
         raise FileNotFoundError(activation_policy_path)
+    portfolio_release_path = portfolio_release_path.resolve() if portfolio_release_path else None
+    if portfolio_release_path and not portfolio_release_path.exists():
+        raise FileNotFoundError(portfolio_release_path)
+    portfolio_contract = None
+    if portfolio_release_path:
+        from short_alpha_admission.contracts.portfolio_release import load_portfolio_release
+        release = load_portfolio_release(portfolio_release_path)
+        portfolio_contract = {
+            "decision_level": release.decision_level,
+            "policy_sha256": release.policy_sha256,
+            "initial_portfolio_release_id": release.portfolio_release_id,
+        }
     book.mkdir(parents=True, exist_ok=True)
     path = book_metadata_path(book)
+    python_config = config is not None
+    runtime_sha = config_sha256(config) if config is not None else sha256_file(profile_path)
+    runtime_payload = config_payload(config) if config is not None else None
+    policy_sha = (
+        _canonical_sha256(activation_policy) if activation_policy is not None
+        else sha256_file(activation_policy_path) if activation_policy_path else None
+    )
     payload = {
-        "schema_version": "paper_book_config/1.4",
+        "schema_version": "paper_book_config/2.0" if python_config else "paper_book_config/1.5",
         "book_kind": kind,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "profile_path": str(profile_path),
-        "profile_sha256": sha256_file(profile_path),
+        "config_id": config_id if python_config else None,
+        "config_schema_version": "runtime_config/2.0" if python_config else None,
+        "config_sha256": runtime_sha,
+        "resolved_config": runtime_payload,
+        "profile_path": str(profile_path) if profile_path is not None else None,
+        "profile_sha256": runtime_sha if profile_path is not None else None,
         "runtime_source_sha256": source_tree_hash(project_root / "src"),
         "computation_source_sha256": computation_source_hash(project_root / "src"),
         "strategies": sorted(strategy_ids),
@@ -217,12 +250,15 @@ def init_book(
         "history_start": str(history_start)[:10] if history_start else None,
         "execution_contract": execution_contract,
         "activation_policy_path": str(activation_policy_path) if activation_policy_path else None,
-        "activation_policy_sha256": sha256_file(activation_policy_path) if activation_policy_path else None,
+        "activation_policy_id": activation_policy_id if activation_policy is not None else None,
+        "activation_policy": activation_policy,
+        "activation_policy_sha256": policy_sha,
+        "portfolio_release_contract": portfolio_contract,
     }
     if path.exists():
         existing = json.loads(path.read_text(encoding="utf-8"))
-        comparable = ("book_kind", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "strategy_plugin_source_sha256", "first_eligible_trade_date", "history_start", "execution_contract",
-                      "activation_policy_sha256")
+        comparable = ("book_kind", "config_sha256", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "strategy_plugin_source_sha256", "first_eligible_trade_date", "history_start", "execution_contract",
+                      "activation_policy_sha256", "portfolio_release_contract")
         if any(existing.get(key) != payload.get(key) for key in comparable):
             raise FileExistsError(f"paper book is already frozen with another contract: {book}")
         result = existing
@@ -242,10 +278,13 @@ def require_book(
     book: Path,
     *,
     project_root: Path,
-    profile_path: Path,
+    profile_path: Path | None = None,
+    config: RunConfig | None = None,
     strategy_ids: list[str],
     require_forward: bool,
     activation_policy_path: Path | None = None,
+    activation_policy: dict | None = None,
+    portfolio_release_path: Path | None = None,
 ) -> dict:
     closure = read_book_closure(book)
     if closure.get("status") == "CLOSED_AT_CUTOVER":
@@ -260,8 +299,15 @@ def require_book(
             raise RuntimeError("forward paper requires a frozen book; run paper-init before market close")
         return {}
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("profile_sha256") != sha256_file(profile_path.resolve()):
-        raise RuntimeError("paper profile changed after book freeze; start a new book")
+    if (profile_path is None) == (config is None):
+        raise ValueError("provide exactly one of profile_path or config")
+    actual_runtime_sha = (
+        config_sha256(config) if config is not None else sha256_file(profile_path.resolve())
+    )
+    expected_runtime_sha = payload.get("config_sha256") or payload.get("profile_sha256")
+    if expected_runtime_sha != actual_runtime_sha:
+        subject = "profile" if profile_path is not None else "runtime config"
+        raise RuntimeError(f"paper {subject} changed after book freeze; start a new book")
     if sorted(payload.get("strategies", [])) != sorted(strategy_ids):
         raise RuntimeError("paper strategy roster changed after book freeze; start a new book")
     expected_cards = payload.get("strategy_card_sha256")
@@ -274,9 +320,29 @@ def require_book(
         raise RuntimeError("forward paper book does not freeze strategy plugin source; start a new book")
     if expected_plugins and expected_plugins != strategy_plugin_hashes(project_root, strategy_ids):
         raise RuntimeError("strategy plugin source changed after book freeze; start a new book")
-    if require_forward and activation_policy_path:
-        if payload.get("activation_policy_sha256") != sha256_file(activation_policy_path.resolve()):
+    if require_forward and (activation_policy_path or activation_policy is not None):
+        actual_policy_sha = (
+            _canonical_sha256(activation_policy) if activation_policy is not None
+            else sha256_file(activation_policy_path.resolve())
+        )
+        if payload.get("activation_policy_sha256") != actual_policy_sha:
             raise RuntimeError("activation policy changed after book freeze; start a new book")
+    expected_portfolio = payload.get("portfolio_release_contract")
+    if portfolio_release_path:
+        from short_alpha_admission.contracts.portfolio_release import load_portfolio_release
+        release = load_portfolio_release(portfolio_release_path)
+        actual_portfolio = {
+            "decision_level": release.decision_level,
+            "policy_sha256": release.policy_sha256,
+        }
+        expected_core = {
+            "decision_level": (expected_portfolio or {}).get("decision_level"),
+            "policy_sha256": (expected_portfolio or {}).get("policy_sha256"),
+        }
+        if expected_core != actual_portfolio:
+            raise RuntimeError("Portfolio Release policy changed after book freeze; start a new book")
+    elif require_forward and expected_portfolio:
+        raise RuntimeError("forward book requires a current Portfolio Release")
     if require_forward and payload.get("book_kind") != "FORWARD":
         raise RuntimeError("forward session requires a FORWARD book")
     expected_computation = payload.get("computation_source_sha256")
@@ -290,12 +356,14 @@ def require_book(
 
 
 def release_manifest(
-    release_root: Path, trade_date: str, profile_sha256: str,
+    release_root: Path, trade_date: str, identity_sha256: str,
 ) -> tuple[str | None, dict | None]:
     """Load one immutable release receipt scoped by date and frozen profile."""
     date_root = release_root / f"trade_date={trade_date}"
-    path = date_root / f"profile={profile_sha256}" / "manifest.json"
+    path = date_root / f"config={identity_sha256}" / "manifest.json"
     if not path.exists():
-        return None, None
+        path = date_root / f"profile={identity_sha256}" / "manifest.json"
+        if not path.exists():
+            return None, None
     payload = json.loads(path.read_text(encoding="utf-8"))
     return sha256_file(path), payload

@@ -1,0 +1,361 @@
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import time
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+import pandas as pd
+
+from short_alpha_admission.artifacts.store import write_json
+from short_alpha_admission.config import (
+    AppConfig, app_config_payload, app_config_sha256, config_payload, config_sha256,
+)
+from short_alpha_admission.contracts.portfolio_release import (
+    load_portfolio_approval, load_portfolio_release,
+)
+from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.infrastructure.paths import canonical_output_root
+from short_alpha_admission.plugins.configs import policy, run_config
+from short_alpha_admission.workflows.data_refresh import run_refresh
+from short_alpha_admission.workflows.paper import ensure_python_book, run_due_session
+from short_alpha_admission.workflows.regime import run_regime_check
+from short_alpha_admission.workflows.review import build_daily_review
+
+
+STATUSES = {"COMPLETE", "SKIPPED", "DEGRADED", "BLOCKED", "FAILED"}
+EXIT_CODES = {"COMPLETE": 0, "SKIPPED": 0, "BLOCKED": 2, "DEGRADED": 3, "FAILED": 1}
+
+
+def _runtime(profile_id: str, app: AppConfig):
+    value = run_config(profile_id, project_root=app.paths.project_root)
+    return replace(value, data=replace(value.data, root=str(app.paths.data_root)))
+
+
+def market_status(data_root: Path, trade_date: str) -> str:
+    path = data_root / "tushare" / "trade_cal" / "all.parquet"
+    if not path.is_file():
+        return "UNKNOWN"
+    try:
+        frame = pd.read_parquet(path, columns=["trade_date", "is_open"])
+        rows = frame[pd.to_datetime(frame["trade_date"], errors="coerce").dt.date.eq(
+            pd.Timestamp(trade_date).date()
+        )]
+    except Exception:
+        return "UNKNOWN"
+    if rows.empty:
+        return "UNKNOWN"
+    return "OPEN" if pd.to_numeric(rows["is_open"], errors="coerce").eq(1).any() else "CLOSED"
+
+
+@contextmanager
+def daily_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = path.open("a+", encoding="utf-8")
+    try:
+        try:
+            fcntl.flock(descriptor.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("daily workflow is already running") from exc
+        descriptor.seek(0)
+        descriptor.truncate()
+        descriptor.write(json.dumps({
+            "pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat(),
+        }))
+        descriptor.flush()
+        yield
+    finally:
+        fcntl.flock(descriptor.fileno(), fcntl.LOCK_UN)
+        descriptor.close()
+
+
+def retry(operation: Callable[[], object], app: AppConfig) -> object:
+    last: Exception | None = None
+    for attempt in range(1, app.retry.max_attempts + 1):
+        try:
+            return operation()
+        except Exception as exc:
+            last = exc
+            if attempt < app.retry.max_attempts and app.retry.delay_seconds:
+                time.sleep(app.retry.delay_seconds)
+    assert last is not None
+    raise last
+
+
+def portfolio_session_check(session: Path, app: AppConfig) -> dict[str, object]:
+    manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
+    errors = []
+    if manifest.get("status") != "COMPLETE":
+        errors.append(f"session_status:{manifest.get('status')}")
+    fills = pd.read_parquet(session / "fills.parquet")
+    if not fills.empty:
+        requested = pd.to_numeric(
+            fills.get("requested_notional", 0), errors="coerce",
+        ).fillna(0).abs()
+        filled = pd.to_numeric(
+            fills.get("filled_notional", 0), errors="coerce",
+        ).fillna(0).abs()
+        executable = requested.gt(1e-9)
+        requested_total = float(requested[executable].sum())
+        fill_ratio = float(filled[executable].sum() / requested_total) if requested_total else None
+        rejects = fills.get("reject_reason", pd.Series("", index=fills.index)).eq("LOT_TOO_SMALL")
+        lot_ratio = float((rejects & executable).sum() / executable.sum()) if executable.any() else 0.0
+        if fill_ratio is not None and fill_ratio < app.paper.min_active_fill_ratio:
+            errors.append(f"portfolio_fill_ratio:{fill_ratio:.6f}")
+        if lot_ratio > app.paper.max_active_lot_too_small_ratio:
+            errors.append(f"portfolio_lot_too_small_ratio:{lot_ratio:.6f}")
+    else:
+        fill_ratio, lot_ratio = None, 0.0
+    return {
+        "status": "PASS" if not errors else "BLOCK", "errors": errors,
+        "portfolio_fill_ratio": fill_ratio,
+        "portfolio_lot_too_small_ratio": lot_ratio,
+    }
+
+
+def dated_contract_path(path: Path, trade_date: str, filename: str) -> Path:
+    """Resolve either an exact JSON input or a trade-date-partitioned root."""
+    path = path.expanduser().resolve()
+    if path.suffix.lower() == ".json":
+        return path
+    return path / f"trade_date={trade_date}" / filename
+
+
+def write_alert(root: Path, trade_date: str, status: str, errors: list[dict], app: AppConfig) -> None:
+    if not app.alerts.enabled:
+        return
+    path = root / "alerts" / f"daily_{trade_date.replace('-', '')}.json"
+    if status in {"BLOCKED", "FAILED", "DEGRADED"}:
+        write_json(path, {
+            "status": "OPEN", "trade_date": trade_date, "daily_status": status,
+            "errors": errors, "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+    elif path.is_file() and app.alerts.recover_on_success:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("status") == "OPEN":
+            payload.update({
+                "status": "RECOVERED",
+                "recovered_at": datetime.now(timezone.utc).isoformat(),
+            })
+            write_json(path, payload)
+
+
+def run_one_day(
+    app: AppConfig, trade_date: str, config_sources: dict, *,
+    portfolio_release_path: Path, portfolio_approval_path: Path,
+) -> Path:
+    project = app.paths.project_root
+    root = canonical_output_root(project)
+    output = root / "daily" / f"trade_date={trade_date}"
+    manifest_path = output / "manifest.json"
+    release_path = dated_contract_path(
+        portfolio_release_path, trade_date, "portfolio_release.json",
+    )
+    approval_path = dated_contract_path(
+        portfolio_approval_path, trade_date, "portfolio_approval.json",
+    )
+    release_sha256 = sha256_file(release_path) if release_path.is_file() else None
+    approval_sha256 = sha256_file(approval_path) if approval_path.is_file() else None
+    if manifest_path.is_file():
+        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        existing_portfolio = existing.get("portfolio") or {}
+        if (
+            existing.get("status") in {"COMPLETE", "SKIPPED"}
+            and existing.get("config_sha256") == app_config_sha256(app)
+            and existing_portfolio.get("portfolio_release_sha256") == release_sha256
+            and existing_portfolio.get("portfolio_approval_sha256") == approval_sha256
+        ):
+            return manifest_path
+    output.mkdir(parents=True, exist_ok=True)
+    stages: list[dict] = []
+    errors: list[dict] = []
+    status = "COMPLETE"
+    portfolio = _runtime(app.daily.portfolio_profile, app)
+    activation = policy(app.daily.activation_policy)
+
+    if market_status(app.paths.data_root, trade_date) == "CLOSED":
+        status = "SKIPPED"
+    else:
+        try:
+            release = load_portfolio_release(release_path, as_of=trade_date)
+            approval = load_portfolio_approval(approval_path, release)
+            stages.append({
+                "stage": "portfolio_contract", "status": "PASS",
+                "portfolio_release_id": release.portfolio_release_id,
+                "decision_sha256": release.decision_sha256,
+                "policy_sha256": release.policy_sha256,
+                "portfolio_release_sha256": release.file_sha256,
+                "portfolio_approval_sha256": approval.file_sha256,
+            })
+        except Exception as exc:
+            status = "BLOCKED"
+            errors.append({
+                "stage": "portfolio_contract", "error": f"{type(exc).__name__}: {exc}",
+            })
+        if status == "COMPLETE":
+            try:
+                refreshed = retry(lambda: run_refresh(
+                    date=trade_date,
+                    profile_ids=[app.daily.portfolio_profile],
+                    app=app,
+                ), app)
+                stages.append({"stage": "data_refresh", **refreshed})
+                if refreshed.get("status") != "COMPLETE":
+                    status = "BLOCKED"
+            except Exception as exc:
+                status = "BLOCKED"
+                errors.append({
+                    "stage": "data_refresh", "error": f"{type(exc).__name__}: {exc}",
+                })
+        regime_dir = root / "regime_checks" / f"trade_date={trade_date}"
+        if status == "COMPLETE":
+            try:
+                run_regime_check(
+                    project_root=project, data_root=app.paths.data_root,
+                    trade_date=trade_date, config=portfolio, policy=activation,
+                    policy_id=app.daily.activation_policy, output=regime_dir,
+                )
+                regime_manifest = json.loads(
+                    (regime_dir / "manifest.json").read_text(encoding="utf-8")
+                )
+                stages.append({
+                    "stage": "regime", "status": regime_manifest.get("status"),
+                    "output": str(regime_dir),
+                })
+                if regime_manifest.get("status") == "BLOCK":
+                    status = "BLOCKED"
+            except Exception as exc:
+                status = "BLOCKED"
+                errors.append({
+                    "stage": "regime", "error": f"{type(exc).__name__}: {exc}",
+                })
+        if status == "COMPLETE":
+            try:
+                portfolio_book, _ = ensure_python_book(
+                    project_root=project, app=app, runtime=portfolio,
+                    profile_id=app.daily.portfolio_profile,
+                    book_id=app.daily.portfolio_book, trade_date=trade_date,
+                    activation_policy=activation, cutover=True,
+                    portfolio_release_path=release_path,
+                    portfolio_approval_path=approval_path,
+                )
+                portfolio_session = run_due_session(
+                    project_root=project, app=app, runtime=portfolio,
+                    profile_id=app.daily.portfolio_profile,
+                    book_id=app.daily.portfolio_book, trade_date=trade_date,
+                    activation_policy=activation, regime_check_dir=regime_dir,
+                    portfolio_release_path=release_path,
+                    portfolio_approval_path=approval_path,
+                )
+                check = portfolio_session_check(portfolio_session, app)
+                stages.append({
+                    "stage": "portfolio_paper", "status": check["status"],
+                    "book": str(portfolio_book), "session": str(portfolio_session),
+                    "check": check,
+                })
+                if check["status"] != "PASS":
+                    status = "BLOCKED"
+            except Exception as exc:
+                status = "BLOCKED"
+                errors.append({
+                    "stage": "portfolio_paper", "error": f"{type(exc).__name__}: {exc}",
+                })
+        if status == "COMPLETE" and app.daily.generate_review:
+            try:
+                review = build_daily_review(
+                    project, app, book_id=app.daily.portfolio_book, trade_date=trade_date,
+                )
+                stages.append({"stage": "review", "status": "PASS", "output": str(review)})
+            except Exception as exc:
+                status = "DEGRADED"
+                errors.append({
+                    "stage": "review", "error": f"{type(exc).__name__}: {exc}",
+                })
+
+    payload = {
+        "schema_version": "daily_run/1.0", "status": status,
+        "trade_date": trade_date,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "config_id": "daily", "config_schema_version": app.schema_version,
+        "config_sha256": app_config_sha256(app),
+        "resolved_config": app_config_payload(app), "config_sources": config_sources,
+        "runtime_configs": {app.daily.portfolio_profile: {
+            "config_schema_version": portfolio.schema_version,
+            "config_sha256": config_sha256(portfolio),
+            "resolved_config": config_payload(portfolio),
+        }},
+        "stages": stages, "errors": errors,
+        "portfolio": {
+            "profile_id": app.daily.portfolio_profile,
+            "book_id": app.daily.portfolio_book,
+            "portfolio_release": str(release_path),
+            "portfolio_approval": str(approval_path),
+            "portfolio_release_sha256": release_sha256,
+            "portfolio_approval_sha256": approval_sha256,
+            "nav_continuity_across_cutover": False,
+        },
+    }
+    write_json(manifest_path, payload)
+    write_json(output / "resolved_config.json", app_config_payload(app))
+    write_json(output / "config_sources.json", config_sources)
+    write_alert(root, trade_date, status, errors, app)
+    return manifest_path
+
+
+def run_daily(
+    app: AppConfig, trade_date: str, config_sources: dict, *,
+    portfolio_release_path: Path, portfolio_approval_path: Path,
+) -> Path:
+    root = canonical_output_root(app.paths.project_root)
+    with daily_lock(root / "daily" / ".daily.lock"):
+        dates = [trade_date]
+        if app.daily.catch_up:
+            completed: list[str] = []
+            for path in sorted((root / "daily").glob("trade_date=*/manifest.json")):
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if payload.get("status") in {"COMPLETE", "SKIPPED"}:
+                    completed.append(str(payload.get("trade_date", ""))[:10])
+            calendar = app.paths.data_root / "tushare" / "trade_cal" / "all.parquet"
+            if completed and calendar.is_file():
+                frame = pd.read_parquet(calendar, columns=["trade_date", "is_open"])
+                values = pd.to_datetime(
+                    frame.loc[
+                        pd.to_numeric(frame["is_open"], errors="coerce").eq(1),
+                        "trade_date",
+                    ], errors="coerce",
+                ).dropna()
+                previous = max(completed)
+                dates = [
+                    item.date().isoformat() for item in values
+                    if previous < item.date().isoformat() <= trade_date
+                ] or [trade_date]
+        result = None
+        for date_value in dates:
+            result = run_one_day(
+                app, date_value, config_sources,
+                portfolio_release_path=portfolio_release_path,
+                portfolio_approval_path=portfolio_approval_path,
+            )
+            if daily_exit_code(result) in {1, 2}:
+                break
+        assert result is not None
+        return result
+
+
+def daily_exit_code(manifest: Path) -> int:
+    status = json.loads(manifest.read_text(encoding="utf-8")).get("status", "FAILED")
+    return EXIT_CODES.get(str(status), 1)
+
+
+__all__ = [
+    "EXIT_CODES", "STATUSES", "daily_exit_code", "daily_lock", "dated_contract_path",
+    "market_status", "portfolio_session_check", "retry", "run_daily", "run_one_day",
+]

@@ -2,11 +2,11 @@
 
 这里存放已经纳入本项目治理范围的 Strategy Card。它们不是代码，也不是策略有效性证明；Card 是接入说明书和版本合同，用来记录策略身份、冻结参数/代码、数据/PIT、信号与进出场语义、风险限制、family/lineage、迁移证据和 owner。
 
-正式 forward roster 以 `resources/profiles/*.yaml` 中被入口明确选定的 profile 为准。不要根据本目录下 card 的数量或文件名推断当前正式 forward 策略集合；目录中同时包含正式 roster 组件、已登记的研究候选、历史业务基线和外部迁入证据。
+正式 forward roster 以扩展包 `config.py` 的 Python preset 和已批准 FPE portfolio release 为准。不要根据本目录下 card 的数量或文件名推断当前正式 forward 策略集合；目录中同时包含已登记策略、历史业务基线和外部迁入证据。
 
 ## 目录分层
 
-- **正式 forward roster**：由运行命令显式传入的 profile 决定。`ACTIVE`/`SHADOW` 仅表示 paper 账本中的参与方式，不等于生产交易批准。
+- **正式 forward roster**：由 Python preset 与已批准 portfolio release 共同决定；预算大于零才参与组合，不等于生产交易批准。
 - **研究候选**：外部研究阶段的材料不属于本系统运行流程；完成技术迁入和登记后即可进入候选池，不要求本项目重新证明历史收益。
 - **历史业务基线**：只有仍在 registry 中、用于复现审批结论或运行对照的基线才保留；它们使用当前唯一信号实现，不保留兼容入口或旧数据通道。
 - **未注册 card**：运行资源目录禁止存放未注册 card。被拒绝且无执行实现的历史结论归档到 `docs/archive/`，不随 wheel 发布。

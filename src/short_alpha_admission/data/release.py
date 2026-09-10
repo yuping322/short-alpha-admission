@@ -13,7 +13,9 @@ import pandas as pd
 from short_alpha_admission.data import normalize_stock_code
 from short_alpha_admission.artifacts.store import write_json
 from short_alpha_admission.config.card_loader import load_card
-from short_alpha_admission.config.runtime import load_config
+from short_alpha_admission.config.runtime import (
+    RunConfig, config_payload, config_sha256, load_config,
+)
 from short_alpha_admission.market_data import local_provider_from_config
 from short_alpha_admission.infrastructure.paths import data_release_root
 from short_alpha_admission.infrastructure.files import sha256_file
@@ -95,16 +97,23 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def profile_requirements(project_root: Path, profile_path: Path) -> tuple[object, list, list]:
-    config = load_config(profile_path, project_root=project_root)
+def _resolved_config(project_root: Path, source: RunConfig | Path) -> tuple[RunConfig, str, str]:
+    if isinstance(source, RunConfig):
+        return source, config_sha256(source), str(source.extra.get("config_id", "python_config"))
+    path = Path(source).resolve()
+    return load_config(path, project_root=project_root), sha256_file(path), path.name
+
+
+def profile_requirements(project_root: Path, profile: RunConfig | Path) -> tuple[object, list, list]:
+    config, _identity, _config_id = _resolved_config(project_root, profile)
     ids = [item.strategy_id for item in config.allocations if item.is_runnable]
     specs = resolve_registry(project_root, ids)
     cards = [load_card(spec.card_path) for spec in specs]
     return config, specs, cards
 
 
-def verify_release(root: Path, project_root: Path, profile_path: Path, trade_date: str) -> tuple[pd.DataFrame, dict]:
-    config, specs, cards = profile_requirements(project_root, profile_path)
+def verify_release(root: Path, project_root: Path, profile: RunConfig | Path, trade_date: str) -> tuple[pd.DataFrame, dict]:
+    config, specs, cards = profile_requirements(project_root, profile)
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
     # A failed event source should be visible in the release and trigger its
@@ -141,26 +150,27 @@ def verify_release(root: Path, project_root: Path, profile_path: Path, trade_dat
     return health, snapshot
 
 
-def publish_existing_release(root: Path, project_root: Path, profile_path: Path, trade_date: str) -> Path:
+def publish_existing_release(root: Path, project_root: Path, profile: RunConfig | Path, trade_date: str) -> Path:
     """Publish a release manifest from already refreshed local sources.
 
     Data files are never modified here.  This command is the final gate after
     fetch/normalise work has completed in source staging.
     """
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
-    health, snapshot = verify_release(root, project_root, profile_path, date)
+    health, snapshot = verify_release(root, project_root, profile, date)
     status = "DATA_READY" if not health.empty and not health.status.eq("BLOCK").any() else "DATA_BLOCKED"
     preflight_status = PreflightStatus.READY.value if status == "DATA_READY" else PreflightStatus.BLOCKED.value
-    profile_path = profile_path.resolve()
-    profile_sha256 = sha256_file(profile_path)
+    config, identity_sha256, config_id = _resolved_config(project_root, profile)
+    is_python_config = isinstance(profile, RunConfig)
     release_root = data_release_root(project_root)
     # Two profiles may legitimately run against the same T-day market data
     # (formal and candidate books).  A date-only receipt made the second
     # publication supersede the first and broke the other book's forward gate.
     # Keep each immutable evidence receipt in its own profile-hash namespace.
     date_root = release_root / f"trade_date={date}"
-    final = date_root / f"profile={profile_sha256}"
-    staging = release_root / ".staging" / f"trade_date={date}" / f"profile={profile_sha256}"
+    namespace = f"config={identity_sha256}" if is_python_config else f"profile={identity_sha256}"
+    final = date_root / namespace
+    staging = release_root / ".staging" / f"trade_date={date}" / namespace
     health_csv = health.to_csv(index=False)
     health_sha256 = _text_sha256(health_csv)
     read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
@@ -168,9 +178,9 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
     if final.exists():
         manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
         same_identity = (
-            manifest.get("schema_version") == "data_release/1.2"
+            manifest.get("schema_version") == ("data_release/2.0" if is_python_config else "data_release/1.2")
             and manifest.get("status") == status
-            and manifest.get("profile_sha256") == profile_sha256
+            and manifest.get("config_sha256", manifest.get("profile_sha256")) == identity_sha256
         )
         existing_health = final / "source_status.csv"
         same_evidence = (
@@ -181,7 +191,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         if same_identity and same_evidence and same_read_set:
             return final
         replace_blocked = (
-            manifest.get("schema_version") == "data_release/1.2"
+            manifest.get("schema_version") in {"data_release/1.2", "data_release/2.0"}
             and manifest.get("status") == "DATA_BLOCKED"
             and status == "DATA_READY"
         )
@@ -193,7 +203,7 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
             suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             recovery = (
                 release_root / ".superseded_release_artifacts"
-                / f"trade_date={date}.profile={profile_sha256[:12]}.{suffix}"
+                / f"trade_date={date}.config={identity_sha256[:12]}.{suffix}"
             )
             recovery.parent.mkdir(parents=True, exist_ok=True)
             if recovery.exists():
@@ -215,12 +225,16 @@ def publish_existing_release(root: Path, project_root: Path, profile_path: Path,
         "read_set_sha256": read_set_sha256,
     })
     manifest = {
-        "schema_version": "data_release/1.2",
+        "schema_version": "data_release/2.0" if is_python_config else "data_release/1.2",
         "status": status,
         "trade_date": date,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "profile_path": str(profile_path),
-        "profile_sha256": profile_sha256,
+        "config_id": config_id,
+        "config_schema_version": "runtime_config/2.0" if is_python_config else config.schema_version,
+        "config_sha256": identity_sha256,
+        "resolved_config": config_payload(config) if is_python_config else None,
+        "profile_path": None if is_python_config else str(Path(profile).resolve()),
+        "profile_sha256": None if is_python_config else identity_sha256,
         "provider_snapshot": snapshot,
         "source_status_sha256": health_sha256,
         "source_count": int(len(health)),

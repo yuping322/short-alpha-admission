@@ -9,7 +9,7 @@ note: >
   research candidates for the activation/regime gate
   (research_counterfactual pathway per NEXT_STAGE_BLUEPRINT.md and
   review_gate.py) to evaluate independently, on the same discipline as
-  activation_policy.forward_holdout_v1.yaml: no rule change may be
+  Python policy preset forward_holdout_v1: no rule change may be
   derived from, or backtested against, this strategy's own admission
   run without an independent holdout.
 
@@ -52,5 +52,5 @@ governance:
     after (a) an independent holdout backtest not authored against this
     strategy's own admission run, and (b) a rolling paper observation
     period, per the same rule already governing
-    activation_policy.forward_holdout_v1.yaml. No candidate here is
+    Python policy preset forward_holdout_v1. No candidate here is
     wired into any runtime path.

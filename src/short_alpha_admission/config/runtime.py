@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
+import hashlib
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -69,23 +71,50 @@ class StrategyAllocation:
     version: str | None
     allocation: float
     enabled: bool = True
-    run_state: str = "ACTIVE"
+    # ``run_state`` is retained as a read-compatibility field for frozen
+    # admission_config/1.1 books.  New profiles use enabled +
+    # observe_when_zero; portfolio membership is derived only from allocation.
+    run_state: str | None = None
     family_id: str | None = None
+    observe_when_zero: bool = False
+    disabled_reason: str | None = None
+    superseded_by: str | None = None
+
+    @property
+    def participation_role(self) -> str:
+        if not self.enabled:
+            return "DISABLED"
+        if self.run_state in {
+            "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED", "SUPERSEDED", "ARCHIVED",
+        }:
+            return "DISABLED"
+        if self.allocation > 0:
+            return "ALLOCATED"
+        if self.observe_when_zero or self.run_state == "SHADOW":
+            return "OBSERVATION"
+        return "UNALLOCATED"
 
     @property
     def participates_in_portfolio(self) -> bool:
-        return self.enabled and self.run_state == "ACTIVE" and self.allocation > 0
+        return self.participation_role == "ALLOCATED"
 
     @property
     def is_runnable(self) -> bool:
-        return self.enabled and self.run_state in {"ACTIVE", "SHADOW"}
+        return self.participation_role in {"ALLOCATED", "OBSERVATION"}
 
     @property
     def is_inventory_only(self) -> bool:
         """Whether this row is tracked but intentionally excluded from a run."""
-        return self.enabled and self.run_state in {
-            "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED", "SUPERSEDED", "ARCHIVED",
-        }
+        return not self.is_runnable
+
+
+@dataclass(frozen=True)
+class PortfolioRiskConfig:
+    """Account-level limits applied after every strategy intent is merged."""
+
+    max_total_weight: float = 1.0
+    max_single_name_weight: float = 0.10
+    max_industry_weight: float | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +148,7 @@ class RunConfig:
     output_root: Path = Path("var/short_alpha_review/runs")
     data: DataConfig = field(default_factory=DataConfig)
     fingerprint_inputs: bool = True
+    portfolio_risk: PortfolioRiskConfig = field(default_factory=PortfolioRiskConfig)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -179,31 +209,46 @@ def _scenarios(raw: dict[str, Any]) -> tuple[ExecutionScenario, ...]:
     return tuple(scenarios)
 
 
-def load_config(path: Path, *, project_root: Path, run_id: str | None = None, start: str | None = None,
-                end: str | None = None, output_root: Path | None = None,
-                weights_text: str | None = None, cost: float | None = None,
-                capital_base_cny: float | None = None, min_amount_cny: float | None = None,
-                max_open_gap: float | None = None, participation_rate: float | None = None) -> RunConfig:
+def config_from_mapping(raw: dict[str, Any], *, project_root: Path,
+                        run_id: str | None = None, start: str | None = None,
+                        end: str | None = None, output_root: Path | None = None,
+                        weights_text: str | None = None, cost: float | None = None,
+                        capital_base_cny: float | None = None,
+                        min_amount_cny: float | None = None,
+                        max_open_gap: float | None = None,
+                        participation_rate: float | None = None) -> RunConfig:
+    """Build a validated runtime config from a Python mapping.
+
+    Python preset mappings are the v2 source of truth.  ``load_config`` remains
+    a legacy reader for immutable v1 YAML artifacts only.
+    """
     project_root = Path(project_root).expanduser().resolve()
-    path = resolve_project_path(project_root, path)
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw = dict(raw)
     run = raw.get("run", {})
     execution = raw.get("execution", {})
     portfolio = raw.get("portfolio", {})
     evaluation = raw.get("evaluation", {})
     period_raw = raw.get("periods", {})
     data_raw = raw.get("data", {})
-    allocations = tuple(
-        StrategyAllocation(
+    allocation_rows = []
+    for item in raw.get("strategies", []):
+        legacy_state = str(item["run_state"]).upper() if item.get("run_state") is not None else None
+        enabled = bool(item.get("enabled", True))
+        disabled_reason = item.get("disabled_reason")
+        if legacy_state in {"DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED", "SUPERSEDED", "ARCHIVED"}:
+            disabled_reason = disabled_reason or legacy_state.lower()
+        allocation_rows.append(StrategyAllocation(
             strategy_id=str(item["strategy_id"]),
             version=item.get("version"),
             allocation=float(item.get("allocation", 0.0)),
-            enabled=bool(item.get("enabled", True)),
-            run_state=str(item.get("run_state", "ACTIVE")).upper(),
+            enabled=enabled,
+            run_state=legacy_state,
             family_id=(str(item["family_id"]) if item.get("family_id") is not None else None),
-        )
-        for item in raw.get("strategies", [])
-    )
+            observe_when_zero=bool(item.get("observe_when_zero", legacy_state == "SHADOW")),
+            disabled_reason=(str(disabled_reason) if disabled_reason is not None else None),
+            superseded_by=(str(item["superseded_by"]) if item.get("superseded_by") is not None else None),
+        ))
+    allocations = tuple(allocation_rows)
     if not allocations:
         # Do not infer concrete strategy IDs in the stable core.  A profile or
         # an explicit CLI roster must provide the extension-owned IDs.
@@ -215,9 +260,11 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None, st
             override_allocations[sid.strip()] = float(value)
         allocations = tuple(
             StrategyAllocation(
-                item.strategy_id, item.version,
-                override_allocations.get(item.strategy_id, item.allocation), item.enabled,
-                item.run_state, item.family_id,
+                strategy_id=item.strategy_id, version=item.version,
+                allocation=override_allocations.get(item.strategy_id, item.allocation), enabled=item.enabled,
+                run_state=item.run_state, family_id=item.family_id,
+                observe_when_zero=item.observe_when_zero, disabled_reason=item.disabled_reason,
+                superseded_by=item.superseded_by,
             )
             for item in allocations
         )
@@ -260,6 +307,15 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None, st
         sleeve_mode=str(evaluation.get("sleeve_mode", "portfolio")), allocations=allocations,
         scenarios=scenario_set, primary_scenario=str(primary),
         capital_base_cny=float(capital_base_cny if capital_base_cny is not None else portfolio.get("capital_base_cny", 10_000_000.0)),
+        portfolio_risk=PortfolioRiskConfig(
+            max_total_weight=float((portfolio.get("risk_limits") or {}).get("max_total_weight", 1.0)),
+            max_single_name_weight=float((portfolio.get("risk_limits") or {}).get("max_single_name_weight", 0.10)),
+            max_industry_weight=(
+                float((portfolio.get("risk_limits") or {})["max_industry_weight"])
+                if (portfolio.get("risk_limits") or {}).get("max_industry_weight") is not None
+                else None
+            ),
+        ),
         block_st=bool(execution.get("block_st", True)),
         block_suspended=bool(execution.get("block_suspended", True)),
         block_limit_locked=bool(execution.get("block_limit_locked", True)),
@@ -282,6 +338,61 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None, st
     )
     validate_config(config)
     return config
+
+
+def load_config(path: Path, *, project_root: Path, run_id: str | None = None,
+                start: str | None = None, end: str | None = None,
+                output_root: Path | None = None, weights_text: str | None = None,
+                cost: float | None = None, capital_base_cny: float | None = None,
+                min_amount_cny: float | None = None,
+                max_open_gap: float | None = None,
+                participation_rate: float | None = None) -> RunConfig:
+    """Read a legacy YAML config.
+
+    Public commands no longer accept paths; this function is intentionally
+    retained so old immutable artifacts remain reviewable.
+    """
+    project_root = Path(project_root).expanduser().resolve()
+    path = resolve_project_path(project_root, path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return config_from_mapping(
+        raw,
+        project_root=project_root,
+        run_id=run_id,
+        start=start,
+        end=end,
+        output_root=output_root,
+        weights_text=weights_text,
+        cost=cost,
+        capital_base_cny=capital_base_cny,
+        min_amount_cny=min_amount_cny,
+        max_open_gap=max_open_gap,
+        participation_rate=participation_rate,
+    )
+
+
+def config_payload(config: RunConfig) -> dict[str, Any]:
+    """Return the canonical JSON-compatible identity of a runtime config."""
+    payload = asdict(config)
+    payload["output_root"] = str(config.output_root)
+    payload["schema_version"] = "runtime_config/2.0"
+    payload.pop("extra", None)
+    return payload
+
+
+def config_sha256(config: RunConfig) -> str:
+    serialized = json.dumps(
+        config_payload(config), ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def override_config(config: RunConfig, **changes: Any) -> RunConfig:
+    """Apply supported top-level request overrides and validate the result."""
+    updated = replace(config, **changes)
+    validate_config(updated)
+    return updated
 
 
 def validate_config(config: RunConfig) -> None:
@@ -324,21 +435,23 @@ def validate_config(config: RunConfig) -> None:
         raise ValueError("duplicate strategy allocations are not allowed")
     if any(not math.isfinite(item.allocation) or item.allocation < 0 for item in config.allocations):
         raise ValueError("strategy allocations must be finite and non-negative")
-    invalid_states = sorted({item.run_state for item in config.allocations} - {
+    invalid_states = sorted({item.run_state for item in config.allocations if item.run_state is not None} - {
         "ACTIVE", "SHADOW", "DATA_BLOCKED", "ERROR_BLOCKED", "REJECTED",
         "SUPERSEDED", "ARCHIVED",
     })
     if invalid_states:
         raise ValueError(f"unsupported strategy run_state values: {', '.join(invalid_states)}")
-    shadow_with_weight = [item.strategy_id for item in config.allocations if item.run_state == "SHADOW" and item.allocation != 0]
-    if shadow_with_weight:
-        raise ValueError("shadow strategies must have zero allocation: " + ", ".join(shadow_with_weight))
     if config.sleeve_mode == "portfolio":
         active_sum = sum(item.allocation for item in config.allocations if item.participates_in_portfolio)
         if active_sum > 1.000001:
             raise ValueError(f"portfolio allocations must sum to at most one (got {active_sum:.6f})")
     if not math.isfinite(config.capital_base_cny) or config.capital_base_cny <= 0:
         raise ValueError("capital_base_cny must be finite and positive")
+    risk_values = [config.portfolio_risk.max_total_weight, config.portfolio_risk.max_single_name_weight]
+    if config.portfolio_risk.max_industry_weight is not None:
+        risk_values.append(config.portfolio_risk.max_industry_weight)
+    if any(not math.isfinite(value) or value <= 0 or value > 1 for value in risk_values):
+        raise ValueError("portfolio risk limits must be finite and in (0, 1]")
     if any(
         not math.isfinite(s.one_way_cost) or s.one_way_cost < 0 or s.one_way_cost >= 1
         for s in config.scenarios

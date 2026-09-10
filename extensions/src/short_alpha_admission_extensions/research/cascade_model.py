@@ -18,8 +18,8 @@ result. Instead, this module ships
 (``status: "PLACEHOLDER_NOT_FOR_ADMISSION_USE"``, all-zero
 coefficients, which score a constant 0.5 for every input). Loading it
 works end-to-end so the pipeline can be exercised and tested, but
-``load_cascade_model(..., require_frozen=True)`` -- the only call path
-``ops/regime_check.py`` uses -- refuses to run it. Whoever has access
+``load_cascade_model(..., require_frozen=True)`` -- the only executable strategy
+call path -- refuses to run it. Whoever has access
 to the real analysis_v2 training run must replace the artifact with
 one whose ``status`` is ``"FROZEN"`` before Phase A can produce a real
 research signal.

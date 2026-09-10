@@ -1,8 +1,8 @@
 """Cascade regime-transition sleeve (Phase B) -- an independent, tradeable strategy.
 
 Phase A (`cascade_features.py` + `cascade_model.py`) only produces a
-research signal consumed by `ops/regime_check.py`'s OBSERVE_ONLY
-channel -- it never emits a tradeable position and never touches any
+research signal formerly consumed by the retired OBSERVE_ONLY
+channel -- it never emitted a tradeable position or touched any
 strategy's PnL. Phase B elevates that signal into an actual strategy
 registered in this file: a simple short-cycle base selection that is
 overridden to full cash whenever the Cascade model's P(TD) (probability

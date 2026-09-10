@@ -83,8 +83,8 @@ ownership:
   created_at: 2026-07-20 00:00:00+08:00
   code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/cascade_sleeve.py::build_cascade_sleeve
   notes: 'Batch2 wave-3 candidate -- Phase B of the Cascade research
-    channel (Phase A: cascade_features.py + cascade_model.py, wired as
-    an OBSERVE_ONLY research signal into ops/regime_check.py, never
+    channel (Phase A: cascade_features.py + cascade_model.py, formerly wired as
+    an OBSERVE_ONLY research signal and now retained only as research evidence, never
     touching any strategy''s PnL). This is registered so the code path
     exists and is tested, but it CANNOT be run in any admission attempt
     until config/regime/cascade_lr_v1.json is replaced with a real

@@ -7,24 +7,29 @@ from pathlib import Path
 
 import pytest
 
-from short_alpha_admission.config import load_config, validate_config
-from short_alpha_admission.plugins.resources import extension_resources_root
+from short_alpha_admission.config import validate_config
+from short_alpha_admission.plugins.configs import run_config
 
 
-_RESOURCES = extension_resources_root()
 _PROJECT = Path(__file__).resolve().parents[1]
 
 
 def test_paper_roster_v1_is_the_default_runnable_universe():
-    config = load_config(_RESOURCES / "config" / "paper_roster_v1.yaml", project_root=_PROJECT)
+    config = run_config("paper_roster_v1", project_root=_PROJECT)
     validate_config(config)
     assert config.output_root == _PROJECT / "var" / "short_alpha_review" / "runs"
     assert config.extra["admission"]["forward_paper_book"].endswith(
         "forward_paper_daily_v9_standalone_v1"
     )
 
-    active = [item for item in config.allocations if item.run_state == "ACTIVE"]
-    shadow = [item for item in config.allocations if item.run_state == "SHADOW"]
+    active = [
+        item for item in config.allocations
+        if item.participation_role == "ALLOCATED"
+    ]
+    shadow = [
+        item for item in config.allocations
+        if item.participation_role == "OBSERVATION"
+    ]
 
     assert len(active) == 8
     assert len(shadow) == 9
@@ -36,7 +41,7 @@ def test_paper_roster_v1_is_the_default_runnable_universe():
 
 
 def test_config_rejects_non_finite_allocation():
-    config = load_config(_RESOURCES / "config" / "paper_roster_v1.yaml", project_root=_PROJECT)
+    config = run_config("paper_roster_v1", project_root=_PROJECT)
     allocations = (
         replace(config.allocations[0], allocation=float("nan")),
         *config.allocations[1:],
@@ -47,7 +52,7 @@ def test_config_rejects_non_finite_allocation():
 
 
 def test_config_rejects_negative_execution_cost():
-    config = load_config(_RESOURCES / "config" / "paper_roster_v1.yaml", project_root=_PROJECT)
+    config = run_config("paper_roster_v1", project_root=_PROJECT)
     scenarios = (
         replace(config.scenarios[0], one_way_cost=-0.01),
         *config.scenarios[1:],

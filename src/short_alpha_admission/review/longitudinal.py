@@ -26,6 +26,7 @@ from short_alpha_admission.review.gate import (
 )
 from short_alpha_admission.review.periods import period_board, yearly_board
 from short_alpha_admission.paper.evidence import is_qualifying_forward_session
+from short_alpha_admission.plugins.configs import policy as preset_policy
 
 
 def _manifest(path: Path) -> dict[str, Any]:
@@ -223,17 +224,16 @@ def build_longitudinal_review(run_dirs: list[Path], output_dir: Path, paper_dir:
             for sid, group in primary.groupby("strategy_id")
             if "strategy_version" in group and group["strategy_version"].notna().any()
         }
-        from short_alpha_admission.plugins.resources import extension_resource
-        default_policy = extension_resource(
-            "config", "regime", "activation_policy.research_four_strategy_v1.yaml",
-        )
-        policy_path = (activation_policy_path or default_policy).expanduser().resolve()
-        try:
-            policy_payload = yaml.safe_load(policy_path.read_text(encoding="utf-8")) or {}
-            policy_frozen_before = policy_payload.get("policy_frozen_before")
-        except (OSError, yaml.YAMLError):
-            policy_frozen_before = None
-        activation = research_activation_plan(regime, strategy_versions, policy_path)
+        if activation_policy_path is None:
+            policy_payload = preset_policy("research_four_strategy_v1")
+        else:
+            policy_path = activation_policy_path.expanduser().resolve()
+            try:
+                policy_payload = yaml.safe_load(policy_path.read_text(encoding="utf-8")) or {}
+            except (OSError, yaml.YAMLError):
+                policy_payload = {}
+        policy_frozen_before = policy_payload.get("policy_frozen_before")
+        activation = research_activation_plan(regime, strategy_versions, policy_payload)
         if not activation.empty:
             activation.to_csv(output_dir / "activation_plan_daily.csv", index=False)
     gate = activation_gate_board(primary, activation, periods=periods)

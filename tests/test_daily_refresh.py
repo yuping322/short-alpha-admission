@@ -32,6 +32,7 @@ from short_alpha_admission_extensions.commands.data_refresh import (
     refresh_fina_indicator,
     _stock_codes_for_refresh_dates,
 )
+from short_alpha_admission.plugins.configs import run_config
 
 
 def test_backfill_completed_dates_excludes_same_day_before_after_close(tmp_path: Path) -> None:
@@ -151,10 +152,7 @@ def test_backfill_empty_ledger_requires_an_explicit_bootstrap_boundary(tmp_path:
 
 def test_candidate_profile_declares_both_slow_pit_refreshes() -> None:
     project = Path(__file__).resolve().parents[1]
-    profile = (
-        project / "extensions" / "src" / "short_alpha_admission_extensions" /
-        "resources" / "profiles" / "forward_paper_candidates_v3.yaml"
-    )
+    profile = run_config("forward_paper_candidates_v3", project_root=project)
 
     assert _profile_slow_pit_datasets(project, profile) == {"gdhs_daily", "fina_indicator"}
 

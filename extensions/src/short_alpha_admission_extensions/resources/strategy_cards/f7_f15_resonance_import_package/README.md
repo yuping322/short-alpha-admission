@@ -34,7 +34,7 @@
 | Card (v1) | `strategy_cards/f7_f15_resonance.yaml` |
 | Card (v8) | `strategy_cards/f7_f15_resonance_v8.yaml` |
 | Registry | `src/short_alpha_admission/registry.py` (f7_f15_resonance, f7_f15_resonance_v8) |
-| Config | `config/paper_roster_v1.yaml` (both weight=0.05, enabled) |
+| Config | Python preset `paper_roster_v1` (v8 weight=0.05; v1 retained as evidence) |
 | Tests | `tests/test_f7_f15_strategy.py` (27 tests, all PASS) |
 | Import package | `strategy_cards/f7_f15_resonance_import_package/` |
 
@@ -56,7 +56,7 @@
 ### Run the strategy standalone
 ```bash
 cd /path/to/short-alpha-admission
-short-alpha-admission run \
+short-alpha-admission admission \
   --strategies f7_f15_resonance,f7_f15_resonance_v8 \
   --start 2025-01-01 --end 2026-07-10 \
   --run-id f7_f15_manual_check

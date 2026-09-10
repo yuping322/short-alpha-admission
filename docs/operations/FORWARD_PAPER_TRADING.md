@@ -1,269 +1,73 @@
-# Forward Shadow Paper Trading
+# Unified Forward Paper Trading
 
-## Purpose
+## 当前边界
 
-The formal book records forward observations for the installed profile
-`forward_paper_daily_v9.yaml` (owned by the extension resource catalog) and book
-`forward_paper_daily_v9_standalone_v1`. A separate
-`forward_paper_candidates_v3` inventory records all 104 unique registry entries:
-96 SHADOW sleeves, three entries migrated to formal as SUPERSEDED, one
-ERROR_BLOCKED row, and four REJECTED rows. Neither book routes live orders.
-It is not broker routing, not a live account, and not a place to optimize a
-strategy after each bad day.  A session is created only after T-day data has
-arrived; the resulting signal is a T+1 planned order.
+系统只有一个可写组合盘：Python preset 与 Book ID 均为 `unified_portfolio_v1`。FPE 负责输出策略预算层的 `portfolio_release/1.0`，外部人工审批流程输出与其文件 hash 绑定的 `portfolio_release_approval/1.0`。SAA 只消费已批准合同，不生成审批、不改变 release 权重，也不路由真实券商订单。
 
-Paper profile labels such as `ACTIVE`, `SHADOW`, `ERROR_BLOCKED` and `REJECTED`
-are inventory/observation labels only. They do not replace the runtime contract:
-preflight `READY/BLOCKED`, run `SUCCEEDED/FAILED`, and review
-`OK/REJECT/NO_DECISION`.
+旧 Formal/Candidate Python Book 和 standalone Book 在 cutover 时关闭，未成交订单记为取消；旧持仓、NAV 和 pending order 不迁入新 Book。历史 Session 与 Review 只读保留，复核页必须显示 cutover 边界，禁止把新旧净值拼接成连续曲线。
 
-The new formal baseline is defined by the frozen paper profile:
-
-| Strategy | Allocation | Entry | Holding period |
-|---|---:|---|---:|
-| Micro-cap core v2 | 10% / Active | T+1 VWAP | D5 |
-| Industry Heat | 0% / Shadow | T+1 VWAP | D3 |
-| PEAD profit gap v1 | 0% / Shadow | T+1 VWAP | D30 |
-| Cash | 90% | - | - |
-
-No regime rule changes these weights. The 10% micro-cap allocation is a capped
-forward-paper experiment, not production approval. Regime and activation remain
-observational outputs. The candidate book has no ACTIVE portfolio after the
-review and measures remaining SHADOW sleeves independently. Inventory-only rows
-retain explicit SUPERSEDED, ERROR_BLOCKED or REJECTED reasons; their NAV is
-never combined with formal NAV.
-
-## Start Conditions
-
-Create a new book only after all of the following are true:
-
-1. A `DATA_READY` manifest exists for the actual trade date under
-   `var/short_alpha_review/data_refresh/`.
-2. The preflight command returns no `BLOCK` rows.
-3. The book was frozen before the first eligible signal date using
-   `short-alpha-admission paper --paper-init --book-kind FORWARD`.
-4. The command is run after data is genuinely available, not after a later
-   backfill has revealed the day.
-
-Historical catch-up sessions are useful operational evidence but are labelled
-`historical_catchup`; only `same_day_forward` sessions count as forward-paper
-observations.
-
-## Daily Operation
-
-After the market closes and data updates complete, run the freshness gate:
+## 唯一日常入口
 
 ```bash
-.venv/bin/short-alpha-admission data-refresh verify --trade-date YYYY-MM-DD
-
-.venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
-  --output-root var/short_alpha_review/paper \
-  --run-id forward_paper_daily_v9_standalone_v1 --book-kind FORWARD --check-only
+short-alpha-admission daily
 ```
 
-`BLOCK` means a strategy is not allowed to form a new T-day signal.  `WARN`
-is retained in the immutable audit.  LHB is event driven, but an empty event
-day is valid only when the current-date source receipt is present; a non-empty
-old LHB file is never treated as proof that today's source was checked.
-
-When the preflight passes, create the session:
+路径可以通过环境变量提供：
 
 ```bash
-.venv/bin/short-alpha-admission paper --trade-date YYYY-MM-DD \
-  --output-root var/short_alpha_review/paper \
-  --history-start YYYY-MM-DD --run-id forward_paper_daily_v9_standalone_v1 --book-kind FORWARD
+export SAA_PORTFOLIO_RELEASE_ROOT=/approved/releases
+export SAA_PORTFOLIO_APPROVAL=/approved/portfolio_approval.json
+short-alpha-admission daily --date YYYY-MM-DD
 ```
 
-The command is idempotent for the same date and frozen configuration.  It
-rejects date reversal and rejects overwriting a session made with another
-configuration. It writes a session under an attempt-specific staging path,
-publishes the session manifest before atomically moving it into `sessions/`,
-and only then advances `state.json` and root rollups. A restart therefore
-repairs from the newest committed session rather than from partial files.
-
-## Book Layout
-
-```text
-var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1/
-  state.json
-  manifest.json
-  sessions/trade_date=YYYY-MM-DD/
-    data_health.parquet
-    strategy_status.csv
-    signals.parquet
-    planned_orders.parquet
-    fills.parquet
-    holdings.parquet
-    daily_pnl.parquet
-    manifest.json
-  paper_signal_log.parquet
-  paper_order_log.parquet
-  paper_fill_log.parquet
-  paper_holdings.parquet
-  paper_daily_pnl.parquet
-  paper_data_health.parquet
-  paper_rollup_summary.csv
-  book_closure.json                 # only after a version cutover
-  cancelled_at_cutover.csv          # pending T+1 orders not carried forward
-```
-
-Files below `sessions/` are immutable daily evidence. The T+1 fill is computed
-from the preceding session's stored `planned_orders.parquet`, never from a
-rebuilt historical signal. The root-level parquet
-files are rebuilt only by concatenating those sessions.  `manifest.json`
-contains hashes so the book can be used as the paper input to `short-alpha-admission review`.
-The frozen contract includes profile, computation source, every Strategy Card,
-activation-policy, frozen `history_start`, the released data read set, capital,
-cost/slippage, participation and order-size assumptions.
-Any change requires a new book ID; an existing
-forward book is never silently continued with altered logic.
-`ops/forward_paper_check.py` reports `INVALID_COMPUTATION`, `INVALID_CARDS`,
-`INVALID_POLICY`, stale data receipt, and zero-signal-streak gates when the
-corresponding contract or operational evidence drifts.
-After a runtime cutover, the predecessor receives an append-only closure
-receipt and cannot resume. Its pending orders are recorded as
-`CANCELLED_AT_CUTOVER`; they are not silently migrated into the successor.
-
-## Broad Candidate Evidence
-
-The scheduler reuses the formal job's daily market-data refresh, rebuilds the
-GDHS PIT panel through the trade date, records same-day after-close receipts,
-and publishes a candidate-profile release. The 96 runnable SHADOW rows each have a
-frozen book and run in a separate process with bounded parallelism. This
-prevents one large strategy from exhausting memory or erasing results already
-produced by other strategies. The two `ERROR_BLOCKED`/`REJECTED` definitions
-remain inventory-only rows: they appear in the candidate index but do not
-create synthetic `NOT_RUN` sessions or consume daily compute.
-`ops/candidate_inventory_check.py` requires all runnable rows to have complete
-artifacts and reports inventory-only IDs separately; it fails on a runnable
-`FAILED` or `DATA_BLOCKED` result. Candidate NAV never changes the formal v7
-readout.
-
-At the end of each candidate run, `ops/candidate_index.py` writes a read-only
-daily rollup with one row per strategy and links to the session HTML reports:
-
-```text
-~/.short-alpha-admission/candidate-state/candidate-index/
-  latest.html
-  trade_date=YYYY-MM-DD/index.html
-```
-
-The daily page includes all candidate strategies in one searchable dashboard.
-Its filters, sortable table, and comparison chart cover run state, result
-status, signals, standalone daily/cumulative return, drawdown, execution and
-capital-use metrics. Missing return observations remain visible as `—`, rather
-than disappearing from the comparison. Clicking a strategy shows an inline
-summary and links to a detailed strategy HTML containing the return curve,
-complete signal/order/fill/holding tables, execution diagnostics, and manifest
-hashes. The page labels first-session T+1 timing and keeps standalone candidate
-returns separate from both the formal portfolio and the separately aggregated
-candidate portfolio. `ops/candidate_portfolio.py` aggregates only ACTIVE
-shards after checking their release ID, computation contract, and history
-start agree. It records native sleeve weights separately from allocation-scaled
-portfolio weights, so combined exposure cannot be overstated. Candidate review
-is immutable and strictly as-of its trade date; it writes exploratory BH/FDR
-fields, but PBO remains `REQUIRES_CSCV_TRIAL_RETURNS` until a complete external
-trial census and aligned CSCV return matrix are supplied.
-The index also reports unreadable or missing artifacts as errors and regenerates
-every supported COMPLETE report from immutable session files. The stable
-`latest.html` always points to the greatest generated trade date, even after an
-older backfill is rerun.
-`candidate-index/index.html` lists all generated dates.
-
-The formal scheduler now writes a matching controller-owned daily dashboard:
-
-```text
-~/.short-alpha-admission/formal-state/short_alpha_review/formal-index/
-  latest.html
-  trade_date=YYYY-MM-DD/index.html
-```
-
-The formal page is portfolio-first and includes combination NAV/drawdown,
-strategy portfolio contribution, execution rejection reasons, activation and
-regime state, data health, holdings, and model-to-paper attribution.  The
-book-level `paper_report.html` also includes the portfolio equity curve and
-current holdings.  A cross-book landing page keeps formal portfolio metrics
-separate from candidate standalone metrics:
-
-```text
-~/.short-alpha-admission/formal-state/short_alpha_review/daily-index/
-  latest.html
-  trade_date=YYYY-MM-DD/index.html
-```
-
-Candidate daily pages additionally expose an evidence funnel, family-level
-aggregation, duplicate selection groups, ACTIVE candidate portfolio history,
-and as-of previous-day status changes. Known frozen-runtime/data incompatibilities
-are surfaced as `ERROR_BLOCKED` in the candidate index instead of aborting the
-full batch; the original computation profile remains unchanged. Candidate
-research strategies' consecutive no-signal streaks are diagnostic only and do
-not fail the aggregate cron. These are diagnostic views only:
-candidate Sharpe/p-value/FDR fields remain exploratory until their minimum
-observation and external trial-census requirements are met.
-
-The scheduler/reporting code and frozen computation runtime are separate on
-purpose for both formal and candidate jobs. `SAA_FORMAL_PROJECT` and
-`SAA_CANDIDATE_PROJECT` must remain at the release/commit recorded by their
-books, while the cron wrappers come from the current control release. Updating
-the control release must never move either frozen computation runtime.
-
-## What To Review
-
-Daily: source blocks, generated signals, planned T+1 entries, fills/rejections,
-current holdings, capital usage, and whether a session completed.
-
-For the current book's first settlement on `2026-07-28`:
+也可以显式传入单日文件：
 
 ```bash
-.venv/bin/python -m ops.forward_paper_check \
-  --book ../var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1 \
-  --trade-date 2026-07-28
+short-alpha-admission daily --date YYYY-MM-DD \
+  --portfolio-release /approved/portfolio_release.json \
+  --portfolio-approval /approved/portfolio_approval.json
 ```
 
-Weekly: per-strategy returns, drawdown, turnover, signal count, empty-signal
-days, fill ratio, capacity rejects, and overlap across the three formal sleeves
-and 96 runnable candidate sleeves. Candidate results remain a separate table.
+每日顺序为：交易日和补漏 → release/approval 强校验 → 数据刷新与不可变 release → regime → 统一组合 Paper → 账户级风险投影与成交检查 → Review/Index/告警。数据或组合合同失败为 `BLOCKED`；纯展示失败可为 `DEGRADED`。
 
-Monthly: compare forward results with the frozen review expectation. Do not
-change parameters from a short run of losses. Record a hypothesis first, test
-it outside this project, then import an approved new strategy version. The
-60-session research threshold counts only `same_day_forward` sessions with
-manifest status `COMPLETE` whose core artifacts and artifact hashes pass
-`ops/forward_paper_check.py`; `PARTIAL` or failed sessions do not count. For a
-FORWARD book the regime snapshot and activation candidate plan must also be
-present.
+## Book 初始化与切版
 
-## Boundaries
+先用无写入计划确认解析结果：
 
-- `paper_fill_price` is a simulated T+1 execution price with configured
-  slippage; no broker order is sent.
-- Current LHB and PCR timestamps still carry the strategy-card PIT warnings.
-- A missing/stale source blocks the affected strategy rather than silently
-  reusing old data.
-- The first session on 2026-07-20 is signal generation only; it has no prior
-  orders to settle. On 2026-07-21, inspect fills, `LOT_TOO_SMALL`, capital use
-  and first PnL with `ops/forward_paper_check.py`.
-- The scheduler retries refresh stages three times with a 15-minute bound per
-  attempt. The outer job guard records `RUNNING`, `COMPLETE`, `FAILED`,
-  `TIMEOUT`, or `INTERRUPTED`, and persists an `OPEN` alert for every terminal
-  failure. A later same-date success marks it `RECOVERED`. A newer successful formal run marks older unresolved alerts
-  `SUPERSEDED`; this closes stale incidents without claiming the old date was
-  rerun. ACTIVE board-lot rejections remain visible and only block the formal
-  check when their ratio exceeds the configured threshold (5% by default).
-- `tools/run_formal_cron.sh` and `tools/run_candidate_cron.sh` discover missing
-  open sessions and run them oldest-first. A direct forward-paper invocation
-  also refuses to skip an exchange session, preventing silent loss of T+1
-  settlement. Candidate strategy failures are isolated: remaining books still
-  run, while the aggregate job exits failed and alerts.
-- Historical candidate catch-up never backdates PIT evidence. It requires the
-  same-day receipt preserved under `data/pit_receipts/`; without that evidence
-  the retry fails closed and requires operator recovery.
-- Before settling persisted T+1 orders, the control release checks that every
-  due stock has authoritative Tushare name-change history covering the target
-  date. Missing histories are fetched atomically before the immutable data
-  release is published; an empty or invalid API response fails the job instead
-  of classifying the stock as non-ST.
-- The first reliable evaluation window begins only after continuous forward
-  sessions. Treat the first 20 trading days as operational validation; use at
-  least 60 trading days, and enough sparse LHB events, before discussing a
-  strategy conclusion.
+```bash
+short-alpha-admission paper --date YYYY-MM-DD --plan
+```
+
+首次建立统一 Book：
+
+```bash
+short-alpha-admission paper --date YYYY-MM-DD \
+  --set paper.action=cutover \
+  --portfolio-release /approved/portfolio_release.json \
+  --portfolio-approval /approved/portfolio_approval.json
+```
+
+Book 冻结 runtime config hash、策略/Card/source hash、执行合同、activation policy 和 portfolio release 身份。任何资金、权重、成本、滑点、参与率、风险或 policy 不一致都 fail-closed。后续应运行 Session 使用：
+
+```bash
+short-alpha-admission paper --date YYYY-MM-DD \
+  --portfolio-release /approved/portfolio_release.json \
+  --portfolio-approval /approved/portfolio_approval.json
+```
+
+## 数据与复核
+
+```bash
+# 刷新、发布并验证统一组合依赖
+short-alpha-admission data-refresh --date YYYY-MM-DD
+
+# 只验证已有 release
+short-alpha-admission data-refresh --date YYYY-MM-DD --set refresh.action=verify
+
+# 生成统一复核入口
+short-alpha-admission review --book unified_portfolio_v1 --open
+```
+
+每个 Session 以 T 日数据生成 T+1 planned order，下一 Session 结算已保存订单，不回算昨日信号。相同日期、相同配置和相同外部合同的调用幂等；release/approval 文件字节变化会使幂等身份变化并重新强校验。
+
+状态只允许 `COMPLETE`、`SKIPPED`、`DEGRADED`、`BLOCKED`、`FAILED`；退出码分别为 `0`、`0`、`3`、`2`、`1`。

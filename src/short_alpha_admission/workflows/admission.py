@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-import hashlib
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -13,7 +13,10 @@ from short_alpha_admission.control.allocation import allocation_ledger, resolve_
 from short_alpha_admission.artifacts.store import artifact_hashes, git_state, prepare_run, publish_run, source_tree_hash, write_json
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.config.card_loader import load_card, validate_card_against_runtime
-from short_alpha_admission.config.runtime import ExecutionScenario, RunConfig, load_config
+from short_alpha_admission.config.runtime import (
+    ExecutionScenario, RunConfig, config_from_mapping, config_payload,
+    config_sha256 as runtime_config_sha256, load_config,
+)
 from short_alpha_admission.data.catalog import snapshot_json, snapshot_sources, verify_all_publish_time_assumptions
 from short_alpha_admission.review.decision import decision_table
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
@@ -25,7 +28,10 @@ from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.paper.evidence import forward_evidence_table
 from short_alpha_admission.data.pit import validate_known_at
 from short_alpha_admission.infrastructure.paths import resolve_output_root, resolve_project_path
-from short_alpha_admission.plugins.resources import extension_resource
+from short_alpha_admission.plugins.configs import (
+    policy as preset_policy,
+    run_config as preset_run_config,
+)
 from short_alpha_admission.plugins.registry import StrategySpec, resolve_registry
 from short_alpha_admission.plugins.discovery import PluginCompatibilityError
 from short_alpha_admission.plugins.coordination import coordinate_signals
@@ -275,7 +281,7 @@ def _default_config(root: Path, project_root: Path, output_root: Path, run_id: s
         values = {sid: share for sid in selected}
     allocations = tuple({"strategy_id": sid, "allocation": values.get(sid, 0.0), "version": None} for sid in strategy_ids)
     raw = {
-        "schema_version": "admission_config/1.1", "mode": "admission",
+        "schema_version": "runtime_config/2.0", "mode": "admission",
         "run": {"run_id": run_id, "start": start, "end": end},
         "strategies": allocations,
         "evaluation": {"benchmark": "csi1000", "sleeve_mode": "portfolio"},
@@ -288,13 +294,7 @@ def _default_config(root: Path, project_root: Path, output_root: Path, run_id: s
         "outputs": {"root": str(output_root), "fingerprint_inputs": True},
         "data": {"root": str(root)},
     }
-    temp = project_root / ".runtime_config.tmp.yaml"
-    import yaml
-    temp.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    try:
-        return load_config(temp, project_root=project_root)
-    finally:
-        temp.unlink(missing_ok=True)
+    return config_from_mapping(raw, project_root=project_root)
 
 
 def _apply_multiplicative_overlays(
@@ -463,14 +463,29 @@ def run_registered(
     capital_base_cny: float | None = None, min_amount_cny: float | None = None,
     max_open_gap: float | None = None, participation_rate: float | None = None,
     config_path: Path | None = None, all_scenarios: bool = False,
+    config: RunConfig | None = None,
 ) -> Path:
     output_root = resolve_output_root(project_root, output_root, kind="runs")
     staging, final = prepare_run(output_root, run_id)
     try:
-        if config_path is None:
-            roster_path = extension_resource("config", "paper_roster_v1.yaml")
-            config_path = roster_path if roster_path.exists() else None
-        config = load_config(
+        if config is not None:
+            config = replace(
+                config,
+                run_id=run_id,
+                start=str(start or config.start)[:10],
+                end=str(end)[:10] if end is not None else config.end,
+                output_root=output_root,
+            )
+        elif config_path is None and not strategy_ids:
+            config = preset_run_config("paper_roster_v1", project_root=project_root)
+            config = replace(
+                config,
+                run_id=run_id,
+                start=str(start or config.start)[:10],
+                end=str(end)[:10] if end is not None else config.end,
+                output_root=output_root,
+            )
+        config = config or (load_config(
             config_path, project_root=project_root, run_id=run_id, start=start, end=end, output_root=output_root,
             weights_text=weights_text, cost=cost, capital_base_cny=capital_base_cny,
             min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
@@ -483,18 +498,28 @@ def run_registered(
             min_amount_cny if min_amount_cny is not None else 20_000_000.0,
             max_open_gap if max_open_gap is not None else 0.07,
             participation_rate if participation_rate is not None else 0.02,
-        )
-        config_source_hash = sha256_file(config_path) if config_path and config_path.exists() else ""
-        config_sha256 = hashlib.sha256(json.dumps({
-            "source_hash": config_source_hash,
-            "resolved": config.__dict__,
-        }, sort_keys=True, default=str).encode()).hexdigest()
+        ))
+        config_sha256 = runtime_config_sha256(config)
+        write_json(staging / "resolved_config.json", config_payload(config))
+        write_json(staging / "config_sources.json", {
+            "schema_version": "config_sources/1.0",
+            "config_id": str(config.extra.get("config_id", "legacy")),
+            "sources": ["PYTHON_PRESET" if config.extra.get("config_id") else "LEGACY_YAML"],
+            "config_sha256": config_sha256,
+        })
         strategy_ids = strategy_ids or [item.strategy_id for item in config.allocations if item.is_runnable]
         if not strategy_ids:
             raise ValueError("no ACTIVE or SHADOW strategies are configured")
         specs = resolve_registry(project_root, strategy_ids)
         cards = [load_card(spec.card_path) for spec in specs]
-        run_states = {item.strategy_id: item.run_state for item in config.allocations if item.enabled}
+        run_states = {
+            item.strategy_id: (
+                "ACTIVE" if item.participation_role == "ALLOCATED"
+                else "SHADOW" if item.participation_role == "OBSERVATION"
+                else "DISABLED"
+            )
+            for item in config.allocations
+        }
         family_ids = {item.strategy_id: item.family_id or "unclassified" for item in config.allocations}
         base_allocation = resolve_base_allocations(config, specs, cards)
         allocations = {sid: item.base_weight for sid, item in base_allocation.items()}
@@ -1231,7 +1256,7 @@ def run_registered(
         health_status = "BLOCK" if health_frame.status.eq("BLOCK").any() else "PASS"
         activation_policy = resolve_policy("activation")
         snapshot, activation = activation_policy.build_activation(
-            regime_prices, decisions, extension_resource("config", "regime", "activation_policy.dev.yaml"),
+            regime_prices, decisions, preset_policy("research_four_strategy_v1"),
             trade_date=config.end, health_status=health_status,
         )
         snapshot["input_fingerprints"] = [provider_snapshot["snapshot_sha256"]]

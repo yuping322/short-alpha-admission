@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+from short_alpha_admission.config import RunConfig, config_from_mapping
+
+from .registry import build_registry
+
+
+_PERIODS = {
+    "research": ["2021-01-01", "2022-12-31"],
+    "validation": ["2023-01-01", "2024-06-30"],
+    "lockbox": ["2024-07-01", "2026-07-10"],
+}
+
+_EXECUTION = {
+    "default_entry": "next_vwap",
+    "scenarios": ["next_vwap"],
+    "one_way_costs": [0.0015],
+    "primary_scenario": "next_vwap_15bp_2pct",
+    "participation_rate": 0.02,
+    "min_amount_cny": 20_000_000,
+    "max_open_gap": 0.07,
+    "stop_loss_pct": 0.05,
+    "trailing_stop_pct": 0.05,
+    "block_st": True,
+    "block_suspended": True,
+    "block_limit_locked": True,
+    "block_b_share": True,
+    "block_star_board": True,
+    "renormalize_after_reject": False,
+}
+
+_ADMISSION_STRATEGIES = [
+    ("e5c_e6_gate_60_40", "d10_e6_gate_60_40", 0.25, "e5c"),
+    ("f7_f15_resonance_v8", "v8_improved", 0.05, "e5c_related"),
+    ("industry_heat", "tradable_diffusion_v1r1", 0.15, "industry_heat"),
+    ("moneyflow_repair", "v2_local_tushare", 0.10, "repair"),
+    ("small_cap_enhanced", "v1", 0.06, "small_cap"),
+    ("small_cap_momentum", "v1", 0.04, "small_cap"),
+    ("zhihu_gdhs_small_cap", "v1", 0.05, "small_cap"),
+    ("lhb_inst_buy_top30", "vendor_event_v1", 0.02, "lhb"),
+]
+
+_ADMISSION_OBSERVATION = [
+    ("e5c_value_defensive", "d10_value_defensive", "e5c"),
+    ("e5c_e6_plus_extra", "d10_e6_plus_extra", "e5c"),
+    ("lhb_overlay", "vendor_event_v1", "lhb"),
+    ("lhb_union", "vendor_event_v2", "lhb"),
+    ("structure_repair", "v1", "repair"),
+    ("rolling_ic_fusion_v5_clean", "v5_clean_v1", "rolling_ic"),
+    ("zhihu_momentum_fusion", "v1", "momentum"),
+    ("gdhs_quality_fusion", "v1", "small_cap"),
+    ("small_cap_fusion", "v1", "small_cap"),
+]
+
+_FORMAL_STRATEGIES = [
+    {"strategy_id": "micro_cap_core_v2", "version": "v2", "allocation": 0.10,
+     "enabled": True, "family_id": "micro_cap_core"},
+    {"strategy_id": "industry_heat", "version": "tradable_diffusion_v1r1", "allocation": 0.0,
+     "enabled": True, "observe_when_zero": True, "family_id": "industry_heat"},
+    {"strategy_id": "pead_profit_gap_v1", "version": "v1", "allocation": 0.0,
+     "enabled": True, "observe_when_zero": True, "family_id": "pead_event"},
+]
+
+_CANDIDATE_DISABLED = {
+    "industry_heat": ("superseded", "forward_paper_daily_v9"),
+    "industry_heat_v2": ("rejected", None),
+    "lhb_inst_buy_top30": ("rejected", None),
+    "moneyflow_repair": ("rejected", None),
+    "micro_cap_core_v2": ("superseded", "forward_paper_daily_v9"),
+    "cascade_regime_v1": ("error_blocked", None),
+    "pead_profit_gap_v1": ("superseded", "forward_paper_daily_v9"),
+    "e5c_e6_gate_60_40": ("rejected", None),
+}
+
+
+def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
+    if profile_id == "paper_roster_v1":
+        allocated = [
+            {"strategy_id": sid, "version": version, "allocation": allocation,
+             "enabled": True, "family_id": family}
+            for sid, version, allocation, family in _ADMISSION_STRATEGIES
+        ]
+        observed = [
+            {"strategy_id": sid, "version": version, "allocation": 0.0,
+             "enabled": True, "observe_when_zero": True, "family_id": family}
+            for sid, version, family in _ADMISSION_OBSERVATION
+        ]
+        return allocated + observed
+    if profile_id == "forward_paper_daily_v9":
+        return deepcopy(_FORMAL_STRATEGIES)
+    if profile_id == "unified_portfolio_v1":
+        rows = []
+        for strategy_id, spec in build_registry(project_root).items():
+            legacy = _CANDIDATE_DISABLED.get(strategy_id)
+            disabled = legacy is not None and legacy[0] in {"rejected", "error_blocked"}
+            rows.append({
+                "strategy_id": strategy_id,
+                "version": spec.version,
+                "allocation": 0.0,
+                "enabled": not disabled,
+                "observe_when_zero": False,
+                "disabled_reason": legacy[0] if disabled and legacy else None,
+                "superseded_by": None,
+                "family_id": str(spec.metadata.get("family") or "unclassified"),
+            })
+        return rows
+    if profile_id != "forward_paper_candidates_v3":
+        raise KeyError(f"unknown Python config preset: {profile_id}")
+    rows = []
+    for strategy_id, spec in build_registry(project_root).items():
+        family = str(spec.metadata.get("family") or "unclassified")
+        disabled = _CANDIDATE_DISABLED.get(strategy_id)
+        rows.append({
+            "strategy_id": strategy_id,
+            "version": spec.version,
+            "allocation": 0.0,
+            "enabled": disabled is None,
+            "observe_when_zero": disabled is None,
+            "disabled_reason": disabled[0] if disabled else None,
+            "superseded_by": disabled[1] if disabled else None,
+            "family_id": family,
+        })
+    return rows
+
+
+def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
+    mode = "paper_replay" if profile_id == "paper_roster_v1" else "paper_daily"
+    run_id = profile_id
+    output_kind = "runs" if profile_id == "paper_roster_v1" else "paper"
+    return {
+        "schema_version": "runtime_config/2.0",
+        "mode": mode,
+        "config_id": profile_id,
+        "data": {"provider": "local_tushare", "root": "data", "strict": True},
+        "run": {
+            "run_id": run_id,
+            "start": "2021-01-01",
+            "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
+        },
+        "strategies": _strategy_rows(profile_id, project_root),
+        "periods": deepcopy(_PERIODS),
+        "evaluation": {
+            "sleeve_mode": "portfolio", "benchmark": "csi1000",
+            "enable_cross_strategy_coordination": False,
+        },
+        "execution": deepcopy(_EXECUTION),
+        "admission": (
+            {"forward_paper_book": (
+                "var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1"
+            )}
+            if profile_id == "paper_roster_v1" else {}
+        ),
+        "portfolio": {
+            "capital_base_cny": 10_000_000,
+            "risk_limits": (
+                {"max_total_weight": 0.80, "max_single_name_weight": 0.05,
+                 "max_industry_weight": 0.25}
+                if profile_id == "unified_portfolio_v1"
+                else {"max_total_weight": 1.0, "max_single_name_weight": 0.10}
+            ),
+        },
+        "outputs": {
+            "root": f"var/short_alpha_review/{output_kind}",
+            "fingerprint_inputs": True,
+        },
+    }
+
+
+def _activation_rules() -> dict[str, Any]:
+    return {
+        "e5c": {"current_production_eligible": False, "rules": {
+            "RISK_ON_DIFFUSION": {"enabled": True, "weight_multiplier": 1.2},
+            "RISK_ON_CONCENTRATED": {"enabled": True, "weight_multiplier": 0.8},
+            "NEUTRAL_ROTATION": {"enabled": True, "weight_multiplier": 1.0},
+            "REPAIR_WINDOW": {"enabled": True, "weight_multiplier": 0.5},
+            "STRESS": {"enabled": True, "weight_multiplier": 0.0},
+            "RECESSION": {"enabled": True, "weight_multiplier": 0.0},
+        }},
+        "industry_heat": {"current_production_eligible": False, "rules": {
+            "RISK_ON_DIFFUSION": {"enabled": False, "weight_multiplier": 0.0},
+            "RISK_ON_CONCENTRATED": {"enabled": False, "weight_multiplier": 0.0},
+            "NEUTRAL_ROTATION": {"enabled": True, "weight_multiplier": 0.5},
+            "REPAIR_WINDOW": {"enabled": True, "weight_multiplier": 0.8},
+            "STRESS": {"enabled": False, "weight_multiplier": 0.0},
+            "RECESSION": {"enabled": False, "weight_multiplier": 0.0},
+        }},
+        "moneyflow_repair": {"current_production_eligible": False, "rules": {
+            "RISK_ON_DIFFUSION": {"enabled": False, "weight_multiplier": 0.0},
+            "RISK_ON_CONCENTRATED": {"enabled": True, "weight_multiplier": 0.8},
+            "NEUTRAL_ROTATION": {"enabled": True, "weight_multiplier": 1.0},
+            "REPAIR_WINDOW": {"enabled": True, "weight_multiplier": 1.0},
+            "STRESS": {"enabled": True, "weight_multiplier": 0.0},
+            "RECESSION": {"enabled": True, "weight_multiplier": 0.0},
+        }},
+        "lhb_overlay": {"current_production_eligible": False, "rules": {
+            "RISK_ON_DIFFUSION": {"enabled": False, "weight_multiplier": 0.0},
+            "RISK_ON_CONCENTRATED": {"enabled": False, "weight_multiplier": 0.0},
+            "NEUTRAL_ROTATION": {"enabled": True, "weight_multiplier": 0.5},
+            "REPAIR_WINDOW": {"enabled": True, "weight_multiplier": 1.0},
+            "STRESS": {"enabled": False, "weight_multiplier": 0.0},
+            "RECESSION": {"enabled": False, "weight_multiplier": 0.0},
+        }},
+    }
+
+
+_POLICIES = {
+    "forward_holdout_v1": {
+        "schema_version": "strategy_activation/2.0",
+        "policy_version": "research_four_strategy_forward_holdout_v1",
+        "default_action": "disabled",
+        "policy_frozen_before": "2026-07-18",
+        "evidence_class": "forward_holdout_candidate",
+        "strategies": _activation_rules(),
+    },
+    "research_four_strategy_v1": {
+        "schema_version": "strategy_activation/2.0",
+        "policy_version": "research_four_strategy_v1_counterfactual",
+        "default_action": "disabled",
+        "policy_frozen_before": None,
+        "evidence_class": "research_counterfactual",
+        "strategies": _activation_rules(),
+    },
+}
+
+_DECISIONS = {
+    "formal_promotion_v1": {
+        "schema_version": "formal_promotion_decisions/2.0",
+        "profile": "forward_paper_daily_v9",
+        "decision_date": "2026-08-14",
+        "scope": "FORWARD_PAPER_ONLY",
+        "broker_live_eligible": False,
+        "max_total_active_allocation": 0.10,
+        "decisions": {
+            "micro_cap_core_v2": {"run_state": "ACTIVE", "enabled": True, "allocation": 0.10,
+                                  "reason": "positive_lockbox_but_negative_validation"},
+            "industry_heat": {"run_state": "SHADOW", "enabled": True, "observe_when_zero": True, "allocation": 0.0,
+                              "reason": "negative_validation_and_50bp_failure"},
+            "pead_profit_gap_v1": {"run_state": "SHADOW", "enabled": True, "observe_when_zero": True, "allocation": 0.0,
+                                   "reason": "low_utilization_and_negative_validation"},
+        },
+        "production_gate": {
+            "min_complete_forward_sessions": 60,
+            "require_no_open_data_incident": True,
+            "require_revalidation_after_forward_window": True,
+        },
+    },
+}
+
+
+class ConfigCatalog:
+    plugin_api_version = "1"
+    catalog_id = "short_alpha_admission_extensions.config"
+    version = "2.0.0"
+
+    @staticmethod
+    def profile_ids() -> tuple[str, ...]:
+        return (
+            "paper_roster_v1", "unified_portfolio_v1",
+            "forward_paper_daily_v9", "forward_paper_candidates_v3",
+        )
+
+    @staticmethod
+    def run_config(profile_id: str, *, project_root: Path) -> RunConfig:
+        return config_from_mapping(_mapping(profile_id, project_root), project_root=project_root)
+
+    @staticmethod
+    def policy(policy_id: str) -> dict[str, Any]:
+        try:
+            return deepcopy(_POLICIES[policy_id])
+        except KeyError as exc:
+            raise KeyError(f"unknown Python policy preset: {policy_id}") from exc
+
+    @staticmethod
+    def decision(decision_id: str) -> dict[str, Any]:
+        try:
+            return deepcopy(_DECISIONS[decision_id])
+        except KeyError as exc:
+            raise KeyError(f"unknown Python decision preset: {decision_id}") from exc
+
+    @staticmethod
+    def legacy_profile_id(name: str, sha256: str | None = None) -> str | None:
+        del sha256
+        return {
+            "paper_roster_v1.yaml": "paper_roster_v1",
+            "forward_paper_daily_v9.yaml": "forward_paper_daily_v9",
+            "forward_paper_candidates_v3.yaml": "forward_paper_candidates_v3",
+            "unified_portfolio_v1.yaml": "unified_portfolio_v1",
+        }.get(Path(name).name)
+
+
+plugin = ConfigCatalog()
+
+
+__all__ = ["ConfigCatalog", "plugin"]

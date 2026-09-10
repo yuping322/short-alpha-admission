@@ -14,10 +14,10 @@ replaced only after the rebuilt file passes its invariants.
 Usage
 -----
     # Download/refresh the raw cache, then rebuild the daily PIT panel.
-    short-alpha-admission data-refresh gdhs --refresh
+    short-alpha-admission data-refresh --set refresh.action=rebuild_gdhs
 
     # Rebuild from an existing raw cache without calling Tushare.
-    short-alpha-admission data-refresh gdhs --skip-download
+    short-alpha-admission data-refresh --set refresh.action=verify
 """
 
 from __future__ import annotations

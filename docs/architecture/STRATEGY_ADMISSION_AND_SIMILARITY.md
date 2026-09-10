@@ -4,6 +4,11 @@
 >
 > 本文修正早期文档把“策略有效性复核”“技术接入”“组合选择”混为一体的问题。当前代码仍以固定 sleeve 权重、独立执行和组合边际报告为主；本文中标为“目标”的能力不代表已经实现。
 
+> **部分内容已被取代**：本文中要求在 SAA 新建 `portfolio/optimizer.py` 的 P0-08/P0-09/P0-10
+> 组合数值优化方案不得实施。组合优化唯一归属 FPE；SAA 只做准入、复核、确定性可行性投影、
+> 净额化和执行。以 [Portfolio Decision Boundary](../decisions/PORTFOLIO_DECISION_BOUNDARY.md)
+> 为准。本文其余 Strategy Card、接入、相似性证据和账户执行内容仍可参考。
+
 > **实施状态说明：本轮正在修改文档和实施方案，没有实现下文的统一 alpha、相似性、优化器或共用账户代码。** 当前仓库里的相关代码仍保持“固定 sleeve + 策略独立执行”的现状。只有某一工作项的代码、测试和产物合同同时通过验收后，才会把该项状态改成“已完成”。
 
 ## 1. 技术结论
@@ -397,6 +402,9 @@ Card 目前包含大量研究、准入和角色字段，但 `card_loader.py` 实
 
 #### P0-08 定义优化目标函数
 
+> **SUPERSEDED — 禁止在 SAA 实施。** 目标函数、Policy 和求解器归属 FPE。SAA 的可行性投影
+> 不得包含 Alpha、预期收益或新的因子观点。
+
 **要解决的问题**
 
 “做组合优化”不是一个算法说明。必须先冻结优化器到底奖励什么、惩罚什么、每个量的单位是什么，否则调参会变成新的回测黑盒。
@@ -421,6 +429,10 @@ Card 目前包含大量研究、准入和角色字段，但 `card_loader.py` 实
 
 #### P0-09 实现约束型股票优化器
 
+> **SUPERSEDED — 禁止在 SAA 实施。** 股票目标优化归属 FPE。SAA 只接收已批准目标并执行
+> 无收益观点的确定性可行性投影。参见
+> [Portfolio Decision Boundary](../decisions/PORTFOLIO_DECISION_BOUNDARY.md)。
+
 **要解决的问题**
 
 现有 `control/allocation.py` 解析固定策略 sleeve 权重，`review/combination.py` 做 add-one/leave-one-out；两者都不生成统一的股票级目标仓位。
@@ -443,6 +455,9 @@ Card 目前包含大量研究、准入和角色字段，但 `card_loader.py` 实
 - 验收标准是生成可执行的股票级目标，而不是生成一组策略 sleeve 权重。
 
 #### P0-10 加入 source/family 冗余约束
+
+> **SUPERSEDED — 禁止在 SAA 实施。** source/family 对优化目标的合成与约束归属 FPE；SAA
+> 可以保留相似性证据和归因，但不得据此生成第二套股票目标。
 
 **要解决的问题**
 

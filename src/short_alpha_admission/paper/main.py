@@ -14,17 +14,28 @@ from short_alpha_admission.execution.accounting import daily_pnl
 from short_alpha_admission.control.allocation import resolve_base_allocations
 from short_alpha_admission.artifacts.store import validate_run_id, write_json
 from short_alpha_admission.config.card_loader import load_card
-from short_alpha_admission.config.runtime import load_config
+from short_alpha_admission.config.runtime import (
+    RunConfig, config_payload as runtime_config_payload,
+    config_sha256 as runtime_config_sha256, load_config,
+)
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
 from short_alpha_admission.market_data import DataRequest, local_provider_from_config
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.infrastructure.paths import data_release_root
-from short_alpha_admission.plugins.resources import extension_resource
+from short_alpha_admission.plugins.configs import run_config as preset_run_config
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.paper.book import release_manifest, require_book
 from short_alpha_admission.paper.evidence import evidence_class_for_timestamp, session_artifact_issues
 from short_alpha_admission.artifacts.store import source_tree_hash
 from short_alpha_admission.contracts.signals import validate_signals
+from short_alpha_admission.contracts.portfolio_release import (
+    PortfolioApproval,
+    PortfolioRelease,
+    apply_strategy_budget_release,
+    load_portfolio_release,
+    load_portfolio_approval,
+)
+from short_alpha_admission.execution.risk import attach_pit_industry, project_account_intents
 from short_alpha_admission.paper.report import generate_paper_session_report, generate_paper_book_report
 from short_alpha_admission.data.health import source_health as _source_health
 from short_alpha_admission.contracts.status import (
@@ -44,12 +55,13 @@ def _artifact_hashes(root: Path) -> dict[str, str]:
     }
 
 
-def _release_read_set_mismatches(project_root: Path, profile_sha256: str, date: str, provider, release: dict | None) -> list[str]:
+def _release_read_set_mismatches(project_root: Path, identity_sha256: str, date: str, provider, release: dict | None) -> list[str]:
     """Verify that the shared cache still matches the immutable release lock."""
-    if not release or release.get("schema_version") != "data_release/1.2":
+    if not release or release.get("schema_version") not in {"data_release/1.2", "data_release/2.0"}:
         return ["release_read_set_missing_or_invalid"]
     name = str(release.get("read_set_file", "read_set_manifest.json"))
-    path = data_release_root(project_root) / f"trade_date={date}" / f"profile={profile_sha256}" / name
+    namespace = "config" if release.get("schema_version") == "data_release/2.0" else "profile"
+    path = data_release_root(project_root) / f"trade_date={date}" / f"{namespace}={identity_sha256}" / name
     if not path.exists():
         return ["release_read_set_file_missing"]
     try:
@@ -191,19 +203,39 @@ def _apply_paper_fill_price(executions: pd.DataFrame, one_way_slippage_bps: floa
     return out
 
 
-def _default_profile(project_root: Path) -> Path:
-    # The paper and admission CLIs must share the same default universe.
-    return extension_resource("config", "paper_roster_v1.yaml")
-
-
-def _paper_context(project_root: Path, specs, weights_text: str | None, profile_path: Path | None = None):
-    config_path = (profile_path or _default_profile(project_root)).resolve()
-    if not config_path.exists():
+def _paper_context(
+    project_root: Path,
+    specs,
+    weights_text: str | None,
+    profile_path: Path | None = None,
+    config: RunConfig | None = None,
+    portfolio_release_path: Path | None = None,
+    as_of: str | None = None,
+):
+    if config is not None and profile_path is not None:
+        raise ValueError("paper config must be a Python preset or a legacy profile, not both")
+    config_path = None if config is not None or profile_path is None else profile_path.resolve()
+    if config_path is not None and not config_path.exists():
         raise FileNotFoundError(f"paper profile is required: {config_path}")
     if weights_text:
         raise ValueError("paper weights are frozen by the profile; create a new profile instead of --weights")
-    config = load_config(config_path, project_root=project_root)
-    states = {item.strategy_id: item.run_state for item in config.allocations}
+    config = config or (
+        load_config(config_path, project_root=project_root)
+        if config_path is not None
+        else preset_run_config("paper_roster_v1", project_root=project_root)
+    )
+    portfolio_release: PortfolioRelease | None = None
+    if portfolio_release_path is not None:
+        portfolio_release = load_portfolio_release(portfolio_release_path, as_of=as_of)
+        config = apply_strategy_budget_release(config, portfolio_release)
+    states = {
+        item.strategy_id: (
+            "ACTIVE" if item.participation_role == "ALLOCATED"
+            else "SHADOW" if item.participation_role == "OBSERVATION"
+            else "DISABLED"
+        )
+        for item in config.allocations
+    }
     cards = [load_card(spec.card_path) for spec in specs]
     base = resolve_base_allocations(config, specs, cards)
     weights = {sid: allocation.base_weight for sid, allocation in base.items()}
@@ -212,7 +244,11 @@ def _paper_context(project_root: Path, specs, weights_text: str | None, profile_
             raise ValueError(f"paper weight must be positive for {spec.strategy_id}")
         if states.get(spec.strategy_id) == "ACTIVE" and card.max_portfolio_weight is not None and weights[spec.strategy_id] > card.max_portfolio_weight + 1e-9:
             raise ValueError(f"paper weight exceeds card max for {spec.strategy_id}")
-    return config, weights, cards, config.primary.entry_model, states, config_path
+    return config, weights, cards, config.primary.entry_model, states, config_path, portfolio_release
+
+
+def _runtime_identity(config: RunConfig, profile_path: Path | None) -> str:
+    return runtime_config_sha256(config) if profile_path is None else sha256_file(profile_path)
 
 
 def _next_trade_date(provider, date: pd.Timestamp) -> pd.Timestamp:
@@ -646,22 +682,55 @@ def paper_preflight(
     trade_date: str,
     weights_text: str | None = None,
     profile_path: Path | None = None,
+    config: RunConfig | None = None,
     require_release: bool = False,
+    portfolio_release_path: Path | None = None,
+    portfolio_approval_path: Path | None = None,
 ) -> pd.DataFrame:
     """Return the per-strategy current-day data gate without writing a book."""
     specs = resolve_registry(project_root, strategy_ids)
-    config, _, cards, _, _, effective_profile = _paper_context(project_root, specs, weights_text, profile_path)
+    config, preflight_weights, cards, _, _, effective_profile, preflight_release = _paper_context(
+        project_root, specs, weights_text, profile_path, config,
+        portfolio_release_path=portfolio_release_path, as_of=trade_date,
+    )
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
     health = _source_health(provider, cards, date)
+    if health.empty and preflight_release is not None:
+        health = pd.DataFrame([{
+            "strategy_id": "__portfolio_cash__",
+            "status": "READY",
+            "reason": "cash_only_release",
+        }])
+    health = health.copy()
+    health["portfolio_required"] = health["strategy_id"].isin(
+        {sid for sid, weight in preflight_weights.items() if weight > 1e-9}
+    )
+    if preflight_release is not None and not any(weight > 1e-9 for weight in preflight_weights.values()):
+        health.loc[:, "portfolio_required"] = True
+    approval_error = None
+    if require_release and preflight_release is not None:
+        if portfolio_approval_path is None:
+            approval_error = "portfolio_release_approval_missing"
+        else:
+            try:
+                load_portfolio_approval(portfolio_approval_path, preflight_release)
+            except ValueError as exc:
+                approval_error = f"portfolio_release_approval_invalid:{exc}"
+    if approval_error:
+        health.loc[health["portfolio_required"], "status"] = "BLOCK"
+        health.loc[health["portfolio_required"], "reason"] = approval_error
     if require_release:
+        identity_sha = _runtime_identity(config, effective_profile)
         release_hash, release = release_manifest(
-            data_release_root(project_root), date, sha256_file(effective_profile),
+            data_release_root(project_root), date, identity_sha,
         )
         health = health.copy()
         health["release_id"] = release_hash
-        profile_match = bool(release and release.get("profile_sha256") == sha256_file(effective_profile))
-        if not release_hash or not release or release.get("status") != "DATA_READY" or not profile_match:
+        identity_match = bool(
+            release and release.get("config_sha256", release.get("profile_sha256")) == identity_sha
+        )
+        if not release_hash or not release or release.get("status") != "DATA_READY" or not identity_match:
             health.loc[:, "status"] = "BLOCK"
             health.loc[:, "reason"] = "data_release_missing_not_ready_or_profile_mismatch"
     return health
@@ -683,10 +752,13 @@ def run_paper_session(
     max_open_gap: float = 0.07,
     participation_rate: float = 0.02,
     profile_path: Path | None = None,
+    config: RunConfig | None = None,
 ) -> Path:
     run_id = validate_run_id(run_id)
     specs = resolve_registry(project_root, strategy_ids)
-    config, weights, cards, configured_entry_model, states, _ = _paper_context(project_root, specs, weights_text, profile_path)
+    config, weights, cards, configured_entry_model, states, resolved_profile, _ = _paper_context(
+        project_root, specs, weights_text, profile_path, config,
+    )
     provider = local_provider_from_config(root, project_root, config.data)
     out = output_root / run_id
     if out.exists():
@@ -773,8 +845,12 @@ def run_paper_session(
         "strategies": [{"strategy_id": s.strategy_id, "strategy_version": s.version,
                         "card_sha256": card.sha256}
                        for s, card in zip(specs, cards)],
-        "profile_path": str(Path(profile_path or _default_profile(project_root)).resolve()),
-        "profile_sha256": sha256_file(Path(profile_path or _default_profile(project_root)).resolve()),
+        "config_id": config.extra.get("config_id") if resolved_profile is None else None,
+        "config_schema_version": "runtime_config/2.0" if resolved_profile is None else config.schema_version,
+        "config_sha256": _runtime_identity(config, resolved_profile),
+        "resolved_config": runtime_config_payload(config) if resolved_profile is None else None,
+        "profile_path": str(resolved_profile) if resolved_profile is not None else None,
+        "profile_sha256": sha256_file(resolved_profile) if resolved_profile is not None else None,
         "runtime_source_sha256": source_tree_hash(project_root / "src"),
         "data_snapshot_sha256": provider.snapshot().get("snapshot_sha256"),
         "weights": weights,
@@ -805,9 +881,14 @@ def run_paper_daily(
     max_open_gap: float = 0.07,
     participation_rate: float = 0.02,
     profile_path: Path | None = None,
+    config: RunConfig | None = None,
+    config_id: str | None = None,
     book_kind: str = "REHEARSAL",
     regime_check_dir: Path | None = None,
     activation_policy_path: Path | None = None,
+    activation_policy: dict | None = None,
+    portfolio_release_path: Path | None = None,
+    portfolio_approval_path: Path | None = None,
 ) -> Path:
     """Append one deterministic paper session.
 
@@ -818,13 +899,25 @@ def run_paper_daily(
     """
     run_id = validate_run_id(run_id)
     specs = resolve_registry(project_root, strategy_ids)
-    config, weights, cards, configured_entry_model, states, resolved_profile = _paper_context(project_root, specs, weights_text, profile_path)
+    config, weights, cards, configured_entry_model, states, resolved_profile, portfolio_release = _paper_context(
+        project_root, specs, weights_text, profile_path, config, portfolio_release_path, trade_date,
+    )
+    portfolio_approval: PortfolioApproval | None = None
+    if portfolio_approval_path is not None:
+        if portfolio_release is None:
+            raise ValueError("Portfolio approval requires a Portfolio Release")
+        portfolio_approval = load_portfolio_approval(portfolio_approval_path, portfolio_release)
+    if book_kind.upper() == "FORWARD" and portfolio_release is not None and portfolio_approval is None:
+        raise RuntimeError("FORWARD Portfolio Release execution requires a human approval receipt")
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
     root_out = output_root / run_id
+    frozen_roster_ids = [row.strategy_id for row in config.allocations if row.enabled]
     book_contract = require_book(
-        root_out, project_root=project_root, profile_path=resolved_profile, strategy_ids=[spec.strategy_id for spec in specs],
-        require_forward=book_kind.upper() == "FORWARD", activation_policy_path=activation_policy_path,
+        root_out, project_root=project_root, profile_path=resolved_profile, config=config if resolved_profile is None else None,
+        strategy_ids=frozen_roster_ids, require_forward=book_kind.upper() == "FORWARD",
+        activation_policy_path=activation_policy_path, activation_policy=activation_policy,
+        portfolio_release_path=portfolio_release_path,
     )
     # Do this before state repair, pending settlement, NAV chaining, or
     # rollups.  No prior session may influence a new day until its complete
@@ -867,9 +960,8 @@ def run_paper_daily(
             raise ValueError(
                 "paper trade_date skips required exchange sessions: " + ",".join(missing_sessions)
             )
-    release_hash, release = release_manifest(
-        data_release_root(project_root), date, sha256_file(resolved_profile),
-    )
+    runtime_identity = _runtime_identity(config, resolved_profile)
+    release_hash, release = release_manifest(data_release_root(project_root), date, runtime_identity)
     regime_check_dir = regime_check_dir.expanduser().resolve() if regime_check_dir else None
     regime_manifest = regime_check_dir / "manifest.json" if regime_check_dir else None
     regime_payload = {}
@@ -887,7 +979,7 @@ def run_paper_daily(
         if not release_hash or not release or release.get("status") != "DATA_READY":
             raise RuntimeError("forward paper requires a DATA_READY release for the signal date")
         read_set_mismatches = _release_read_set_mismatches(
-            project_root, sha256_file(resolved_profile), date, provider, release,
+            project_root, runtime_identity, date, provider, release,
         )
         if read_set_mismatches:
             raise RuntimeError("forward paper data release content lock failed: " + ";".join(read_set_mismatches[:10]))
@@ -899,11 +991,15 @@ def run_paper_daily(
     # blocked.  The caller can use ``paper_preflight`` to persist the
     # diagnostic health board separately.
     health = _source_health(provider, cards, date)
-    if not health.empty and health.status.eq("BLOCK").any():
+    allocated_ids = {sid for sid, weight in weights.items() if weight > 1e-9}
+    blocking_health = health[
+        health["strategy_id"].isin(allocated_ids) & health["status"].eq("BLOCK")
+    ] if not health.empty else health
+    if not blocking_health.empty:
         reasons = ";".join(
-            health.loc[health.status.eq("BLOCK"), "reason"].astype(str).drop_duplicates().tolist()
+            blocking_health["reason"].astype(str).drop_duplicates().tolist()
         )
-        raise RuntimeError(f"paper preflight BLOCKED: {reasons or 'required source is blocked'}")
+        raise RuntimeError(f"allocated strategy preflight BLOCKED: {reasons or 'required source is blocked'}")
     config_payload = {
         "trade_date": date, "history_start": history_start, "strategies": [{"strategy_id": s.strategy_id} for s in specs],
         "weights": weights, "one_way_cost": cost, "paper_slippage_bps": paper_slippage_bps,
@@ -917,20 +1013,37 @@ def run_paper_daily(
         "trailing_stop_pct": config.primary.trailing_stop_pct,
         "entry_model": configured_entry_model, "strategy_versions": {s.strategy_id: s.version for s in specs},
         "card_sha256": {s.strategy_id: c.sha256 for s, c in zip(specs, cards)},
+        "runtime_config_sha256": book_contract.get("config_sha256", book_contract.get("profile_sha256")),
         "profile_sha256": book_contract.get("profile_sha256"), "book_kind": book_kind.upper(),
         "data_release_id": release_hash,
         "regime_check_manifest_sha256": regime_manifest_hash,
         "regime_health_status": regime_payload.get("status"),
         "activation_application": "OBSERVE_ONLY",
-        "activation_policy_sha256": sha256_file(activation_policy_path.resolve()) if activation_policy_path else None,
+        "activation_policy_sha256": (
+            hashlib.sha256(json.dumps(activation_policy, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            if activation_policy is not None else sha256_file(activation_policy_path.resolve()) if activation_policy_path else None
+        ),
+        "portfolio_release_id": portfolio_release.portfolio_release_id if portfolio_release else None,
+        "portfolio_release_sha256": portfolio_release.file_sha256 if portfolio_release else None,
+        "portfolio_decision_sha256": portfolio_release.decision_sha256 if portfolio_release else None,
+        "portfolio_policy_sha256": portfolio_release.policy_sha256 if portfolio_release else None,
+        "portfolio_approval_sha256": portfolio_approval.file_sha256 if portfolio_approval else None,
+        "portfolio_risk": {
+            "max_total_weight": config.portfolio_risk.max_total_weight,
+            "max_single_name_weight": config.portfolio_risk.max_single_name_weight,
+            "max_industry_weight": config.portfolio_risk.max_industry_weight,
+        },
     }
     config_hash = hashlib.sha256(json.dumps(config_payload, sort_keys=True).encode()).hexdigest()
     computation_contract = {
+        "runtime_config_sha256": book_contract.get("config_sha256", book_contract.get("profile_sha256")),
         "profile_sha256": book_contract.get("profile_sha256"),
         "computation_source_sha256": book_contract.get("computation_source_sha256"),
         "history_start": history_start,
         "book_kind": book_kind.upper(),
         "data_release_id": release_hash,
+        "portfolio_release_id": portfolio_release.portfolio_release_id if portfolio_release else None,
+        "portfolio_decision_sha256": portfolio_release.decision_sha256 if portfolio_release else None,
         "accounting_schema_version": "chronological_capital_v2",
         "execution": {
             "one_way_cost": cost, "paper_slippage_bps": paper_slippage_bps,
@@ -1030,7 +1143,11 @@ def run_paper_daily(
                 current_observations["evaluation_mode"] = evaluation_mode
                 research_observation_frames.append(current_observations)
         card_zero_weight = card.max_portfolio_weight is not None and card.max_portfolio_weight <= 1e-9
-        observation_only = evaluation_mode == "factor_research" or card_zero_weight
+        observation_only = (
+            run_state == "SHADOW"
+            or evaluation_mode == "factor_research"
+            or card_zero_weight
+        )
         if observation_only:
             if not signals_all.empty:
                 signals_all = signals_all.copy()
@@ -1040,8 +1157,11 @@ def run_paper_daily(
                     current_research["evaluation_mode"] = evaluation_mode
                     research_signal_frames.append(current_research)
             reason = (
-                "card_max_portfolio_weight_zero"
-                if card_zero_weight else "observation_mode_no_paper_orders"
+                "zero_allocation_observation"
+                if run_state == "SHADOW"
+                else "card_max_portfolio_weight_zero"
+                if card_zero_weight
+                else "observation_mode_no_paper_orders"
             )
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state,
                                     "status": "OBSERVATION_ONLY", "reason": reason,
@@ -1084,6 +1204,45 @@ def run_paper_daily(
                                 "zero_signal_reason_code": ""})
         signal_frames.append(current_signals)
         order_frames.append(current_signals.copy())
+
+    risk_projection = pd.DataFrame()
+    portfolio_targets = pd.DataFrame()
+    if signal_frames:
+        merged_signals = pd.concat(signal_frames, ignore_index=True)
+        if config.portfolio_risk.max_industry_weight is not None:
+            risk_input = merged_signals.rename(columns={"signal_date": "trade_date"})
+            risk_input = attach_pit_industry(risk_input, provider)
+            merged_signals = risk_input.rename(columns={"trade_date": "signal_date"})
+        projected, risk_projection = project_account_intents(
+            merged_signals,
+            weights,
+            max_total_weight=config.portfolio_risk.max_total_weight,
+            max_single_name_weight=config.portfolio_risk.max_single_name_weight,
+            max_industry_weight=config.portfolio_risk.max_industry_weight,
+        )
+        signal_frames = [projected]
+        executable = projected[projected["feasible_portfolio_weight"] > 1e-12].copy()
+        order_frames = [executable] if not executable.empty else []
+        target_group = ["signal_date", "stock_code"]
+        if "industry" in projected.columns:
+            target_group.append("industry")
+        portfolio_targets = projected.groupby(target_group, as_index=False, dropna=False).agg(
+            requested_weight=("requested_portfolio_weight", "sum"),
+            feasible_weight=("feasible_portfolio_weight", "sum"),
+            contributing_strategy_count=("strategy_id", "nunique"),
+            risk_reason_codes=(
+                "risk_reason_codes",
+                lambda values: ";".join(sorted({code for value in values for code in str(value).split(";") if code})),
+            ),
+        )
+        planned_counts = executable.groupby("strategy_id").size().to_dict()
+        for row in strategy_status:
+            if row.get("status") == "READY":
+                row["planned_order_count"] = int(planned_counts.get(str(row["strategy_id"]), 0))
+                if row["planned_order_count"] == 0:
+                    row["status"] = "NO_SIGNAL"
+                    row["reason"] = "account_risk_projected_to_zero"
+                    row["zero_signal_reason_code"] = "account_risk_projected_to_zero"
     # Settlement deliberately reads yesterday's persisted orders.  It never
     # rebuilds historical signals with today's code or data.
     current_fills = _settle_pending_orders(
@@ -1124,12 +1283,27 @@ def run_paper_daily(
     else:
         pd.DataFrame().to_parquet(session / "signals.parquet", index=False)
         pd.DataFrame().to_parquet(session / "planned_orders.parquet", index=False)
+    portfolio_targets.to_parquet(session / "portfolio_targets.parquet", index=False)
+    risk_projection.to_parquet(session / "risk_projection.parquet", index=False)
     expectations = {
         spec.strategy_id: _signal_expectation(spec, card_by_strategy[spec.strategy_id])
         for spec in specs
     }
     for row in strategy_status:
         row["signal_expectation"] = expectations.get(str(row.get("strategy_id")), "daily")
+        row["participation_role"] = (
+            "ALLOCATED" if row.get("run_state") == "ACTIVE"
+            else "OBSERVATION" if row.get("run_state") == "SHADOW"
+            else "DISABLED"
+        )
+        row["execution_status"] = {
+            "READY": "SUCCEEDED",
+            "NO_SIGNAL": "SUCCEEDED",
+            "OBSERVATION_ONLY": "SUCCEEDED",
+            "DATA_BLOCKED": "BLOCKED",
+            "FAILED": "FAILED",
+            "NOT_RUN": "SKIPPED",
+        }.get(str(row.get("status")), "FAILED")
     (pd.concat(research_signal_frames, ignore_index=True) if research_signal_frames else pd.DataFrame()).to_parquet(
         session / "research_signals.parquet", index=False
     )
@@ -1245,9 +1419,26 @@ def run_paper_daily(
                   "last_session": str(session_final), "config_sha256": config_hash,
                   "pending_t_plus_1": pending_t_plus_1}
     session_manifest = {
-        "schema_version": "paper_session/1.2", "run_id": run_id, "mode": "paper_daily",
+        "schema_version": "paper_session/1.3", "run_id": run_id, "mode": "paper_daily",
         "trade_date": date, "history_start": history_start, "config_sha256": config_hash,
+        "runtime_config_id": config_id or config.extra.get("config_id"),
+        "runtime_config_schema_version": "runtime_config/2.0" if resolved_profile is None else config.schema_version,
+        "runtime_config_sha256": runtime_identity,
+        "resolved_config": runtime_config_payload(config) if resolved_profile is None else None,
         "book_kind": book_kind.upper(), "data_release_id": release_hash,
+        "portfolio_release": {
+            "portfolio_release_id": portfolio_release.portfolio_release_id,
+            "decision_sha256": portfolio_release.decision_sha256,
+            "policy_sha256": portfolio_release.policy_sha256,
+            "file_sha256": portfolio_release.file_sha256,
+            "status": portfolio_release.status,
+            "cash_weight": portfolio_release.cash_weight,
+        } if portfolio_release else None,
+        "portfolio_approval": {
+            "approval_sha256": portfolio_approval.file_sha256,
+            "approved_by": portfolio_approval.approved_by,
+            "approved_at": portfolio_approval.approved_at,
+        } if portfolio_approval else None,
         "computation_contract_hash": computation_contract_hash,
         "previous_session": previous_state.get("last_session"),
         "evidence_class": evidence_class_for_timestamp(date, created_at, book_kind=book_kind),
@@ -1262,6 +1453,16 @@ def run_paper_daily(
             "path": str(regime_check_dir) if regime_check_dir else None,
         },
         "strategy_status": strategy_status,
+        "risk_projection": {
+            "max_total_weight": config.portfolio_risk.max_total_weight,
+            "max_single_name_weight": config.portfolio_risk.max_single_name_weight,
+            "max_industry_weight": config.portfolio_risk.max_industry_weight,
+            "requested_weight": float(risk_projection["requested_weight"].sum()) if not risk_projection.empty else 0.0,
+            "feasible_weight": float(risk_projection["feasible_weight"].sum()) if not risk_projection.empty else 0.0,
+            "clipped_weight": float(
+                (risk_projection["requested_weight"] - risk_projection["feasible_weight"]).sum()
+            ) if not risk_projection.empty else 0.0,
+        },
         "status": session_status,
         "preflight_status": session_preflight_status,
         "run_status": session_run_status,

@@ -147,17 +147,31 @@ def test_wheels_contain_commands_resources_and_run_without_repository_pythonpath
     with zipfile.ZipFile(core_wheel) as archive:
         names = set(archive.namelist())
         assert {
+            "short_alpha_admission/commands/daily.py",
             "short_alpha_admission/commands/admission.py",
+            "short_alpha_admission/commands/data_refresh.py",
             "short_alpha_admission/commands/paper.py",
             "short_alpha_admission/commands/review.py",
+            "short_alpha_admission/config/app.py",
             "short_alpha_admission/plugins/commands.py",
+            "short_alpha_admission/plugins/configs.py",
             "short_alpha_admission/plugins/resources.py",
         } <= names
     with zipfile.ZipFile(extension_wheel) as archive:
         names = set(archive.namelist())
         assert "short_alpha_admission_extensions/commands/data_refresh.py" in names
-        assert "short_alpha_admission_extensions/resources/config/paper_roster_v1.yaml" in names
-        assert "short_alpha_admission_extensions/resources/profiles/forward_paper_daily_v9.yaml" in names
+        assert "short_alpha_admission_extensions/config.py" in names
+        assert not any(
+            name.startswith("short_alpha_admission_extensions/resources/profiles/")
+            and name.endswith(".yaml")
+            for name in names
+        )
+        assert "short_alpha_admission_extensions/resources/config/paper_roster_v1.yaml" not in names
+        metadata = archive.read(next(
+            name for name in names if name.endswith(".dist-info/entry_points.txt")
+        )).decode("utf-8")
+        assert "short_alpha_admission.configs" in metadata
+        assert "short_alpha_admission.commands" not in metadata
 
     venv = tmp_path / "venv"
     # The wheel test must be runnable in an offline checkout. Reuse only the
@@ -187,9 +201,17 @@ def test_wheels_contain_commands_resources_and_run_without_repository_pythonpath
         encoding="utf-8",
     )
     executable.chmod(0o755)
-    for command in ("run", "paper", "review", "data-refresh"):
+    for command in ("daily", "admission", "data-refresh", "paper", "review"):
         result = subprocess.run(
-            [str(executable), "--project-root", str(tmp_path), command, "--help"],
+            [str(executable), command, "--help"],
             cwd=tmp_path, env=env, check=False, capture_output=True, text=True,
         )
         assert result.returncode == 0, f"{command}:\nstdout={result.stdout}\nstderr={result.stderr}"
+
+    for unsupported in ("run", "ops", "tools"):
+        result = subprocess.run(
+            [str(executable), unsupported], cwd=tmp_path, env=env,
+            check=False, capture_output=True, text=True,
+        )
+        assert result.returncode == 2
+        assert "unsupported command" in result.stderr

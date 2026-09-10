@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.artifacts import write_json
 
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -93,6 +94,34 @@ def session_evidence_class(session: Path) -> str:
         payload.get("created_at"),
         book_kind=str(payload.get("book_kind", "FORWARD")),
     )
+
+
+def classify_book(book: Path, *, write_sidecars: bool = False) -> dict[str, object]:
+    """Classify immutable sessions without exposing a standalone ops command."""
+    counts: dict[str, int] = {}
+    rows: list[dict[str, str]] = []
+    sessions_dir = Path(book) / "sessions"
+    sessions = sorted(sessions_dir.glob("trade_date=*") if sessions_dir.exists() else [])
+    for session in sessions:
+        value = session_evidence_class(session)
+        counts[value] = counts.get(value, 0) + 1
+        manifest = session / "manifest.json"
+        if write_sidecars and manifest.is_file():
+            write_json(session / "evidence_classification.json", {
+                "schema_version": "paper_session_evidence/1.0",
+                "trade_date": session.name.removeprefix("trade_date=")[:10],
+                "evidence_class": value,
+                "session_manifest_sha256": sha256_file(manifest),
+                "classified_at": datetime.now(timezone.utc).isoformat(),
+                "classification_basis": "manifest_created_at_vs_trade_date",
+            })
+        rows.append({"session": session.name, "evidence_class": value})
+    return {
+        "book": Path(book).name,
+        "session_count": len(sessions),
+        "evidence_class_counts": counts,
+        "sessions": rows,
+    }
 
 
 def session_artifact_issues(

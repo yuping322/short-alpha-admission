@@ -152,7 +152,7 @@ CLI 是核心通用入口。新增策略后应自动出现在：
 short-alpha-admission strategies list
 short-alpha-admission strategies show STRATEGY_ID
 short-alpha-admission strategies validate STRATEGY_ID
-short-alpha-admission run --strategies STRATEGY_ID
+short-alpha-admission admission --profile PYTHON_PRESET_ID
 short-alpha-admission paper --strategies STRATEGY_ID
 ```
 

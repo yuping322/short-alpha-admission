@@ -47,10 +47,11 @@ import_package/
 
 ```text
 extensions/src/short_alpha_admission_extensions/resources/strategy_cards/{strategy_id}.yaml
-extensions/src/short_alpha_admission_extensions/resources/profiles/{strategy_id}.yaml
 extensions/src/short_alpha_admission_extensions/strategies/{strategy_id}.py
 tests/strategies/test_{strategy_id}.py
 ```
+
+如策略需要进入运行集合，在扩展包 `config.py` 中增加或更新经过审批的 Python preset；不得新增运行 Profile YAML。
 
 必要时再增加固定小型 fixture。正式代码不携带外部研究框架、绘图逻辑、参数扫描器或自定义回测引擎。
 

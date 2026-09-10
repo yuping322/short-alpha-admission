@@ -27,7 +27,8 @@ var/short_alpha_review/
 当前正式通用入口是安装后的统一 CLI：
 
 ```text
-short-alpha-admission run
+short-alpha-admission daily
+short-alpha-admission admission
 short-alpha-admission paper
 short-alpha-admission review
 short-alpha-admission data-refresh
@@ -55,18 +56,6 @@ src/short_alpha_admission/
     plans/
     archive/
 
-  ops/
-    bin/daily_paper_pipeline.sh
-    formal_schedule.py
-    candidate_schedule.py
-    regime_check.py
-    forward_paper_check.py
-
-  tools/
-    data/
-      pull_csi1000_membership.py
-      pull_namechange_data.py
-
   schema/
     strategy_card.schema.md
     signal_board.schema.md
@@ -88,9 +77,9 @@ src/short_alpha_admission/
       data_sources/
       policies/
       integrations/
+      config.py
       resources/
         config/
-        profiles/
         strategy_cards/
 
   src/short_alpha_admission/
@@ -213,14 +202,13 @@ src/short_alpha_admission/
 ```
 
 CLI 保持很薄；所有 admission 运行统一走安装后的
-`short-alpha-admission run`。仓库内不再保留 Python/Shell 转发入口。
+`short-alpha-admission admission`。仓库内不再保留 Python/Shell 转发入口。
 
 ## 3.2 配置和登记文件
 
 ```text
 extensions/src/short_alpha_admission_extensions/resources/
-  config/                 # roster、regime policy、运行配置
-  profiles/               # 策略组合与参数 profile
+  config/                 # 非运行时模型与研究资源
   strategy_cards/         # 策略身份与准入契约
 
 
@@ -230,7 +218,7 @@ extensions/src/short_alpha_admission_extensions/resources/
   schema/
 ```
 
-配置负责“本次怎么跑”，strategy card 负责“策略是什么”，strategy profile 负责“该策略在已批准环境下用哪组参数”。三者不得混用：调成本压测不产生策略新版本，改信号公式必须产生新版本，新增参数档案必须重新终审。
+扩展包 `config.py` 负责“本次怎么跑”，strategy card 负责“策略是什么”。两者不得混用：调成本压测不产生策略新版本，改信号公式必须产生新版本，新增 Python preset 必须重新终审。
 
 ## 3.3 测试目录
 

@@ -5,6 +5,7 @@ from importlib import resources
 import pandas as pd
 
 from short_alpha_admission_extensions.data_sources import plugin as data_sources
+from short_alpha_admission_extensions.config import plugin as configs
 from short_alpha_admission_extensions.registry import plugin as strategies
 
 
@@ -33,8 +34,10 @@ def test_vendor_normalization_is_owned_by_extension() -> None:
 
 def test_extension_resources_are_package_owned() -> None:
     root = resources.files("short_alpha_admission_extensions") / "resources"
-    # The extension owns the current default roster.  Older admission.yaml
-    # files were removed when mutable profiles/configuration were separated
-    # from the stable runtime package.
-    assert (root / "config" / "paper_roster_v1.yaml").is_file()
+    assert set(configs.profile_ids()) == {
+        "paper_roster_v1", "unified_portfolio_v1",
+        "forward_paper_daily_v9", "forward_paper_candidates_v3",
+    }
+    assert not (root / "config" / "paper_roster_v1.yaml").is_file()
+    assert not (root / "profiles" / "forward_paper_daily_v9.yaml").is_file()
     assert (root / "strategy_cards").is_dir()

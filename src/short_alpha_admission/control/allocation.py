@@ -13,8 +13,9 @@ class AllocationDecision:
     strategy_id: str
     base_weight: float
     card_cap: float | None
-    run_state: str
+    participation_role: str
     enabled: bool
+    run_state: str | None = None
     weight_source: str = "profile_config"
 
 
@@ -43,8 +44,9 @@ def resolve_base_allocations(config, specs: Iterable, cards: Iterable, *, sleeve
             strategy_id=spec.strategy_id,
             base_weight=float(base),
             card_cap=cap,
-            run_state=item.run_state,
+            participation_role=item.participation_role,
             enabled=bool(item.enabled),
+            run_state=item.run_state,
         )
     if mode == "portfolio" and sum(item.base_weight for item in result.values()) > 1.000001:
         raise ValueError("active portfolio allocation exceeds one")
@@ -82,6 +84,7 @@ def allocation_ledger(
             "activation_multiplier": multiplier,
             "effective_weight": effective,
             "card_cap": decision.card_cap,
+            "participation_role": decision.participation_role,
             "run_state": decision.run_state,
             "enabled": decision.enabled,
             "weight_source": decision.weight_source,

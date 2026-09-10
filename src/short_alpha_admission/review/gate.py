@@ -227,7 +227,7 @@ def activation_gate_board(strategy_daily: pd.DataFrame, activation_daily: pd.Dat
 def research_activation_plan(
     regime_history: pd.DataFrame,
     strategy_versions: dict[str, str],
-    policy_path: Path,
+    policy_path: Path | dict,
 ) -> pd.DataFrame:
     """Build a historical, research-only activation plan from regime history.
 
@@ -239,7 +239,11 @@ def research_activation_plan(
     """
     if regime_history.empty:
         return pd.DataFrame()
-    policy = yaml.safe_load(policy_path.read_text(encoding="utf-8")) if policy_path.exists() else {}
+    policy = (
+        dict(policy_path)
+        if isinstance(policy_path, dict)
+        else yaml.safe_load(policy_path.read_text(encoding="utf-8")) if policy_path.exists() else {}
+    )
     policy = policy or {}
     strategies = policy.get("strategies", {}) or {}
     evidence_class = str(policy.get("evidence_class", "research_counterfactual"))

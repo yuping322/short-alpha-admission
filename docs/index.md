@@ -5,13 +5,15 @@
 ## 权威顺序
 
 1. [当前状态](operations/CURRENT_STATE.md)：程序当前真实完成度和可信边界。
-2. [Schema 契约](../schema/)：字段、主键、时间规则和输出格式。
-3. [三阶段稳定架构](architecture/THREE_STAGE_ARCHITECTURE.md)：事前、事中、事后的稳定边界和状态契约。
-4. [策略接入、相似性治理与统一 Alpha](architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)：Card 定位、相似策略治理、目标优化链路和当前工作总盘点。
-5. [架构与技术设计](architecture/ARCHITECTURE.md)：模块边界和数据流。
-6. [详细技术设计](architecture/TECHNICAL_DESIGN.md)：接口、配置和运行约束。
-7. [实施计划（历史）](plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)：早期施工记录，不覆盖当前实现。
-8. `archive/`：只保留历史依据，不覆盖当前实现判断。
+2. [组合决策边界](decisions/PORTFOLIO_DECISION_BOUNDARY.md)：FPE 与 SAA 的唯一优化器所有权和消费约束。
+3. [统一组合盘技术改造方案](plans/UNIFIED_PORTFOLIO_TECHNICAL_PLAN.md)：正式/候选合并、状态化简、账户风险投影和切换步骤。
+4. [Schema 契约](../schema/)：字段、主键、时间规则和输出格式。
+5. [三阶段稳定架构](architecture/THREE_STAGE_ARCHITECTURE.md)：事前、事中、事后的稳定边界和状态契约。
+6. [策略接入、相似性治理与统一 Alpha](architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)：Card 定位、相似策略治理和当前工作总盘点；其中 SAA 本地优化器方案已被组合决策边界取代。
+7. [架构与技术设计](architecture/ARCHITECTURE.md)：模块边界和数据流。
+8. [详细技术设计](architecture/TECHNICAL_DESIGN.md)：接口、配置和运行约束。
+9. [实施计划（历史）](plans/CORE_FRAMEWORK_IMPLEMENTATION_PLAN.md)：早期施工记录，不覆盖当前实现。
+10. `archive/`：只保留历史依据，不覆盖当前实现判断。
 
 ## 目录
 
@@ -43,6 +45,7 @@
 
 ### 决策与研究
 
+- [组合决策边界](decisions/PORTFOLIO_DECISION_BOUNDARY.md)
 - [analysis_v2 复用边界](decisions/ANALYSIS_V2_REUSE_MAP.md)
 - [拆仓记录](decisions/SOURCE_SPLIT.md)
 - [研究完成矩阵](research/RESEARCH_COMPLETION_MATRIX.md)

@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from ops.paper_evidence_audit import classify_book
 from short_alpha_admission.paper.evidence import (
     FORWARD_CONTEXT_ARTIFACTS,
     HISTORICAL_CATCHUP,
     SAME_DAY_FORWARD,
     SESSION_ARTIFACTS,
+    classify_book,
     forward_evidence_table,
     is_qualifying_forward_session,
     session_evidence_class,

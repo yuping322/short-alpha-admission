@@ -102,4 +102,4 @@ ownership:
     方向1(版本修正): This version is DEPRECATED. Use structure_repair (structure-only, Core)
     + moneyflow_confirm (overlay) instead.
 
-    Set allocation to 0% in paper_roster_v1.yaml — retained only for A/B reference.'
+    Set allocation to 0% in Python preset paper_roster_v1 — retained only for A/B reference.'

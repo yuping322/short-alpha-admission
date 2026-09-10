@@ -98,7 +98,7 @@ ownership:
     closed. First evaluation target: 2026Q3 admission review.
 
     Risk: GDHS data is 3.5 months stale (last updated 2026-03-31). Lockbox run will
-    be truncated unless fresh data is pulled via `short-alpha-admission data-refresh gdhs`
+    be truncated unless fresh data is pulled via `short-alpha-admission data-refresh --set refresh.action=rebuild_gdhs`
     with TUSHARE_TOKEN.
 
     Direction 3 (进攻/防守分化): This is a medium-frequency research Window role.

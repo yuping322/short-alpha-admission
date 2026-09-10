@@ -28,20 +28,28 @@ catalog = "short_alpha_admission_extensions.coordination:coordinate_signals"
 [project.entry-points."short_alpha_admission.integrations"]
 catalog = "short_alpha_admission_extensions.integrations:plugin"
 
-[project.entry-points."short_alpha_admission.commands"]
-data-refresh = "short_alpha_admission_extensions.commands.data_refresh:main"
+[project.entry-points."short_alpha_admission.configs"]
+catalog = "short_alpha_admission_extensions.config:plugin"
 
 [project.entry-points."short_alpha_admission.resources"]
 catalog = "short_alpha_admission_extensions.resource_catalog:plugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+namespaces = false
 
 [tool.setuptools]
 include-package-data = true
 
 [tool.setuptools.package-data]
 short_alpha_admission_extensions = ["resources/**/*"]
+
+[tool.setuptools.exclude-package-data]
+short_alpha_admission_extensions = [
+  "resources/profiles/*.yaml",
+  "resources/config/*.yaml",
+  "resources/config/regime/activation_policy*.yaml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

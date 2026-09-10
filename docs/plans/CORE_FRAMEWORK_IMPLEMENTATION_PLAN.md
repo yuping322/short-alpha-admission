@@ -96,7 +96,7 @@ src/short_alpha_admission/
   runner.py                   # 通用编排，不写策略专属逻辑
 ```
 
-运行入口已收敛为 `short-alpha-admission run` 和 `short-alpha-admission paper`；历史专项入口已删除。
+运行入口现已收敛为五个平级命令，其中准入使用 `short-alpha-admission admission`，每日调度使用 `short-alpha-admission daily`；历史专项入口已删除。
 
 ## 5. 核心契约
 
@@ -551,7 +551,7 @@ activation/...
 
 | Batch | 状态 | 交付物/边界 |
 |---|---|---|
-| 1 配置、卡片、资金口径 | 已完成第一版 | `config/runtime.py`、`config/card_loader.py`、固定 `paper_roster_v1.yaml`、scenario/portfolio 校验 |
+| 1 配置、卡片、资金口径 | 已完成第一版 | `config/runtime.py`、`config/card_loader.py`、Python preset `paper_roster_v1`、scenario/portfolio 校验 |
 | 2 Data Catalog、PIT、健康 | 已完成第一版 | `data_catalog.py`、`pit.py`、`data_snapshot.json`、`data_health_board.csv`；源公告时间仍由数据源决定，WARN 不会被隐藏 |
 | 3 执行与账本 | 已完成第一版 | 手数取整、部分成交、参与率、执行状态、tranche、turnover、两种超额 |
 | 4 单策略终审 | 已完成第一版 | period/year、执行/capacity、统一 cost/entry 场景输出 |

@@ -1,10 +1,112 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
+
+
+def _append_reason(current: pd.Series, code: str) -> pd.Series:
+    return current.astype(str).map(lambda value: code if not value else f"{value};{code}")
+
+
+def project_account_intents(
+    signals: pd.DataFrame,
+    allocations: dict[str, float],
+    *,
+    max_total_weight: float,
+    max_single_name_weight: float,
+    max_industry_weight: float | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Deterministically project merged strategy intents into account limits.
+
+    Projection is proportional only within the breached risk bucket.  It does
+    not optimize, re-rank, or redistribute clipped exposure; the residual is
+    cash.  Duplicate stock intents therefore cannot silently exceed an
+    account-level single-name cap.
+    """
+    if signals.empty:
+        return signals.copy(), pd.DataFrame(columns=[
+            "signal_date", "requested_weight", "feasible_weight", "cash_weight",
+            "single_name_breach_count", "industry_breach_count", "total_breached",
+        ])
+    required = {"strategy_id", "stock_code", "signal_date", "target_weight"}
+    missing = sorted(required - set(signals.columns))
+    if missing:
+        raise ValueError(f"portfolio risk projection missing columns: {missing}")
+    out = signals.copy()
+    out["signal_date"] = pd.to_datetime(out["signal_date"], errors="coerce")
+    out["original_sleeve_target_weight"] = pd.to_numeric(out["target_weight"], errors="coerce")
+    out["strategy_allocation"] = out["strategy_id"].map(allocations)
+    if out["signal_date"].isna().any() or out["strategy_allocation"].isna().any():
+        raise ValueError("portfolio risk projection received an unknown strategy or invalid signal_date")
+    if (out["strategy_allocation"] <= 0).any():
+        raise ValueError("zero-allocation observations cannot enter account risk projection")
+    out["requested_portfolio_weight"] = (
+        out["original_sleeve_target_weight"] * out["strategy_allocation"]
+    )
+    if (~out["requested_portfolio_weight"].map(math.isfinite)).any() or (out["requested_portfolio_weight"] < 0).any():
+        raise ValueError("portfolio risk projection weights must be finite and non-negative")
+    out["feasible_portfolio_weight"] = out["requested_portfolio_weight"]
+    out["risk_reason_codes"] = ""
+    single_breaches: dict[pd.Timestamp, int] = {}
+    industry_breaches: dict[pd.Timestamp, int] = {}
+    total_breached_dates: set[pd.Timestamp] = set()
+
+    by_name = out.groupby(["signal_date", "stock_code"])["feasible_portfolio_weight"].transform("sum")
+    name_scale = (max_single_name_weight / by_name.replace(0, pd.NA)).clip(upper=1.0).fillna(1.0)
+    name_mask = name_scale.lt(1.0 - 1e-12)
+    if name_mask.any():
+        breached_names = out.loc[name_mask, ["signal_date", "stock_code"]].drop_duplicates()
+        single_breaches = breached_names.groupby("signal_date").size().astype(int).to_dict()
+        out.loc[name_mask, "feasible_portfolio_weight"] *= name_scale.loc[name_mask]
+        out.loc[name_mask, "risk_reason_codes"] = _append_reason(
+            out.loc[name_mask, "risk_reason_codes"], "SINGLE_NAME_CAP"
+        )
+
+    if max_industry_weight is not None:
+        if "industry" not in out.columns:
+            raise ValueError("max_industry_weight requires point-in-time industry data")
+        industry = out["industry"].astype("string").str.strip()
+        if industry.isna().any() or industry.eq("").any():
+            raise ValueError("max_industry_weight cannot be verified because industry data is missing")
+        by_industry = out.groupby(["signal_date", industry])["feasible_portfolio_weight"].transform("sum")
+        industry_scale = (max_industry_weight / by_industry.replace(0, pd.NA)).clip(upper=1.0).fillna(1.0)
+        industry_mask = industry_scale.lt(1.0 - 1e-12)
+        if industry_mask.any():
+            breached_industries = out.loc[industry_mask].assign(
+                _industry=industry.loc[industry_mask]
+            )[["signal_date", "_industry"]].drop_duplicates()
+            industry_breaches = breached_industries.groupby("signal_date").size().astype(int).to_dict()
+            out.loc[industry_mask, "feasible_portfolio_weight"] *= industry_scale.loc[industry_mask]
+            out.loc[industry_mask, "risk_reason_codes"] = _append_reason(
+                out.loc[industry_mask, "risk_reason_codes"], "INDUSTRY_CAP"
+            )
+
+    by_date = out.groupby("signal_date")["feasible_portfolio_weight"].transform("sum")
+    total_scale = (max_total_weight / by_date.replace(0, pd.NA)).clip(upper=1.0).fillna(1.0)
+    total_mask = total_scale.lt(1.0 - 1e-12)
+    if total_mask.any():
+        total_breached_dates = set(out.loc[total_mask, "signal_date"])
+        out.loc[total_mask, "feasible_portfolio_weight"] *= total_scale.loc[total_mask]
+        out.loc[total_mask, "risk_reason_codes"] = _append_reason(
+            out.loc[total_mask, "risk_reason_codes"], "TOTAL_WEIGHT_CAP"
+        )
+
+    # apply_execution works in sleeve capital.  Convert the projected account
+    # target back to a sleeve-relative target while retaining both audit views.
+    out["target_weight"] = out["feasible_portfolio_weight"] / out["strategy_allocation"]
+    summary = out.groupby("signal_date", as_index=False).agg(
+        requested_weight=("requested_portfolio_weight", "sum"),
+        feasible_weight=("feasible_portfolio_weight", "sum"),
+    )
+    summary["cash_weight"] = (1.0 - summary["feasible_weight"]).clip(lower=0.0)
+    summary["single_name_breach_count"] = summary["signal_date"].map(single_breaches).fillna(0).astype(int)
+    summary["industry_breach_count"] = summary["signal_date"].map(industry_breaches).fillna(0).astype(int)
+    summary["total_breached"] = summary["signal_date"].isin(total_breached_dates)
+    return out, summary
 
 
 def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFrame:

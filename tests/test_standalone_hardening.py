@@ -40,12 +40,11 @@ def test_repository_root_contains_only_canonical_entry_documents() -> None:
     assert list(PROJECT_ROOT.glob("*.sh")) == []
     assert sorted(path.name for path in PROJECT_ROOT.glob("*.md")) == ["AGENTS.md", "README.md"]
     required_entrypoints = [
+        "src/short_alpha_admission/commands/daily.py",
         "src/short_alpha_admission/commands/admission.py",
+        "src/short_alpha_admission/commands/data_refresh.py",
         "src/short_alpha_admission/commands/paper.py",
         "src/short_alpha_admission/commands/review.py",
-        "ops/bin/daily_paper_pipeline.sh",
-        "tools/data/pull_csi1000_membership.py",
-        "tools/data/pull_namechange_data.py",
     ]
     assert [path for path in required_entrypoints if not (PROJECT_ROOT / path).is_file()] == []
 

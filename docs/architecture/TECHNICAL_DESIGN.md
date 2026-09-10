@@ -538,10 +538,9 @@ Reject if:
 CLI：
 
 ```bash
-# 当前仓库保留的 admission 入口；CURRENT_STATE.md 中的 forward paper 操作另以
-# 以统一 CLI 和 ops/forward_paper_check.py 为准。
-short-alpha-admission run \
-  --strategies e5c_e6_gate_60_40,industry_heat,lhb_overlay,moneyflow_repair \
+# 当前准入入口；策略集合由 Python preset 冻结。
+short-alpha-admission admission \
+  --profile paper_roster_v1 \
   --start 2021-01-01 \
   --end 2026-06-30 \
   --run-id <immutable_run_id>
@@ -878,9 +877,9 @@ card 的信号定义、known_at、持有期硬约束不能被 CLI 偷改。想�
 |---|---|
 | `src/short_alpha_admission/config/runtime.py` | 运行期日期、场景和执行配置对象 |
 | `src/short_alpha_admission/config/card_loader.py` | 策略卡读取和结构校验 |
-| `extensions/src/short_alpha_admission_extensions/resources/config/paper_roster_v1.yaml` | admission/paper 默认配置和 hard blocks |
-| `extensions/src/short_alpha_admission_extensions/resources/profiles/*.yaml` | 可批准的运行 profile |
-| `extensions/src/short_alpha_admission_extensions/resources/config/regime/*.yaml` | 市场状态和观察性启停策略 |
+| `extensions/src/short_alpha_admission_extensions/config.py` | Python runtime presets、roster、policy 与历史 decision 映射 |
+| `src/short_alpha_admission/config/app.py` | CLI/workflow 强类型默认值与覆盖校验 |
+| `extensions/src/short_alpha_admission_extensions/resources/config/regime/*.json` | 非运行参数的冻结模型 artifact |
 | `var/short_alpha_review/`（运行时） | run、paper 和审计产物根目录 |
 
 早期设计中的 `periods.yaml`、`execution_a_share.yaml` 等文件名只表示配置
@@ -921,10 +920,9 @@ var/short_alpha_review/runs/{run_id}/
 当前可运行命令：
 
 ```bash
-short-alpha-admission run --strategies industry_heat --run-id <run_id>
-short-alpha-admission run --strategies e5c_e6_gate_60_40,industry_heat,lhb_overlay,moneyflow_repair --run-id <run_id>
-short-alpha-admission paper --strategies e5c,industry_heat,lhb_overlay,moneyflow_repair --run-id <paper_run_id>
-short-alpha-admission review build --run-dir var/short_alpha_review/runs/<run_id>
+short-alpha-admission admission --profile paper_roster_v1 --run-id <run_id>
+short-alpha-admission paper --date YYYY-MM-DD --book unified_portfolio_v1
+short-alpha-admission review --run-id <run_id> --book unified_portfolio_v1
 short-alpha-admission data-refresh --help
 .venv/bin/python -m pytest tests/test_plugin_discovery.py tests/test_preflight_stage.py tests/test_stage_status.py tests/test_review_schema.py -q
 ```

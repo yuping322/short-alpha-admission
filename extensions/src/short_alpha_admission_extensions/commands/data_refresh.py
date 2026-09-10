@@ -2,7 +2,6 @@
 """Refresh canonical daily data required by the forward paper book."""
 from __future__ import annotations
 
-import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -15,10 +14,10 @@ from pathlib import Path
 import pandas as pd
 
 from short_alpha_admission.data import normalize_stock_code
-from short_alpha_admission.config import load_config
+from short_alpha_admission.config import RefreshConfig, RunConfig, load_config
 from short_alpha_admission.config.card_loader import load_card
 from short_alpha_admission.data.release import publish_existing_release, verify_release
-from short_alpha_admission.infrastructure.paths import canonical_output_root, resolve_project_path
+from short_alpha_admission.infrastructure.paths import canonical_output_root
 from short_alpha_admission.refresh import DailyRefresh
 from short_alpha_admission.refresh.orchestrator import CORE_DATASETS, EXTENDED_DATASETS
 from short_alpha_admission.refresh.sources import RoutedSource
@@ -30,65 +29,6 @@ from short_alpha_admission_extensions.data_sources.refresh_sources import (
     AksharePCRSource,
     TushareDailySource,
 )
-from short_alpha_admission_extensions.resource_catalog import resource_path
-
-
-def _run_gdhs(argv: list[str]) -> int:
-    from short_alpha_admission_extensions.data_sources.gdhs_refresh import (
-        DEFAULT_MIN_FREE_GIB,
-        RATE_LIMIT_SLEEP,
-        refresh_gdhs,
-    )
-
-    project = Path(os.environ.get("SAA_PROJECT_ROOT", Path.cwd())).expanduser().resolve()
-    default_data_root = Path(os.environ.get("SAA_DATA_ROOT", project / "data")).expanduser().resolve()
-    parser = argparse.ArgumentParser(prog="short-alpha-admission data-refresh gdhs")
-    parser.add_argument("--data-root", type=Path, default=default_data_root)
-    parser.add_argument("--refresh", action="store_true", help="refresh every stock from Tushare")
-    parser.add_argument("--skip-download", action="store_true", help="rebuild only from the raw PIT cache")
-    parser.add_argument("--without-top10", action="store_true", help="do not download or attach top-10 holders")
-    parser.add_argument("--max-stocks", type=int, default=None, help="debug-only stock limit")
-    parser.add_argument("--sleep", type=float, default=RATE_LIMIT_SLEEP)
-    parser.add_argument("--through-date", help="cap the rebuilt panel at this trade date")
-    parser.add_argument(
-        "--skip-if-current", action="store_true",
-        help="reuse an already validated atomic panel whose max trade date covers --through-date",
-    )
-    parser.add_argument(
-        "--min-free-gib", type=float, default=DEFAULT_MIN_FREE_GIB,
-        help="minimum free space required on the output volume before rebuilding",
-    )
-    args = parser.parse_args(argv)
-    args.data_root = resolve_project_path(project, args.data_root)
-    if not args.skip_download:
-        token = _token(project)
-        if not token:
-            parser.error("TUSHARE_TOKEN is required in the environment or project .env")
-        import tushare as ts
-        ts.set_token(token)
-    result = refresh_gdhs(
-        args.data_root,
-        refresh=args.refresh,
-        skip_download=args.skip_download,
-        without_top10=args.without_top10,
-        max_stocks=args.max_stocks,
-        sleep_seconds=args.sleep,
-        through_date=args.through_date,
-        skip_if_current=args.skip_if_current,
-        min_free_gib=args.min_free_gib,
-    )
-    if result.daily is None:
-        print(f"GDHS PIT panel already covers {args.through_date}; skip rebuild", flush=True)
-        return 0
-    daily = result.daily
-    print(
-        f"Done: {len(daily):,} rows, {daily.stock_code.nunique():,} stocks, "
-        f"{daily.trade_date.min().date()} -> {daily.trade_date.max().date()}\n"
-        f"Latest source announcement: {daily.source_ann_date.max().date()}\n"
-        f"Output: {result.output_path}",
-        flush=True,
-    )
-    return 0
 
 
 def _token(project_root: Path) -> str:
@@ -346,36 +286,8 @@ def refresh_fina_indicator(
         )
 
 
-def _run_fundamentals(argv: list[str]) -> int:
-    project = Path(os.environ.get("SAA_PROJECT_ROOT", Path.cwd())).expanduser().resolve()
-    default_data_root = Path(os.environ.get("SAA_DATA_ROOT", project / "data")).expanduser().resolve()
-    parser = argparse.ArgumentParser(prog="short-alpha-admission data-refresh fundamentals")
-    parser.add_argument("--data-root", type=Path, default=default_data_root)
-    parser.add_argument("--through-date", required=True)
-    parser.add_argument("--sleep", type=float, default=0.13)
-    parser.add_argument("--max-stocks", type=int, default=None, help="debug-only stock limit")
-    parser.add_argument("--skip-if-current", action="store_true")
-    args = parser.parse_args(argv)
-    token = _token(project)
-    if not token:
-        parser.error("TUSHARE_TOKEN is required in the environment or project .env")
-    try:
-        import tushare as ts
-    except ModuleNotFoundError as exc:
-        if exc.name != "tushare":
-            raise
-        parser.error("the optional 'tushare' dependency is required")
-    payload = refresh_fina_indicator(
-        ts.pro_api(token, timeout=60), resolve_project_path(project, args.data_root),
-        args.through_date, sleep_seconds=args.sleep, max_stocks=args.max_stocks,
-        skip_if_current=args.skip_if_current,
-    )
-    print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
-    return 0
-
-
-def _profile_slow_pit_datasets(project: Path, profile: Path) -> set[str]:
-    config = load_config(profile, project_root=project)
+def _profile_slow_pit_datasets(project: Path, profile: RunConfig | Path) -> set[str]:
+    config = profile if isinstance(profile, RunConfig) else load_config(profile, project_root=project)
     registry = build_registry(project)
     datasets: set[str] = set()
     for allocation in config.allocations:
@@ -390,7 +302,7 @@ def _profile_slow_pit_datasets(project: Path, profile: Path) -> set[str]:
 
 
 def _refresh_profile_slow_pit(
-    project: Path, data_root: Path, profile: Path, through_date: str,
+    project: Path, data_root: Path, profile: RunConfig | Path, through_date: str,
 ) -> None:
     datasets = _profile_slow_pit_datasets(project, profile)
     if not datasets:
@@ -671,123 +583,103 @@ def _record_lhb_alert(project: Path, release: Path, trade_date: str) -> None:
     os.replace(temporary, path)
 
 
-def _release(project: Path, root: Path, profile: Path, trade_date: str, *, publish: bool) -> int:
-    if publish:
+def run_runtime_refresh(
+    project: Path,
+    data_root: Path,
+    profile: RunConfig,
+    trade_date: str,
+    settings: RefreshConfig,
+) -> dict[str, object]:
+    """Execute the v2 Python-config refresh service without CLI recursion."""
+    project = project.resolve()
+    data_root = data_root.resolve()
+    root = data_root.parent
+    action = settings.action
+    if action == "verify":
+        health, snapshot = verify_release(root, project, profile, trade_date)
+        return {
+            "status": "DATA_BLOCKED" if health.empty or health.status.eq("BLOCK").any() else "DATA_READY",
+            "health": health,
+            "snapshot": snapshot,
+        }
+    if action == "publish":
         release = publish_existing_release(root, project, profile, trade_date)
         manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
         _record_lhb_alert(project, release, trade_date)
-        print(release)
-        return 0 if manifest.get("status") == "DATA_READY" else 2
-    health, _manifest = verify_release(root, project, profile, trade_date)
-    print(health.to_csv(index=False), end="")
-    return 2 if health.empty or health.status.eq("BLOCK").any() else 0
-
-
-def main(argv: list[str] | None = None) -> int:
-    if argv and argv[0] == "gdhs":
-        return _run_gdhs(argv[1:])
-    if argv and argv[0] == "fundamentals":
-        return _run_fundamentals(argv[1:])
-    project = Path(os.environ.get("SAA_PROJECT_ROOT", Path.cwd())).expanduser().resolve()
-    data_root = Path(os.environ.get("SAA_DATA_ROOT", project / "data")).expanduser().resolve()
-    root = data_root.parent
-    parser = argparse.ArgumentParser(description="Refresh core daily paper data from Tushare")
-    parser.add_argument(
-        "command",
-        choices=["refresh", "backfill", "verify", "publish-existing", "gdhs", "fundamentals"],
-    )
-    parser.add_argument("--trade-date", required=True)
-    parser.add_argument("--only", help="comma-separated core datasets")
-    parser.add_argument("--with-extended", action="store_true", help="also refresh PCR, CSI 500 and PIT industry membership")
-    parser.add_argument("--profile", type=Path, default=resource_path("profiles", "forward_paper_daily_v9.yaml"))
-    parser.add_argument("--resume", action="store_true", help="rerun safely after a partial failure; published T rows are merged idempotently")
-    parser.add_argument(
-        "--backfill-start",
-        help="inclusive receipt-ledger cutover for a bounded bootstrap or gap audit",
-    )
-    args = parser.parse_args(argv)
-    args.profile = resolve_project_path(project, args.profile)
-    if args.command == "verify":
-        return _release(project, root, args.profile, args.trade_date, publish=False)
-    if args.command == "publish-existing":
-        return _release(project, root, args.profile, args.trade_date, publish=True)
-    selected = tuple(item.strip() for item in args.only.split(",") if item.strip()) if args.only else CORE_DATASETS + (EXTENDED_DATASETS if args.with_extended else ())
-    invalid = sorted(set(selected) - set(CORE_DATASETS) - set(EXTENDED_DATASETS))
-    if invalid:
-        parser.error(f"unsupported core datasets: {', '.join(invalid)}")
-    if set(selected) & {"lhb_detail_summary", "option_pcr"}:
-        try:
-            import akshare  # noqa: F401
-        except ModuleNotFoundError as exc:
-            if exc.name != "akshare":
-                raise
-            parser.error("the optional 'akshare' dependency is required for the selected datasets")
-    tushare_datasets = set(selected) & ((set(CORE_DATASETS) | set(EXTENDED_DATASETS)) - {"lhb_detail_summary", "option_pcr"})
-    routes = {}
-    tushare = None
-    if tushare_datasets:
+        return {"status": manifest["status"], "release": release}
+    if action == "rebuild_gdhs":
         token = _token(project)
         if not token:
-            parser.error("TUSHARE_TOKEN is required in the environment or project .env")
-        try:
-            import tushare as ts
-        except ModuleNotFoundError as exc:
-            if exc.name != "tushare":
-                raise
-            parser.error("the optional 'tushare' dependency is required for the selected datasets")
-        # Tushare's default client timeout is effectively unbounded in some SDK
-        # versions. Keep the source call bounded even before the scheduler's
-        # process-level timeout is reached.
-        tushare = TushareDailySource(ts.pro_api(token, timeout=60))
-        routes.update({dataset: tushare for dataset in tushare_datasets})
+            raise RuntimeError("TUSHARE_TOKEN is required for GDHS refresh")
+        import tushare as ts
+        from short_alpha_admission_extensions.data_sources.gdhs_refresh import refresh_gdhs
+        ts.set_token(token)
+        result = refresh_gdhs(
+            data_root, refresh=True, through_date=trade_date,
+            skip_if_current=settings.skip_if_current,
+            max_stocks=settings.max_stocks,
+            sleep_seconds=settings.sleep_seconds,
+            min_free_gib=settings.min_free_gib,
+        )
+        return {"status": result.status, "output": result.output_path}
+    if action == "rebuild_fundamentals":
+        token = _token(project)
+        if not token:
+            raise RuntimeError("TUSHARE_TOKEN is required for fundamentals refresh")
+        import tushare as ts
+        payload = refresh_fina_indicator(
+            ts.pro_api(token, timeout=60), data_root, trade_date,
+            sleep_seconds=settings.sleep_seconds,
+            max_stocks=settings.max_stocks,
+            skip_if_current=settings.skip_if_current,
+        )
+        return {"status": str(payload.get("status", "FAILED")), "details": payload}
+
+    selected = CORE_DATASETS + EXTENDED_DATASETS
+    token = _token(project)
+    if not token:
+        raise RuntimeError("TUSHARE_TOKEN is required for daily data refresh")
+    try:
+        import tushare as ts
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("the optional 'tushare' dependency is required") from exc
+    tushare = TushareDailySource(ts.pro_api(token, timeout=60))
+    routes = {
+        dataset: tushare
+        for dataset in selected
+        if dataset not in {"lhb_detail_summary", "option_pcr"}
+    }
     if "lhb_detail_summary" in selected:
         routes["lhb_detail_summary"] = AkshareLHBSource()
-    if "industry_pit" in selected:
-        routes["industry_pit"] = tushare
     if "option_pcr" in selected:
         routes["option_pcr"] = AksharePCRSource()
     refresher = DailyRefresh(root, RoutedSource(routes), data_root=data_root)
-    dates = [args.trade_date]
-    candidates: list[str] = []
-    if args.command == "backfill":
-        candidates = _completed_open_dates(data_root, args.trade_date)
-        dates = _missing_receipt_dates(
-            data_root, candidates, selected, backfill_start=args.backfill_start,
-        )
-        if not dates:
-            if tushare is not None and "stock_daily" in selected:
-                repaired = _sync_pit_dependencies(tushare.pro, data_root, candidates[-5:])
-                print(f"backfill: repaired {repaired} PIT namechange histories", flush=True)
-            target_date = candidates[-1] if candidates else args.trade_date
-            _refresh_profile_slow_pit(project, data_root, args.profile, target_date)
-            code = _release(project, root, args.profile, target_date, publish=True)
-            if code:
-                return code
-            print(f"backfill: all selected datasets are current through {args.trade_date}")
-            return 0
-        print(f"backfill: refreshing {len(dates)} open dates: {','.join(dates)}", flush=True)
-    # Resolve new listings and their fail-closed ST history before publishing
-    # any daily receipt. This prevents an interrupted PIT repair from leaving
-    # core data marked complete while its profile-aware release is absent.
-    if tushare is not None and "stock_daily" in selected:
-        repaired = _sync_pit_dependencies(tushare.pro, data_root, dates)
-        print(f"PIT dependencies: repaired {repaired} namechange histories", flush=True)
-    # Refresh slow announcement-driven sources once through the latest target
-    # before publishing any profile-aware release.  This preserves per-date
-    # release publication even when a later daily refresh fails and is resumed.
-    target_date = candidates[-1] if candidates else max(dates)
-    _refresh_profile_slow_pit(project, data_root, args.profile, target_date)
-    for date in dates:
-        result = refresher.run(date, datasets=selected, publish=True)
-        print(result.source_status.to_csv(index=False), end="")
-        print(f"status={result.status} artifact={result.output_dir}")
+    candidates = _completed_open_dates(data_root, trade_date)
+    dates = _missing_receipt_dates(
+        data_root,
+        candidates,
+        selected,
+        backfill_start=settings.backfill_start or profile.start,
+    )
+    if not dates:
+        target = candidates[-1] if candidates else trade_date
+        _refresh_profile_slow_pit(project, data_root, profile, target)
+        release = publish_existing_release(root, project, profile, target)
+        manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
+        _record_lhb_alert(project, release, target)
+        return {"status": manifest["status"], "release": release, "dates": []}
+    _sync_pit_dependencies(tushare.pro, data_root, dates)
+    target = candidates[-1] if candidates else max(dates)
+    _refresh_profile_slow_pit(project, data_root, profile, target)
+    releases: list[str] = []
+    for date_value in dates:
+        result = refresher.run(date_value, datasets=selected, publish=True)
         if result.status != "DATA_READY":
-            return 2
-        code = _release(project, root, args.profile, date, publish=True)
-        if code:
-            return code
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+            return {"status": "DATA_BLOCKED", "dates": dates, "failed_date": date_value}
+        release = publish_existing_release(root, project, profile, date_value)
+        manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
+        _record_lhb_alert(project, release, date_value)
+        if manifest.get("status") != "DATA_READY":
+            return {"status": "DATA_BLOCKED", "dates": dates, "failed_date": date_value}
+        releases.append(str(release))
+    return {"status": "DATA_READY", "dates": dates, "releases": releases}

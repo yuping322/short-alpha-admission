@@ -30,7 +30,7 @@ research evidence completion.
 - Derived review: `output/short_alpha_review/longitudinal/unified_four_strategy_long_v1_20260718c_enhanced/`
 - Formal forward book: `output/short_alpha_review/paper/forward_paper_daily_v6/`
 - Broad candidate book: `output/short_alpha_review/paper/forward_paper_candidates_v1/`
-- Forward policy: `extensions/src/short_alpha_admission_extensions/resources/config/regime/activation_policy.forward_holdout_v1.yaml`
+- Forward policy: Python preset `forward_holdout_v1`
 - Latest observed regime: `2026-07-17`, `STRESS / 风险收缩`
 
 ## Admission Rule

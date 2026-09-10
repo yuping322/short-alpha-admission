@@ -2,7 +2,7 @@
 
 本项目负责把外部已经冻结的研究策略转换成可审计、可执行的系统输入：统一 Strategy Card、PIT 数据约束、信号契约、可成交模拟、账户证据和 forward paper 生命周期。这里的“准入”首先表示策略在技术上能够接入系统，不表示系统重新证明策略优秀，也不等于它已经被正式组合选中。
 
-当前组合能力仍以固定 sleeve 权重、重叠分析和边际诊断为主；尚未实现“多策略生成统一 alpha → 相似性治理 → 股票层约束优化 → 共用账户合并订单”的完整优化链路。目标边界和工作盘点见 [策略接入、相似性治理与统一 Alpha 工作盘点](docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。
+组合 allocation 由独立的 Factor Portfolio Engine 发布，SAA 消费经批准的 Portfolio Release，把各策略目标缩放后按股票合并，并在下单前执行账户级单票、行业和总仓位风险投影。正式盘与候选盘的新运行入口已统一；设计和切换步骤见 [统一组合盘技术改造方案](docs/plans/UNIFIED_PORTFOLIO_TECHNICAL_PLAN.md)。
 
 它不是因子挖掘器、通用回测框架或实盘交易系统。项目没有 broker routing；所有订单和成交均为模拟。
 
@@ -28,7 +28,10 @@ export SAA_STATE_ROOT="$PWD/var"
 
 ```bash
 # 构建 admission/review 证据 run
-.venv/bin/short-alpha-admission run --run-id <run_id>
+.venv/bin/short-alpha-admission admission --help
+
+# 执行统一组合盘的完整日流程
+.venv/bin/short-alpha-admission daily --help
 
 # 初始化或追加 paper book
 .venv/bin/short-alpha-admission paper --help
@@ -44,27 +47,35 @@ export SAA_STATE_ROOT="$PWD/var"
 
 ```bash
 .venv/bin/python -m short_alpha_admission \
-  --project-root "$PWD" run --help
+  admission --help
 ```
 
 根目录不保留 `run_*.py` 兼容脚本。CLI 直接分发到核心包和扩展包的 `commands/` 模块。
 
 ## 日常 Forward Paper
 
-稳定调度入口：
+稳定调度只调用包内统一组合命令：
 
 ```bash
-tools/run_formal_cron.sh YYYY-MM-DD
-tools/run_candidate_cron.sh YYYY-MM-DD
+export SAA_PORTFOLIO_RELEASE_ROOT=/absolute/path/to/fpe/releases
+.venv/bin/short-alpha-admission daily --date YYYY-MM-DD \
+  --portfolio-release "$SAA_PORTFOLIO_RELEASE_ROOT" \
+  --portfolio-approval "$SAA_PORTFOLIO_RELEASE_ROOT"
 ```
 
-单日正式流水线位于：
+它读取 FPE 的 `portfolio_release.json` 和与文件哈希精确绑定的
+`portfolio_approval.json`，依次执行统一 profile 数据刷新、regime observation、
+组合 paper、账户级风险投影和账本检查。任一 gate 失败时采用 fail-closed，
+不生成伪成功 session。旧 formal/candidate 账本只读保留，不再提供独立运行脚本。
 
-```text
-ops/bin/daily_paper_pipeline.sh
+首次切换统一账本时显式执行：
+
+```bash
+.venv/bin/short-alpha-admission paper --date YYYY-MM-DD \
+  --set paper.action=cutover \
+  --portfolio-release /absolute/path/portfolio_release.json \
+  --portfolio-approval /absolute/path/portfolio_approval.json
 ```
-
-它依次执行数据刷新、profile-aware release、regime observation、forward paper、账本检查和 rolling review。任一正式 gate 失败时采用 fail-closed，不生成伪成功 session。
 
 GDHS PIT 面板的操作入口为：
 
@@ -73,8 +84,8 @@ GDHS PIT 面板的操作入口为：
 ```
 
 完整命令、参数组合和其他数据维护入口见
-[命令大全](docs/operations/COMMAND_REFERENCE.md)。一次性数据维护工具位于
-`tools/data/`。
+[命令大全](docs/operations/COMMAND_REFERENCE.md)。供应商刷新与数据修复能力由扩展包
+`data_sources` 服务实现，并统一经 `data-refresh` 调用。
 
 ## 代码与资源边界
 
@@ -128,13 +139,11 @@ var/short_alpha_review/
 ## Review Packet
 
 ```bash
-.venv/bin/short-alpha-admission review build \
-  --run-dir var/short_alpha_review/runs/<run_id> \
-  --paper-dir var/short_alpha_review/paper/<paper_run_id> \
-  --output-dir var/short_alpha_review/reviews/<packet_id>
+.venv/bin/short-alpha-admission review --run-id <run_id> \
+  --set review.action=packet
 
-.venv/bin/short-alpha-admission review serve \
-  --packet var/short_alpha_review/reviews/<packet_id>
+# 默认生成统一组合盘的每日只读 review；--open 可在本机打开结果
+.venv/bin/short-alpha-admission review --book unified_portfolio_v1 --open
 ```
 
 报告不会修改源 run。缺少关键 artifact 时必须明确显示数据阻断或无结论。
@@ -148,6 +157,7 @@ var/short_alpha_review/
 | [Forward Paper 操作](docs/operations/FORWARD_PAPER_TRADING.md) | 正式 paper 日常运行规则 |
 | [项目结构](docs/architecture/PROJECT_STRUCTURE.md) | 目录和产物职责 |
 | [三阶段架构](docs/architecture/THREE_STAGE_ARCHITECTURE.md) | 核心/扩展边界与运行阶段 |
+| [组合决策边界](docs/decisions/PORTFOLIO_DECISION_BOUNDARY.md) | FPE 唯一优化器所有权、SAA 可行性投影与禁止行为 |
 | [策略接入与相似性治理](docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md) | Card 定位、重复策略处理、统一 Alpha 目标架构和26项工作盘点 |
 | [Python 分层](docs/architecture/PYTHON_LAYERING.md) | 依赖方向和模块规则 |
 | [术语表](docs/architecture/GLOSSARY.md) | 项目术语与禁止混用概念 |
@@ -156,7 +166,7 @@ var/short_alpha_review/
 | [Schema](schema/) | Strategy Card、signal、PnL、review 和 import package 契约 |
 | [历史文档](docs/archive/) | 已结束的迁移、批次计划和审计记录 |
 
-权威顺序：当前能力看 `CURRENT_STATE.md`，字段语义看 `schema/`，运行阶段看 `THREE_STAGE_ARCHITECTURE.md`，策略接入/相似性/统一优化目标看 `STRATEGY_ADMISSION_AND_SIMILARITY.md`。`docs/archive/` 只作历史证据，不可作为现行命令或目录规范。
+权威顺序：当前能力看 `CURRENT_STATE.md`，跨项目组合决策权看 `PORTFOLIO_DECISION_BOUNDARY.md`，字段语义看 `schema/`，运行阶段看 `THREE_STAGE_ARCHITECTURE.md`，策略接入与相似性看 `STRATEGY_ADMISSION_AND_SIMILARITY.md`。旧文档中的 SAA 本地组合优化器方案不得覆盖组合决策边界；`docs/archive/` 只作历史证据，不可作为现行命令或目录规范。
 
 ## 开发验证
 

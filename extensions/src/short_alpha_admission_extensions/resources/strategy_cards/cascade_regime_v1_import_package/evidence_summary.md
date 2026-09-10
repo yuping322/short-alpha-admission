@@ -6,7 +6,7 @@ Phase B of the Cascade research channel: an independent, tradeable
 strategy that gates a simple momentum/low-vol base selection with
 analysis_v2's Cascade regime-transition predictor (P(TD) > 0.75 ->
 full cash). Phase A (`cascade_features.py` + `cascade_model.py`) only
-ever produced an OBSERVE_ONLY research signal inside `ops/regime_check.py`
+formerly produced an OBSERVE_ONLY research signal in the retired regime tool
 -- this is the first place Cascade's output can actually become a
 position.
 

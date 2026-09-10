@@ -1,41 +1,56 @@
 from __future__ import annotations
 
 import argparse
-import os
-from pathlib import Path
 
-from short_alpha_admission.infrastructure.paths import canonical_output_root, resolve_project_path
-from short_alpha_admission.plugins.resources import extension_resource
+from short_alpha_admission.commands._common import (
+    add_common_arguments, emit_plan, generated_run_id, project_root, resolve_app_config,
+    resolve_runtime_paths,
+)
+from short_alpha_admission.config import config_payload, config_sha256
+from short_alpha_admission.infrastructure.paths import canonical_output_root
+from short_alpha_admission.plugins.configs import run_config
 from short_alpha_admission.workflows.admission import exit_code_for_run, run_registered
 
 
 def main(argv: list[str] | None = None) -> int:
-    project = Path(os.environ.get("SAA_PROJECT_ROOT", Path.cwd())).expanduser().resolve()
-    parser = argparse.ArgumentParser(description="Run registered short-alpha strategies singly or as a portfolio")
-    parser.add_argument("--strategies", help="comma-separated explicit override; default uses all ACTIVE and SHADOW strategies in the roster")
-    parser.add_argument("--weights", help="comma-separated strategy_id=weight pairs")
+    parser = argparse.ArgumentParser(description="Run the configured admission evidence workflow")
+    parser.add_argument("--profile", help="Python admission preset ID")
+    parser.add_argument("--run-id")
     parser.add_argument("--start")
     parser.add_argument("--end")
-    parser.add_argument("--cost", type=float)
-    parser.add_argument("--capital-base-cny", type=float)
-    parser.add_argument("--min-amount-cny", type=float)
-    parser.add_argument("--max-open-gap", type=float)
-    parser.add_argument("--participation-rate", type=float)
-    parser.add_argument("--run-id", default="multi_admission_latest")
-    parser.add_argument("--output-root", default=str(canonical_output_root(project) / "runs"))
-    parser.add_argument("--config", default=str(extension_resource("config", "paper_roster_v1.yaml")))
-    parser.add_argument("--all-scenarios", action="store_true")
+    add_common_arguments(parser)
     args = parser.parse_args(argv)
-    ids = [item.strip() for item in args.strategies.split(",") if item.strip()] if args.strategies else None
+
+    app, sources = resolve_app_config(args.set)
+    project = project_root()
+    profile_id = args.profile or app.admission.profile
+    runtime = resolve_runtime_paths(run_config(profile_id, project_root=project), app)
+    start = args.start or runtime.start
+    end = args.end or runtime.end
+    identity = config_sha256(runtime)
+    run_id = args.run_id or generated_run_id("admission", end or start, identity)
+    sources["cli"] = {
+        key: value for key, value in {
+            "profile": args.profile, "run_id": args.run_id,
+            "start": args.start, "end": args.end,
+        }.items() if value is not None
+    }
+    if args.plan:
+        return emit_plan(
+            command="admission", config=app, sources=sources, trade_date=end,
+            runtime_configs=[{
+                "config_id": profile_id, "config_sha256": identity,
+                "resolved_config": config_payload(runtime),
+            }],
+            targets=[str(canonical_output_root(project) / "runs" / run_id)],
+            stages=["preflight", "signals", "execution_simulation", "admission_evidence"],
+        )
     result = run_registered(
-        root=project, project_root=project, strategy_ids=ids, start=args.start, end=args.end,
-        output_root=resolve_project_path(project, args.output_root), run_id=args.run_id, weights_text=args.weights,
-        cost=args.cost, capital_base_cny=args.capital_base_cny,
-        min_amount_cny=args.min_amount_cny, max_open_gap=args.max_open_gap,
-        participation_rate=args.participation_rate,
-        config_path=resolve_project_path(project, args.config) if args.config else None,
-        all_scenarios=args.all_scenarios,
+        root=project, project_root=project, strategy_ids=None,
+        start=start, end=end, output_root=canonical_output_root(project) / "runs",
+        run_id=run_id, config=runtime, all_scenarios=app.admission.all_scenarios,
     )
+    print(result)
     return exit_code_for_run(result)
 
 
