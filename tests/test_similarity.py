@@ -89,3 +89,28 @@ def test_similarity_flags_cross_family_behavioral_redundancy() -> None:
     )
     assert allowed is True  # redundant is governed by family cap, not hard-blocked as exact clone
     assert board.iloc[0]["relation_class"] == "BEHAVIORALLY_REDUNDANT"
+
+
+def test_similarity_handles_low_exposure_beta_without_spurious_residual_corr() -> None:
+    rng = np.random.default_rng(7)
+    dates = [f"2026-10-{d:02d}" for d in range(1, 26)]
+    dt_index = pd.to_datetime(dates)
+    bench = pd.Series(rng.normal(0.0, 0.03, len(dates)), index=dt_index)
+    # Two low-exposure sleeves (beta ~ 0.25) with independent alphas; naive (r - bench)
+    # would inject -0.75 * bench into both and produce >0.95 spurious correlation.
+    alpha_a = pd.Series(rng.normal(0.0, 0.005, len(dates)), index=dt_index)
+    alpha_b = pd.Series(rng.normal(0.0, 0.005, len(dates)), index=dt_index)
+    ret = pd.DataFrame({"strat_a": 0.25 * bench + alpha_a, "strat_b": 0.25 * bench + alpha_b})
+
+    s_a = _make_signals("strat_a", dates, [f"sh.6000{i:02d}" for i in range(10)], list(range(10)))
+    s_b = _make_signals("strat_b", dates, [f"sz.0000{i:02d}" for i in range(10)], list(range(10)))
+    board = build_alpha_similarity_board(
+        pd.concat([s_a, s_b], ignore_index=True),
+        daily_returns=ret,
+        benchmark_returns=bench,
+        family_map={"strat_a": "fam_a", "strat_b": "fam_b"},
+    )
+    row = board.iloc[0]
+    assert abs(row["residual_return_corr"]) < 0.45
+    assert row["relation_class"] in {"DISTINCT", "CONDITIONALLY_DISTINCT"}
+

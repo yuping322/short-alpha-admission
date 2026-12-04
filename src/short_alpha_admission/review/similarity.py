@@ -137,18 +137,28 @@ def build_alpha_similarity_board(
             "stress_coloss_corr", "relation_class", "recommended_action",
         ])
 
-    # Pre-index daily stock sets and per-date scores
+    # Pre-index daily stock sets and per-date score dicts (NaN-free)
     stock_sets: dict[str, dict[pd.Timestamp, set[str]]] = {}
-    score_maps: dict[str, dict[pd.Timestamp, pd.Series]] = {}
+    score_maps: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
     for sid, grp in sig.groupby("strategy_id", sort=False):
         stock_sets[sid] = grp.groupby("signal_date")["stock_code"].apply(set).to_dict()
-        if grp["score"].notna().any():
-            score_maps[sid] = {
-                dt: g.drop_duplicates("stock_code", keep="last").set_index("stock_code")["score"]
-                for dt, g in grp.groupby("signal_date", sort=False)
-            }
+        scored = grp.dropna(subset=["score"])
+        if not scored.empty:
+            dedup = scored.drop_duplicates(["signal_date", "stock_code"], keep="last")
+            per_date: dict[pd.Timestamp, dict[str, float]] = {}
+            for dt, g in dedup.groupby("signal_date", sort=False):
+                per_date[dt] = dict(zip(g["stock_code"].tolist(), g["score"].astype(float).tolist()))
+            score_maps[sid] = per_date
         else:
             score_maps[sid] = {}
+
+    def _fast_spearman(xa: np.ndarray, xb: np.ndarray) -> float:
+        ra = pd.Series(xa).rank().to_numpy(dtype=float)
+        rb = pd.Series(xb).rank().to_numpy(dtype=float)
+        da = ra - ra.mean()
+        db = rb - rb.mean()
+        denom = float(np.sqrt(np.dot(da, da) * np.dot(db, db)))
+        return float(np.dot(da, db) / denom) if denom > 0.0 else np.nan
 
     stress_dates: set[pd.Timestamp] = set()
     if bench is not None and len(bench) >= 10:
@@ -162,22 +172,25 @@ def build_alpha_similarity_board(
             sets_a, sets_b = stock_sets.get(a, {}), stock_sets.get(b, {})
             common_sig_dates = sorted(set(sets_a) & set(sets_b))
             mean_jaccard = np.nan
-            if common_sig_dates:
-                mean_jaccard = float(np.mean([
-                    len(sets_a[d] & sets_b[d]) / max(1, len(sets_a[d] | sets_b[d]))
-                    for d in common_sig_dates
-                ]))
-
-            # Cross-sectional Spearman rank correlation on overlapping scored names
             rank_corrs: list[float] = []
             sa_map, sb_map = score_maps.get(a, {}), score_maps.get(b, {})
-            for d in common_sig_dates:
-                if d in sa_map and d in sb_map:
-                    joined = pd.concat([sa_map[d], sb_map[d]], axis=1, join="inner").dropna()
-                    if len(joined) >= 5 and joined.iloc[:, 0].nunique() > 1 and joined.iloc[:, 1].nunique() > 1:
-                        c = float(joined.iloc[:, 0].rank().corr(joined.iloc[:, 1].rank()))
-                        if np.isfinite(c):
-                            rank_corrs.append(c)
+            if common_sig_dates:
+                jaccards: list[float] = []
+                for d in common_sig_dates:
+                    set_a, set_b = sets_a[d], sets_b[d]
+                    inter = set_a & set_b
+                    union_len = len(set_a) + len(set_b) - len(inter)
+                    jaccards.append(len(inter) / union_len if union_len > 0 else 0.0)
+                    if len(inter) >= 5 and d in sa_map and d in sb_map:
+                        sa_d, sb_d = sa_map[d], sb_map[d]
+                        keys = [k for k in inter if k in sa_d and k in sb_d]
+                        if len(keys) >= 5:
+                            va = np.fromiter((sa_d[k] for k in keys), dtype=float, count=len(keys))
+                            vb = np.fromiter((sb_d[k] for k in keys), dtype=float, count=len(keys))
+                            c = _fast_spearman(va, vb)
+                            if np.isfinite(c):
+                                rank_corrs.append(c)
+                mean_jaccard = float(np.mean(jaccards))
             mean_rank_corr = float(np.mean(rank_corrs)) if rank_corrs else np.nan
 
             # Return & benchmark-residual correlations (active days only)
@@ -193,10 +206,22 @@ def build_alpha_similarity_board(
                 if bench is not None and common_ret_days >= 5:
                     aligned_b = bench.reindex(pair_ret.index).dropna()
                     if len(aligned_b) >= 5:
-                        ea = pair_ret.loc[aligned_b.index, a] - aligned_b
-                        eb = pair_ret.loc[aligned_b.index, b] - aligned_b
-                        if ea.std() > 0 and eb.std() > 0:
-                            residual_corr = float(ea.corr(eb))
+                        x = aligned_b.to_numpy(dtype=float)
+                        ya = pair_ret.loc[aligned_b.index, a].to_numpy(dtype=float)
+                        yb = pair_ret.loc[aligned_b.index, b].to_numpy(dtype=float)
+                        xc = x - x.mean()
+                        var_x = float(np.dot(xc, xc))
+                        if var_x > 1e-12:
+                            beta_a = float(np.dot(xc, ya - ya.mean()) / var_x)
+                            beta_b = float(np.dot(xc, yb - yb.mean()) / var_x)
+                            ea = (ya - ya.mean()) - beta_a * xc
+                            eb = (yb - yb.mean()) - beta_b * xc
+                        else:
+                            ea = ya - ya.mean()
+                            eb = yb - yb.mean()
+                        denom = float(np.sqrt(np.dot(ea, ea) * np.dot(eb, eb)))
+                        if denom > 1e-12:
+                            residual_corr = float(np.dot(ea, eb) / denom)
                     s_idx = [d for d in pair_ret.index if d in stress_dates]
                     if len(s_idx) >= 3:
                         sa_s, sb_s = pair_ret.loc[s_idx, a], pair_ret.loc[s_idx, b]
