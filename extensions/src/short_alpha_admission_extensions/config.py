@@ -65,15 +65,12 @@ _FORMAL_STRATEGIES = [
      "enabled": True, "observe_when_zero": True, "family_id": "pead_event"},
 ]
 
-_CANDIDATE_DISABLED = {
-    "industry_heat": ("superseded", "forward_paper_daily_v9"),
-    "industry_heat_v2": ("rejected", None),
-    "lhb_inst_buy_top30": ("rejected", None),
-    "moneyflow_repair": ("rejected", None),
-    "micro_cap_core_v2": ("superseded", "forward_paper_daily_v9"),
-    "cascade_regime_v1": ("error_blocked", None),
-    "pead_profit_gap_v1": ("superseded", "forward_paper_daily_v9"),
-    "e5c_e6_gate_60_40": ("rejected", None),
+_UNIFIED_DISABLED = {
+    "industry_heat_v2": "rejected",
+    "lhb_inst_buy_top30": "rejected",
+    "moneyflow_repair": "rejected",
+    "cascade_regime_v1": "error_blocked",
+    "e5c_e6_gate_60_40": "rejected",
 }
 
 
@@ -92,37 +89,21 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return allocated + observed
     if profile_id == "forward_paper_daily_v9":
         return deepcopy(_FORMAL_STRATEGIES)
-    if profile_id == "unified_portfolio_v1":
-        rows = []
-        for strategy_id, spec in build_registry(project_root).items():
-            legacy = _CANDIDATE_DISABLED.get(strategy_id)
-            disabled = legacy is not None and legacy[0] in {"rejected", "error_blocked"}
-            rows.append({
-                "strategy_id": strategy_id,
-                "version": spec.version,
-                "allocation": 0.0,
-                "enabled": not disabled,
-                "observe_when_zero": False,
-                "disabled_reason": legacy[0] if disabled and legacy else None,
-                "superseded_by": None,
-                "family_id": str(spec.metadata.get("family") or "unclassified"),
-            })
-        return rows
-    if profile_id != "forward_paper_candidates_v3":
+    if profile_id != "unified_portfolio_v1":
         raise KeyError(f"unknown Python config preset: {profile_id}")
     rows = []
     for strategy_id, spec in build_registry(project_root).items():
-        family = str(spec.metadata.get("family") or "unclassified")
-        disabled = _CANDIDATE_DISABLED.get(strategy_id)
+        disabled_reason = _UNIFIED_DISABLED.get(strategy_id)
+        disabled = disabled_reason is not None
         rows.append({
             "strategy_id": strategy_id,
             "version": spec.version,
             "allocation": 0.0,
-            "enabled": disabled is None,
-            "observe_when_zero": disabled is None,
-            "disabled_reason": disabled[0] if disabled else None,
-            "superseded_by": disabled[1] if disabled else None,
-            "family_id": family,
+            "enabled": not disabled,
+            "observe_when_zero": False,
+            "disabled_reason": disabled_reason,
+            "superseded_by": None,
+            "family_id": str(spec.metadata.get("family") or "unclassified"),
         })
     return rows
 
@@ -260,7 +241,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "forward_paper_candidates_v3",
+            "forward_paper_daily_v9",
         )
 
     @staticmethod
@@ -287,7 +268,7 @@ class ConfigCatalog:
         return {
             "paper_roster_v1.yaml": "paper_roster_v1",
             "forward_paper_daily_v9.yaml": "forward_paper_daily_v9",
-            "forward_paper_candidates_v3.yaml": "forward_paper_candidates_v3",
+            "forward_paper_candidates_v3.yaml": "unified_portfolio_v1",
             "unified_portfolio_v1.yaml": "unified_portfolio_v1",
         }.get(Path(name).name)
 

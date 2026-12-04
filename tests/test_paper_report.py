@@ -184,8 +184,8 @@ def test_book_report_does_not_invent_session_rows_from_portfolio_pnl(tmp_path: P
     assert "Daily Summary" not in text
 
 
-def test_candidate_rehearsal_report_flags_consolidated_book_topology(tmp_path: Path) -> None:
-    book = tmp_path / "candidate_inventory_2026-07-29"
+def test_rehearsal_report_flags_multi_strategy_diagnostic_book(tmp_path: Path) -> None:
+    book = tmp_path / "rehearsal_book_2026-07-29"
     session = _base_session(book, signals=pd.DataFrame(), orders=pd.DataFrame())
     status = pd.read_csv(session / "strategy_status.csv")
     status.loc[len(status)] = {"strategy_id": "beta", "run_state": "SHADOW", "status": "READY", "reason": ""}
@@ -194,10 +194,10 @@ def test_candidate_rehearsal_report_flags_consolidated_book_topology(tmp_path: P
         "book_kind": "REHEARSAL", "strategies": [{"strategy_id": "alpha"}, {"strategy_id": "beta"}],
     }), encoding="utf-8")
 
-    text = generate_paper_book_report(book, run_id="candidate_inventory").read_text(encoding="utf-8")
+    text = generate_paper_book_report(book, run_id="rehearsal_book").read_text(encoding="utf-8")
 
-    assert "候选盘拓扑错误" in text
-    assert "一策略一 book" in text
+    assert "REHEARSAL 演练账本提示" in text
+    assert "unified_portfolio_v1" in text
 
 
 def test_report_displays_research_signals_and_gate_observations(tmp_path: Path) -> None:

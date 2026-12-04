@@ -243,7 +243,7 @@ tbody tr:hover {{ background: #f7fbfb; }}
 <div class="page">
 <div class="page-heading"><div><div style="color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;">Paper Report</div><h1>{_esc(title)}</h1></div><div class="stamp">auto-generated</div></div>
 <div class="strat-nav">{strat_links}</div>
-<div class="report-tools">{f'<a href="{_esc(back_link)}">← 候选盘总页</a>' if back_link else ''}<input id="detail-search" type="search" placeholder="筛选所有明细表：股票、状态、原因、标签…" aria-label="筛选报告明细"><span class="count" id="detail-count"></span></div>
+<div class="report-tools">{f'<a href="{_esc(back_link)}">← 组合总页</a>' if back_link else ''}<input id="detail-search" type="search" placeholder="筛选所有明细表：股票、状态、原因、标签…" aria-label="筛选报告明细"><span class="count" id="detail-count"></span></div>
 {"".join(sections)}
 </div>
 <script>
@@ -700,16 +700,12 @@ def _book_notice(
                 pass
             if book_kind:
                 break
-    if (
-        "candidate" in book_name.lower()
-        and strategy_count > 1
-        and book_kind == "REHEARSAL"
-    ):
+    if strategy_count > 1 and book_kind == "REHEARSAL":
         return (
-            '<div class="notice warn"><strong>候选盘拓扑错误</strong>'
-            f'当前目录是 REHEARSAL 合并账本，包含 {strategy_count:,} 个策略；'
-            '它只能用于诊断，不能作为候选盘索引或正式 FORWARD 结果。'
-            '请按“一策略一 book”重新运行。</div>'
+            '<div class="notice warn"><strong>REHEARSAL 演练账本提示</strong>'
+            f'当前目录是 REHEARSAL 演练账本，包含 {strategy_count:,} 个策略；'
+            '它仅用于诊断，不能作为正式 FORWARD 组合结果。'
+            '正式运行请使用统一组合盘 <code>unified_portfolio_v1</code>。</div>'
         )
     if not fills.empty:
         return (

@@ -21,8 +21,8 @@ review
 运行参数的唯一来源是强类型 `AppConfig` 和扩展包 Python presets。当前 catalog 提供：
 
 - `paper_roster_v1`：准入默认集合；
-- `unified_portfolio_v1`：唯一组合 Paper 运行集合；
-- `forward_paper_daily_v9`、`forward_paper_candidates_v3`：历史解释/迁移映射；
+- `unified_portfolio_v1`：唯一组合盘运行集合（原候选盘策略已全部并入，不再单独维护候选盘）；
+- `forward_paper_daily_v9`：历史正式盘只读映射；
 - `forward_holdout_v1`、`research_four_strategy_v1`：Python policy；
 - `formal_promotion_v1`：历史审批解释 preset。
 

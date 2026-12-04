@@ -14,7 +14,7 @@ SCHEMA_VERSION = "source_receipts/2.0"
 
 @contextmanager
 def receipt_file_lock(receipt_path: Path):
-    """Serialize ledger read-modify-write across formal/candidate refreshes."""
+    """Serialize ledger read-modify-write across concurrent refreshes."""
     lock_path = receipt_path.with_name(f".{receipt_path.name}.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+", encoding="utf-8") as stream:

@@ -150,9 +150,9 @@ def test_backfill_empty_ledger_requires_an_explicit_bootstrap_boundary(tmp_path:
     ) == ["2026-08-12"]
 
 
-def test_candidate_profile_declares_both_slow_pit_refreshes() -> None:
+def test_unified_profile_declares_both_slow_pit_refreshes() -> None:
     project = Path(__file__).resolve().parents[1]
-    profile = run_config("forward_paper_candidates_v3", project_root=project)
+    profile = run_config("unified_portfolio_v1", project_root=project)
 
     assert _profile_slow_pit_datasets(project, profile) == {"gdhs_daily", "fina_indicator"}
 
@@ -699,3 +699,14 @@ def test_lhb_refresh_filters_non_a_share_instruments() -> None:
     result = normalize("lhb_detail_summary", frame)
 
     assert result["stock_code"].tolist() == ["sh.600000", "sz.000001"]
+
+
+def test_token_supports_analysis_tushare_token_fallback(tmp_path: Path, monkeypatch) -> None:
+    from short_alpha_admission_extensions.commands.data_refresh import _token
+
+    monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
+    monkeypatch.delenv("ANALYSIS_TUSHARE_TOKEN", raising=False)
+    (tmp_path / ".env").write_text("# comment\nANALYSIS_TUSHARE_TOKEN=demo_tok_123\n", encoding="utf-8")
+    assert _token(tmp_path) == "demo_tok_123"
+    monkeypatch.setenv("TUSHARE_TOKEN", "primary_tok")
+    assert _token(tmp_path) == "primary_tok"

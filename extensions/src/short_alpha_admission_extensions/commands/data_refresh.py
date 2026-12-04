@@ -32,15 +32,23 @@ from short_alpha_admission_extensions.data_sources.refresh_sources import (
 
 
 def _token(project_root: Path) -> str:
-    token = os.environ.get("TUSHARE_TOKEN", "").strip()
-    if token:
-        return token
+    for env_key in ("TUSHARE_TOKEN", "ANALYSIS_TUSHARE_TOKEN"):
+        token = os.environ.get(env_key, "").strip()
+        if token:
+            return token
     env = project_root / ".env"
     if env.exists():
+        parsed: dict[str, str] = {}
         for line in env.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.partition("=")
-            if sep and key.strip() == "TUSHARE_TOKEN":
-                return value.strip().strip("'\"")
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            key, sep, value = stripped.partition("=")
+            if sep:
+                parsed[key.strip()] = value.strip().strip("'\"")
+        for env_key in ("TUSHARE_TOKEN", "ANALYSIS_TUSHARE_TOKEN"):
+            if parsed.get(env_key):
+                return parsed[env_key]
     return ""
 
 

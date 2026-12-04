@@ -19,9 +19,12 @@ from short_alpha_admission.contracts.portfolio_release import load_portfolio_app
 
 
 LEGACY_FORMAL_BOOK = "forward_paper_daily_v9_standalone_v1"
-LEGACY_CANDIDATE_BOOK = "forward_paper_candidates_v3_standalone_v1"
 PYTHON_FORMAL_BOOK = "forward_paper_daily_v9_python_v1"
-PYTHON_CANDIDATE_BOOK = "forward_paper_candidates_v3_python_v1"
+_LEGACY_RETIRED_BOOKS = (
+    "forward_paper_candidates_v3_python_v1",
+    LEGACY_FORMAL_BOOK,
+    "forward_paper_candidates_v3_standalone_v1",
+)
 
 
 def profile_for_book(app: AppConfig, book_id: str) -> str:
@@ -121,9 +124,7 @@ def ensure_python_book(
         supersedes_book=predecessor,
     )
     if cutover and book_id == app.daily.portfolio_book:
-        for predecessor_id in (
-            PYTHON_CANDIDATE_BOOK, LEGACY_FORMAL_BOOK, LEGACY_CANDIDATE_BOOK,
-        ):
+        for predecessor_id in _LEGACY_RETIRED_BOOKS:
             other = book.parent / predecessor_id
             if (other / "book_config.json").is_file() and other != predecessor:
                 close_book_at_cutover(
@@ -199,5 +200,5 @@ def book_status(book: Path) -> dict[str, object]:
 
 __all__ = [
     "book_status", "ensure_python_book", "execution_contract", "predecessor_for_book",
-    "profile_for_book", "PYTHON_CANDIDATE_BOOK", "PYTHON_FORMAL_BOOK", "run_due_session",
+    "profile_for_book", "PYTHON_FORMAL_BOOK", "run_due_session",
 ]
