@@ -124,7 +124,9 @@ def build_linear_trend_momentum(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build the linear-regression trend-quality momentum signal."""
     codes, universe_history = load_universe(data_provider, pool, start, end)
-    lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=int(TREND_WINDOW * 1.6))).strftime("%Y-%m-%d")
+    lookback_start = (
+        pd.Timestamp(start) - pd.Timedelta(days=int(max(TREND_WINDOW, LONG_VOL_WINDOW) * 1.6))
+    ).strftime("%Y-%m-%d")
     request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
