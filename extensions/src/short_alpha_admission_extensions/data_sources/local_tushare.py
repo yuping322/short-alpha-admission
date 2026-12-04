@@ -544,13 +544,15 @@ class LocalTushareProvider:
         overlays = sorted(overlay_dir.glob("trade_date=*.parquet")) if overlay_dir.exists() else []
         if not path.exists() and not overlays:
             return self._empty("industry_pit"), [], ["source_missing"]
-        columns = ["trade_date", "stock_code", "ts_code", "industry", "l2_name"]
+        wanted = ("trade_date", "stock_code", "ts_code", "industry_l2", "industry", "l2_name")
         point_request = bool(request.start and request.end and request.start == request.end)
         filters = [("trade_date", "<=", pd.Timestamp(request.end))] if point_request else None
         frames = []
         paths: list[Path] = []
         if path.exists():
-            frames.append(pd.read_parquet(path, columns=columns, filters=filters))
+            available = set(pq.read_schema(path).names)
+            columns = [col for col in wanted if col in available]
+            frames.append(pd.read_parquet(path, columns=columns or None, filters=filters))
             paths.append(path)
         for overlay in overlays:
             overlay_frame = pd.read_parquet(overlay)
