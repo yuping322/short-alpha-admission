@@ -434,6 +434,59 @@ def _stock_codes_for_refresh_dates(
     return sorted(codes)
 
 
+def _bulk_prefill_namechange(
+    pro: object,
+    output_dir: Path,
+    missing: list[str],
+    *,
+    through_year: int | None = None,
+) -> int:
+    """Prefill PIT namechange history via date-chunked bulk calls (~15 calls vs 5,900)."""
+    end_year = through_year or pd.Timestamp.now().year
+    windows = [("19900101", "19991231")] + [
+        (f"{year}0101", f"{min(year + 1, end_year)}1231")
+        for year in range(2000, end_year + 1, 2)
+    ]
+    frames: list[pd.DataFrame] = []
+    for start_date, end_date in windows:
+        try:
+            frame = pro.namechange(
+                start_date=start_date,
+                end_date=end_date,
+                fields="ts_code,name,start_date,end_date,ann_date,change_reason",
+            )
+        except Exception:
+            return 0
+        if isinstance(frame, pd.DataFrame) and not frame.empty:
+            frames.append(frame)
+    if not frames:
+        return 0
+    combined = pd.concat(frames, ignore_index=True)
+    if "ts_code" not in combined.columns:
+        return 0
+    combined["stock_code"] = combined["ts_code"].map(normalize_stock_code)
+    missing_set = set(missing)
+    combined = combined.loc[combined["stock_code"].isin(missing_set)].copy()
+    if combined.empty:
+        return 0
+    repaired = 0
+    for code, group in combined.groupby("stock_code", sort=False):
+        path = output_dir / f"{code.replace('.', '_')}.parquet"
+        normalised = _normalise_namechange_history(group.drop(columns=["stock_code"]), str(code))
+        normalised = normalised.drop_duplicates(["stock_code", "start_date", "name"], keep="last")
+        writing = path.with_suffix(path.suffix + ".writing")
+        try:
+            normalised.to_parquet(writing, index=False)
+            if _valid_namechange_history(writing):
+                os.replace(writing, path)
+                repaired += 1
+            else:
+                writing.unlink(missing_ok=True)
+        except Exception:
+            writing.unlink(missing_ok=True)
+    return repaired
+
+
 def _refresh_missing_namechange(
     pro: object,
     data_root: Path,
@@ -453,6 +506,15 @@ def _refresh_missing_namechange(
     ]
     if not missing:
         return 0
+    repaired = 0
+    if len(missing) > 50:
+        repaired += _bulk_prefill_namechange(pro, output_dir, missing)
+        missing = [
+            code for code in missing
+            if not _valid_namechange_history(output_dir / f"{code.replace('.', '_')}.parquet")
+        ]
+        if not missing:
+            return repaired
 
     def _fetch_one(code: str, delay_first: bool) -> tuple[str, str | None]:
         path = output_dir / f"{code.replace('.', '_')}.parquet"
@@ -488,7 +550,6 @@ def _refresh_missing_namechange(
             return code, f"{code}:{type(exc).__name__}"
         return code, None
 
-    repaired = 0
     errors: list[str] = []
     workers = max(1, int(max_workers))
     if workers == 1:

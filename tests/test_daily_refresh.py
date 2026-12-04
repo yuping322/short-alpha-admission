@@ -710,3 +710,34 @@ def test_token_supports_analysis_tushare_token_fallback(tmp_path: Path, monkeypa
     assert _token(tmp_path) == "demo_tok_123"
     monkeypatch.setenv("TUSHARE_TOKEN", "primary_tok")
     assert _token(tmp_path) == "primary_tok"
+
+
+def test_bulk_prefill_namechange_populates_missing_stocks(tmp_path: Path) -> None:
+    from short_alpha_admission_extensions.commands.data_refresh import (
+        _bulk_prefill_namechange,
+        _valid_namechange_history,
+    )
+
+    class BulkPro:
+        calls = 0
+
+        def namechange(self, *, start_date=None, end_date=None, **_kwargs):
+            self.calls += 1
+            if start_date == "20240101":
+                return pd.DataFrame({
+                    "ts_code": ["000001.SZ", "600000.SH"],
+                    "name": ["平安银行", "浦发银行"],
+                    "start_date": ["20240102", "20240102"],
+                    "end_date": [None, None],
+                    "ann_date": ["20240102", "20240102"],
+                })
+            return pd.DataFrame()
+
+    out_dir = tmp_path / "tushare" / "namechange"
+    out_dir.mkdir(parents=True)
+    pro = BulkPro()
+    repaired = _bulk_prefill_namechange(pro, out_dir, ["sz.000001", "sh.600000"], through_year=2025)
+    assert repaired == 2
+    assert pro.calls < 20
+    assert _valid_namechange_history(out_dir / "sz_000001.parquet")
+    assert _valid_namechange_history(out_dir / "sh_600000.parquet")
