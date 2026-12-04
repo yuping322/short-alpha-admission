@@ -101,7 +101,7 @@ def build_oversold_rebound(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
-    panel = panel[~panel["stock_code"].astype(str).str.startswith("688")].copy()
+    panel = panel[~panel["stock_code"].astype(str).str.contains(r"(?:^|\.)688", regex=True)].copy()
 
     db = data_provider.read("daily_basic", request)
     panel = merge_required_features(panel, db, ["circ_mv_cny"], dataset_id="daily_basic")
