@@ -107,6 +107,8 @@ def _resolved_config(project_root: Path, source: RunConfig | Path) -> tuple[RunC
 def profile_requirements(project_root: Path, profile: RunConfig | Path) -> tuple[object, list, list]:
     config, _identity, _config_id = _resolved_config(project_root, profile)
     ids = [item.strategy_id for item in config.allocations if item.is_runnable]
+    if not ids:
+        ids = [item.strategy_id for item in config.allocations if item.enabled]
     specs = resolve_registry(project_root, ids)
     cards = [load_card(spec.card_path) for spec in specs]
     return config, specs, cards

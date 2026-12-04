@@ -80,7 +80,7 @@ def _volatility_risk_control(
         # future observation.
         pct = float(history.le(history.loc[d]).mean())
         mult = 1.0
-        for threshold, reduction in VOL_TIERS:
+        for threshold, reduction in sorted(VOL_TIERS, key=lambda item: item[0], reverse=True):
             if pct >= threshold:
                 mult = reduction
                 break
@@ -228,11 +228,12 @@ def build_rolling_ic_fusion(
     signal_dates = [pd.Timestamp(d) for d in sorted(selected["trade_date"].unique())]
     vol_mult = _volatility_risk_control(csi500_ret, signal_dates)
 
-    # Apply volatility multiplier to target_weight
+    # Apply volatility multiplier to normalized daily target_weight so gross
+    # exposure actually scales down to cash under high-volatility tiers.
     selected["trade_date_ts"] = pd.to_datetime(selected["trade_date"])
     selected["vol_mult"] = selected["trade_date_ts"].map(vol_mult).fillna(1.0)
-    selected["target_weight"] = selected["target_weight"] * selected["vol_mult"]
-    selected["target_weight"] = selected["target_weight"] / selected.groupby("trade_date")["target_weight"].transform("sum")
+    date_sums = selected.groupby("trade_date")["target_weight"].transform("sum").replace(0.0, np.nan)
+    selected["target_weight"] = (selected["target_weight"] / date_sums).fillna(0.0) * selected["vol_mult"]
 
     # Known-at
     selected["known_at"] = data_provider.known_at(

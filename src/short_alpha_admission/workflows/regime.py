@@ -63,10 +63,17 @@ def run_regime_check(
     versions = {item.strategy_id: str(item.version or "") for item in config.allocations if item.is_runnable}
     history = pd.DataFrame([{"trade_date": pd.Timestamp(trade_date), "status": snapshot.get("status", "UNKNOWN")}])
     activation = research_activation_plan(history, versions, policy)
-    activation["recommended_action"] = activation["regime_status"].map({
-        "STRESS": "PAUSE", "RISK_ON_DIFFUSION": "CANDIDATE",
-    }).fillna("WATCH")
-    activation["paper_observation_status"] = "BLOCKED_PENDING_REVIEW"
+    if activation.empty:
+        activation = pd.DataFrame(columns=[
+            "trade_date", "strategy_id", "strategy_version", "regime_status",
+            "enabled", "weight_multiplier", "gate_mode", "policy_version",
+            "policy_frozen_before", "recommended_action", "paper_observation_status",
+        ])
+    else:
+        activation["recommended_action"] = activation["regime_status"].map({
+            "STRESS": "PAUSE", "RISK_ON_DIFFUSION": "CANDIDATE",
+        }).fillna("WATCH")
+        activation["paper_observation_status"] = "BLOCKED_PENDING_REVIEW"
     output.mkdir(parents=True, exist_ok=True)
     (output / "regime_snapshot.json").write_text(
         json.dumps(snapshot, ensure_ascii=False, indent=2, default=str), encoding="utf-8",

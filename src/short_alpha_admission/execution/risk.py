@@ -19,13 +19,16 @@ def project_account_intents(
     max_total_weight: float,
     max_single_name_weight: float,
     max_industry_weight: float | None = None,
+    existing_holdings: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Deterministically project merged strategy intents into account limits.
 
     Projection is proportional only within the breached risk bucket.  It does
     not optimize, re-rank, or redistribute clipped exposure; the residual is
     cash.  Duplicate stock intents therefore cannot silently exceed an
-    account-level single-name cap.
+    account-level single-name cap.  When ``existing_holdings`` is provided,
+    live carry-over exposure is deducted from each bucket's remaining budget
+    before sizing new intents.
     """
     if signals.empty:
         return signals.copy(), pd.DataFrame(columns=[
@@ -49,6 +52,26 @@ def project_account_intents(
     )
     if (~out["requested_portfolio_weight"].map(math.isfinite)).any() or (out["requested_portfolio_weight"] < 0).any():
         raise ValueError("portfolio risk projection weights must be finite and non-negative")
+
+    existing_name_map: dict[str, float] = {}
+    existing_industry_map: dict[str, float] = {}
+    existing_total = 0.0
+    if existing_holdings is not None and not existing_holdings.empty:
+        existing = existing_holdings.copy()
+        weight_col = "portfolio_weight" if "portfolio_weight" in existing.columns else "weight"
+        if "stock_code" not in existing.columns or weight_col not in existing.columns:
+            raise ValueError("existing_holdings must include stock_code and weight/portfolio_weight")
+        existing["_w"] = pd.to_numeric(existing[weight_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+        existing_name_map = existing.groupby("stock_code")["_w"].sum().to_dict()
+        existing_total = float(existing["_w"].sum())
+        if max_industry_weight is not None:
+            if "industry" not in existing.columns:
+                raise ValueError("max_industry_weight requires point-in-time industry data on existing holdings")
+            existing_ind = existing["industry"].astype("string").str.strip()
+            if existing_ind.isna().any() or existing_ind.eq("").any():
+                raise ValueError("max_industry_weight cannot be verified because existing holdings industry data is missing")
+            existing_industry_map = existing.assign(_ind=existing_ind).groupby("_ind")["_w"].sum().to_dict()
+
     out["feasible_portfolio_weight"] = out["requested_portfolio_weight"]
     out["risk_reason_codes"] = ""
     single_breaches: dict[pd.Timestamp, int] = {}
@@ -56,8 +79,11 @@ def project_account_intents(
     total_breached_dates: set[pd.Timestamp] = set()
 
     by_name = out.groupby(["signal_date", "stock_code"])["feasible_portfolio_weight"].transform("sum")
-    name_scale = (max_single_name_weight / by_name.replace(0, pd.NA)).clip(upper=1.0).fillna(1.0)
-    name_mask = name_scale.lt(1.0 - 1e-12)
+    remaining_single = (
+        max_single_name_weight - out["stock_code"].map(existing_name_map).fillna(0.0)
+    ).clip(lower=0.0)
+    name_scale = (remaining_single / by_name.replace(0, pd.NA)).clip(lower=0.0, upper=1.0).fillna(1.0)
+    name_mask = by_name.gt(1e-12) & name_scale.lt(1.0 - 1e-12)
     if name_mask.any():
         breached_names = out.loc[name_mask, ["signal_date", "stock_code"]].drop_duplicates()
         single_breaches = breached_names.groupby("signal_date").size().astype(int).to_dict()
@@ -73,8 +99,13 @@ def project_account_intents(
         if industry.isna().any() or industry.eq("").any():
             raise ValueError("max_industry_weight cannot be verified because industry data is missing")
         by_industry = out.groupby(["signal_date", industry])["feasible_portfolio_weight"].transform("sum")
-        industry_scale = (max_industry_weight / by_industry.replace(0, pd.NA)).clip(upper=1.0).fillna(1.0)
-        industry_mask = industry_scale.lt(1.0 - 1e-12)
+        remaining_industry = (
+            max_industry_weight - industry.map(existing_industry_map).fillna(0.0)
+        ).clip(lower=0.0)
+        industry_scale = (
+            remaining_industry / by_industry.replace(0, pd.NA)
+        ).clip(lower=0.0, upper=1.0).fillna(1.0)
+        industry_mask = by_industry.gt(1e-12) & industry_scale.lt(1.0 - 1e-12)
         if industry_mask.any():
             breached_industries = out.loc[industry_mask].assign(
                 _industry=industry.loc[industry_mask]
@@ -86,8 +117,9 @@ def project_account_intents(
             )
 
     by_date = out.groupby("signal_date")["feasible_portfolio_weight"].transform("sum")
-    total_scale = (max_total_weight / by_date.replace(0, pd.NA)).clip(upper=1.0).fillna(1.0)
-    total_mask = total_scale.lt(1.0 - 1e-12)
+    remaining_total = max(0.0, float(max_total_weight) - existing_total)
+    total_scale = (remaining_total / by_date.replace(0, pd.NA)).clip(lower=0.0, upper=1.0).fillna(1.0)
+    total_mask = by_date.gt(1e-12) & total_scale.lt(1.0 - 1e-12)
     if total_mask.any():
         total_breached_dates = set(out.loc[total_mask, "signal_date"])
         out.loc[total_mask, "feasible_portfolio_weight"] *= total_scale.loc[total_mask]
@@ -102,7 +134,7 @@ def project_account_intents(
         requested_weight=("requested_portfolio_weight", "sum"),
         feasible_weight=("feasible_portfolio_weight", "sum"),
     )
-    summary["cash_weight"] = (1.0 - summary["feasible_weight"]).clip(lower=0.0)
+    summary["cash_weight"] = (1.0 - (summary["feasible_weight"] + existing_total)).clip(lower=0.0)
     summary["single_name_breach_count"] = summary["signal_date"].map(single_breaches).fillna(0).astype(int)
     summary["industry_breach_count"] = summary["signal_date"].map(industry_breaches).fillna(0).astype(int)
     summary["total_breached"] = summary["signal_date"].isin(total_breached_dates)

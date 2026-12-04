@@ -135,7 +135,9 @@ def daily_pnl(
         bars = _session_bars(stock_prices, sessions, order.entry_date, entry_price)
         if len(bars) == 0:
             continue
-        scheduled_exit_index = int(order.hold_days) - 1
+        # China A-share T+1 rule: shares bought on entry_date (bar 0) cannot
+        # exit on the same session; earliest legal scheduled exit is bar 1.
+        scheduled_exit_index = max(1, int(order.hold_days) - 1)
         exit_bar_index = min(len(bars) - 1, scheduled_exit_index)
         if len(bars) <= scheduled_exit_index:
             exit_status = "open_at_end"
@@ -155,8 +157,20 @@ def daily_pnl(
                 exit_status = "delayed_exit"
                 exit_bar_index = executable
             else:
-                exit_status = "scheduled_exit_pending_untradable"
-                exit_bar_index = len(bars) - 1
+                # If still untradable past max_exit_delay, exit on the first
+                # subsequent tradable bar once trading resumes instead of
+                # locking the tranche open forever.
+                resumed = next(
+                    (index for index in range(last_allowed + 1, len(bars))
+                     if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
+                    None,
+                )
+                if resumed is not None:
+                    exit_status = "delayed_exit_after_max_delay"
+                    exit_bar_index = resumed
+                else:
+                    exit_status = "scheduled_exit_pending_untradable"
+                    exit_bar_index = len(bars) - 1
 
         # ── Read stop-loss parameters from execution output ──
         stop_loss_pct = float(order.get("stop_loss_pct", 0.0))
@@ -189,22 +203,37 @@ def daily_pnl(
             if stop_triggered:
                 stop_trigger_date = bar.trade_date
                 first_exit = day_index + 1
+                if first_exit >= len(bars):
+                    exit_status = "open_at_end"
+                    exit_bar_index = len(bars) - 1
+                    stop_exit_reason = f"{stop_triggered}_pending_next_session"
+                    break
                 last_exit = min(len(bars) - 1, first_exit + max_exit_delay)
                 executable = next(
                     (index for index in range(first_exit, last_exit + 1)
                      if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
                     None,
                 )
-                if executable is None:
-                    # Do not invent a close at a suspended / limit-down bar.
-                    # The tranche stays open through the available price panel.
-                    exit_status = f"{stop_triggered}_pending_untradable"
-                    exit_bar_index = len(bars) - 1
-                    stop_exit_reason = "no_tradable_bar_within_max_exit_delay"
-                else:
+                if executable is not None:
                     exit_status = stop_triggered if executable == first_exit else f"{stop_triggered}_delayed"
                     exit_bar_index = executable
                     stop_exit_reason = "next_tradable_bar"
+                else:
+                    resumed = next(
+                        (index for index in range(last_exit + 1, len(bars))
+                         if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
+                        None,
+                    )
+                    if resumed is not None:
+                        exit_status = f"{stop_triggered}_delayed_after_max_delay"
+                        exit_bar_index = resumed
+                        stop_exit_reason = "resumed_after_max_exit_delay"
+                    else:
+                        # Do not invent a close at a suspended / limit-down bar.
+                        # The tranche stays open through the available price panel.
+                        exit_status = f"{stop_triggered}_pending_untradable"
+                        exit_bar_index = len(bars) - 1
+                        stop_exit_reason = "no_tradable_bar_within_max_exit_delay"
                 break
 
         pending_exit = exit_status == "open_at_end" or exit_status.endswith("pending_untradable")
@@ -318,21 +347,39 @@ def daily_pnl(
         scaled = ledger.loc[scope_index, scale_columns].mul(row_factors.to_numpy(), axis=0)
         ledger.loc[scope_index, scale_columns] = scaled.to_numpy()
     ledger["allocated_weight"] = ledger["weight"]
-    # A few execution paths can contribute more than one active tranche on the
-    # same date after the opening pass (for example, delayed exits overlapping
-    # a new entry).  Enforce the no-leverage invariant chronologically at the
-    # scenario level and propagate the factor across each affected tranche.
-    usage = ledger.groupby([*grouping, "trade_date"], sort=False)["weight"].sum()
-    excess = usage[usage > 1.0]
-    for keys, used in excess.items():
+    # Safety-net chronological enforcement: recompute live usage on each date
+    # in sorted order and scale only tranches opening on ``trade_date`` (or,
+    # if none opened on ``trade_date``, only rows on or after ``trade_date``)
+    # so prior historical dates' NAV remain strictly immutable and multi-day
+    # congested tranches are never double-scaled.
+    excess_keys = (
+        ledger.groupby([*grouping, "trade_date"], sort=True)["weight"]
+        .sum()
+    )
+    for keys in excess_keys[excess_keys > 1.0].index:
         *scope_keys, trade_date = keys
         scope_mask = np.ones(len(ledger), dtype=bool)
         for column, value in zip(grouping, scope_keys):
             scope_mask &= ledger[column].eq(value).to_numpy()
         day_mask = scope_mask & ledger["trade_date"].eq(trade_date).to_numpy()
-        tranche_ids = ledger.loc[day_mask, "tranche_id"].drop_duplicates().tolist()
-        affected = scope_mask & ledger["tranche_id"].isin(tranche_ids).to_numpy()
-        factor = 1.0 / float(used)
+        current_used = float(ledger.loc[day_mask, "weight"].sum())
+        if current_used <= 1.0 + 1e-12:
+            continue
+        opening_day_mask = day_mask & ledger["entry_date"].eq(trade_date).to_numpy()
+        opening_weight = float(ledger.loc[opening_day_mask, "weight"].sum())
+        existing_weight = current_used - opening_weight
+        if opening_weight > 1e-12 and existing_weight <= 1.0 + 1e-12:
+            tranche_ids = ledger.loc[opening_day_mask, "tranche_id"].drop_duplicates().tolist()
+            affected = scope_mask & ledger["tranche_id"].isin(tranche_ids).to_numpy()
+            factor = max(0.0, 1.0 - existing_weight) / opening_weight
+        else:
+            tranche_ids = ledger.loc[day_mask, "tranche_id"].drop_duplicates().tolist()
+            affected = (
+                scope_mask
+                & ledger["tranche_id"].isin(tranche_ids).to_numpy()
+                & ledger["trade_date"].ge(trade_date).to_numpy()
+            )
+            factor = 1.0 / current_used
         ledger.loc[affected, "capital_scale_factor"] *= factor
         ledger.loc[affected, "capital_limit_reason"] = "ENTRY_CASH_CLIPPED"
         scaled = ledger.loc[affected, scale_columns].mul(factor)

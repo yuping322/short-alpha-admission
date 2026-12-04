@@ -110,8 +110,16 @@ def regime_history(
     benchmark["trade_date"] = pd.to_datetime(benchmark["trade_date"])
     benchmark = benchmark.sort_values("trade_date")
 
-    # Get stock-level data for limit-up/down and amount
-    universe_codes = provider.universe("csi1000", as_of=end or start)
+    # Use point-in-time CSI1000 membership across [start, end] with a warmup
+    # buffer so ret_5d/ret_20d are populated from the first requested date and
+    # terminal constituents never leak into historical regime snapshots.
+    from short_alpha_admission_extensions.strategies.small_cap_universe import (
+        apply_universe_history,
+        load_universe,
+    )
+
+    warmup_start = (pd.Timestamp(start) - pd.Timedelta(days=35)).strftime("%Y-%m-%d")
+    universe_codes, universe_history = load_universe(provider, "csi1000", warmup_start, end)
     if not universe_codes:
         raise RuntimeError("CSI1000 universe is empty for regime history")
 
@@ -121,11 +129,11 @@ def regime_history(
     # Keeping the computation in memory also makes the regime snapshot and its
     # input fingerprint refer to one coherent data read.
     all_prices = provider.read("stock_daily", DataRequest.build(
-        start=start, end=end, stock_codes=universe_codes,
+        start=warmup_start, end=end, stock_codes=universe_codes,
         columns=("stock_code", "trade_date", "close", "amount_cny", "volume_shares"),
     ))
     all_limits = provider.read("stk_limit", DataRequest.build(
-        start=start, end=end, stock_codes=universe_codes,
+        start=warmup_start, end=end, stock_codes=universe_codes,
         columns=("stock_code", "trade_date", "up_limit", "down_limit"),
     ))
 
@@ -137,6 +145,8 @@ def regime_history(
         grouped = all_prices.groupby("stock_code", sort=False)
         all_prices["ret_5d"] = grouped["close"].pct_change(5)
         all_prices["ret_20d"] = grouped["close"].pct_change(20)
+        if not universe_history.empty:
+            all_prices = apply_universe_history(all_prices, universe_history)
         if not all_limits.empty:
             all_limits = all_limits.copy()
             all_limits["trade_date"] = pd.to_datetime(all_limits["trade_date"], errors="coerce")

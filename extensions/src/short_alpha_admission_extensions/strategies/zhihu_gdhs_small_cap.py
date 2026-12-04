@@ -84,6 +84,11 @@ def build_zhihu_gdhs_small_cap(
         dataset_id="gdhs.daily", coverage="available",
     )
 
+    # Restrict to PIT constituents before any cross-sectional winsorization or z-scoring.
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
     # Component definitions
     # GDHS now uses gdhs_score() composite from gdhs_factors.py:
     #   gdhs_cs (cross-sectional) + herfindahl (top-10 concentration) + change_mom (momentum)
@@ -96,7 +101,6 @@ def build_zhihu_gdhs_small_cap(
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
     }
     panel = zscore_components(panel, components, require_complete=True)
-    panel = apply_universe_history(panel, universe_history)
     selected = select_top(panel, top_n)
 
     # Known-at: GDHS is T_AFTER_CLOSE (same as daily_basic), stock_daily is T_CLOSE

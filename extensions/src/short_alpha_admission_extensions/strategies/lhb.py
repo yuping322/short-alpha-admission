@@ -295,9 +295,10 @@ def _apply_composite_filter(events: pd.DataFrame, composite_type: str, params: d
         tmp = tmp.sort_values(["stock_code", "_d"])
         tmp["_gap"] = tmp.groupby("stock_code")["_d"].diff().dt.days.fillna(1)
         tmp["_group"] = (tmp["_gap"] != 1).cumsum()
-        consec = tmp.groupby(["stock_code", "_group"]).size().reset_index(name="_n")
-        keep_codes = set(consec.loc[consec["_n"] >= min_consecutive, "stock_code"])
-        return tmp[tmp["stock_code"].isin(keep_codes)].drop(columns=["_d", "_gap", "_group"]).copy()
+        tmp["_streak"] = tmp.groupby(["stock_code", "_group"]).cumcount() + 1
+        return tmp[tmp["_streak"] >= min_consecutive].drop(
+            columns=["_d", "_gap", "_group", "_streak"]
+        ).copy()
     return events.copy()
 
 
@@ -405,8 +406,12 @@ def _apply_filter_chain(events: pd.DataFrame, filters: list[tuple]) -> pd.DataFr
         elif operator == "le":
             result = result[pd.to_numeric(result[column], errors="coerce").le(float(value))]
         elif operator == "top_quantile":
-            threshold = pd.to_numeric(result[column], errors="coerce").quantile(float(value))
-            result = result[pd.to_numeric(result[column], errors="coerce") >= threshold]
+            values = pd.to_numeric(result[column], errors="coerce")
+            if "trade_date" in result.columns:
+                threshold = values.groupby(result["trade_date"]).transform("quantile", float(value))
+            else:
+                threshold = values.quantile(float(value))
+            result = result[values >= threshold]
         elif operator == "eq":
             if isinstance(value, bool):
                 result = result[result[column] == value]

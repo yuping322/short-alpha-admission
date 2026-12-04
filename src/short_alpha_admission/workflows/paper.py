@@ -7,8 +7,13 @@ import pandas as pd
 
 from short_alpha_admission.config import AppConfig, RunConfig
 from short_alpha_admission.infrastructure.paths import canonical_output_root
-from short_alpha_admission.paper.book import init_book
-from short_alpha_admission.paper.book import close_book_at_cutover, read_book_closure
+from short_alpha_admission.paper.book import (
+    book_metadata_path,
+    close_book_at_cutover,
+    init_book,
+    read_book_closure,
+    require_book,
+)
 from short_alpha_admission.paper.main import run_paper_daily
 from short_alpha_admission.contracts.portfolio_release import load_portfolio_approval, load_portfolio_release
 
@@ -50,7 +55,8 @@ def _next_open_date(data_root: Path, after: str, fallback: str) -> str:
     if path.is_file():
         frame = pd.read_parquet(path, columns=["trade_date", "is_open"])
         values = pd.to_datetime(
-            frame.loc[frame["is_open"].eq(1), "trade_date"], errors="coerce",
+            frame.loc[pd.to_numeric(frame["is_open"], errors="coerce").eq(1), "trade_date"],
+            errors="coerce",
         ).dropna()
         later = values[values > pd.Timestamp(after)]
         if not later.empty:
@@ -80,12 +86,6 @@ def ensure_python_book(
     if "/" in book_id or "\\" in book_id or book_id in {"", ".", ".."}:
         raise ValueError("book must be a simple book ID")
     book = canonical_output_root(project_root) / "paper" / book_id
-    predecessor_id = predecessor_for_book(app, book_id) if cutover else None
-    predecessor = book.parent / predecessor_id if predecessor_id else None
-    if predecessor is not None and not (predecessor / "book_config.json").is_file():
-        predecessor = None
-    previous_date = _last_complete_date(predecessor) if predecessor is not None else None
-    eligible = _next_open_date(app.paths.data_root, previous_date, trade_date) if previous_date else trade_date
     contract = execution_contract(runtime, app)
     if profile_id == app.daily.portfolio_profile:
         if portfolio_release_path is None or portfolio_approval_path is None:
@@ -93,6 +93,24 @@ def ensure_python_book(
         release = load_portfolio_release(portfolio_release_path, as_of=trade_date)
         load_portfolio_approval(portfolio_approval_path, release)
     roster = [item.strategy_id for item in runtime.allocations if item.enabled]
+    if book_metadata_path(book).is_file():
+        existing = require_book(
+            book, project_root=project_root, config=runtime,
+            strategy_ids=roster, require_forward=True,
+            activation_policy=activation_policy,
+            portfolio_release_path=portfolio_release_path,
+        )
+        if str(existing.get("history_start") or "")[:10] != str(runtime.start)[:10]:
+            raise RuntimeError("paper history_start changed after book freeze; start a new book")
+        if existing.get("execution_contract") != contract:
+            raise RuntimeError("paper execution contract changed after book freeze; start a new book")
+        return book, existing
+    predecessor_id = predecessor_for_book(app, book_id) if cutover else None
+    predecessor = book.parent / predecessor_id if predecessor_id else None
+    if predecessor is not None and not (predecessor / "book_config.json").is_file():
+        predecessor = None
+    previous_date = _last_complete_date(predecessor) if predecessor is not None else None
+    eligible = _next_open_date(app.paths.data_root, previous_date, trade_date) if previous_date else trade_date
     payload = init_book(
         book, project_root=project_root, config=runtime, config_id=profile_id,
         strategy_ids=roster, book_kind="FORWARD",
@@ -164,7 +182,9 @@ def book_status(book: Path) -> dict[str, object]:
     status = (
         "INVALID_CLOSURE" if closure.get("status") == "INVALID_CLOSURE"
         else "READY_CLOSED" if closure.get("status") == "CLOSED_AT_CUTOVER"
-        else "READY" if sessions else "READY_NO_SESSIONS"
+        else "READY" if complete > 0
+        else "INCOMPLETE_SESSIONS" if sessions
+        else "READY_NO_SESSIONS"
     )
     return {
         "status": status, "book": str(book), "book_id": book.name,

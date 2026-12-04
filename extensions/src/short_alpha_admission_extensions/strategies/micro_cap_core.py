@@ -133,6 +133,11 @@ def build_micro_cap_core(
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
+    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    panel["amount_ma20"] = panel.groupby("stock_code", group_keys=False)["amount_cny"].transform(
+        lambda x: x.rolling(AMOUNT_MA_WINDOW, min_periods=5).mean(),
+    )
+    panel["has_min_history"] = _has_min_listing_history(panel)
     panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -148,11 +153,6 @@ def build_micro_cap_core(
         panel, limits, ["up_limit", "down_limit"], dataset_id="stk_limit",
     )
     panel = attach_pit_st_flags(panel, data_provider, request)
-
-    panel["amount_ma20"] = panel.groupby("stock_code", group_keys=False)["amount_cny"].transform(
-        lambda x: x.rolling(AMOUNT_MA_WINDOW, min_periods=5).mean(),
-    )
-    panel["has_min_history"] = _has_min_listing_history(panel)
 
     # merge_quality_into_panel rebuilds the frame via a per-stock groupby +
     # concat(ignore_index=True), producing a fresh index. It must run

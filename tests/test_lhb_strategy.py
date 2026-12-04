@@ -151,11 +151,12 @@ class TestFilterChain:
 
     def test_top_quantile_filter(self):
         events = make_events(n=20)
-        # top_quantile(0.7) keeps values in top 30%
+        # top_quantile(0.7) keeps values in top 30% per trade_date (no cross-date lookahead)
         result = _apply_filter_chain(events, [("net_buy_cny", "top_quantile", 0.7)])
         assert len(result) <= len(events)
-        threshold = events["net_buy_cny"].quantile(0.7)
-        assert (result["net_buy_cny"] >= threshold).all()
+        thresholds = events.groupby("trade_date")["net_buy_cny"].quantile(0.7)
+        expected_min = result["trade_date"].map(thresholds)
+        assert (result["net_buy_cny"] >= expected_min - 1e-9).all()
 
     def test_empty_input(self):
         events = pd.DataFrame()

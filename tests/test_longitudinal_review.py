@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import pandas as pd
+import pytest
 
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.paper.evidence import (
@@ -313,4 +314,4 @@ def test_lhb_horizon_diagnosis_compares_held_days():
     })
     board = lhb_horizon_diagnosis_board(holdings)
     assert board.horizon_days.tolist() == [1, 2, 3]
-    assert board.mean_sleeve_contribution.tolist() == [0.0, -0.01, -0.02]
+    assert board.mean_sleeve_contribution.tolist() == pytest.approx([0.0, -0.01, -0.02])

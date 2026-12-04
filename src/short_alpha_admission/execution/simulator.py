@@ -216,7 +216,7 @@ def apply_execution(
         out.loc[active, "can_enter"] = False
         out.loc[active, "reject_reason"] = reason
 
-    reject(out["entry_date"].isna() | out["entry_price"].isna(), "PRICE_MISSING")
+    reject(out["entry_date"].isna() | out["entry_price"].isna() | out["entry_price"].le(0), "PRICE_MISSING")
     if config.block_entry_suspended:
         reject(out["entry_is_suspended"], "SUSPENDED")
     # Tradability must use the selected execution price, not only the opening
@@ -258,17 +258,20 @@ def apply_execution(
     # the entry is likely unfillable -> reject immediately
     if "gap_reject" in out.columns:
         reject(out["gap_reject"].fillna(False), "GAP_AND_LIMIT_UP_COMPOSITE")
-    # Board-level limit-up check on entry day (buying at limit-up is unfillable)
-    if "entry_limit_up_locked" in out.columns:
-        if "side" in out.columns:
-            _is_long = out["side"].str.lower() == "long"
-            reject(_is_long & out["entry_limit_up_locked"].fillna(False), "ENTRY_LIMIT_UP_LOCKED")
-        else:
-            reject(out["entry_limit_up_locked"].fillna(False), "ENTRY_LIMIT_UP_LOCKED")
-    if "entry_limit_down_locked" in out.columns:
-        if "side" in out.columns:
-            _is_short = out["side"].str.lower() == "short"
-            reject(_is_short & out["entry_limit_down_locked"].fillna(False), "ENTRY_LIMIT_DOWN_LOCKED")
+    # Open-price limit-lock check applies only when limit-lock blocking is
+    # enabled and executing at next_open (selected_up/down_locked already
+    # checks next_vwap and next_close against the actual fill price).
+    if config.block_entry_limit_locked and config.entry_model == "next_open":
+        if "entry_limit_up_locked" in out.columns:
+            if "side" in out.columns:
+                _is_long = out["side"].str.lower() == "long"
+                reject(_is_long & out["entry_limit_up_locked"].fillna(False), "ENTRY_LIMIT_UP_LOCKED")
+            else:
+                reject(out["entry_limit_up_locked"].fillna(False), "ENTRY_LIMIT_UP_LOCKED")
+        if "entry_limit_down_locked" in out.columns:
+            if "side" in out.columns:
+                _is_short = out["side"].str.lower() == "short"
+                reject(_is_short & out["entry_limit_down_locked"].fillna(False), "ENTRY_LIMIT_DOWN_LOCKED")
     reject(out["capacity_amount_cny"].isna(), "AMOUNT_MISSING")
     # Use adaptive min amount based on liquidity (方向二)
     effective_min_amount = out.get("adaptive_min_amount_cny", out.get("_adaptive_min_amount"))

@@ -38,7 +38,7 @@ from .strategy_utils import calendar_lookback_date
 
 # ── Constants ──────────────────────────────────────────────────────────────
 
-_WARMUP_LOOKBACK = 80  # calendar days of lookback for factor warmup
+_WARMUP_LOOKBACK = 400  # calendar days of lookback for factor warmup and 60d/250d windows
 
 # Factor-computation windows in trading days
 _MOM_WINDOW = 20
@@ -744,9 +744,11 @@ def _industry_neutralise(panel: pd.DataFrame,
         return panel
 
     result = panel.copy()
-    # Within each industry group, z-score the raw factor values
+    group_cols: list[str] | str = ["trade_date", industry_col] if "trade_date" in result.columns else industry_col
+    # Within each trade_date and industry group, z-score the raw factor values
+    # cross-sectionally without leaking future dates.
     for col in factor_cols:
-        result.loc[:, col] = result.groupby(industry_col, group_keys=False)[col].transform(
+        result.loc[:, col] = result.groupby(group_cols, group_keys=False)[col].transform(
             lambda s: zscore(s.fillna(0)),
         )
     return result

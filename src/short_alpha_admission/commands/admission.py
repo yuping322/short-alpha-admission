@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 
+from dataclasses import replace
+
 from short_alpha_admission.commands._common import (
     add_common_arguments, emit_plan, generated_run_id, project_root, resolve_app_config,
     resolve_runtime_paths,
@@ -27,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     runtime = resolve_runtime_paths(run_config(profile_id, project_root=project), app)
     start = args.start or runtime.start
     end = args.end or runtime.end
+    runtime = replace(runtime, start=start, end=end)
     identity = config_sha256(runtime)
     run_id = args.run_id or generated_run_id("admission", end or start, identity)
     sources["cli"] = {

@@ -51,15 +51,17 @@ def build_daily_review(
     trade_date: str | None = None,
 ) -> Path:
     root = canonical_output_root(project_root)
-    manifest_path = latest_daily_manifest(project_root)
-    daily_manifest = {}
     if trade_date is not None:
         trade_date = str(trade_date)[:10]
-    elif manifest_path is not None:
-        daily_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        trade_date = str(daily_manifest.get("trade_date") or manifest_path.parent.name.removeprefix("trade_date="))
+        dated_manifest = root / "daily" / f"trade_date={trade_date}" / "manifest.json"
+        manifest_path = dated_manifest if dated_manifest.is_file() else latest_daily_manifest(project_root)
     else:
-        trade_date = "latest"
+        manifest_path = latest_daily_manifest(project_root)
+        if manifest_path is not None:
+            daily_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            trade_date = str(daily_manifest.get("trade_date") or manifest_path.parent.name.removeprefix("trade_date="))
+        else:
+            trade_date = "latest"
     ids = [book_id or app.daily.portfolio_book]
     books = [book_status(root / "paper" / item) for item in ids]
     output = root / "reviews" / "daily" / f"trade_date={trade_date}"

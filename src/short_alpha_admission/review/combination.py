@@ -13,9 +13,10 @@ def _active_weights(weights: dict[str, float]) -> dict[str, float]:
 
 def _portfolio(daily: pd.DataFrame, weights: dict[str, float]) -> pd.DataFrame:
     frame = daily.copy()
-    frame["weight"] = frame["strategy_id"].map(weights).fillna(0.0)
-    frame["weighted_return"] = frame["net_return"] * frame["weight"]
-    frame["weighted_usage"] = frame.get("capital_usage", 0.0) * frame["weight"]
+    frame["weight"] = pd.to_numeric(frame["strategy_id"].map(weights), errors="coerce").fillna(0.0).astype(float)
+    frame["weighted_return"] = pd.to_numeric(frame["net_return"], errors="coerce").fillna(0.0) * frame["weight"]
+    usage = frame["capital_usage"] if "capital_usage" in frame.columns else 0.0
+    frame["weighted_usage"] = pd.to_numeric(usage, errors="coerce").fillna(0.0) * frame["weight"]
     return frame.groupby("trade_date", as_index=False).agg(
         net_return=("weighted_return", "sum"), capital_usage=("weighted_usage", "sum"),
     )

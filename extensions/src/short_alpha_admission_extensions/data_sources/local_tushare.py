@@ -555,19 +555,25 @@ class LocalTushareProvider:
         for overlay in overlays:
             overlay_frame = pd.read_parquet(overlay)
             overlay_frame["trade_date"] = pd.to_datetime(overlay_frame["trade_date"], errors="coerce")
-            if point_request:
+            if request.end:
                 overlay_frame = overlay_frame.loc[overlay_frame["trade_date"].le(pd.Timestamp(request.end))]
-            else:
-                overlay_frame = self._date_filter(overlay_frame, request)
             if not overlay_frame.empty:
                 frames.append(overlay_frame)
                 paths.append(overlay)
+        if not frames:
+            return self._empty("industry_pit"), paths, ["no_rows"]
         frame = pd.concat(frames, ignore_index=True, sort=False)
+        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
         if "stock_code" not in frame:
             frame["stock_code"] = frame["ts_code"].map(normalize_stock_code)
         else:
             frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
-        frame["industry_l2"] = frame.get("industry_l2", frame.get("l2_name")).fillna(frame.get("l2_name")).fillna(frame.get("industry"))
+        ind_l2 = frame["industry_l2"] if "industry_l2" in frame.columns else pd.Series(pd.NA, index=frame.index)
+        if "l2_name" in frame.columns:
+            ind_l2 = ind_l2.fillna(frame["l2_name"])
+        if "industry" in frame.columns:
+            ind_l2 = ind_l2.fillna(frame["industry"])
+        frame["industry_l2"] = ind_l2
         frame = frame.drop_duplicates(["stock_code", "trade_date"], keep="last")
         if point_request:
             target = pd.Timestamp(request.end)

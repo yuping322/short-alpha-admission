@@ -78,6 +78,11 @@ def apply_tradable_universe(
     if not codes:
         raise RuntimeError(f"tradable universe is unavailable or empty: {policy.pool}")
     result = result[result["stock_code"].isin(set(codes))].copy()
+    result["trade_date"] = pd.to_datetime(result["trade_date"], errors="coerce")
+    result = result.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    pre_grouped = result.groupby("stock_code", group_keys=False)
+    result["amount_ma20"] = pre_grouped["amount_cny"].transform(lambda values: values.rolling(20, min_periods=5).mean())
+    result["observed_history_days"] = pre_grouped.cumcount() + 1
     result = apply_universe_history(result, history)
     if result.empty:
         return result, pd.DataFrame(columns=["stock_code", "trade_date", "eligible", "eligibility_reason"])
@@ -95,10 +100,6 @@ def apply_tradable_universe(
     result = attach_pit_st_flags(result, data_provider, request)
     result["st_data_missing"] = False
     result["is_st_signal"] = result["is_st_pit"]
-
-    grouped = result.groupby("stock_code", group_keys=False)
-    result["amount_ma20"] = grouped["amount_cny"].transform(lambda values: values.rolling(20, min_periods=5).mean())
-    result["observed_history_days"] = grouped.cumcount() + 1
     suspended = result["volume_shares"].fillna(0).le(0) | result["amount_cny"].fillna(0).le(0)
     limit_locked = (
         result["close"].sub(result["up_limit"]).abs().lt(1e-6)

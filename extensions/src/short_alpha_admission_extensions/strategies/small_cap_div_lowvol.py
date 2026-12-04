@@ -49,6 +49,10 @@ def build_small_cap_div_lowvol(
         lambda series: series.rolling(20, min_periods=10).std()
     )
 
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
     components = {
         "small": -pd.to_numeric(panel["circ_mv_cny"], errors="coerce"),
         "price_volume_divergence": panel["price_volume_divergence"],
@@ -61,7 +65,6 @@ def build_small_cap_div_lowvol(
         + 0.50 * panel["price_volume_divergence"]
         + 0.20 * panel["lowvol"]
     )
-    panel = apply_universe_history(panel, universe_history)
 
     selected = (
         panel.dropna(subset=["score"])

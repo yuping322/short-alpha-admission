@@ -113,6 +113,11 @@ def build_small_cap_quality_flow_fusion(
         panel["turnover_rate_f_pct"], errors="coerce"
     )
 
+    # Apply PIT universe before cross-sectional z-scoring
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
     components = {
         "small": panel["small_raw"],
         "flow": panel["flow_raw"],
@@ -129,9 +134,6 @@ def build_small_cap_quality_flow_fusion(
     panel["score"] = (
         panel["small"] + panel["flow"] + panel["value"] + panel["stability"]
     ) / 4.0
-
-    # Apply PIT universe
-    panel = apply_universe_history(panel, universe_history)
 
     # Select top-N per day
     selected = (

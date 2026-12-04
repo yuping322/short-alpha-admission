@@ -34,10 +34,12 @@ def load_universe(
         if not isinstance(history, pd.DataFrame) or history.empty or not required.issubset(history.columns):
             raise ValueError(f"{pool} point-in-time universe history is required")
         snapshots = pd.to_datetime(history["snapshot_date"], errors="coerce")
-        signal_members = history.loc[snapshots.ge(pd.Timestamp(start)), "stock_code"]
-        if signal_members.empty:
-            latest_before = snapshots.loc[snapshots.le(pd.Timestamp(start))].max()
-            signal_members = history.loc[snapshots.eq(latest_before), "stock_code"]
+        start_ts = pd.Timestamp(start)
+        latest_before = snapshots.loc[snapshots.le(start_ts)].max()
+        mask = snapshots.ge(start_ts)
+        if pd.notna(latest_before):
+            mask = mask | snapshots.eq(latest_before)
+        signal_members = history.loc[mask, "stock_code"]
         if signal_members.dropna().empty:
             raise ValueError(f"{pool} has no point-in-time members for {start}..{end}")
         return sorted(signal_members.dropna().unique()), history

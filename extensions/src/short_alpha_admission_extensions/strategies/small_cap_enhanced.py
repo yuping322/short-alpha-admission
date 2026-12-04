@@ -141,6 +141,11 @@ def build_small_cap_enhanced(
         coverage="available",
     )
 
+    # Restrict to PIT constituents before any cross-sectional winsorization or z-scoring.
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
     # Component definitions
     gdhs_composite = gdhs_score(panel)
     components = {
@@ -153,7 +158,6 @@ def build_small_cap_enhanced(
         "flow_tech": flow_technical_factor(panel),
     }
     panel = zscore_components(panel, components, require_complete=True)
-    panel = apply_universe_history(panel, universe_history)
     selected = select_top(panel, top_n)
 
     # Known-at

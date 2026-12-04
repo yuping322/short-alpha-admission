@@ -338,16 +338,23 @@ class TestBuildRollingICFusion:
         assert before == after
 
     def test_signal_weights_sum_to_one(self, mock_provider, project_root):
-        """Verify target weights sum to 1 per signal date."""
+        """Verify target weights sum to active volatility-controlled gross exposure per date."""
         signals, daily = build_rolling_ic_fusion(
             project_root, "2024-01-01", "2024-05-30",
             data_provider=mock_provider,
         )
         if not signals.empty:
             weight_sums = signals.groupby("signal_date")["target_weight"].sum()
-            assert weight_sums.between(0.99, 1.01).all(), (
-                f"Expected weights ≈1 per date, got: {weight_sums.describe()}"
+            assert weight_sums.between(0.24, 1.01).all(), (
+                f"Expected weights in [0.25, 1.0] per date, got: {weight_sums.describe()}"
             )
+            valid_tiers = (
+                weight_sums.sub(1.0).abs().lt(1e-6)
+                | weight_sums.sub(0.75).abs().lt(1e-6)
+                | weight_sums.sub(0.50).abs().lt(1e-6)
+                | weight_sums.sub(0.25).abs().lt(1e-6)
+            )
+            assert valid_tiers.all(), f"Unexpected gross exposure tiers: {weight_sums.unique()}"
 
 
 class TestPITCompliance:

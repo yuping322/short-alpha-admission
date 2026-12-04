@@ -150,14 +150,15 @@ def _prepare_signals(signals: pd.DataFrame, spec: StrategySpec, run_id: str,
 def _scenario_run(root: Path, spec: StrategySpec, signals: pd.DataFrame, prices: pd.DataFrame,
                   calendar: pd.DataFrame, benchmark: pd.DataFrame, scenario: ExecutionScenario,
                   allocation: float, config: RunConfig,
-                  card_stop_loss_pct: float = 0.0,
-                  card_trailing_stop_pct: float = 0.0) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+                  card_stop_loss_pct: float | None = None,
+                  card_trailing_stop_pct: float | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     candidate = _prepare_signals(signals, spec, config.run_id, scenario, allocation)
     validate_signals(candidate)
     sleeve_capital = config.capital_base_cny if config.sleeve_mode == "standalone" else config.capital_base_cny * allocation
-    # Card-level stop_loss/trailing_stop take precedence over scenario-level defaults
-    effective_stop_loss = card_stop_loss_pct if card_stop_loss_pct > 0 else scenario.stop_loss_pct
-    effective_trailing_stop = card_trailing_stop_pct if card_trailing_stop_pct > 0 else scenario.trailing_stop_pct
+    # Explicit card-level stop_loss/trailing_stop (including 0.0 to disable)
+    # take precedence over scenario-level defaults.
+    effective_stop_loss = float(card_stop_loss_pct) if card_stop_loss_pct is not None else scenario.stop_loss_pct
+    effective_trailing_stop = float(card_trailing_stop_pct) if card_trailing_stop_pct is not None else scenario.trailing_stop_pct
     executions = apply_execution(candidate, prices, ExecutionConfig(
         one_way_cost=scenario.one_way_cost, capital_base_cny=sleeve_capital,
         min_amount_cny=scenario.min_amount_cny, max_open_gap=scenario.max_open_gap,
@@ -320,7 +321,7 @@ def _apply_multiplicative_overlays(
         if boost_col.empty:
             continue
         for core_id in targets:
-            core = result[core_id].copy()
+            core = result[core_id].reset_index(drop=True).copy()
             original_total = core.groupby("signal_date")["target_weight"].transform("sum")
             merged = core.merge(boost_col, on=["signal_date", "stock_code"], how="left", suffixes=("", "_overlay"))
             boost = merged["boost_factor"].fillna(1.0)
@@ -842,15 +843,14 @@ def run_registered(
         # ═══════════════════════════════════════════════════════════════
         coordination_enabled = bool(config.extra.get("evaluation", {}).get("enable_cross_strategy_coordination", False))
         coordination_warnings: list[dict[str, str]] = []
+        coordination_warned_targets: set[str] = set()
         if coordination_enabled:
             core_signals, coordination_warnings = coordinate_signals(
                 project_root, core_signals, staging,
             )
-            for warning in coordination_warnings:
-                target = warning.get("target")
-                for row in strategy_rows:
-                    if row.get("strategy_id") == target and row.get("engineering_status") == "PASS":
-                        row["engineering_status"] = "WARN"
+            coordination_warned_targets = {
+                str(warning.get("target")) for warning in coordination_warnings if warning.get("target")
+            }
         if coordination_warnings:
             warnings_frame = pd.DataFrame(coordination_warnings)
             warnings_frame.to_csv(staging / "coordination_warnings.csv", index=False)
@@ -900,8 +900,10 @@ def run_registered(
                             f"{card.strategy_id}: {sorted(card.allowed_entry_models)}"
                         )
                     card_exec = card.raw.get('execution', {})
-                    card_stop_loss_pct = float(card_exec.get('stop_loss_pct', 0.0))
-                    card_trailing_stop_pct = float(card_exec.get('trailing_stop_pct', 0.0))
+                    raw_sl = card_exec.get('stop_loss_pct')
+                    raw_ts = card_exec.get('trailing_stop_pct')
+                    card_stop_loss_pct = float(raw_sl) if raw_sl is not None else None
+                    card_trailing_stop_pct = float(raw_ts) if raw_ts is not None else None
                     # Every runnable strategy gets a fully-funded independent
                     # sleeve so that Active and Shadow candidates are comparable.
                     standalone_executions, standalone_daily, standalone_holdings = _scenario_run(
@@ -982,12 +984,13 @@ def run_registered(
             data_status = ("BLOCK" if any(item.status == "BLOCK" for item in source_items)
                            else "WARN" if any(item.status == "WARN" for item in source_items) else "PASS")
             data_issues = ";".join(sorted({issue for item in source_items for issue in item.issues}))
+            eng_status = "WARN" if sid in coordination_warned_targets else "PASS"
             strategy_rows.append({
                 "strategy_id": sid, "strategy_version": spec.version,
                 "card_sha256": card.sha256, "allocation": allocations.get(sid, 0.0),
                 "run_state": run_states.get(sid, "ACTIVE"),
                 "family_id": family_ids.get(sid, "unclassified"),
-                "engineering_status": "PASS", "data_status": data_status,
+                "engineering_status": eng_status, "data_status": data_status,
                 "data_issues": data_issues, "trial_census_status": trial_status,
                 "signal_count": int(len(raw_signals)),
             })
@@ -1046,7 +1049,7 @@ def run_registered(
         portfolio["capital_base_cny"] = config.capital_base_cny
         portfolio["turnover"] = portfolio["filled_notional"] / config.capital_base_cny
         portfolio["nav"] = (1.0 + portfolio.net_return).cumprod()
-        if (portfolio.capital_usage > 1.000001).any():
+        if config.sleeve_mode != "standalone" and (portfolio.capital_usage > 1.000001).any():
             raise ValueError("portfolio capital usage exceeds one")
         portfolio.to_parquet(staging / "portfolio_daily_pnl.parquet", index=False)
         all_holdings = pd.DataFrame()
@@ -1183,6 +1186,8 @@ def run_registered(
                         for row in strategy_rows:
                             if row.get("strategy_id") == sid and row.get("engineering_status") == "PASS":
                                 row["engineering_status"] = "RISK_BLOCKED"
+                engineering = pd.DataFrame(strategy_rows)
+                engineering.to_csv(staging / "engineering_status.csv", index=False)
 
         if errors:
             raise RuntimeError("run failed mandatory risk validation")

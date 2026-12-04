@@ -72,6 +72,8 @@ def load_portfolio_release(path: Path, *, as_of: str | None = None) -> Portfolio
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"cannot read Portfolio Release: {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("Portfolio Release payload must be a JSON object")
     if raw.get("schema_version") != "portfolio_release/1.0":
         raise ValueError("unsupported Portfolio Release schema")
     if raw.get("decision_level") != "STRATEGY_BUDGET":
@@ -79,7 +81,7 @@ def load_portfolio_release(path: Path, *, as_of: str | None = None) -> Portfolio
     if raw.get("status") not in _ACCEPTED_STATUSES:
         raise ValueError(f"Portfolio Release is not executable: status={raw.get('status')}")
     audit = raw.get("audit") or {}
-    if audit.get("status") != "PASS" or audit.get("hard_constraint_violations"):
+    if not isinstance(audit, dict) or audit.get("status") != "PASS" or audit.get("hard_constraint_violations"):
         raise ValueError("Portfolio Release post-solve audit is not PASS")
     release_id = str(raw.get("portfolio_release_id") or "")
     decision_sha = str(raw.get("decision_sha256") or "")
@@ -149,7 +151,7 @@ def apply_strategy_budget_release(config: RunConfig, release: PortfolioRelease) 
     for sid, current in configured.items():
         source = released.get(sid)
         weight = float(source["allocation"]) if source is not None else 0.0
-        if weight > 1e-9 and not current.enabled:
+        if weight > 1e-9 and (not current.enabled or current.participation_role == "DISABLED"):
             raise ValueError(f"Portfolio Release allocates a disabled SAA roster row: {sid}")
         if source is not None and source.get("version") is not None and current.version is not None:
             if str(source["version"]) != str(current.version):
@@ -167,6 +169,8 @@ def load_portfolio_approval(path: Path, release: PortfolioRelease) -> PortfolioA
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"cannot read Portfolio Release approval: {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("Portfolio Release approval payload must be a JSON object")
     if raw.get("schema_version") != "portfolio_release_approval/1.0":
         raise ValueError("unsupported Portfolio Release approval schema")
     if raw.get("status") != "APPROVED" or raw.get("approved_for") != "FORWARD_PAPER":

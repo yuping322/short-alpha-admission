@@ -17,7 +17,9 @@ from short_alpha_admission.config import (
     AppConfig, app_config_payload, app_config_sha256, config_payload, config_sha256,
 )
 from short_alpha_admission.contracts.portfolio_release import (
-    load_portfolio_approval, load_portfolio_release,
+    apply_strategy_budget_release,
+    load_portfolio_approval,
+    load_portfolio_release,
 )
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.infrastructure.paths import canonical_output_root
@@ -94,16 +96,27 @@ def portfolio_session_check(session: Path, app: AppConfig) -> dict[str, object]:
         errors.append(f"session_status:{manifest.get('status')}")
     fills = pd.read_parquet(session / "fills.parquet")
     if not fills.empty:
-        requested = pd.to_numeric(
-            fills.get("requested_notional", 0), errors="coerce",
-        ).fillna(0).abs()
-        filled = pd.to_numeric(
-            fills.get("filled_notional", 0), errors="coerce",
-        ).fillna(0).abs()
+        req_series = (
+            fills["requested_notional"]
+            if "requested_notional" in fills.columns
+            else pd.Series(0.0, index=fills.index)
+        )
+        fill_series = (
+            fills["filled_notional"]
+            if "filled_notional" in fills.columns
+            else pd.Series(0.0, index=fills.index)
+        )
+        requested = pd.to_numeric(req_series, errors="coerce").fillna(0.0).abs()
+        filled = pd.to_numeric(fill_series, errors="coerce").fillna(0.0).abs()
         executable = requested.gt(1e-9)
         requested_total = float(requested[executable].sum())
         fill_ratio = float(filled[executable].sum() / requested_total) if requested_total else None
-        rejects = fills.get("reject_reason", pd.Series("", index=fills.index)).eq("LOT_TOO_SMALL")
+        reject_series = (
+            fills["reject_reason"]
+            if "reject_reason" in fills.columns
+            else pd.Series("", index=fills.index)
+        )
+        rejects = reject_series.eq("LOT_TOO_SMALL")
         lot_ratio = float((rejects & executable).sum() / executable.sum()) if executable.any() else 0.0
         if fill_ratio is not None and fill_ratio < app.paper.min_active_fill_ratio:
             errors.append(f"portfolio_fill_ratio:{fill_ratio:.6f}")
@@ -176,7 +189,33 @@ def run_one_day(
     errors: list[dict] = []
     status = "COMPLETE"
     portfolio = _runtime(app.daily.portfolio_profile, app)
+    active_portfolio = portfolio
     activation = policy(app.daily.activation_policy)
+
+    def _build_payload() -> dict:
+        return {
+            "schema_version": "daily_run/1.0", "status": status,
+            "trade_date": trade_date,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "config_id": "daily", "config_schema_version": app.schema_version,
+            "config_sha256": app_config_sha256(app),
+            "resolved_config": app_config_payload(app), "config_sources": config_sources,
+            "runtime_configs": {app.daily.portfolio_profile: {
+                "config_schema_version": portfolio.schema_version,
+                "config_sha256": config_sha256(portfolio),
+                "resolved_config": config_payload(portfolio),
+            }},
+            "stages": stages, "errors": errors,
+            "portfolio": {
+                "profile_id": app.daily.portfolio_profile,
+                "book_id": app.daily.portfolio_book,
+                "portfolio_release": str(release_path),
+                "portfolio_approval": str(approval_path),
+                "portfolio_release_sha256": release_sha256,
+                "portfolio_approval_sha256": approval_sha256,
+                "nav_continuity_across_cutover": False,
+            },
+        }
 
     if market_status(app.paths.data_root, trade_date) == "CLOSED":
         status = "SKIPPED"
@@ -184,6 +223,7 @@ def run_one_day(
         try:
             release = load_portfolio_release(release_path, as_of=trade_date)
             approval = load_portfolio_approval(approval_path, release)
+            active_portfolio = apply_strategy_budget_release(portfolio, release)
             stages.append({
                 "stage": "portfolio_contract", "status": "PASS",
                 "portfolio_release_id": release.portfolio_release_id,
@@ -207,6 +247,10 @@ def run_one_day(
                 stages.append({"stage": "data_refresh", **refreshed})
                 if refreshed.get("status") != "COMPLETE":
                     status = "BLOCKED"
+                    errors.append({
+                        "stage": "data_refresh",
+                        "error": f"data_refresh returned status={refreshed.get('status')}",
+                    })
             except Exception as exc:
                 status = "BLOCKED"
                 errors.append({
@@ -217,7 +261,7 @@ def run_one_day(
             try:
                 run_regime_check(
                     project_root=project, data_root=app.paths.data_root,
-                    trade_date=trade_date, config=portfolio, policy=activation,
+                    trade_date=trade_date, config=active_portfolio, policy=activation,
                     policy_id=app.daily.activation_policy, output=regime_dir,
                 )
                 regime_manifest = json.loads(
@@ -229,6 +273,10 @@ def run_one_day(
                 })
                 if regime_manifest.get("status") == "BLOCK":
                     status = "BLOCKED"
+                    errors.append({
+                        "stage": "regime",
+                        "error": "regime data health status is BLOCK",
+                    })
             except Exception as exc:
                 status = "BLOCKED"
                 errors.append({
@@ -260,12 +308,19 @@ def run_one_day(
                 })
                 if check["status"] != "PASS":
                     status = "BLOCKED"
+                    errors.append({
+                        "stage": "portfolio_paper",
+                        "error": "portfolio_session_check failed: " + ";".join(
+                            str(item) for item in (check.get("errors") or [])
+                        ),
+                    })
             except Exception as exc:
                 status = "BLOCKED"
                 errors.append({
                     "stage": "portfolio_paper", "error": f"{type(exc).__name__}: {exc}",
                 })
         if status == "COMPLETE" and app.daily.generate_review:
+            write_json(manifest_path, _build_payload())
             try:
                 review = build_daily_review(
                     project, app, book_id=app.daily.portfolio_book, trade_date=trade_date,
@@ -277,30 +332,7 @@ def run_one_day(
                     "stage": "review", "error": f"{type(exc).__name__}: {exc}",
                 })
 
-    payload = {
-        "schema_version": "daily_run/1.0", "status": status,
-        "trade_date": trade_date,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "config_id": "daily", "config_schema_version": app.schema_version,
-        "config_sha256": app_config_sha256(app),
-        "resolved_config": app_config_payload(app), "config_sources": config_sources,
-        "runtime_configs": {app.daily.portfolio_profile: {
-            "config_schema_version": portfolio.schema_version,
-            "config_sha256": config_sha256(portfolio),
-            "resolved_config": config_payload(portfolio),
-        }},
-        "stages": stages, "errors": errors,
-        "portfolio": {
-            "profile_id": app.daily.portfolio_profile,
-            "book_id": app.daily.portfolio_book,
-            "portfolio_release": str(release_path),
-            "portfolio_approval": str(approval_path),
-            "portfolio_release_sha256": release_sha256,
-            "portfolio_approval_sha256": approval_sha256,
-            "nav_continuity_across_cutover": False,
-        },
-    }
-    write_json(manifest_path, payload)
+    write_json(manifest_path, _build_payload())
     write_json(output / "resolved_config.json", app_config_payload(app))
     write_json(output / "config_sources.json", config_sources)
     write_alert(root, trade_date, status, errors, app)
@@ -333,10 +365,10 @@ def run_daily(
                     ], errors="coerce",
                 ).dropna()
                 previous = max(completed)
-                dates = [
+                dates = sorted({
                     item.date().isoformat() for item in values
                     if previous < item.date().isoformat() <= trade_date
-                ] or [trade_date]
+                }) or [trade_date]
         result = None
         for date_value in dates:
             result = run_one_day(

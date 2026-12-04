@@ -80,9 +80,11 @@ def gate_board(
 
             # FP: gate_on=1 but return <= 0 (wrong-side activation)
             # FN: gate_on=0 but return > 0 (missed opportunity)
-            fp = int((p_gate["gate_on"].astype(bool) & (p_ret <= 0)).sum()) if len(p_ret) > 0 else 0
-            fn = int((~p_gate["gate_on"].astype(bool) & (p_ret > 0)).sum()) if len(p_ret) > 0 else 0
-            len(p_gate)
+            ret_values = p_ret.to_numpy(dtype=float)
+            on_values = on_mask.to_numpy(dtype=bool)
+            valid_ret = ~np.isnan(ret_values)
+            fp = int((on_values & valid_ret & (ret_values <= 0)).sum()) if len(ret_values) > 0 else 0
+            fn = int((~on_values & valid_ret & (ret_values > 0)).sum()) if len(ret_values) > 0 else 0
             fpr = fp / on_days if on_days > 0 else np.nan
             fnr = fn / off_days if off_days > 0 else np.nan
 
