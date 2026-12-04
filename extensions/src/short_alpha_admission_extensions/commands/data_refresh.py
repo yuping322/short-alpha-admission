@@ -434,62 +434,91 @@ def _stock_codes_for_refresh_dates(
     return sorted(codes)
 
 
-def _refresh_missing_namechange(pro: object, data_root: Path, codes: list[str]) -> int:
+def _refresh_missing_namechange(
+    pro: object,
+    data_root: Path,
+    codes: list[str],
+    *,
+    max_workers: int = 1,
+    sleep_seconds: float = 0.13,
+) -> int:
     """Atomically fetch every missing/invalid PIT name history in ``codes``."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     output_dir = data_root / "tushare" / "namechange"
     output_dir.mkdir(parents=True, exist_ok=True)
-    repaired = 0
-    errors: list[str] = []
-    request_index = 0
-    for code in codes:
+    missing = [
+        code for code in codes
+        if not _valid_namechange_history(output_dir / f"{code.replace('.', '_')}.parquet")
+    ]
+    if not missing:
+        return 0
+
+    def _fetch_one(code: str, delay_first: bool) -> tuple[str, str | None]:
         path = output_dir / f"{code.replace('.', '_')}.parquet"
-        if _valid_namechange_history(path):
-            continue
         exchange, digits = code.split(".", 1)
         ts_code = f"{digits}.{exchange.upper()}"
         frame = None
+        last_err: str | None = None
         for attempt in range(3):
-            request_index += 1
-            if request_index > 1:
-                time.sleep(0.13)
+            if delay_first or attempt > 0:
+                time.sleep(sleep_seconds if attempt == 0 else 1.0 * attempt)
             try:
                 frame = pro.namechange(
                     ts_code=ts_code,
                     fields="ts_code,name,start_date,end_date,ann_date,change_reason",
                 )
+                last_err = None
                 break
             except Exception as exc:
-                if attempt == 2:
-                    errors.append(f"{code}:{type(exc).__name__}:{str(exc)[:120]}")
-                else:
-                    time.sleep(1.0 * (attempt + 1))
-        if frame is None:
-            continue
+                last_err = f"{code}:{type(exc).__name__}:{str(exc)[:120]}"
+        if last_err is not None:
+            return code, last_err
         if not isinstance(frame, pd.DataFrame) or frame.empty:
-            errors.append(f"{code}:empty_response")
-            continue
-        frame = _normalise_namechange_history(frame, code)
+            return code, f"{code}:empty_response"
+        normalised = _normalise_namechange_history(frame, code)
         writing = path.with_suffix(path.suffix + ".writing")
         try:
-            frame.to_parquet(writing, index=False)
+            normalised.to_parquet(writing, index=False)
             if not _valid_namechange_history(writing):
                 raise ValueError("invalid_history")
             os.replace(writing, path)
         except Exception as exc:
             writing.unlink(missing_ok=True)
-            errors.append(f"{code}:{type(exc).__name__}")
-            continue
-        repaired += 1
+            return code, f"{code}:{type(exc).__name__}"
+        return code, None
+
+    repaired = 0
+    errors: list[str] = []
+    workers = max(1, int(max_workers))
+    if workers == 1:
+        for idx, code in enumerate(missing):
+            _, err = _fetch_one(code, delay_first=idx > 0)
+            if err:
+                errors.append(err)
+            else:
+                repaired += 1
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_fetch_one, code, True) for code in missing]
+            for fut in as_completed(futs):
+                _, err = fut.result()
+                if err:
+                    errors.append(err)
+                else:
+                    repaired += 1
     if errors:
         examples = ",".join(errors[:10])
         raise RuntimeError(f"PIT namechange refresh failed for {len(errors)} stocks: {examples}")
     return repaired
 
 
-def _sync_pit_dependencies(pro: object, data_root: Path, dates: list[str]) -> int:
+def _sync_pit_dependencies(
+    pro: object, data_root: Path, dates: list[str], *, max_workers: int = 4,
+) -> int:
     master = _refresh_stock_basic(pro, data_root)
     codes = _stock_codes_for_refresh_dates(data_root, dates, master)
-    return _refresh_missing_namechange(pro, data_root, codes)
+    return _refresh_missing_namechange(pro, data_root, codes, max_workers=max_workers)
 
 
 def _completed_open_dates(data_root: Path, through_date: str, *, now: pd.Timestamp | None = None) -> list[str]:

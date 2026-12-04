@@ -19,10 +19,11 @@ def test_unified_inventory_has_no_candidate_book_or_superseded_rows() -> None:
     assert len(config.allocations) == 104
     assert not any(item.disabled_reason == "archived" for item in config.allocations)
     assert sum(item.participation_role == "ALLOCATED" for item in config.allocations) == 0
-    assert sum(item.enabled for item in config.allocations) == 99
+    assert sum(item.enabled for item in config.allocations) == 95
     assert sum(item.disabled_reason == "data_blocked" for item in config.allocations) == 0
     assert sum(item.disabled_reason == "error_blocked" for item in config.allocations) == 1
     assert sum(item.disabled_reason == "rejected" for item in config.allocations) == 4
+    assert sum(item.disabled_reason == "exact_duplicate" for item in config.allocations) == 4
     assert sum(item.disabled_reason == "superseded" for item in config.allocations) == 0
     import pytest
     with pytest.raises(KeyError, match="forward_paper_candidates_v3"):

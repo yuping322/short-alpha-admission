@@ -615,43 +615,31 @@ class LocalTushareProvider:
                 ).sort_values()
             else:
                 requested_dates = pd.bdate_range(start_ts, end_ts)
-            present_dates = set(pd.to_datetime(frame["trade_date"], errors="coerce").dropna())
-            missing_dates = [date for date in requested_dates if date not in present_dates]
-            carried_frames = []
-            for trade_date in missing_dates:
-                known = frame.loc[frame["trade_date"].lt(trade_date)]
-                if known.empty:
-                    continue
-                latest_known_date = known["trade_date"].max()
-                carried_frames.append(
-                    known.loc[known["trade_date"].eq(latest_known_date)].assign(trade_date=trade_date)
-                )
-            if carried_frames:
-                frame = pd.concat([frame, *carried_frames], ignore_index=True)
-            # A membership file can be sparse by stock even when every
-            # calendar date is present.  Materialise the point-in-time
-            # as-of join per requested stock so a missing row for one name
-            # cannot make an otherwise valid factor panel fail.  Do not
-            # backfill before the first observed membership for a stock.
             target_codes = [
                 normalize_stock_code(code) for code in request.stock_codes
             ] if request.stock_codes else sorted(frame["stock_code"].dropna().unique())
             target_codes = [code for code in target_codes if code]
             if target_codes and len(requested_dates):
-                target = pd.MultiIndex.from_product(
-                    [target_codes, requested_dates], names=["stock_code", "trade_date"],
-                ).to_frame(index=False)
-                source = frame[["stock_code", "trade_date", "industry_l2"]].copy()
-                source["industry_source_trade_date"] = source["trade_date"]
-                source = source[source["stock_code"].isin(set(target_codes))]
-                source = source.drop_duplicates(["stock_code", "trade_date"], keep="last")
-                filled = pd.merge_asof(
-                    target.sort_values(["trade_date", "stock_code"]),
-                    source.sort_values(["trade_date", "stock_code"]),
-                    on="trade_date", by="stock_code", direction="backward",
-                )
-                carried = filled["industry_source_trade_date"].lt(filled["trade_date"])
-                frame = filled
+                target_set = set(target_codes)
+                source = frame.loc[
+                    frame["stock_code"].isin(target_set),
+                    ["stock_code", "trade_date", "industry_l2"],
+                ].copy()
+                if not source.empty:
+                    source["industry_source_trade_date"] = source["trade_date"]
+                    source = source.drop_duplicates(["stock_code", "trade_date"], keep="last")
+                    target = pd.MultiIndex.from_product(
+                        [target_codes, requested_dates], names=["stock_code", "trade_date"],
+                    ).to_frame(index=False)
+                    filled = pd.merge_asof(
+                        target.sort_values(["trade_date", "stock_code"]),
+                        source.sort_values(["trade_date", "stock_code"]),
+                        on="trade_date", by="stock_code", direction="backward",
+                    )
+                    carried = filled["industry_source_trade_date"].lt(filled["trade_date"])
+                    frame = filled.dropna(subset=["industry_l2"])
+                else:
+                    frame = self._empty("industry_pit")
         frame = self._date_filter(frame, request)
         if request.stock_codes:
             frame = frame[frame["stock_code"].isin(set(request.stock_codes))]

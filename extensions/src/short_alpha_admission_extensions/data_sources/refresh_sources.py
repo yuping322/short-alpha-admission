@@ -1,27 +1,44 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 import pandas as pd
 
 @dataclass
 class TushareDailySource:
-    """Thin, injectable adapter over the six date-scoped Tushare endpoints."""
+    """Thin, injectable adapter over the date-scoped Tushare endpoints."""
 
     pro: object
     source_id: str = "tushare_pro"
+    max_retries: int = 3
+    retry_delay_seconds: float = 1.0
+
+    def _call_with_retry(self, fn):
+        last_exc: Exception | None = None
+        for attempt in range(max(1, int(self.max_retries))):
+            try:
+                return fn()
+            except Exception as exc:
+                last_exc = exc
+                if attempt + 1 >= max(1, int(self.max_retries)):
+                    raise
+                time.sleep(self.retry_delay_seconds * (attempt + 1))
+        raise last_exc  # pragma: no cover
 
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
         target = pd.Timestamp(trade_date)
         date = target.strftime("%Y%m%d")
         if dataset_id == "industry_pit":
-            classes = self.pro.index_classify(src="SW2021")
+            classes = self._call_with_retry(lambda: self.pro.index_classify(src="SW2021"))
             if classes is None or classes.empty:
                 return pd.DataFrame()
             target = pd.Timestamp(trade_date)
             frames = []
             for row in classes.loc[classes["level"].eq("L1")].itertuples(index=False):
                 for is_new in ("Y", "N"):
-                    members = self.pro.index_member_all(l1_code=row.index_code, is_new=is_new)
+                    members = self._call_with_retry(
+                        lambda l1=row.index_code, flag=is_new: self.pro.index_member_all(l1_code=l1, is_new=flag)
+                    )
                     if members is None or members.empty:
                         continue
                     begin = pd.to_datetime(members.get("in_date"), format="%Y%m%d", errors="coerce")
@@ -46,7 +63,7 @@ class TushareDailySource:
         }
         if dataset_id not in calls:
             raise KeyError(f"unsupported Tushare daily dataset: {dataset_id}")
-        frame = calls[dataset_id]()
+        frame = self._call_with_retry(calls[dataset_id])
         return frame.copy() if isinstance(frame, pd.DataFrame) else pd.DataFrame()
 
 @dataclass

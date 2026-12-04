@@ -71,6 +71,11 @@ _UNIFIED_DISABLED = {
     "moneyflow_repair": "rejected",
     "cascade_regime_v1": "error_blocked",
     "e5c_e6_gate_60_40": "rejected",
+    # 100% exact duplicate clones verified by code & live signal audit
+    "lhb_s_grade": "exact_duplicate",
+    "lhb_inst_buy_neglect_hi_variants": "exact_duplicate",
+    "e5c_a_plus_ps": "exact_duplicate",
+    "e5c_industry_gate_only": "exact_duplicate",
 }
 
 
@@ -185,6 +190,24 @@ def _activation_rules() -> dict[str, Any]:
             "STRESS": {"enabled": False, "weight_multiplier": 0.0},
             "RECESSION": {"enabled": False, "weight_multiplier": 0.0},
         }},
+        **{
+            sid: {"current_production_eligible": False, "rules": {
+                "RISK_ON_DIFFUSION": {"enabled": True, "weight_multiplier": 1.0},
+                "RISK_ON_CONCENTRATED": {"enabled": True, "weight_multiplier": 0.5},
+                "NEUTRAL_ROTATION": {"enabled": True, "weight_multiplier": 0.5},
+                "REPAIR_WINDOW": {"enabled": False, "weight_multiplier": 0.0},
+                "STRESS": {"enabled": False, "weight_multiplier": 0.0},
+                "RECESSION": {"enabled": False, "weight_multiplier": 0.0},
+            }}
+            for sid in (
+                "limit_up_continuation_v1",
+                "limit_up_leader_v1",
+                "limit_up_leader_gated_v1",
+                "broken_board_reversal_v1",
+                "board_reject_rebound_v1",
+                "first_board_low_open_v1",
+            )
+        },
     }
 
 
