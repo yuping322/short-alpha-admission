@@ -86,26 +86,19 @@ def merge_quality_into_panel(
     fina["_pub_dt"] = fina["_pub_dt"].astype("datetime64[ns]")
     panel["_trade_dt"] = panel["_trade_dt"].astype("datetime64[ns]")
 
-    pieces = []
-    for stock_code, group in panel.groupby("stock_code", sort=False):
-        sub = fina[fina["stock_code"] == stock_code].sort_values("_pub_dt")
-        if sub.empty:
-            for col in QUALITY_COLUMNS:
-                group[col] = np.nan
-            pieces.append(group)
-            continue
-        merged = pd.merge_asof(
-            group.sort_values("_trade_dt"),
-            sub[["_pub_dt"] + [c for c in QUALITY_COLUMNS if c in sub.columns]],
-            left_on="_trade_dt",
-            right_on="_pub_dt",
-            direction="backward",
-        )
-        merged = merged.drop(columns=["_pub_dt"], errors="ignore")
-        pieces.append(merged)
-
-    result = pd.concat(pieces, ignore_index=True)
-    result = result.drop(columns=["_trade_dt"], errors="ignore")
+    quality_cols = [c for c in QUALITY_COLUMNS if c in fina.columns]
+    left = panel.sort_values(["_trade_dt", "stock_code"]).reset_index(drop=True)
+    right = fina[["stock_code", "_pub_dt", *quality_cols]].sort_values(["_pub_dt", "stock_code"]).reset_index(drop=True)
+    result = pd.merge_asof(
+        left,
+        right,
+        left_on="_trade_dt",
+        right_on="_pub_dt",
+        by="stock_code",
+        direction="backward",
+    )
+    result = result.drop(columns=["_trade_dt", "_pub_dt"], errors="ignore")
+    result = result.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     for col in QUALITY_COLUMNS:
         if col not in result.columns:
             result[col] = np.nan
