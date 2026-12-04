@@ -16,7 +16,7 @@ dependencies = [
   # Pinned to a commit, not a branch: quant-core has no tagged release yet
   # (see quant-core CHANGELOG.md Batch 15). Bump this SHA deliberately, not
   # as a side effect of an unrelated change.
-  "quant-core @ git+https://github.com/yuping322/quant-core.git@d343350f38378b205665b8d9857c479ef350555c",
+  "quant-core @ git+https://github.com/yuping322/quant-core.git@78f9f45d77fc5c6ca1b8d5abbfccb1ef87f48e15",
 ]
 
 [project.optional-dependencies]

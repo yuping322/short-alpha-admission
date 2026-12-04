@@ -1,753 +1,796 @@
-# 统一 StrategyBundle 合同与跨项目迁移设计
+# StrategyBundle 规范、验证器与双运行时接入设计
 
-> 状态：目标合同草案，尚未实现  
-> 合同版本：`strategy_bundle/1.0-draft`  
-> 日期：2026-09-10  
-> 临时文档所有者：`short-alpha-admission`  
-> 目标代码所有者：独立、轻量的 `strategy-contracts` 包
+> 状态：Draft
+> 规范版本：`strategy_bundle/1.0-draft`
+> 建议共享依赖名：`strategy-bundle-contracts`
+> 首批使用方：ETF 策略平台、SAA 短周期策略平台
 
 ## 1. 结论
 
-`StrategyBundle` 是一个**不可变、可安装、可校验、可重放的策略发布制品**。它把来自
-`analysis_v2`、独立 Python 项目、SAA 扩展、ETF 策略或遗留平台的策略转换成统一运行输入，
-但不要求所有策略重写成同一种内部算法。
+StrategyBundle 应建设成一个共享的“策略交付物规范与验证器”，而不是第三套策略运行时。
 
-统一后分为发布链和每日运行链：
+最终依赖关系：
 
 ```text
-发布链：
-外部研究策略
-  -> StrategyBundle
-  -> Bundle Validator / Admission
-  -> StrategyRelease（绑定确切 Bundle digest）
-
-每日运行链：
-StrategyBundle + 有效 StrategyRelease + DataRelease
-  -> RuntimeSpec + PIT StrategyRequest
-  -> StrategyRunResult
-  -> AlphaForecast / TargetPortfolio / ExposureOverlay
-  -> Factor Portfolio Engine
-  -> Execution Runtime
+                  strategy-bundle-contracts
+                  规范 / 构建 / 哈希 / 静态验证
+                         ↑              ↑
+                         │              │
+              ETF 策略平台          SAA 短周期策略平台
+              ETF 自有运行时         SAA 自有运行时
 ```
 
-第一版固定以下决策：
+核心原则：
 
-1. Bundle 是发布制品，不是 Python 基类、Strategy Card、运行配置或研究目录；
-2. 策略实现通过统一 callable 或 Adapter 接入，运行核心不得识别 `analysis_v2`、ETF、SAA、JK2BT 等具体框架；
-3. 策略只输出决策意图，不输出订单、成交、持仓、PnL 或 NAV；
-4. 策略逻辑、参数、数据语义、输出语义发生变化时必须产生新策略版本和新 Bundle；
-5. allocation、运行模式、输出目录等部署配置不属于策略定义，放在 Bundle 外部；
-6. Bundle 可以证明“这是什么、怎样运行、输入输出是什么”，不能证明策略优秀或已经获准实盘；
-7. `analysis_v2` 策略通过版本化 Adapter 使用，不复制其实现，也不让统一合同依赖 `analysis_v2`；
-8. 正式 paper/live 只加载安装制品及固定 hash，不读取相邻工作树、不修改 `sys.path`、不解析可变 `latest`。
+1. ETF 和 SAA 都依赖 `strategy-bundle-contracts`。
+2. 共享包不依赖 ETF、SAA、`analysis_v2`、FPE 或任何研究项目。
+3. ETF 和 SAA 不互相依赖，各自保留自己的请求、输出、数据、会计和执行语义。
+4. 只有通过共享验证和目标平台验证的 Bundle，才能进入该平台的策略注册表。
+5. 共享验证器不导入、不执行策略代码；策略试跑由 ETF 或 SAA 自己完成。
+6. `analysis_v2` 等研究项目无须采用统一运行时，只需在策略迁出时生成符合规范的 Bundle。
 
-## 2. 为什么需要独立 StrategyBundle
+因此，“别人都遵守吗”的答案不是要求所有项目内部都按同一种方式开发，而是：
 
-当前项目已有多种策略形态：
+- 项目内部可以保留自己的研究框架；
+- 一旦要把策略交付给 ETF 或 SAA，必须输出标准 StrategyBundle；
+- ETF、SAA 的注册入口只接受验证通过的 Bundle；
+- 不符合规范的策略在系统边界被拒绝，无法靠人工跳过。
 
-- `analysis_v2.strategies.Strategy.generate(...) -> date × symbol weight matrix`；
-- `analysis_v2.domain.etf.BaseETFStrategy -> TargetPortfolio`；
-- ETF admission 的 `generate_intent(StrategyRequest) -> IntentBuildResult`；
-- SAA 的短周期稀疏信号和固定持有期策略；
-- JK2BT/聚宽的事件回调策略；
-- qsearch 和独立研究项目生成的候选因子或组合。
+## 2. 项目职责边界
 
-这些形态不应直接成为跨项目合同。否则每次修改某个研究框架，准入、组合和 paper 系统都会被迫同步修改。
+### 2.1 `strategy-bundle-contracts` 负责
 
-`StrategyBundle` 在中间建立稳定边界：
+- StrategyBundle 目录规范；
+- 基础元数据模型与 JSON Schema；
+- Bundle 构建、规范化和内容哈希；
+- 文件完整性、身份、依赖和安全声明的静态验证；
+- 验证结果与 `BundleValidationReceipt`；
+- 命令行工具和 Python API；
+- ETF、SAA 消费者扩展声明的发现和基础校验。
+
+### 2.2 `strategy-bundle-contracts` 不负责
+
+- 策略运行时；
+- 统一的 `Request`、`Context` 或 `Result`；
+- 行情和因子数据访问；
+- 回测、模拟盘或实盘；
+- ETF 调仓意图的计算和校验；
+- SAA 信号、持有期、分层批次或退出逻辑；
+- 组合构建、订单生成、账户与交易通道；
+- 策略准入结论、PAPER/ACTIVE 生命周期；
+- 执行第三方策略代码。
+
+这些能力属于 ETF、SAA、FPE 或交易系统，而不属于 StrategyBundle。
+
+### 2.3 ETF 策略平台负责
+
+- ETF 的 `StrategyRequest`、`DataView` 和运行上下文；
+- ETF 策略入口加载；
+- `TargetPortfolioIntent` 等 ETF 输出协议；
+- ETF 数据时点、调仓日和可交易性校验；
+- ETF 策略的动态夹具测试、确定性测试和等价性测试；
+- ETF 注册表、准入评审、影子运行和 paper trading；
+- ETF 组合、会计、执行和生命周期管理。
+
+### 2.4 SAA 短周期策略平台负责
+
+- SAA 自己的信号或 Alpha 协议；
+- T+1、固定持有期、分层批次、退出规则等短周期语义；
+- SAA 策略入口加载；
+- SAA 的动态夹具测试、确定性测试和等价性测试；
+- SAA 注册表、准入评审、影子运行和 paper trading；
+- 与 FPE、组合、执行系统的衔接。
+
+## 3. “符合规范才能用”的门禁
+
+一个 Bundle 被某个平台使用，必须经过两层验证。
 
 ```text
-研究框架私有对象  --Adapter-->  统一 StrategyRequest / StrategyRunResult
+外部或研究策略
+      │
+      ▼
+构建 StrategyBundle
+      │
+      ▼
+共享静态验证
+      │
+      ├── FAIL：拒绝
+      ▼
+BundleValidationReceipt = PASS
+      │
+      ▼
+目标平台兼容性验证（ETF 或 SAA）
+      │
+      ├── FAIL：拒绝
+      ▼
+ConsumerIntegrationReceipt = PASS
+      │
+      ▼
+进入目标平台 Registry
+      │
+      ▼
+Shadow / Paper / Active 生命周期
 ```
 
-运行核心只认识 Bundle 合同；来源差异全部留在可替换、可锁定、可测试的 Adapter 中。
+### 3.1 第一层：共享静态验证
 
-### 2.1 从 ETF 参考实现保留和调整什么
+由 `strategy-bundle-contracts` 完成。它检查 Bundle 是不是完整、可识别、不可歧义和可复现，但不执行策略。
 
-现有 `etf-strategy-admission/strategies/<strategy_id>/` 已经验证了 Bundle 的基本形态：
-`strategy.yaml`、`data_requirements.yaml`、`profiles/`、单文件策略实现、独立 `pyproject.toml` 和
-Python entry point。统一合同在此基础上收敛：
+主要检查：
 
-| ETF 参考能力 | 统一合同处理 |
-|---|---|
-| Card、数据需求、实现一起发布 | 保留 |
-| 每策略独立 wheel 和 entry point | 保留，并改用通用 entry-point group |
-| `StrategyRequest -> IntentBuildResult` | 提升为来源无关的 `StrategyRequest -> StrategyRunResult` |
-| Runtime 只给 PIT-bounded DataView | 保留并成为硬要求 |
-| Profile 可以覆盖 `signal/rebalance` | 取消；语义参数冻结到 `parameters.yaml` |
-| 入口 import `etf_strategy_admission.strategy_api` | 改为依赖独立 `strategy-contracts`，或通过锁定 Adapter 转换 |
-| Intent 必需 ETF sleeve/底层指数/clone 字段 | 降为 ETF 资产域扩展列 |
-| 源码目录扫描并修改 `sys.path` | 仅限开发；forward/live 只接受安装制品和固定 hash |
+1. 目录结构和必需文件；
+2. Schema 版本是否受支持；
+3. `strategy_id`、`strategy_version` 和消费者声明是否合法；
+4. Bundle 中所有文件是否被 Manifest 覆盖；
+5. 文件摘要和 Bundle 摘要是否一致；
+6. Wheel 名称、版本、摘要和 Python 元数据是否一致；
+7. 声明的 entry point 是否存在于包元数据；
+8. 依赖锁定文件是否完整；
+9. 是否声明网络、文件系统、子进程等能力；
+10. 是否包含目标消费者所要求的描述文件和夹具；
+11. 同一 `strategy_id + strategy_version` 是否出现不同摘要；
+12. 是否存在绝对路径、机器私有路径、凭据或未声明的外部资源。
 
-因此 ETF 项目是第一个迁移样本，不是通用合同的永久所有者。
+通过后生成 `BundleValidationReceipt`。
 
-## 3. 与相邻对象的边界
+### 3.2 第二层：目标平台兼容性验证
 
-| 对象 | 回答的问题 | 是否属于 Bundle |
-|---|---|---:|
-| Strategy Card | 策略是谁、经济逻辑和固定交易语义是什么 | 是 |
-| Data Requirements | 运行需要哪些逻辑数据、字段、历史和 PIT 规则 | 是 |
-| Parameters | 本策略版本实际使用的语义参数 | 是 |
-| Implementation | 哪个不可变代码制品实现策略 | 是 |
-| Smoke Fixture | 给定小型输入时应产生什么稳定输出 | 是 |
-| Evidence References | 研究、验证、lockbox、trial census 在哪里 | 可选，只存引用 |
-| Deployment Profile | 本次分配多少资金、以何种模式运行、输出到哪里 | 否 |
-| RuntimeSpec | Card、Bundle、Profile、Roster 和运行参数编译后的单次运行事实 | 否 |
-| StrategyRelease | 是否通过准入、允许哪些 horizon/功能和最大边界 | 否 |
-| PortfolioRelease | 账户最终策略预算或股票目标 | 否 |
-| Order/Fill/Position/PnL | 执行和账户事实 | 否 |
+由 ETF 或 SAA 完成。这里需要安装并执行一次策略，但使用的是目标平台自己的运行时，不是共享运行时。
 
-特别约束：Bundle 中的 `status`、历史收益或 evidence 不得自动产生 `PAPER`、`ACTIVE` 或
-`LIVE` 权限。策略批准由独立 `StrategyRelease` 表达，并绑定确切 Bundle hash。
+平台应当：
 
-## 4. 标准发布目录
+1. 在隔离环境中安装策略 Wheel 和必要 Adapter；
+2. 通过平台自己的 entry point 加载策略；
+3. 使用平台自己的 Request、DataView 和固定夹具执行；
+4. 校验平台自己的输出协议；
+5. 检查数据时点和未来数据泄漏；
+6. 至少重复运行两次，检查确定性；
+7. 迁移已有策略时执行新旧实现等价性测试；
+8. 生成 `ConsumerIntegrationReceipt`；
+9. 只有验证通过才允许写入平台 Registry。
 
-一个正式发布目录必须满足：
+所以答案是：需要“执行一下”，但执行动作属于 ETF/SAA 的接入验证，不属于共享 StrategyBundle 验证器。
+
+## 4. 共享依赖的建议结构
 
 ```text
-<strategy_id>-<strategy_version>-<bundle_digest>/
-  bundle.yaml                    # 必需：技术清单和入口
-  strategy.yaml                  # 必需：Strategy Card
-  data_requirements.yaml         # 必需：逻辑数据和 PIT 合同
-  parameters.yaml                # 必需：该版本冻结的语义参数；无参数时为 {}
-  evidence_refs.yaml             # 可选：只存不可变证据引用和 hash
-  fixtures/
-    smoke/
-      request/                   # 建议必需：最小 PIT 输入
-      expected/                  # 建议必需：期望状态、意图和诊断
-  wheels/
-    <strategy-wheel>.whl         # 必需：native 实现或薄包装实现
-    <adapter-wheel>.whl          # adapted 策略需要；native 可无
-  MANIFEST.json                  # 必需：全部发布文件的 path/size/sha256
-  SIGNATURE.json                 # 可选：签名或外部可信发布凭据
+strategy-bundle-contracts/
+├── pyproject.toml
+├── src/strategy_bundle_contracts/
+│   ├── models/
+│   │   ├── identity.py
+│   │   ├── bundle.py
+│   │   ├── manifest.py
+│   │   └── receipt.py
+│   ├── schemas/
+│   │   ├── bundle.schema.json
+│   │   ├── strategy_card_base.schema.json
+│   │   ├── data_requirements_base.schema.json
+│   │   ├── parameters.schema.json
+│   │   ├── manifest.schema.json
+│   │   └── validation_receipt.schema.json
+│   ├── packaging/
+│   │   ├── builder.py
+│   │   ├── canonical.py
+│   │   └── hashing.py
+│   ├── validation/
+│   │   ├── structure.py
+│   │   ├── identity.py
+│   │   ├── package_metadata.py
+│   │   ├── dependencies.py
+│   │   ├── security.py
+│   │   └── validator.py
+│   ├── errors.py
+│   └── cli.py
+└── tests/
 ```
 
-### 4.1 发布目录规则
+建议最小 Python API：
 
-- `MANIFEST.json` 最后生成，不把自身 hash 递归写入自身；
-- manifest 中路径必须是 `/` 分隔的相对路径；
-- 禁止绝对路径、目录逃逸、逃出 Bundle 的符号链接；
-- 禁止包含凭据、`.env`、账户信息、生产数据、可变缓存和 paper/live 状态；
-- Bundle 可以包含最小 fixture，但不得把完整研究数据或历史 output 打包进来；
-- 正式运行从 release 目录或归档包加载，不从研究源码目录加载；
-- 文件内容相同必须得到相同 digest；打包时间和本机绝对路径不得进入内容 digest。
+```python
+from strategy_bundle_contracts import (
+    BundleDescriptor,
+    BundleValidationError,
+    BundleValidationReceipt,
+    build_bundle,
+    inspect_bundle,
+    validate_bundle,
+    verify_validation_receipt,
+)
+```
 
-### 4.2 Bundle 身份
+建议 CLI：
+
+```bash
+strategy-bundle build ./strategy_source --output ./dist
+strategy-bundle inspect ./dist/my_strategy.bundle
+strategy-bundle validate ./dist/my_strategy.bundle
+strategy-bundle verify-receipt ./dist/my_strategy.bundle ./receipt.json
+```
+
+验证器必须保证：上述命令不会 import 或执行 Bundle 中的策略模块。
+
+## 5. Bundle 目录规范
+
+建议标准目录：
 
 ```text
-strategy_key  = strategy_id + "@" + strategy_version
-bundle_digest = sha256(canonical bundle.yaml + MANIFEST entries)
-bundle_id     = strategy_key + "+" + bundle_digest[0:12]
+<strategy-id>-<version>-<digest>/
+├── bundle.yaml
+├── strategy.yaml
+├── data_requirements.yaml
+├── parameters.yaml
+├── evidence_refs.yaml              # 可选，只记录外部证据引用
+├── consumers/
+│   ├── etf.yaml                    # 目标为 ETF 时必需
+│   └── saa.yaml                    # 目标为 SAA 时必需
+├── fixtures/
+│   ├── etf_smoke/                  # ETF 消费者声明时必需
+│   └── saa_smoke/                  # SAA 消费者声明时必需
+├── wheels/
+│   ├── strategy_package.whl
+│   └── consumer_adapter.whl        # 可选
+├── dependency-locks/
+│   └── python.lock
+├── MANIFEST.json
+└── SIGNATURE.json                  # 后续可选
 ```
 
-同一个 `strategy_id + strategy_version` 只能对应一个有效内容 digest。若内容不同，必须修复未发布的
-构建错误，或者升级策略 patch/version 后生成新 Bundle。不得让同一版本在不同机器上对应不同代码或参数。
+规则：
 
-## 5. `bundle.yaml` 合同
+- 至少声明一个消费者；
+- 一般建议一个 Bundle 服务于一个运行时；
+- 同时服务 ETF 和 SAA 时，必须分别提供消费者描述、entry point 和夹具；
+- 不能因为两个平台都使用 Python，就假定两者运行协议相同；
+- `MANIFEST.json` 必须覆盖除签名和验证回执外的全部交付文件；
+- Bundle 内容一旦通过验证不得原地修改。
 
-第一版建议结构如下：
+## 6. `bundle.yaml`
+
+示例：
 
 ```yaml
 schema_version: strategy_bundle/1.0
 
 identity:
   strategy_id: etf_momentum_return
-  strategy_version: v2
-  display_name: ETF Trailing Return and Low Volatility Rotation
-  family_id: etf_momentum
-  asset_scope: [ETF]
-  owner: etf_research
+  strategy_version: "2.0.0"
+  display_name: ETF Momentum Return
+  family: etf_momentum
+  asset_scope: CN_ETF
+  owner: quant-research
 
-contracts:
+files:
   strategy_card: strategy.yaml
   data_requirements: data_requirements.yaml
   parameters: parameters.yaml
-  evidence_refs: evidence_refs.yaml
-  output_kind: TARGET_PORTFOLIO
-  output_schema: target_portfolio_intent/1.0
-  runtime_protocol: strategy_runtime/1.0
+  manifest: MANIFEST.json
 
 implementation:
-  form: ADAPTED                 # NATIVE | ADAPTED
   language: python
-  python_requires: ">=3.10,<3.13"
-  distribution: etf-strategy-momentum-return
-  distribution_version: 0.1.0
-  wheel: wheels/etf_strategy_momentum_return-0.1.0-py3-none-any.whl
-  wheel_sha256: "<64 hex>"
-  source_entrypoint: analysis_v2.domain.etf.registry:etf_momentum_return
-  source_protocol: analysis_v2.etf_target/1.0
-  adapter:
-    id: analysis_v2_etf_target
-    version: 1.0.0
-    distribution: strategy-adapter-analysis-v2
-    wheel: wheels/strategy_adapter_analysis_v2-1.0.0-py3-none-any.whl
-    wheel_sha256: "<64 hex>"
-    entrypoint: strategy_adapter_analysis_v2.etf:build_entrypoint
+  distribution: etf-momentum-return
+  distribution_version: "2.0.0"
+  wheel: wheels/etf_momentum_return-2.0.0-py3-none-any.whl
+  wheel_sha256: "<sha256>"
+  source:
+    project: analysis_v2
+    revision: "<git-commit-or-source-digest>"
 
-dependencies:
-  locks:
-    - distribution: analysis_v2
-      version: 2.0.1
-      wheel_sha256: "<64 hex>"
-      contract_version: analysis_v2_public_api/1.0
+dependency_locks:
+  - runtime: python
+    path: dependency-locks/python.lock
+    sha256: "<sha256>"
 
-semantics:
-  decision_time: T_close
-  effective_from: T_plus_1_open
-  calendar_id: XSHG
-  timezone: Asia/Shanghai
-  state_model: TARGET_WEIGHT
-  deterministic: true
+consumers:
+  - consumer_id: etf
+    contract: consumers/etf.yaml
+    protocol: etf_strategy/2.0
+    output_schema: target_portfolio_intent/1.0
+    entry_point:
+      group: etf_strategy_admission.strategies
+      name: etf_momentum_return
+    fixture: fixtures/etf_smoke
 
 capabilities:
-  supported_modes: [RESEARCH, BACKTEST, SHADOW, PAPER]
-  live_eligible: false
-  network_access: false
+  network: false
   filesystem_write: false
-
-fixtures:
-  smoke_request: fixtures/smoke/request
-  smoke_expected: fixtures/smoke/expected
+  subprocess: false
 ```
 
-### 5.1 `implementation.form`
+`bundle.yaml` 只描述交付物身份和消费者映射，不定义统一运行方法。
 
-`NATIVE`：策略 wheel 直接暴露统一入口：
+## 7. 消费者扩展规范
 
-```python
-def generate(request: StrategyRequest) -> StrategyRunResult: ...
-```
+共享包维护消费者描述文件的通用外壳；具体字段和版本由 ETF、SAA 各自维护。
 
-`ADAPTED`：Adapter wheel 暴露统一入口工厂，并调用被锁定的来源实现。运行核心只调用 Adapter，
-不得根据 `source_protocol` 写 `if analysis_v2 ...` 等框架分支。
-
-### 5.2 Python entry point
-
-正式 Python Bundle 使用统一 entry-point group：
-
-```toml
-[project.entry-points."quant_strategy_runtime.strategies"]
-etf_momentum_return_v2 = "etf_momentum_return.entrypoint:generate"
-```
-
-Loader 必须同时核对：
-
-1. distribution 名和版本；
-2. wheel SHA-256；
-3. entry-point 名和值；
-4. Strategy Card、Parameters、Data Requirements 的身份和 hash；
-5. entrypoint 返回对象是否满足 `strategy_runtime/1.0`。
-
-开发模式可以从源码构建 Bundle，但 `FORWARD_PAPER` 和 `LIVE` 禁止使用 editable install、相邻工作树或
-临时 `PYTHONPATH`。
-
-## 6. Strategy Card 最小统一字段
-
-ETF 和 SAA 现有 Card 内容都可以保留，但跨项目硬合同只要求以下字段组：
+### 7.1 ETF 示例
 
 ```yaml
-schema_version: strategy_card/2.0
-strategy_id: etf_momentum_return
-version: v2
-display_name: ETF Trailing Return and Low Volatility Rotation
-family_id: etf_momentum
-implementation_form: STANDALONE       # STANDALONE | OVERLAY | TIMING
+schema_version: etf_bundle_consumer/1.0
+consumer_id: etf
+protocol: etf_strategy/2.0
+output_schema: target_portfolio_intent/1.0
 
-hypothesis:
-  economic_logic: "..."
-  expected_edge: "..."
-  falsification: "..."
+entry_point:
+  group: etf_strategy_admission.strategies
+  name: etf_momentum_return
 
-decision:
-  output_kind: TARGET_PORTFOLIO
-  side: LONG_ONLY
-  universe_policy: liquid_etf_v1
-  rebalance: weekly
-  holding_semantics: target_until_replaced
+semantics:
+  result_kind: target_portfolio
+  target_weight_state: post_trade
+  accounting_owner: etf_runtime
+  timing: close_to_next_trade_day
 
-execution_assumptions:
-  decision_time: T_close
-  earliest_execution: T_plus_1_open
-  supported_price_models: [next_open]
-
-risk_bounds:
-  max_strategy_weight: 1.0
-  max_security_weight: 0.60
-  max_turnover: 4.0
-
-lineage:
-  source_project: analysis_v2
-  source_revision: "analysis_v2@2.0.1"
-  parent_strategy_version: null
-
-ownership:
-  owner: etf_research
-  created_at: 2026-07-31T12:00:00+08:00
+fixture:
+  path: fixtures/etf_smoke
+  expected_output: expected_intent.json
 ```
 
-research/validation/lockbox 指标、requested role、历史 status、trial census、expected defects 是治理元数据，
-不会自动产生运行权限。
-
-## 7. Parameters 与 Deployment Profile 的硬边界
-
-### 7.1 必须冻结在 `parameters.yaml` 的内容
-
-凡是可能改变策略在同一输入上的输出，都属于策略语义，例如：
-
-- 因子及其版本、方向和组合权重；
-- lookback、窗口、阈值、Top-K；
-- Universe、过滤、去重和代表证券选择；
-- Gate、开关条件、仓位缩放规则；
-- 调仓频率、持有期、退出规则；
-- 策略内部权重构造和现金目标；
-- 决策时间与最早执行时间；
-- 策略级风险 overlay。
-
-修改这些字段必须升级 `strategy_version` 并重建 Bundle。
-
-### 7.2 允许放在外部 Deployment Profile 的内容
-
-- `RESEARCH/BACKTEST/SHADOW/PAPER/LIVE` 运行模式；
-- FPE 批准范围内的策略资金 allocation；
-- 运行日期、run ID、输入 Data Release ID；
-- 输出目录、日志级别、CPU/内存/超时；
-- primary/stress execution scenario；
-- 对 Card 上限的进一步收紧。
-
-Profile 不得覆盖因子、参数、Universe、Top-K、Gate、持有期或调仓逻辑。Profile 如果改变策略输出，
-它实际上就是另一个策略版本。
-
-这条规则会替代 ETF Bundle 当前允许 Profile 合并覆盖 `signal` 和 `rebalance` 的做法。
-
-## 8. 数据输入合同
-
-`data_requirements.yaml` 只声明逻辑数据，不声明本机路径或具体 Provider：
+### 7.2 SAA 示例
 
 ```yaml
-schema_version: strategy_data_requirements/2.0
-strategy_id: etf_momentum_return
-strategy_version: v2
+schema_version: saa_bundle_consumer/1.0
+consumer_id: saa
+protocol: saa_strategy/1.0
+output_schema: saa_alpha_signal/1.0
 
-datasets:
-  - logical_name: market.etf.daily
-    schema_version: market_etf_daily/1.0
-    fields: [close, amount]
-    required: true
-    lookback_sessions: 61
-    adjustment: none
-    known_at_policy: T_close_confirmed
+entry_point:
+  group: short_alpha_admission.strategies
+  name: short_reversal_v1
 
-  - logical_name: master.instrument.pit
-    schema_version: instrument_master/1.0
-    fields: [security_code, listing_date, delisting_date, asset_type,
-             sleeve, tracking_index_id, clone_group_id]
-    required: true
-    known_at_policy: effective_interval
+semantics:
+  result_kind: event_alpha
+  entry_timing: next_trade_day
+  holding_model: fixed_horizon
+  hold_days: 5
+  tranche_accounting_owner: saa_runtime
 
-factors:
-  - factor_id: trailing_return
-    factor_version: 1.0.0
-    required: true
-
-pit:
-  allow_future_rows: false
-  require_timezone: true
-  require_effective_interval: true
+fixture:
+  path: fixtures/saa_smoke
+  expected_output: expected_signal.parquet
 ```
 
-运行平台负责把逻辑数据映射到固定 `DataRelease`，验证 schema、字段、覆盖、单位、时区、PIT 和 fingerprint，
-再生成只读 `StrategyDataView`。策略和 Adapter 均不得：
+共享验证器只检查：
 
-- 自行调用 AKShare、Tushare、JQData 或券商 API；
-- 从环境变量猜测数据目录；
-- 读取未声明字段；
-- 用空值、零值或未来值补齐必需数据；
-- 绕过 Data Release 读取可变缓存。
+- 文件存在；
+- 通用字段合法；
+- Schema 版本已登记；
+- entry point 声明与 Wheel 元数据一致；
+- fixture 路径已进入 Manifest。
 
-## 9. 统一运行协议
+ETF/SAA 自己检查字段的业务含义，不把消费者语义塞进共享包。
 
-目标 `strategy-contracts` 包只包含稳定值对象、schema、validator 和 hash 工具，不依赖具体研究或交易项目。
+## 8. 身份、版本和摘要
 
-### 9.1 `StrategyRequest`
+### 8.1 唯一身份
 
-```python
-@dataclass(frozen=True)
-class StrategyRequest:
-    runtime: RuntimeSpec
-    context: DecisionContext
-    data: StrategyDataView
-    factors: FactorView
-    state: StrategyStateView
-```
-
-`DecisionContext` 至少包含：
-
-```text
-run_id
-as_of_date
-known_cutoff
-decision_at
-effective_from
-calendar_id
-timezone
-data_release_id
-mode
-seed
-```
-
-硬时间规则：
-
-```text
-max(input.known_at) <= known_cutoff <= decision_at < effective_from
-```
-
-`StrategyStateView` 是只读视图，可以按 Bundle 声明提供上一完整 Intent、策略虚拟 sleeve 当前持仓、
-上一次成功运行的版本化状态和 pending execution 摘要。它不提供任意账户写权限。
-
-策略需要更新私有状态时，在结果中返回受 schema 限制的 `state_update`，由平台在运行成功并完成 manifest 后
-原子提交。
-
-### 9.2 `StrategyRunResult`
-
-```python
-@dataclass(frozen=True)
-class StrategyRunResult:
-    status: Literal["READY", "NO_ACTION", "DATA_BLOCKED"]
-    output_kind: Literal[
-        "ALPHA_FORECAST",
-        "TARGET_PORTFOLIO",
-        "EXPOSURE_OVERLAY",
-        "SIGNAL_OBSERVATION",
-    ]
-    intent: Table | None
-    observations: Table | None
-    reason_codes: tuple[str, ...]
-    warnings: tuple[str, ...]
-    state_update: Mapping[str, JSONValue] | None
-```
-
-状态语义：
-
-| 状态 | 语义 | Intent |
-|---|---|---|
-| `READY` | 生成一份新的完整、可验证决策意图 | 必须存在；允许显式全现金目标 |
-| `NO_ACTION` | 本时点不发布新目标；保留上一合法目标/状态 | 必须为空 |
-| `DATA_BLOCKED` | 必需输入缺失、过期或 PIT 不合法 | 必须为空，运行 fail-closed |
-
-异常、超时、非法输出属于 Run `FAILED`，不能由策略伪装成第四种结果状态。
-
-空表不得自行表达“清仓”“保持不变”或“数据失败”：
-
-- 清仓：`READY + TARGET_PORTFOLIO`，完整快照为空且 `cash_target_weight=1.0`；
-- 保持：`NO_ACTION`；
-- 数据失败：`DATA_BLOCKED`。
-
-## 10. 四种输出合同
-
-### 10.1 `ALPHA_FORECAST`
-
-适用于股票多因子、短周期事件和交给 FPE 统一优化的策略。每行至少包含：
-
-```text
-strategy_id, strategy_version, bundle_id, model_sha256
-symbol, horizon, expected_return, forecast_std, confidence
-raw_score, decay_half_life_days
-max_position_weight, max_adv_fraction
-as_of, known_at, valid_until
-source_fingerprint
-```
-
-`expected_return` 必须是对应 horizon 的累计小数收益，不是百分数、年化收益或未经校准的 rank/score。
-
-### 10.2 `TARGET_PORTFOLIO`
-
-适用于 ETF 轮动、资产配置和已经拥有完整内部 allocation 语义的策略。它是一份以策略自身单位资本表达的
-完整 sleeve 目标权重快照，不是订单，也不是账户级最终目标。账户级唯一目标仍只能由 FPE 发布。
-至少包含：
-
-```text
-strategy_id, strategy_version, bundle_id, intent_id
-security_code, asset_type, target_weight
-as_of_date, known_at, decision_at, effective_from
-is_full_snapshot, cash_target_weight
-runtime_spec_hash, data_release_id, intent_hash
-```
-
-ETF 的 sleeve、tracking index、clone group 等字段作为资产域扩展列保留，不进入所有资产的通用必需列。
-
-### 10.3 `EXPOSURE_OVERLAY`
-
-适用于市场 Gate、保护层或 timing 策略，只允许表达减少风险、乘数或 veto：
-
-```text
-scope, scope_id, exposure_multiplier, gate_state
-known_at, decision_at, effective_from, valid_until
-reason_codes
-```
-
-Overlay 不得直接新增证券，不得突破批准上限，不得把被削减的资金转移给未声明标的。
-
-### 10.4 `SIGNAL_OBSERVATION`
-
-迁移期兼容输出，适用于尚未完成收益校准的 rank、事件、买卖方向或候选列表。它可以进入研究、SHADOW 和
-相似性分析，但默认不具备 FPE `OPTIMIZER_ELIGIBLE`，也不能直接生成真实订单。
-
-## 11. Bundle 与 FPE、准入系统的连接
-
-FPE 不直接 import 或执行 StrategyBundle。发布和每日运行职责固定为：
-
-```text
-发布：
-Bundle Validator / Admission
-  -> 发布绑定 bundle_digest 的 StrategyRelease
-
-每日运行：
-Strategy Runtime 先验证有效 StrategyRelease，再执行 Bundle
-  -> 生成 AlphaForecast / TargetPortfolio
-  -> FPE 同时验证 StrategyRelease、Bundle hash 和策略输出身份
-  -> 发布唯一 PortfolioRelease
-```
-
-研究和 SHADOW 可以在尚无 `ACTIVE` Release 时执行 Bundle 以积累证据，但进入正式组合决策前，必须先有
-对该 bundle digest 有效的 StrategyRelease。策略级 `TARGET_PORTFOLIO` 只能作为 sleeve 候选或预算模式输入；
-不得绕过 FPE 冒充账户 `STOCK_TARGET`。
-
-`StrategyRelease` 至少应增加：
-
-```text
-bundle_id
-bundle_digest
-output_kind
-output_schema
-approved_horizons
-approved_bounds
-approval_state
-valid_from / valid_until
-```
-
-FPE 的 `model_sha256` 在过渡期可以继续使用，但长期应明确：
-
-- `bundle_digest`：完整策略定义和实现；
-- `model_sha256`：Bundle 内某个模型制品；
-- `intent_hash`：某次策略运行的输出。
-
-三者不能互相代替。
-
-## 12. `analysis_v2` 策略适配方案
-
-### 12.1 `analysis_v2.strategies.Strategy`
-
-现有协议：
-
-```text
-generate(factor_panels, close_panel, **kwargs)
-  -> date × symbol weight matrix
-```
-
-Adapter：`analysis_v2.weight_matrix/1.0`。
-
-映射规则：
-
-1. 从 `data_requirements.yaml` 和 `FactorView` 构造声明过的 panel；
-2. 只把 `known_cutoff` 之前的数据传给来源策略；
-3. 调用锁定 `analysis_v2` wheel 中的公共 entrypoint/registry；
-4. 取 `as_of_date` 对应的最后一行，而不是可变 DataFrame 的最后一行；
-5. 校验列是规范证券代码，值有限且符合 long/short 声明；
-6. 转换为完整 `TARGET_PORTFOLIO`；
-7. 将来源 weight-row hash、Adapter 版本和转换诊断写入 observations。
-
-如果原策略把空 DataFrame 同时用于“无信号”和“清仓”，必须先在 Adapter 配置或新策略版本中消除歧义；
-Adapter 不得猜测。
-
-### 12.2 `analysis_v2.domain.etf.BaseETFStrategy`
-
-Adapter：`analysis_v2.etf_target/1.0`。
-
-来源 `TargetPortfolio` 可以直接映射到通用 `TARGET_PORTFOLIO`，但需：
-
-- 统一 `as_of/decision/execution` 字段名和时区；
-- 把 ETF 专属字段作为扩展列；
-- 去掉来源对象中的数据 Provider 和交易计划；
-- 重新按通用 canonical 规则计算 `intent_hash`；
-- 验证与 Bundle 参数、Universe、Data Release 一致。
-
-### 12.3 `analysis_v2.BaseStrategy` 及 legacy 策略
-
-`generate_signals(factor, ...)`、`run()` 或内部自行读取缓存的策略，第一阶段只允许映射为
-`SIGNAL_OBSERVATION`，用于研究和 SHADOW。
-
-升级为 `ALPHA_FORECAST` 或 `TARGET_PORTFOLIO` 前必须完成：
-
-- 明确输入数据和 PIT；
-- 消除内部路径和 Provider；
-- 固定参数与 Universe；
-- 明确空输出语义；
-- 添加确定性 fixture；
-- 给 score 做 horizon 和 expected-return 校准，或明确目标权重语义。
-
-## 13. 其他项目迁移矩阵
-
-| 来源 | 首选 Adapter/输出 | 第一阶段权限 | 迁移重点 |
-|---|---|---|---|
-| ETF admission bundles | native callable 或 `analysis_v2.etf_target` → `TARGET_PORTFOLIO` | PAPER | 拆分语义参数和 Deployment Profile，移除 ETF Runtime 强绑定 |
-| SAA 短周期策略 | `saa.event_alpha/1.0` → `ALPHA_FORECAST`；未校准时 `SIGNAL_OBSERVATION` | SHADOW/PAPER | 固定 horizon、持有/退出语义、PIT、容量和 score 校准 |
-| qsearch 候选 | `qsearch.factor_alpha/1.0` → `ALPHA_FORECAST` | RESEARCH/SHADOW | 带 trial census、factor release 和校准制品，不直接发布 production 配置 |
-| JK2BT/聚宽源码 | `jk2bt.compat/1.0` → `SIGNAL_OBSERVATION` | MIGRATION_VALIDATION | 去除平台隐式 API、全局状态和自行下单；通过 equivalence 后再原生化 |
-| 独立 Python 策略 | `python.native/1.0` | 由准入决定 | 实现统一 callable，不读取外部可变状态 |
-| 历史研究报告/V9 | 无直接运行；先形成冻结实现 | RESEARCH | 报告不是 Bundle，有效因子先进入 Factor/Alpha Release |
-
-## 14. 安全、确定性和副作用规则
-
-同一 Bundle、同一 `StrategyRequest` 必须产生相同业务结果。第一版要求：
-
-- 随机行为只使用 `DecisionContext.seed`；
-- 禁止读取当前系统时间决定策略；
-- 禁止网络访问；
-- 禁止写文件、数据库或运行状态；
-- 禁止读取未声明环境变量；
-- 禁止动态安装依赖或加载未锁定插件；
-- 禁止在策略内计算正式成交、PnL、NAV；
-- 禁止读取 paper/live 结果调节本版本参数；
-- 日志和计时可以不同，但 Intent canonical hash 必须一致。
-
-若策略确实需要持久状态，状态 schema 和更新规则必须在 Bundle 中声明，平台通过 append-only artifact 管理，
-策略自身不得原地修改状态文件。
-
-## 15. 版本规则
-
-`strategy_version` 在合同层是非空、大小写敏感的 opaque identifier。迁移既有策略时必须保留原身份，
-例如现有 `v2` 不得静默改写为 `2.0.0`。新策略推荐使用 SemVer；旧版本若要迁移到 SemVer，必须产生
-新策略版本，并通过显式 lineage/alias 指向旧身份。
-
-以下变化必须升级策略版本并产生新 Bundle：
-
-- 公式、模型、特征、因子方向或组合权重；
-- 参数、阈值、窗口、Top-K；
-- Universe、过滤、去重；
-- Gate、持有期、调仓、退出；
-- 输出 kind、horizon、score/expected-return 语义；
-- decision/effective 时间语义；
-- 影响历史输出的 bug 修复；
-- Adapter 映射发生业务语义变化。
-
-为避免争议，第一版建议任何代码变化均升级 patch version。等价重打包只用于修复构建系统，
-不用于绕过策略版本。
-
-## 16. Validator 与 Registry 验收
-
-Bundle Validator 至少执行：
-
-1. schema version 和必需文件检查；
-2. `strategy_id + version` 在所有文件中一致；
-3. manifest path/size/hash 全量重算；
-4. wheel、distribution、version 和 entrypoint 一致；
-5. dependency lock 和 adapter lock 完整；
-6. 禁止路径、凭据、可变缓存和逃逸 symlink；
-7. Parameters 与 Card 声明一致；
-8. Data Requirements 可映射到 Data Catalog；
-9. output kind/schema 与 Card、entrypoint 声明一致；
-10. isolated environment import smoke；
-11. smoke fixture 执行和 canonical output diff；
-12. 重复执行结果的 intent hash 相同；
-13. 注入未来行、缺字段、过期数据时正确 `DATA_BLOCKED`；
-14. 空目标、无动作和数据阻断三种语义不混淆；
-15. 外部 Profile 尝试覆盖语义参数时拒绝编译 RuntimeSpec。
-
-Registry 主键固定为：
+策略版本的唯一制品身份为：
 
 ```text
 (strategy_id, strategy_version, bundle_digest)
 ```
 
-同一 `strategy_id + version` 发现多个 digest 时必须阻断，不按目录顺序或安装顺序猜测。
+Registry 规则：
 
-## 17. 最小跨项目 Contract Tests
+- 同一 `strategy_id + strategy_version` 只能对应一个 `bundle_digest`；
+- 若摘要不同，必须拒绝覆盖并要求发布新版本；
+- Registry 存储并绑定完整摘要，不能只存策略名；
+- 运行时启动时重新计算摘要，和准入记录不一致则拒绝加载。
 
-第一批必须选择两个黄金 Bundle：
+### 8.2 版本规则
 
-1. ETF：`etf_momentum_return`，输出 `TARGET_PORTFOLIO`；
-2. 股票：从 `analysis_v2.strategies.Strategy` 选择一个无内部 I/O 的简单策略，输出
-   `TARGET_PORTFOLIO` 或经固定校准输出 `ALPHA_FORECAST`。
+兼容现有 ETF 的 `v1`、`v2` 等字符串，`strategy_version` 在规范层先定义为不可变字符串；新策略推荐 SemVer。
 
-共同测试：
+以下变化必须发布新策略版本：
 
-- source implementation → Adapter → 通用 Intent 的固定 fixture；
-- Card、Parameters、Requirements、entrypoint 任一 hash 漂移均阻断；
-- 同一 Data Release 重放结果一致；
-- `known_at > decision_at` 阻断；
-- profile 只收紧风险时可运行，覆盖 lookback/top-k/rebalance 时阻断；
-- 从源码工作树运行与安装 wheel 运行结果一致，但 forward 只接受 wheel；
-- Bundle 输出能被对应 StrategyRelease 引用；
-- FPE 能验证策略 ID/version/bundle/model/horizon，不 import 策略代码。
+- 信号、权重或排序逻辑改变；
+- 因子定义或窗口改变；
+- 默认语义参数改变；
+- 输出含义改变；
+- 数据需求改变并可能影响结果；
+- Adapter 改变并影响结果。
 
-## 18. 分阶段实施顺序
+只调整说明文字且不影响运行结果时，可以保持策略版本，但会产生新的 Bundle 摘要。已通过准入的旧回执仍不适用于新摘要。
 
-### Phase 0：冻结合同
+## 9. 参数与部署配置边界
 
-- 评审本文并把 `strategy_bundle/1.0-draft` 冻结为 `1.0`；
-- 明确四种输出 kind 是否全部进入 v1；
-- 选择第一只 `analysis_v2` 股票策略作为黄金迁移样本。
+### 9.1 必须进入 Bundle 的参数
 
-### Phase 1：建立 `strategy-contracts`
+会改变策略经济语义或输出的参数必须放入 `parameters.yaml`，例如：
 
-- 创建独立轻量包；
-- 实现 dataclass/schema、canonical JSON、hash、Validator；
-- 不实现数据下载、研究、准入、组合、执行和报告。
+- 因子名和组合方式；
+- 回看窗口；
+- Universe 规则；
+- top-k 或阈值；
+- 再平衡规则；
+- 持有期；
+- 信号门控；
+- 风险预算算法；
+- 缺失值策略。
 
-### Phase 2：迁移 ETF 黄金 Bundle
+### 9.2 可以留在部署 Profile 的参数
 
-- 以现有 ETF 四件套为输入；
-- 将信号参数从 Profile 移到 `parameters.yaml`；
-- 把 ETF 专属 `StrategyRequest` 包装成通用协议；
-- 构建安装 wheel、MANIFEST 和 smoke fixture；
-- 保持现有 Intent 结果在明确容差内一致。
+平台部署相关参数可以位于 Bundle 外，例如：
 
-### Phase 3：迁移 `analysis_v2` 黄金策略
+- 分配给策略的资本；
+- paper/live 模式；
+- 启停日期；
+- 日志、告警和资源限额；
+- 输出目录；
+- 数据源实例映射；
+- 平台允许的风险上限。
 
-- 实现 `analysis_v2.weight_matrix/1.0` Adapter；
-- 固定 `analysis_v2` wheel/API/hash；
-- 证明同一 Data Release 下来源权重和通用 Intent 等价；
-- 禁止 Adapter 读取相邻缓存和私有模块。
+部署 Profile 可以收紧风险，不能暗中覆盖 Bundle 的策略语义参数。否则回测、准入和线上运行将不再指向同一个策略版本。
 
-### Phase 4：接入 SAA 和 FPE
+## 10. 数据需求边界
 
-- SAA/统一 strategy runtime 从 Bundle Registry 发现策略；
-- StrategyRelease 绑定 Bundle digest；
-- FPE 校验 Bundle identity，但不执行 Bundle；
-- 旧 Card/Registry 只读兼容，停止新策略使用旧入口。
+`data_requirements.yaml` 只声明逻辑数据需求，不包含本机路径或供应商密钥。
 
-### Phase 5：批量迁移与下线旧入口
+示例：
 
-- ETF、SAA、qsearch 候选按 family 分批迁移；
-- JK2BT 只作为迁移验证工具；
-- 所有旧项目停止复制 strategy source；
-- 达到双跑和回放门槛后删除可写旧 Registry，只保留历史读取。
+```yaml
+schema_version: strategy_data_requirements/1.0
+datasets:
+  - logical_name: adjusted_close
+    frequency: daily
+    fields: [close]
+    point_in_time: true
+    minimum_history_bars: 252
+  - logical_name: trade_calendar
+    frequency: daily
+    fields: [is_trade_day]
+```
+
+职责划分：
+
+- 共享验证器检查结构、字段和引用完整性；
+- ETF/SAA 把逻辑数据名映射到各自 DataView；
+- ETF/SAA 检查数据覆盖、可用时点和未来数据泄漏；
+- 策略代码不能自行连接数据库、读取工作站绝对路径或下载数据；
+- 需要网络能力时必须声明，并由目标平台决定是否拒绝。
+
+## 11. 两类回执
+
+### 11.1 `BundleValidationReceipt`
+
+共享静态验证器生成：
+
+```json
+{
+  "schema_version": "bundle_validation_receipt/1.0",
+  "strategy_id": "etf_momentum_return",
+  "strategy_version": "2.0.0",
+  "bundle_digest": "sha256:...",
+  "validator": {
+    "distribution": "strategy-bundle-contracts",
+    "version": "1.0.0"
+  },
+  "status": "PASS",
+  "checks": {
+    "structure": "PASS",
+    "schemas": "PASS",
+    "identity": "PASS",
+    "manifest": "PASS",
+    "package_metadata": "PASS",
+    "dependencies": "PASS",
+    "security_declarations": "PASS"
+  },
+  "validated_at": "2026-09-10T00:00:00Z"
+}
+```
+
+### 11.2 `ConsumerIntegrationReceipt`
+
+ETF 或 SAA 生成：
+
+```json
+{
+  "schema_version": "consumer_integration_receipt/1.0",
+  "consumer_id": "etf",
+  "consumer_runtime_version": "etf-strategy-admission/2.3.0",
+  "strategy_id": "etf_momentum_return",
+  "strategy_version": "2.0.0",
+  "bundle_digest": "sha256:...",
+  "status": "PASS",
+  "checks": {
+    "install": "PASS",
+    "entry_point": "PASS",
+    "fixture_run": "PASS",
+    "output_contract": "PASS",
+    "point_in_time": "PASS",
+    "determinism": "PASS",
+    "equivalence": "PASS"
+  },
+  "validated_at": "2026-09-10T00:00:00Z"
+}
+```
+
+注意：
+
+- 两种回执都绑定 `bundle_digest`；
+- 回执不是永久信任，平台必须重新核对摘要；
+- 平台应维护允许的验证器版本范围；
+- `ConsumerIntegrationReceipt` 不是策略上线批准，也不等于 PAPER 或 ACTIVE；
+- 生命周期批准仍由 ETF/SAA 自己管理。
+
+## 12. ETF 接入设计
+
+ETF 项目固定依赖共享包，例如：
+
+```toml
+dependencies = [
+  "strategy-bundle-contracts==1.0.*"
+]
+```
+
+ETF 注册流程：
+
+```text
+发现 bundle.yaml
+  → validate_bundle（不 import 策略）
+  → 校验 BundleValidationReceipt
+  → 读取 consumers/etf.yaml
+  → 隔离安装 Wheel
+  → ETF entry point 加载
+  → ETF Request + DataView 夹具执行
+  → TargetPortfolioIntent 校验
+  → 时点 / 确定性 / 新旧等价性测试
+  → 生成 ETF ConsumerIntegrationReceipt
+  → 写入 ETF Registry
+```
+
+ETF 现有能力继续保留：
+
+- `StrategyRequest`；
+- `IntentBuildResult`；
+- `TargetPortfolioIntent`；
+- ETF Strategy Card 扩展字段；
+- 数据视图和日历；
+- 组合与会计；
+- 准入、评审、paper trading 和生命周期。
+
+对 `etf-strategy-admission` 现有策略的迁移：
+
+1. 保留现有 `strategy.yaml` 和 `data_requirements.yaml`；
+2. 增加 `bundle.yaml`、`parameters.yaml`、`consumers/etf.yaml` 和 `MANIFEST.json`；
+3. 将会改变结果的 Profile 参数迁入 `parameters.yaml`；
+4. 将现有 Python 模块打成 Wheel，并声明 entry point；
+5. Registry 不再把“发现 `strategy.yaml`”当作可用；
+6. 先把 `etf_momentum_return/v2` 建成 ETF golden bundle。
+
+## 13. SAA 接入设计
+
+SAA 项目同样固定依赖共享包：
+
+```toml
+dependencies = [
+  "strategy-bundle-contracts==1.0.*"
+]
+```
+
+SAA 注册流程：
+
+```text
+发现 bundle.yaml
+  → validate_bundle（不 import 策略）
+  → 校验 BundleValidationReceipt
+  → 读取 consumers/saa.yaml
+  → 隔离安装 Wheel
+  → SAA entry point 加载
+  → SAA 数据与事件夹具执行
+  → SAA Alpha/Signal 输出校验
+  → T+1 / 持有期 / 分层批次 / 确定性测试
+  → 生成 SAA ConsumerIntegrationReceipt
+  → 写入 SAA Registry
+```
+
+SAA 继续拥有：
+
+- Alpha/Signal 输出协议；
+- T+1 进入规则；
+- 固定持有期、分层批次和退出规则；
+- FPE 输入转换；
+- 短周期组合与执行约束；
+- 准入、评审、paper trading 和生命周期。
+
+第一个 SAA golden bundle 应选择当前信息最完整、外部副作用最少的策略。策略内部若包含数据库连接、文件写入或可变全局状态，应先通过 Adapter 移到 SAA Runtime 边界。
+
+## 14. 从 `analysis_v2` 和其他项目迁移
+
+`analysis_v2` 不需要依赖 `strategy-bundle-contracts`，除非希望直接使用官方 Builder。
+
+推荐迁移流程：
+
+```text
+研究项目中的策略
+  → 冻结代码与语义参数
+  → 确定目标消费者（ETF 或 SAA）
+  → 编写目标平台 Adapter
+  → 打包策略 Wheel / Adapter Wheel
+  → strategy-bundle build
+  → 共享静态验证
+  → 目标平台动态验证
+  → 进入目标 Registry
+```
+
+适配原则：
+
+| 来源形态 | 目标 | 处理方式 |
+|---|---|---|
+| `analysis_v2 Strategy.generate(...) -> date×symbol weights` | ETF | Adapter 选择请求日期权重，转换为 ETF TargetPortfolioIntent |
+| `analysis_v2` 短周期事件或分数输出 | SAA | Adapter 转换为 SAA Signal/Alpha，并显式声明时点与持有规则 |
+| 旧 ETF 模块 | ETF | 保留算法，实现 ETF entry point，补齐 Bundle 元数据 |
+| 独立研究脚本 | ETF/SAA | 先移除脚本式 I/O 和全局状态，再封装为可加载实现 |
+
+Adapter 属于目标消费者集成层。共享验证器不得为 `analysis_v2`、qsearch、JK2BT 等来源项目增加特例。
+
+## 15. 何时验证，何时运行
+
+| 阶段 | 共享静态验证 | 平台动态夹具 | 正常策略运行 |
+|---|---:|---:|---:|
+| 构建 Bundle | 必须 | 否 | 否 |
+| ETF/SAA 首次接入 | 必须 | 必须 | 否 |
+| Bundle 任一字节变化 | 必须重跑 | 必须重跑 | 否 |
+| 平台运行时升级 | 摘要复核 | 按兼容策略重跑 | 否 |
+| 每日 paper/live 启动 | 摘要与回执快速复核 | 不必全量重跑 | 必须 |
+| 定期回归 | 可复核 | 必须 | 可并行 |
+
+每日运行不需要第三套 StrategyBundle Runtime。ETF 或 SAA 在启动前只做快速门禁：
+
+1. 重新计算 Bundle 摘要；
+2. 确认静态回执和平台回执都为 PASS；
+3. 确认回执版本在允许范围；
+4. 确认 Registry 状态允许运行；
+5. 然后由本平台运行时执行策略。
+
+## 16. 强制门禁位置
+
+规范要真正生效，至少需要四道代码门禁。
+
+### 16.1 Builder 门禁
+
+无法生成完整 Manifest、依赖锁和消费者声明时，构建失败。
+
+### 16.2 CI 门禁
+
+ETF/SAA 仓库中的 Bundle 或引用版本变化时，CI 必须运行：
+
+- 共享静态验证；
+- 对应消费者的动态夹具；
+- 确定性与输出 Schema 测试；
+- 迁移策略的新旧等价性测试。
+
+### 16.3 Registry 门禁
+
+Registry 的写接口必须同时要求：
+
+- Bundle 摘要；
+- PASS 的 `BundleValidationReceipt`；
+- 本消费者 PASS 的 `ConsumerIntegrationReceipt`。
+
+不能提供“管理员跳过验证后直接注册”的普通入口。紧急豁免若未来确需支持，应是单独的审计流程，并默认禁止进入实盘。
+
+### 16.4 Runtime 门禁
+
+ETF/SAA Runtime 加载策略前核对：
+
+- Bundle 摘要与 Registry 一致；
+- 两类回执仍适用；
+- 策略状态允许运行；
+- 目标消费者与当前 Runtime 匹配。
+
+这道门禁用于阻止“注册后文件被替换”。
+
+通用的回执核对和 Adapter 调用骨架已经落在 `quant_core.runtime`。SAA 通过
+`short_alpha_admission.runtime` 装配它，但 SAA 的 Signal、T+1、持有期和分层批次逻辑
+仍由 SAA 自己实现。ETF 通过对应的 `etf_strategy_admission.runtime` 装配同一个薄内核。
+这样共享的是 fail-closed 入口，不是业务运行协议。
+
+## 17. 测试要求
+
+### 17.1 共享包测试
+
+- 完整 Bundle 通过；
+- 缺文件、额外未登记文件失败；
+- 摘要不一致失败；
+- Wheel 元数据与声明不一致失败；
+- entry point 不存在失败；
+- 未锁定依赖失败；
+- 绝对路径、疑似凭据和越权能力失败；
+- 同版本不同摘要冲突失败；
+- 测试证明验证器不会 import 或执行策略模块。
+
+### 17.2 ETF 测试
+
+- `etf_momentum_return/v2` golden bundle；
+- ETF entry point 加载；
+- 固定 DataView 生成预期 Intent；
+- 权重、现金、时点和可交易性校验；
+- 两次运行输出完全一致；
+- Bundle 不合规时 Registry 拒绝；
+- 缺 ETF 平台回执时 Runtime 拒绝。
+
+### 17.3 SAA 测试
+
+- 至少一个 SAA golden bundle；
+- SAA entry point 加载；
+- 固定夹具生成预期 Signal/Alpha；
+- T+1、持有期和批次语义校验；
+- 两次运行输出完全一致；
+- Bundle 不合规时 Registry 拒绝；
+- 缺 SAA 平台回执时 Runtime 拒绝。
+
+## 18. 实施顺序
+
+### Phase 0：冻结规范
+
+- 评审本文档；
+- 确定共享包正式名称；
+- 确定 ETF 与 SAA 第一版消费者 Schema；
+- 选择 ETF、SAA 各一个 golden strategy。
+
+### Phase 1：共享包 MVP
+
+实现：
+
+- 基础模型和 Schema；
+- Canonical serialization；
+- Manifest 与 Bundle digest；
+- Builder；
+- 静态 Validator；
+- Receipt；
+- CLI 与单元测试。
+
+### Phase 2：ETF 接入
+
+- ETF 增加共享依赖；
+- 改造 Registry 为双回执门禁；
+- 增加 ETF 动态验证器；
+- 迁移 `etf_momentum_return/v2`；
+- 验证 shadow/paper 全链路。
+
+### Phase 3：SAA 接入
+
+- SAA 增加共享依赖；
+- 增加 SAA consumer schema 和动态验证器；
+- 改造 Registry 为双回执门禁；
+- 迁移第一个短周期 golden strategy；
+- 验证 shadow/paper 全链路。
+
+### Phase 4：批量迁移
+
+- 从 `analysis_v2`、旧 ETF 和其他研究项目提取策略；
+- 为目标平台编写 Adapter；
+- 批量构建和验证 Bundle；
+- 逐步关闭直接 import 研究仓库策略的旧路径。
 
 ## 19. 第一版明确不做
 
-- 不把 StrategyBundle 做成远程微服务；
-- 不允许 Bundle 直连券商；
-- 不统一所有研究框架内部类；
-- 不在 Bundle Validator 中判断策略是否赚钱；
-- 不把完整研究、回测、paper 或 live 数据复制进 Bundle；
-- 不允许生成订单作为策略输出；
-- 不支持运行时任意参数覆盖；
-- 不承诺 JK2BT/聚宽脚本未经原生化即可进入 paper/live；
-- 不把 Factor Release、StrategyRelease、PortfolioRelease 合并成一个“大 manifest”。
+- 不建立统一策略运行时；
+- 不统一 ETF 和 SAA 的策略输入输出；
+- 不把回测引擎放进共享包；
+- 不把 FPE 放进共享包；
+- 不处理订单、账户和券商；
+- 不建设跨平台万能 Adapter；
+- 不允许验证器执行 Bundle 代码；
+- 不用 StrategyBundle 回执替代准入评审和 paper trading。
 
 ## 20. 完成定义
 
-StrategyBundle v1 只有在以下条件同时满足时才算落地：
+第一版完成应满足：
 
-- 一个 ETF 策略和一个 `analysis_v2` 股票策略由同一个 Registry 发现；
-- 两者都通过同一个 `StrategyRequest -> StrategyRunResult` 调用面运行；
-- Runtime 不包含任何来源项目特判；
-- 所有输入来自固定 Data Release 和声明过的 Factor Release；
-- Bundle 可在隔离环境安装、验证、执行和重放；
-- semantic Profile override 被阻断；
-- Bundle、StrategyRelease、FPE 输入和最终 Intent 的身份/hash 可以完整追踪；
-- paper/live 路径不读取研究工作树；
-- 旧策略输出与迁移输出的差异有固定 fixture 和可解释报告。
+1. 独立 `strategy-bundle-contracts` 包可以构建和静态验证 Bundle；
+2. 静态验证过程不 import、不执行策略；
+3. ETF 和 SAA 都固定依赖该包；
+4. 两个平台都只能注册双回执通过的 Bundle；
+5. ETF 和 SAA 各有一个 golden bundle；
+6. `analysis_v2` 的至少一个策略可通过 Adapter 进入 ETF 或 SAA；
+7. 修改 Bundle 任一受保护文件后，旧回执失效；
+8. 两个平台保留自己的 Runtime，并持续 paper trading；
+9. 没有第三套统一 StrategyBundle Runtime。
 
-达到这些条件后，`StrategyBundle` 才真正成为各项目之间的稳定边界，而不只是另一种策略目录模板。
+---
+
+一句话边界：
+
+> StrategyBundle 统一的是“策略如何被交付、识别和证明合规”，不是“策略如何运行”；ETF 和 SAA 必须依赖同一套合规门禁，但分别用自己的运行时验证和执行。
