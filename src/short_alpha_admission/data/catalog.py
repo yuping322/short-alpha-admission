@@ -204,6 +204,8 @@ def _missing_required_columns(
         return [f"schema_unreadable:{paths[0].name}"]
     if logical_name == "daily_basic.turnover_rate_f" and ("turnover_rate_f" in columns or "turnover_rate" in columns):
         expected = expected - {"turnover_rate_f"}
+    if logical_name == "lhb_detail_summary" and {"trade_date", "stock_code"}.issubset(columns):
+        expected = expected - {"上榜日", "代码"}
     return [f"missing_column:{column}" for column in sorted(expected - columns)]
 
 
@@ -428,7 +430,12 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
             # card must carry the assumption, and the release must retain a
             # WARN rather than pretending the timestamp was proven.
             assumption_only = {
-                "lhb_detail_summary", "fina_indicator", "fina.indicator", "st_flags_pit",
+                "lhb_detail_summary",
+                "fina_indicator",
+                "fina.indicator",
+                "st_flags_pit",
+                "universe_csi1000_pit",
+                "universe.csi1000_pit",
             }
             status = "WARN" if name in assumption_only else "BLOCK"
             if "pit_publish_timestamp_unavailable" not in issues:

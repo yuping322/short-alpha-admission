@@ -927,7 +927,12 @@ def run_paper_daily(
     idempotent.
     """
     run_id = validate_run_id(run_id)
-    specs = resolve_registry(project_root, strategy_ids)
+    effective_strategy_ids = (
+        [row.strategy_id for row in config.allocations if row.enabled]
+        if strategy_ids is None and config is not None
+        else strategy_ids
+    )
+    specs = resolve_registry(project_root, effective_strategy_ids)
     base_config, config, weights, cards, configured_entry_model, states, resolved_profile, portfolio_release = _paper_context(
         project_root, specs, weights_text, profile_path, config, portfolio_release_path, trade_date,
     )

@@ -534,3 +534,75 @@ def test_run_daily_catchup_sorts_and_deduplicates_trade_cal(tmp_path: Path, monk
         portfolio_release_path=tmp_path / "r.json", portfolio_approval_path=tmp_path / "a.json",
     )
     assert visited == ["2026-09-09", "2026-09-10"]
+
+
+def test_catalog_accepts_normalized_lhb_and_monthly_csi1000_pit(tmp_path: Path) -> None:
+    from short_alpha_admission.data.catalog import snapshot_sources
+
+    lhb_dir = tmp_path / "data" / "daily_refresh" / "lhb_detail_summary"
+    lhb_dir.mkdir(parents=True)
+    pd.DataFrame({
+        "stock_code": ["000001.SZ"],
+        "trade_date": pd.to_datetime(["2026-12-02"]),
+        "net_buy_cny": [1_000_000.0],
+    }).to_parquet(lhb_dir / "trade_date=2026-12-02.parquet", index=False)
+
+    pit_path = tmp_path / "data" / "tushare" / "index_weight" / "csi1000_pit.parquet"
+    pit_path.parent.mkdir(parents=True)
+    pd.DataFrame({
+        "snapshot_date": pd.to_datetime(["2026-11-30"]),
+        "stock_code": ["000001.SZ"],
+        "weight": [0.1],
+    }).to_parquet(pit_path, index=False)
+
+    class _Card:
+        data_sources = [
+            {"logical_name": "lhb_detail_summary", "known_at": "T_after_close_assumed"},
+            {"logical_name": "universe.csi1000_pit", "known_at": "T_after_close"},
+        ]
+
+    class _Provider:
+        carry_forward_sources = {"lhb_detail_summary", "universe.csi1000_pit"}
+
+        def source_files(self, name: str):
+            return [lhb_dir / "trade_date=2026-12-02.parquet"] if name == "lhb_detail_summary" else [pit_path]
+
+        def source_required_columns(self, name: str):
+            return {"上榜日", "代码"} if name == "lhb_detail_summary" else {"snapshot_date", "stock_code", "weight"}
+
+        def published_at(self, _name: str):
+            return None
+
+    snaps = {s.logical_name: s for s in snapshot_sources(tmp_path, [_Card()], "2026-12-02", "2026-12-02", provider=_Provider())}
+    assert snaps["lhb_detail_summary"].status == "WARN"
+    assert not any(issue.startswith("missing_column:") for issue in snaps["lhb_detail_summary"].issues)
+    assert snaps["universe.csi1000_pit"].status == "WARN"
+    assert "pit_publish_timestamp_unavailable" in snaps["universe.csi1000_pit"].issues
+
+
+def test_run_due_session_passes_enabled_runtime_roster(tmp_path: Path, monkeypatch) -> None:
+    from short_alpha_admission.plugins.configs import run_config
+    from short_alpha_admission.workflows.paper import run_due_session
+
+    captured: dict[str, object] = {}
+
+    def fake_run_paper_daily(**kwargs):
+        captured.update(kwargs)
+        return tmp_path / "session"
+
+    monkeypatch.setattr("short_alpha_admission.workflows.paper.run_paper_daily", fake_run_paper_daily)
+    app = default_app_config(tmp_path)
+    cfg = run_config("unified_portfolio_v1", project_root=PROJECT_ROOT)
+    subset = tuple(
+        replace(row, enabled=(row.strategy_id == "small_cap_div_lowvol"))
+        for row in cfg.allocations
+        if row.strategy_id in {"small_cap_div_lowvol", "limit_up_leader_v1"}
+    )
+    runtime = replace(cfg, allocations=subset)
+    run_due_session(
+        project_root=PROJECT_ROOT, app=app, runtime=runtime,
+        profile_id=app.daily.portfolio_profile, book_id="smoke_book",
+        trade_date="2026-12-02", activation_policy={},
+    )
+    assert captured["strategy_ids"] == ["small_cap_div_lowvol"]
+
