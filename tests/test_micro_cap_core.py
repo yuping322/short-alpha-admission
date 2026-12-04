@@ -115,6 +115,15 @@ class TestHasMinHistory:
         result = _has_min_listing_history(panel, min_days=3)
         assert result.tolist() == [False, False, True, True, True]
 
+    def test_uses_pit_list_date_when_available(self):
+        panel = pd.DataFrame({
+            "stock_code": ["old", "new"],
+            "trade_date": [pd.Timestamp("2026-03-02"), pd.Timestamp("2026-03-02")],
+            "list_date": ["20200101", "20260115"],
+        })
+        result = _has_min_listing_history(panel, min_days=240)
+        assert result.tolist() == [True, False]
+
 
 class TestBuildMicroCapCore:
     def test_default_build(self, mock_provider, project_root):

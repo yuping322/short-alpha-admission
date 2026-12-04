@@ -741,3 +741,43 @@ def test_bulk_prefill_namechange_populates_missing_stocks(tmp_path: Path) -> Non
     assert pro.calls < 20
     assert _valid_namechange_history(out_dir / "sz_000001.parquet")
     assert _valid_namechange_history(out_dir / "sh_600000.parquet")
+
+
+def test_fina_indicator_refresh_uses_vip_bulk_fastpath(tmp_path: Path) -> None:
+    master_dir = tmp_path / "tushare" / "stock_basic"
+    master_dir.mkdir(parents=True)
+    pd.DataFrame({
+        "stock_code": ["sz.000001", "sh.600000"],
+        "list_date": ["20100101", "20100101"],
+        "delist_date": [None, None],
+    }).to_parquet(master_dir / "static.parquet", index=False)
+
+    class VipPro:
+        vip_calls = 0
+        per_stock_calls = 0
+
+        def fina_indicator_vip(self, *, period, **_kwargs):
+            self.vip_calls += 1
+            if period == "20260630":
+                return pd.DataFrame({
+                    "ts_code": ["000001.SZ", "600000.SH"],
+                    "ann_date": ["20260801", "20260802"],
+                    "end_date": ["20260630", "20260630"],
+                    "roe_waa": [11.2, 9.8],
+                    "netprofit_yoy": [15.0, 22.5],
+                    "ocf_to_profit": [1.1, 0.95],
+                })
+            return pd.DataFrame()
+
+        def fina_indicator(self, **_kwargs):
+            self.per_stock_calls += 1
+            raise AssertionError("per-stock fina_indicator should not be called when VIP succeeds")
+
+    pro = VipPro()
+    payload = refresh_fina_indicator(pro, tmp_path, "2026-08-12", sleep_seconds=0)
+    assert payload["status"] == "PASS"
+    assert pro.vip_calls > 0
+    assert pro.per_stock_calls == 0
+    assert (tmp_path / "tushare" / "fina_indicator" / "sz_000001.parquet").is_file()
+    assert (tmp_path / "tushare" / "fina_indicator" / "sh_600000.parquet").is_file()
+

@@ -116,11 +116,9 @@ def build_pead_profit_gap(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    rebalance_mask = _cyclical_rebalance_mask(panel["trade_date"], start)
-    panel = panel[rebalance_mask].copy()
-    if panel.empty:
-        return pd.DataFrame(), pd.DataFrame()
-
+    # Evaluate earnings profit-gap events on every trading day rather than only
+    # every 30th day from ``start`` (which depended on backtest start date and
+    # silently missed earnings gaps occurring on the other 29 trading days).
     profit_ok = pd.to_numeric(panel["netprofit_yoy"], errors="coerce") > MIN_NETPROFIT_YOY_PCT
     eligible = panel["gap_up"] & profit_ok
     candidates = panel[eligible].copy()

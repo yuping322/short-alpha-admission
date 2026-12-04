@@ -115,6 +115,82 @@ def _write_empty_marker(path: Path) -> None:
     os.replace(temporary, path)
 
 
+def _quarter_periods(start_ts: pd.Timestamp, end_ts: pd.Timestamp) -> list[str]:
+    """Return YYYYMMDD quarter-end reporting periods covering [start_ts, end_ts]."""
+    periods: list[str] = []
+    for year in range(start_ts.year, end_ts.year + 1):
+        for suffix in ("0331", "0630", "0930", "1231"):
+            dt = pd.Timestamp(f"{year}{suffix}")
+            if start_ts <= dt <= end_ts:
+                periods.append(f"{year}{suffix}")
+    return periods
+
+
+def _bulk_prefill_fina_indicator(
+    pro: object,
+    output_dir: Path,
+    data_stage: Path,
+    empty_stage: Path,
+    codes: list[str],
+    target: pd.Timestamp,
+) -> bool:
+    """Populate staged fina_indicator files via period-chunked fina_indicator_vip (~8 calls vs 5,900)."""
+    vip_fn = getattr(pro, "fina_indicator_vip", None)
+    if not callable(vip_fn):
+        return False
+    periods = _quarter_periods(target - pd.Timedelta(days=750), target)
+    if not periods:
+        return False
+    frames: list[pd.DataFrame] = []
+    for period in periods:
+        incoming = None
+        for attempt in range(3):
+            try:
+                incoming = vip_fn(period=period, fields=FINA_FIELDS)
+                break
+            except Exception:
+                if attempt == 2:
+                    return False
+                time.sleep(float(attempt + 1))
+        if isinstance(incoming, pd.DataFrame) and not incoming.empty:
+            frames.append(incoming)
+    if not frames:
+        return False
+    combined = pd.concat(frames, ignore_index=True)
+    if "ts_code" not in combined.columns:
+        return False
+    combined["stock_code"] = combined["ts_code"].map(normalize_stock_code)
+    code_set = set(codes)
+    combined = combined.loc[combined["stock_code"].isin(code_set)].copy()
+    grouped = {
+        str(code): grp for code, grp in combined.groupby("stock_code", sort=False)
+    }
+    for code in codes:
+        stem = code.replace(".", "_")
+        staged_path = data_stage / f"{stem}.parquet"
+        empty_path = empty_stage / f"{stem}.empty"
+        if staged_path.is_file() or empty_path.is_file():
+            continue
+        raw = grouped.get(code)
+        if raw is None or raw.empty:
+            _write_empty_marker(empty_path)
+            continue
+        normalised = _normalise_fina(raw.drop(columns=["stock_code"], errors="ignore"), code)
+        if normalised.empty:
+            _write_empty_marker(empty_path)
+            continue
+        output_path = output_dir / f"{stem}.parquet"
+        if output_path.is_file():
+            existing = pd.read_parquet(output_path)
+            normalised = _normalise_fina(
+                pd.concat([existing, normalised], ignore_index=True), code,
+            )
+        temporary = staged_path.with_suffix(staged_path.suffix + ".writing")
+        normalised.to_parquet(temporary, index=False)
+        os.replace(temporary, staged_path)
+    return True
+
+
 def _refresh_fina_indicator_locked(
     pro: object,
     data_root: Path,
@@ -164,6 +240,13 @@ def _refresh_fina_indicator_locked(
     if completed_before:
         print(
             f"fina_indicator refresh resume: completed={completed_before}/{len(codes)}",
+            flush=True,
+        )
+    if completed_before < len(codes) and _bulk_prefill_fina_indicator(
+        pro, output_dir, data_stage, empty_stage, codes, target,
+    ):
+        print(
+            f"fina_indicator VIP bulk refresh completed={len(codes)}/{len(codes)}",
             flush=True,
         )
     queried = 0

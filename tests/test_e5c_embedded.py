@@ -305,7 +305,7 @@ class TestComputeEmbeddedFactors:
         expected = result.groupby("trade_date", group_keys=False)["ret_20d"].transform(
             lambda values: zscore(values.fillna(0)),
         )
-        assert result["factor_basis_mom_ic"].equals(expected)
+        assert np.allclose(result["factor_basis_mom_ic"], expected, atol=1e-12)
 
 
 # ── Tests: Factor formula correctness (方向五+六) ────────────────────────────
@@ -369,12 +369,23 @@ class TestFactorFormulaCorrectness:
         diff = (signal["factor_vol_ic"] + signal["factor_basis_mtrend_lowvol"]).abs()
         assert diff.max() < 1e-12, f"vol_ic alias max diff: {diff.max()}"
 
-    def test_iv_lowvol_50_is_alias(self, synthetic_panel: pd.DataFrame) -> None:
-        """factor_iv_lowvol_50 is an alias for factor_basis_mtrend_lowvol."""
+    def test_iv_lowvol_50_formula(self, synthetic_panel: pd.DataFrame) -> None:
+        """factor_iv_lowvol_50 computes true 50-day low-volatility z-score distinct from mtrend_lowvol."""
         result = _compute_embedded_factors(synthetic_panel)
-        signal = result[result["trade_date"] >= pd.Timestamp("2024-01-25")]
-        diff = (signal["factor_iv_lowvol_50"] - signal["factor_basis_mtrend_lowvol"]).abs()
-        assert diff.max() < 1e-12, f"iv_lowvol_50 alias max diff: {diff.max()}"
+        p = synthetic_panel.copy()
+        p["daily_ret"] = p.groupby("stock_code")["close"].pct_change()
+        p["hv_50d"] = p.groupby("stock_code")["daily_ret"].transform(
+            lambda x: x.rolling(50, min_periods=10).std(),
+        )
+        p["expected"] = p.groupby("trade_date", group_keys=False)["hv_50d"].transform(
+            lambda s: zscore(-s.fillna(0)),
+        )
+        signal = result[result["trade_date"] >= pd.Timestamp("2024-03-15")]
+        expected = p[p["trade_date"] >= pd.Timestamp("2024-03-15")]
+        diff = (signal["factor_iv_lowvol_50"] - expected["expected"]).abs()
+        assert diff.max() < 1e-6, f"iv_lowvol_50 max diff: {diff.max()}"
+        # Must not degenerate into a literal alias of factor_basis_mtrend_lowvol
+        assert (signal["factor_iv_lowvol_50"] - signal["factor_basis_mtrend_lowvol"]).abs().max() > 1e-3
 
     def test_pb_inv_formula(self, synthetic_panel: pd.DataFrame) -> None:
         """pb_inv = z(-pb)."""

@@ -77,7 +77,17 @@ MIN_HISTORY_TRADING_DAYS = 250
 
 def _has_oversold_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DAYS) -> pd.Series:
     order = panel.groupby("stock_code").cumcount() + 1
-    return order >= min_days
+    by_obs = order >= min_days
+    if "list_date" not in panel.columns or "trade_date" not in panel.columns:
+        return by_obs
+    raw_list = panel["list_date"].astype(str).str.strip()
+    list_dt = pd.to_datetime(raw_list, format="%Y%m%d", errors="coerce").fillna(
+        pd.to_datetime(panel["list_date"], errors="coerce"),
+    )
+    trade_dt = pd.to_datetime(panel["trade_date"], errors="coerce")
+    min_calendar_days = int(round(min_days * 365.0 / 250.0))
+    by_list = (trade_dt - list_dt).dt.days >= min_calendar_days
+    return by_list.where(list_dt.notna(), by_obs).astype(bool)
 
 
 def build_oversold_rebound(
@@ -102,6 +112,17 @@ def build_oversold_rebound(
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     panel = panel[~panel["stock_code"].astype(str).str.contains(r"(?:^|\.)688", regex=True)].copy()
+    stock_basic = data_provider.read("stock_basic", DataRequest.build(stock_codes=codes))
+    if (
+        isinstance(stock_basic, pd.DataFrame)
+        and not stock_basic.empty
+        and {"stock_code", "list_date"}.issubset(stock_basic.columns)
+    ):
+        panel = panel.merge(
+            stock_basic[["stock_code", "list_date"]].drop_duplicates("stock_code", keep="last"),
+            on="stock_code",
+            how="left",
+        )
 
     db = data_provider.read("daily_basic", request)
     panel = merge_required_features(panel, db, ["circ_mv_cny"], dataset_id="daily_basic")

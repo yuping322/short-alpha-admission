@@ -193,6 +193,19 @@ class TestBuildPeadProfitGap:
         assert signals.empty
         assert daily.empty
 
+    def test_captures_gap_regardless_of_start_date(self, project_root):
+        panel = _make_panel()
+        fina = _make_fina({"good_gap_high_growth": 25.0})
+        industry = _make_industry({"good_gap_high_growth": "IND_A"})
+        provider = _provider_for(panel, fina, industry)
+        # Starting one day before GAP_DAY must still emit the signal on GAP_DAY
+        signals, _ = build_pead_profit_gap(
+            project_root, BASE_DAY, "2023-01-06", data_provider=provider,
+        )
+        assert not signals.empty
+        assert set(signals["stock_code"].unique()) == {"good_gap_high_growth"}
+        assert list(pd.to_datetime(signals["signal_date"]).dt.strftime("%Y-%m-%d").unique()) == [GAP_DAY]
+
     def test_weights_sum_to_one(self, project_root):
         panel = _make_panel()
         fina = _make_fina({"good_gap_high_growth": 25.0})

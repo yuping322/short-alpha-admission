@@ -27,7 +27,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 from short_alpha_admission.contracts.signals import normalise_signals
@@ -510,6 +509,16 @@ def _load_raw_data(
 # ── Embedded factor computation (方向五) ────────────────────────────────────
 
 
+def _zscore_grouped(values: pd.Series, group_keys) -> pd.Series:
+    """Vectorized cross-sectional z-score matching ``short_alpha_admission.data.zscore``."""
+    filled = values.fillna(0.0)
+    mean = filled.groupby(group_keys, sort=False).transform("mean")
+    centered = filled - mean
+    std = np.sqrt((centered * centered).groupby(group_keys, sort=False).transform("mean"))
+    out = centered / std.replace(0.0, np.nan)
+    return out.where(np.isfinite(out), 0.0)
+
+
 def _compute_embedded_factors(panel: pd.DataFrame) -> pd.DataFrame:
     """Compute all E5c factors from raw daily data.
 
@@ -526,112 +535,82 @@ def _compute_embedded_factors(panel: pd.DataFrame) -> pd.DataFrame:
     turnover_reverse            : z-scored ``-turnover``      (when available)
     factor_lowvol_ic            : alias → mtrend_lowvol       (E2 gate)
     factor_vol_ic               : -mtrend_lowvol              (E2 gate)
-    factor_iv_lowvol_50         : alias → mtrend_lowvol       (E6 gate)
+    factor_iv_lowvol_50         : z-scored ``-hv_50d``        (E6 gate, 50d low-vol)
     """
     if panel.empty:
         return panel
 
     p = panel.copy()
+    dates = p["trade_date"]
+    by_stock = p.groupby("stock_code", sort=False)
 
     # ─ Daily return ─
-    p["daily_ret"] = p.groupby("stock_code")["close"].transform(
-        lambda x: x.pct_change(),
-    )
+    p["daily_ret"] = by_stock["close"].pct_change()
+    by_stock_ret = p.groupby("stock_code", sort=False)["daily_ret"]
 
     # ─ factor_basis_mom_ic: z-score of 20-day momentum ─
-    p["ret_20d"] = p.groupby("stock_code")["close"].transform(
-        lambda x: x / x.shift(_MOM_WINDOW) - 1,
-    )
-    p["factor_basis_mom_ic"] = (
-        p.groupby("trade_date", group_keys=False)["ret_20d"]
-        .transform(lambda s: zscore(s.fillna(0)))
-    )
+    p["ret_20d"] = p["close"] / by_stock["close"].shift(_MOM_WINDOW) - 1
+    p["factor_basis_mom_ic"] = _zscore_grouped(p["ret_20d"], dates)
 
     # ─ factor_basis_mtrend_lowvol: low vol + mean reversion ─
-    p["hv_20d"] = p.groupby("stock_code")["daily_ret"].transform(
+    p["hv_20d"] = by_stock_ret.transform(
         lambda x: x.rolling(_VOL_WINDOW, min_periods=5).std(),
     )
-    p["ma_20"] = p.groupby("stock_code")["close"].transform(
+    p["hv_50d"] = by_stock_ret.transform(
+        lambda x: x.rolling(50, min_periods=10).std(),
+    )
+    p["ma_20"] = by_stock["close"].transform(
         lambda x: x.rolling(_TREND_WINDOW, min_periods=5).mean(),
     )
     p["price_vs_ma20"] = p["close"] / p["ma_20"].replace(0, np.nan) - 1
     p["mtrend_signal"] = -p["price_vs_ma20"].abs()
 
-    p["z_low_vol"] = p.groupby("trade_date", group_keys=False)["hv_20d"].transform(
-        lambda s: zscore(-s.fillna(0)),
-    )
-    p["z_mtrend"] = p.groupby("trade_date", group_keys=False)["mtrend_signal"].transform(
-        lambda s: zscore(s.fillna(0)),
-    )
+    p["z_low_vol"] = _zscore_grouped(-p["hv_20d"], dates)
+    p["z_mtrend"] = _zscore_grouped(p["mtrend_signal"], dates)
     p["factor_basis_mtrend_lowvol"] = (p["z_low_vol"] + p["z_mtrend"]) / 2.0
 
     # ─ factor_basis_ic_sma20: z-scored 20-day Sharpe ratio ─
-    p["ret_mean_20d"] = p.groupby("stock_code")["daily_ret"].transform(
+    p["ret_mean_20d"] = by_stock_ret.transform(
         lambda x: x.rolling(_SHARPE_WINDOW, min_periods=5).mean(),
     )
-    p["ret_std_20d"] = p.groupby("stock_code")["daily_ret"].transform(
+    p["ret_std_20d"] = by_stock_ret.transform(
         lambda x: x.rolling(_SHARPE_WINDOW, min_periods=5).std(),
     )
     p["sharpe_20d"] = p["ret_mean_20d"] / p["ret_std_20d"].replace(0, np.nan)
-    p["factor_basis_ic_sma20"] = (
-        p.groupby("trade_date", group_keys=False)["sharpe_20d"]
-        .transform(lambda s: zscore(s.fillna(0)))
-    )
+    p["factor_basis_ic_sma20"] = _zscore_grouped(p["sharpe_20d"], dates)
 
     # ─ A+ factors (方向一) ─
     if "pb" in p.columns:
-        p["pb_inv"] = p.groupby("trade_date", group_keys=False)["pb"].transform(
-            lambda s: zscore(-s.fillna(0)),
-        )
+        p["pb_inv"] = _zscore_grouped(-p["pb"], dates)
 
     if "vwap" in p.columns:
         p["vwap_ratio_raw"] = p["close"] / p["vwap"].replace(0, np.nan) - 1
-        p["vwap_ratio"] = (
-            p.groupby("trade_date", group_keys=False)["vwap_ratio_raw"]
-            .transform(lambda s: zscore(s.fillna(0)))
-        )
+        p["vwap_ratio"] = _zscore_grouped(p["vwap_ratio_raw"], dates)
 
     if "turnover_rate_f_pct" in p.columns:
-        p["turnover_reverse"] = (
-            p.groupby("trade_date", group_keys=False)["turnover_rate_f_pct"]
-            .transform(lambda s: zscore(-s.fillna(0)))
-        )
+        p["turnover_reverse"] = _zscore_grouped(-p["turnover_rate_f_pct"], dates)
 
     if "ps" in p.columns:
-        p["ps_inv"] = p.groupby("trade_date", group_keys=False)["ps"].transform(
-            lambda s: zscore(-s.fillna(0)),
-        )
+        p["ps_inv"] = _zscore_grouped(-p["ps"], dates)
 
     if "pe" in p.columns:
-        p["pe_inv"] = p.groupby("trade_date", group_keys=False)["pe"].transform(
-            lambda s: zscore(-s.fillna(0)),
-        )
-
+        p["pe_inv"] = _zscore_grouped(-p["pe"], dates)
 
     # ─ S2 / momentum factors (方向一) ─
-    # factor_mom_10: z-scored 10-day momentum
-    p["ret_10d"] = p.groupby("stock_code")["close"].transform(
-        lambda x: x / x.shift(10) - 1,
-    )
-    p["factor_mom_10"] = (
-        p.groupby("trade_date", group_keys=False)["ret_10d"]
-        .transform(lambda s: zscore(s.fillna(0)))
-    )
+    p["ret_10d"] = p["close"] / by_stock["close"].shift(10) - 1
+    p["factor_mom_10"] = _zscore_grouped(p["ret_10d"], dates)
 
     # factor_high_pct_52w: z-scored distance from 52-week high (~250 trading days)
-    p["high_52w"] = p.groupby("stock_code")["close"].transform(
+    p["high_52w"] = by_stock["close"].transform(
         lambda x: x.rolling(250, min_periods=50).max(),
     )
     p["pct_52w"] = p["close"] / p["high_52w"].replace(0, np.nan) - 1
-    p["factor_high_pct_52w"] = (
-        p.groupby("trade_date", group_keys=False)["pct_52w"]
-        .transform(lambda s: zscore(s.fillna(0)))
-    )
+    p["factor_high_pct_52w"] = _zscore_grouped(p["pct_52w"], dates)
 
-   # ─ E2/E6 aliases (方向一) ─
+    # ─ E2/E6 factors (方向一): true 50-day realized low-vol for E6 ─
     p["factor_lowvol_ic"] = p["factor_basis_mtrend_lowvol"]
     p["factor_vol_ic"] = -p["factor_basis_mtrend_lowvol"]
-    p["factor_iv_lowvol_50"] = p["factor_basis_mtrend_lowvol"]
+    p["factor_iv_lowvol_50"] = _zscore_grouped(-p["hv_50d"], dates)
 
     return p
 
@@ -646,33 +625,32 @@ def _recompute_cross_sectional_factors(panel: pd.DataFrame) -> pd.DataFrame:
     member's score.
     """
     p = panel.copy()
+    dates = p["trade_date"]
 
-    def _zscore_by_date(column: str, *, negate: bool = False) -> pd.Series:
-        values = -p[column] if negate else p[column]
-        return values.groupby(p["trade_date"], group_keys=False).transform(
-            lambda series: zscore(series.fillna(0)),
-        )
-
-    p["factor_basis_mom_ic"] = _zscore_by_date("ret_20d")
-    p["z_low_vol"] = _zscore_by_date("hv_20d", negate=True)
-    p["z_mtrend"] = _zscore_by_date("mtrend_signal")
+    p["factor_basis_mom_ic"] = _zscore_grouped(p["ret_20d"], dates)
+    p["z_low_vol"] = _zscore_grouped(-p["hv_20d"], dates)
+    p["z_mtrend"] = _zscore_grouped(p["mtrend_signal"], dates)
     p["factor_basis_mtrend_lowvol"] = (p["z_low_vol"] + p["z_mtrend"]) / 2.0
-    p["factor_basis_ic_sma20"] = _zscore_by_date("sharpe_20d")
+    p["factor_basis_ic_sma20"] = _zscore_grouped(p["sharpe_20d"], dates)
     if "pb" in p:
-        p["pb_inv"] = _zscore_by_date("pb", negate=True)
+        p["pb_inv"] = _zscore_grouped(-p["pb"], dates)
     if "vwap_ratio_raw" in p:
-        p["vwap_ratio"] = _zscore_by_date("vwap_ratio_raw")
+        p["vwap_ratio"] = _zscore_grouped(p["vwap_ratio_raw"], dates)
     if "turnover_rate_f_pct" in p:
-        p["turnover_reverse"] = _zscore_by_date("turnover_rate_f_pct", negate=True)
+        p["turnover_reverse"] = _zscore_grouped(-p["turnover_rate_f_pct"], dates)
     if "ps" in p:
-        p["ps_inv"] = _zscore_by_date("ps", negate=True)
+        p["ps_inv"] = _zscore_grouped(-p["ps"], dates)
     if "pe" in p:
-        p["pe_inv"] = _zscore_by_date("pe", negate=True)
-    p["factor_mom_10"] = _zscore_by_date("ret_10d")
-    p["factor_high_pct_52w"] = _zscore_by_date("pct_52w")
+        p["pe_inv"] = _zscore_grouped(-p["pe"], dates)
+    p["factor_mom_10"] = _zscore_grouped(p["ret_10d"], dates)
+    p["factor_high_pct_52w"] = _zscore_grouped(p["pct_52w"], dates)
     p["factor_lowvol_ic"] = p["factor_basis_mtrend_lowvol"]
     p["factor_vol_ic"] = -p["factor_basis_mtrend_lowvol"]
-    p["factor_iv_lowvol_50"] = p["factor_basis_mtrend_lowvol"]
+    p["factor_iv_lowvol_50"] = (
+        _zscore_grouped(-p["hv_50d"], dates)
+        if "hv_50d" in p.columns
+        else p["factor_basis_mtrend_lowvol"]
+    )
     return p
 
 
@@ -680,9 +658,7 @@ def _recompute_cross_sectional_factors(panel: pd.DataFrame) -> pd.DataFrame:
 
 
 def _zscore_factor_by_date(panel: pd.DataFrame, column: str) -> pd.Series:
-    return panel.groupby("trade_date", group_keys=False)[column].transform(
-        lambda series: zscore(series.fillna(0)),
-    )
+    return _zscore_grouped(panel[column], panel["trade_date"])
 
 
 def _apply_variant_scoring(panel: pd.DataFrame, variant: str) -> pd.Series:
@@ -747,10 +723,9 @@ def _industry_neutralise(panel: pd.DataFrame,
     group_cols: list[str] | str = ["trade_date", industry_col] if "trade_date" in result.columns else industry_col
     # Within each trade_date and industry group, z-score the raw factor values
     # cross-sectionally without leaking future dates.
+    group_keys = [result[c] for c in group_cols] if isinstance(group_cols, list) else result[group_cols]
     for col in factor_cols:
-        result.loc[:, col] = result.groupby(group_cols, group_keys=False)[col].transform(
-            lambda s: zscore(s.fillna(0)),
-        )
+        result.loc[:, col] = _zscore_grouped(result[col], group_keys)
     return result
 
 
@@ -879,25 +854,25 @@ def build_e5c(
         panel = _industry_neutralise(panel)
 
     if regime_map is not None:
-        # Per-date variant scoring based on regime_map
-        all_scores = []
-        for date in sorted(panel["trade_date"].unique()):
-            date_str = str(date.date())
-            if date_str in regime_map:
-                date_variant = _resolve_regime_variant("e5c", regime_map[date_str])
-            else:
-                date_variant = "e5c"
-            mask = panel["trade_date"] == date
-            date_panel = panel[mask].copy()
-            # Regime-aware scoring with per-date regime override
-            date_regime = regime_map.get(date_str)  # None if date not in map
-            date_panel["score"] = _apply_variant_scoring_with_regime(date_panel, date_variant, date_regime)
-            date_panel["date_variant"] = date_variant
-            all_scores.append(date_panel)
-        if all_scores:
-            panel = pd.concat(all_scores).sort_index()
-        else:
-            panel[["score", "date_variant"]] = [0.0, "e5c"]
+        # Per-date variant scoring batched by (variant, regime) so cross-sectional
+        # z-scores remain strictly per-trade_date without O(D) DataFrame slicing.
+        date_strs = pd.to_datetime(panel["trade_date"]).dt.strftime("%Y-%m-%d")
+        panel_regimes = date_strs.map(lambda s: regime_map.get(s))
+        panel_variants = panel_regimes.map(
+            lambda reg: _resolve_regime_variant("e5c", reg) if reg is not None else "e5c",
+        )
+        scores = pd.Series(0.0, index=panel.index, dtype=float)
+        group_keys = pd.DataFrame({
+            "_variant": panel_variants,
+            "_regime": panel_regimes.fillna("__NONE__"),
+        }, index=panel.index)
+        for (date_variant, reg_key), idx in group_keys.groupby(["_variant", "_regime"], sort=False).groups.items():
+            date_regime = None if reg_key == "__NONE__" else reg_key
+            scores.loc[idx] = _apply_variant_scoring_with_regime(
+                panel.loc[idx], date_variant, date_regime,
+            )
+        panel["score"] = scores
+        panel["date_variant"] = panel_variants
     else:
         # Use regime-aware weights when regime is known, else default
         if regime is not None and regime_map is None:
@@ -1580,24 +1555,25 @@ def _apply_variant_scoring_with_regime(
 
     weights = _resolve_regime_weights(cfg, regime)
 
-    gate_score = panel[cfg["gate_factors"]].apply(
-        lambda col: _zscore_factor_by_date(panel, col.name)
-    ).mean(axis=1).fillna(0) if cfg["gate_factors"] else pd.Series(0, index=panel.index)
-
-    alpha_score = panel[cfg["alpha_factors"]].apply(
-        lambda col: _zscore_factor_by_date(panel, col.name)
-    ).mean(axis=1).fillna(0) if cfg["alpha_factors"] else pd.Series(0, index=panel.index)
-
-    extra_score = panel[cfg["extra_factors"]].apply(
-        lambda col: _zscore_factor_by_date(panel, col.name)
-    ).mean(axis=1).fillna(0) if cfg["extra_factors"] else pd.Series(0, index=panel.index)
+    gate_score = (
+        pd.concat([_zscore_factor_by_date(panel, f) for f in cfg["gate_factors"]], axis=1).mean(axis=1).fillna(0.0)
+        if cfg["gate_factors"] else pd.Series(0.0, index=panel.index)
+    )
+    alpha_score = (
+        pd.concat([_zscore_factor_by_date(panel, f) for f in cfg["alpha_factors"]], axis=1).mean(axis=1).fillna(0.0)
+        if cfg["alpha_factors"] else pd.Series(0.0, index=panel.index)
+    )
+    extra_score = (
+        pd.concat([_zscore_factor_by_date(panel, f) for f in cfg["extra_factors"]], axis=1).mean(axis=1).fillna(0.0)
+        if cfg["extra_factors"] else pd.Series(0.0, index=panel.index)
+    )
 
     composite = (
         weights["gate_weight"] * gate_score
         + weights["alpha_weight"] * alpha_score
         + weights["extra_weight"] * extra_score
     )
-    return zscore(composite.fillna(0))
+    return _zscore_grouped(composite, panel["trade_date"])
 
 
 # ── Cross-strategy integration (方向四) ────────────────────────────────

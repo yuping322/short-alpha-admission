@@ -92,14 +92,26 @@ MIN_OCF_TO_PROFIT = 0.0
 
 
 def _has_min_listing_history(panel: pd.DataFrame, min_days: int = MIN_HISTORY_TRADING_DAYS) -> pd.Series:
-    """Proxy for a listing-age filter using only observed trading days in the read window.
+    """PIT listing-age filter preferring ``stock_basic.list_date`` over window length.
 
-    This undercounts true listing age when the read window itself is
-    shorter than ``min_days`` worth of calendar time -- callers must
-    extend the lookback window accordingly (see ``build_micro_cap_core``).
+    When ``list_date`` is present and valid, checks whether the stock has been
+    listed for at least ``round(min_days * 365 / 240)`` calendar days as of
+    ``trade_date`` (strictly PIT: listing date is known on IPO day). Falls back
+    to observed trading-day count in the read window when ``list_date`` is
+    unavailable (e.g. minimal unit-test fixtures).
     """
     order = panel.groupby("stock_code").cumcount() + 1
-    return order >= min_days
+    by_obs = order >= min_days
+    if "list_date" not in panel.columns or "trade_date" not in panel.columns:
+        return by_obs
+    raw_list = panel["list_date"].astype(str).str.strip()
+    list_dt = pd.to_datetime(raw_list, format="%Y%m%d", errors="coerce")
+    fallback_dt = pd.to_datetime(panel["list_date"], errors="coerce")
+    list_dt = list_dt.fillna(fallback_dt)
+    trade_dt = pd.to_datetime(panel["trade_date"], errors="coerce")
+    min_calendar_days = int(round(min_days * 365.0 / 240.0))
+    by_list = (trade_dt - list_dt).dt.days >= min_calendar_days
+    return by_list.where(list_dt.notna(), by_obs).astype(bool)
 
 
 def build_micro_cap_core(
@@ -134,6 +146,17 @@ def build_micro_cap_core(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    stock_basic = data_provider.read("stock_basic", DataRequest.build(stock_codes=codes))
+    if (
+        isinstance(stock_basic, pd.DataFrame)
+        and not stock_basic.empty
+        and {"stock_code", "list_date"}.issubset(stock_basic.columns)
+    ):
+        panel = panel.merge(
+            stock_basic[["stock_code", "list_date"]].drop_duplicates("stock_code", keep="last"),
+            on="stock_code",
+            how="left",
+        )
     panel["amount_ma20"] = panel.groupby("stock_code", group_keys=False)["amount_cny"].transform(
         lambda x: x.rolling(AMOUNT_MA_WINDOW, min_periods=5).mean(),
     )
