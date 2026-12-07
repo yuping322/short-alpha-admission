@@ -41,6 +41,9 @@ export SAA_STATE_ROOT="$PWD/var"
 
 # 刷新并验证日常数据
 .venv/bin/short-alpha-admission data-refresh --help
+
+# 导入 ETF 证据或运行跨资产防御研究
+.venv/bin/short-alpha-admission etf --help
 ```
 
 等价的模块入口同样只使用已安装的核心包和扩展包：
@@ -51,6 +54,8 @@ export SAA_STATE_ROOT="$PWD/var"
 ```
 
 根目录不保留 `run_*.py` 兼容脚本。CLI 直接分发到核心包和扩展包的 `commands/` 模块。
+
+ETF 目标权重子组合的回测、数据与接入方式见 [场内 ETF 跨资产轮动与危机防御](docs/guides/ETF_DEFENSE_RESEARCH.md)。
 
 ## 日常 Forward Paper
 

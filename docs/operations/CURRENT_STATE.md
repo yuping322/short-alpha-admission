@@ -1,10 +1,10 @@
 # 当前运行状态
 
-> 更新于 2026-09-09。本文只描述现行可执行边界；历史方案位于 `docs/archive/`。
+> 更新于 2026-12-07。本文只描述现行可执行边界；历史方案位于 `docs/archive/`。
 
 ## 入口
 
-公开 CLI 固定为五个平级命令：
+公开 CLI 提供生产命令及独立的 ETF 研究命令。
 
 ```text
 daily
@@ -12,9 +12,12 @@ admission
 data-refresh
 paper
 review
+etf
 ```
 
 生产调度只调用 `short-alpha-admission daily`。仓库不再提供 `ops/tools` 可执行入口、Formal/Candidate cron、二级命令或 `run` 别名。目录通过安装位置和 `SAA_PROJECT_ROOT/SAA_DATA_ROOT/SAA_STATE_ROOT` 解析，不作为普通业务参数。
+
+ETF 子命令提供行情快照、目标权重回测和既有 ETF 证据导入。回测工件用于研究和 FPE 证据读取。详见 [ETF 防御研究](../guides/ETF_DEFENSE_RESEARCH.md)。
 
 ## 配置
 
@@ -62,4 +65,4 @@ Daily 顺序：交易日/补漏 → portfolio release/approval → 数据 → re
 
 ## 验证状态
 
-当前重构回归：`ruff check` 通过；核心与扩展全量 pytest 为 923 passed、2 skipped；两个 wheel 可构建，wheel 中不包含运行 Profile YAML，扩展包不注册第六个 CLI command。详细参数见 [COMMAND_REFERENCE.md](COMMAND_REFERENCE.md)，组合操作见 [FORWARD_PAPER_TRADING.md](FORWARD_PAPER_TRADING.md)。
+当前重构回归：`ruff check` 通过；核心与扩展全量 pytest 为 923 passed、2 skipped；两个 wheel 可构建，wheel 中不包含运行 Profile YAML，扩展包不注册额外 CLI 命令。详细参数见 [COMMAND_REFERENCE.md](COMMAND_REFERENCE.md)，组合操作见 [FORWARD_PAPER_TRADING.md](FORWARD_PAPER_TRADING.md)。

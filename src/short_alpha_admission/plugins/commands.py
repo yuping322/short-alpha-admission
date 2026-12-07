@@ -11,6 +11,7 @@ BUILTIN_COMMANDS = {
     "admission": "short_alpha_admission.commands.admission:main",
     "data-refresh": "short_alpha_admission.commands.data_refresh:main",
     "paper": "short_alpha_admission.commands.paper:main",
+    "etf": "short_alpha_admission.commands.etf:main",
     "review": "short_alpha_admission.commands.review:main",
 }
 COMMAND_GROUP = "short_alpha_admission.commands"

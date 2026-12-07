@@ -20,8 +20,8 @@ def test_cli_version_uses_package_version(monkeypatch, capsys) -> None:
     assert capsys.readouterr().out.strip() == f"short-alpha-admission {__version__}"
 
 
-def test_cli_exposes_exactly_five_commands() -> None:
-    expected = {"daily", "admission", "data-refresh", "paper", "review"}
+def test_cli_exposes_supported_commands() -> None:
+    expected = {"daily", "admission", "data-refresh", "paper", "review", "etf"}
     assert set(command_entry_points()) == expected
     assert set(BUILTIN_COMMANDS) == expected
 
