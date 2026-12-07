@@ -100,6 +100,67 @@ def _session_bars(
     return bars
 
 
+def _precompute_stock_sessions(
+    prices: pd.DataFrame,
+    sessions: pd.DatetimeIndex,
+    block_exit_limit_down: bool,
+    block_exit_suspended: bool,
+) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Pre-align each stock's close and exit-tradability flags onto ``sessions``."""
+    n_sessions = len(sessions)
+    if n_sessions == 0 or prices.empty:
+        return {}
+    session_pos = pd.Series(np.arange(n_sessions, dtype=np.int64), index=sessions)
+    work = prices.copy()
+    work["_sidx"] = pd.to_datetime(work["trade_date"], errors="coerce").dt.normalize().map(session_pos)
+    work = work.dropna(subset=["_sidx"])
+    if work.empty:
+        return {}
+    work["_sidx"] = work["_sidx"].astype(np.int64)
+    work["_close"] = pd.to_numeric(work.get("close"), errors="coerce")
+    has_vol = "volume" in work.columns
+    if has_vol:
+        work["_vol"] = pd.to_numeric(work["volume"], errors="coerce")
+    has_down = "down_limit" in work.columns
+    if has_down:
+        work["_down"] = pd.to_numeric(work["down_limit"], errors="coerce")
+    has_up = "up_limit" in work.columns
+    if has_up:
+        work["_up"] = pd.to_numeric(work["up_limit"], errors="coerce")
+
+    aligned: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for code, grp in work.groupby("stock_code", sort=False):
+        idxs = grp["_sidx"].to_numpy(dtype=np.int64)
+        raw_close = np.full(n_sessions, np.nan, dtype=np.float64)
+        cvals = grp["_close"].to_numpy(dtype=np.float64)
+        raw_close[idxs] = cvals
+
+        ok_base = np.zeros(n_sessions, dtype=bool)
+        ok_base[idxs] = True
+        if block_exit_suspended and has_vol:
+            vvals = grp["_vol"].to_numpy(dtype=np.float64)
+            bad_vol = np.isfinite(vvals) & (vvals <= 0.0)
+            if bad_vol.any():
+                ok_base[idxs[bad_vol]] = False
+
+        ok_long = ok_base.copy()
+        if block_exit_limit_down and has_down:
+            dvals = grp["_down"].to_numpy(dtype=np.float64)
+            bad_down = np.isfinite(dvals) & np.isfinite(cvals) & (cvals <= dvals * 1.001)
+            if bad_down.any():
+                ok_long[idxs[bad_down]] = False
+
+        ok_short = ok_base.copy()
+        if block_exit_limit_down and has_up:
+            uvals = grp["_up"].to_numpy(dtype=np.float64)
+            bad_up = np.isfinite(uvals) & np.isfinite(cvals) & (cvals >= uvals * 0.999)
+            if bad_up.any():
+                ok_short[idxs[bad_up]] = False
+
+        aligned[str(code)] = (raw_close, ok_long, ok_short)
+    return aligned
+
+
 def daily_pnl(
     executions: pd.DataFrame,
     prices: pd.DataFrame,
@@ -120,160 +181,196 @@ def daily_pnl(
     p = require_unique(prices.copy(), ["stock_code", "trade_date"], "accounting price panel")
     p = p.sort_values(["stock_code", "trade_date"])
     sessions = _open_session_dates(p, calendar)
-    price_by_stock = {
-        code: group.reset_index(drop=True)
-        for code, group in p.groupby("stock_code", sort=False)
-    }
+    n_sessions = len(sessions)
+    session_dates = list(sessions)
+    session_arr = sessions.to_numpy(dtype="datetime64[ns]")
+    stock_sessions = _precompute_stock_sessions(
+        p, sessions, block_exit_limit_down, block_exit_suspended,
+    )
     holdings: list[dict[str, object]] = []
     tradable = executions[executions["can_enter"] & executions["filled_weight"].gt(0)].copy()
-    for sequence, (_, order) in enumerate(tradable.iterrows(), start=1):
-        stock_prices = price_by_stock.get(order.stock_code)
-        if stock_prices is None:
+    if tradable.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    has_side = "side" in tradable.columns
+    has_stop = "stop_loss_pct" in tradable.columns
+    has_trail = "trailing_stop_pct" in tradable.columns
+    has_tranche_id = "tranche_id" in tradable.columns
+    has_exit_cost = "exit_cost" in tradable.columns
+    has_scenario = "scenario_id" in tradable.columns
+    has_cap = "capital_base_cny" in tradable.columns
+
+    for sequence, order in enumerate(tradable.itertuples(index=False), start=1):
+        code = str(order.stock_code)
+        stock_data = stock_sessions.get(code)
+        if stock_data is None:
             continue
+        raw_close, ok_long, ok_short = stock_data
+        entry_dt = pd.Timestamp(order.entry_date).normalize()
+        start_idx = int(np.searchsorted(session_arr, entry_dt.to_datetime64(), side="left"))
+        rem_len = n_sessions - start_idx
+        if rem_len <= 0:
+            continue
+
         entry_price = float(order.entry_price)
-        side = str(order.get("side", "long")).lower()
-        bars = _session_bars(stock_prices, sessions, order.entry_date, entry_price)
-        if len(bars) == 0:
-            continue
+        side = str(getattr(order, "side", "long")).lower() if has_side else "long"
+        ok_arr = ok_short if side == "short" else ok_long
+
         # China A-share T+1 rule: shares bought on entry_date (bar 0) cannot
         # exit on the same session; earliest legal scheduled exit is bar 1.
         scheduled_exit_index = max(1, int(order.hold_days) - 1)
-        exit_bar_index = min(len(bars) - 1, scheduled_exit_index)
-        if len(bars) <= scheduled_exit_index:
+        exit_bar_index = min(rem_len - 1, scheduled_exit_index)
+        if rem_len <= scheduled_exit_index:
             exit_status = "open_at_end"
-        elif _exit_tradable(
-            bars.iloc[scheduled_exit_index], side, block_exit_limit_down, block_exit_suspended,
-        ):
+        elif bool(ok_arr[start_idx + scheduled_exit_index]):
             exit_status = "scheduled"
             exit_bar_index = scheduled_exit_index
         else:
-            last_allowed = min(len(bars) - 1, scheduled_exit_index + max_exit_delay)
-            executable = next(
-                (index for index in range(scheduled_exit_index + 1, last_allowed + 1)
-                 if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
-                None,
-            )
+            last_allowed = min(rem_len - 1, scheduled_exit_index + max_exit_delay)
+            executable = None
+            for idx in range(scheduled_exit_index + 1, last_allowed + 1):
+                if bool(ok_arr[start_idx + idx]):
+                    executable = idx
+                    break
             if executable is not None:
                 exit_status = "delayed_exit"
                 exit_bar_index = executable
             else:
-                # If still untradable past max_exit_delay, exit on the first
-                # subsequent tradable bar once trading resumes instead of
-                # locking the tranche open forever.
-                resumed = next(
-                    (index for index in range(last_allowed + 1, len(bars))
-                     if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
-                    None,
-                )
+                resumed = None
+                for idx in range(last_allowed + 1, rem_len):
+                    if bool(ok_arr[start_idx + idx]):
+                        resumed = idx
+                        break
                 if resumed is not None:
                     exit_status = "delayed_exit_after_max_delay"
                     exit_bar_index = resumed
                 else:
                     exit_status = "scheduled_exit_pending_untradable"
-                    exit_bar_index = len(bars) - 1
+                    exit_bar_index = rem_len - 1
 
-        # ── Read stop-loss parameters from execution output ──
-        stop_loss_pct = float(order.get("stop_loss_pct", 0.0))
-        trailing_stop_pct = float(order.get("trailing_stop_pct", 0.0))
+        stop_loss_pct = float(getattr(order, "stop_loss_pct", 0.0)) if has_stop else 0.0
+        trailing_stop_pct = float(getattr(order, "trailing_stop_pct", 0.0)) if has_trail else 0.0
 
-        tranche_id = str(order.get(
-            "tranche_id",
-            f"{order.strategy_id}:{order.strategy_version}:{order.signal_date:%Y%m%d}:{order.stock_code}:{sequence}",
-        ))
-        previous_price = entry_price
+        tranche_id = (
+            str(order.tranche_id)
+            if has_tranche_id
+            else f"{order.strategy_id}:{order.strategy_version}:{order.signal_date:%Y%m%d}:{code}:{sequence}"
+        )
+        filled_w = float(order.filled_weight)
+        req_notional = float(order.requested_notional)
+        fill_notional = float(order.filled_notional)
+        scenario_id = getattr(order, "scenario_id", "default") if has_scenario else "default"
+        cap_base = float(getattr(order, "capital_base_cny", 1.0)) if has_cap else 1.0
+
         if cost is not None:
             entry_cost_rate = exit_cost_rate = float(cost)
         else:
-            entry_cost_rate = float(order.entry_cost / order.filled_weight)
-            exit_cost_rate = float(order.get("exit_cost", order.entry_cost) / order.filled_weight)
+            entry_cost_rate = float(order.entry_cost / filled_w)
+            exit_cost_rate = float((order.exit_cost if has_exit_cost else order.entry_cost) / filled_w)
 
-        # Keep enough subsequent bars to model a stop observed at a close. A
-        # stop can never fill on that same close: its earliest executable bar
-        # is the following tradable session.
         stop_trigger_date = pd.NaT
         stop_exit_reason = ""
-        favorable_close = entry_price
-        for day_index in range(min(scheduled_exit_index, len(bars))):
-            bar = bars.iloc[day_index]
-            close = float(bar.close)
-            favorable_close = min(favorable_close, close) if side == "short" else max(favorable_close, close)
-            stop_triggered = _check_stop_loss(
-                close, entry_price, favorable_close, stop_loss_pct, trailing_stop_pct, side,
-            )
-            if stop_triggered:
-                stop_trigger_date = bar.trade_date
-                first_exit = day_index + 1
-                if first_exit >= len(bars):
-                    exit_status = "open_at_end"
-                    exit_bar_index = len(bars) - 1
-                    stop_exit_reason = f"{stop_triggered}_pending_next_session"
-                    break
-                last_exit = min(len(bars) - 1, first_exit + max_exit_delay)
-                executable = next(
-                    (index for index in range(first_exit, last_exit + 1)
-                     if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
-                    None,
+        if stop_loss_pct > 0.0 or trailing_stop_pct > 0.0:
+            favorable_close = entry_price
+            ffill_c = entry_price
+            check_end = min(scheduled_exit_index, rem_len)
+            for day_index in range(check_end):
+                rc = raw_close[start_idx + day_index]
+                if rc == rc:  # fast finite/not-NaN check
+                    ffill_c = float(rc)
+                close = ffill_c
+                favorable_close = min(favorable_close, close) if side == "short" else max(favorable_close, close)
+                stop_triggered = _check_stop_loss(
+                    close, entry_price, favorable_close, stop_loss_pct, trailing_stop_pct, side,
                 )
-                if executable is not None:
-                    exit_status = stop_triggered if executable == first_exit else f"{stop_triggered}_delayed"
-                    exit_bar_index = executable
-                    stop_exit_reason = "next_tradable_bar"
-                else:
-                    resumed = next(
-                        (index for index in range(last_exit + 1, len(bars))
-                         if _exit_tradable(bars.iloc[index], side, block_exit_limit_down, block_exit_suspended)),
-                        None,
-                    )
-                    if resumed is not None:
-                        exit_status = f"{stop_triggered}_delayed_after_max_delay"
-                        exit_bar_index = resumed
-                        stop_exit_reason = "resumed_after_max_exit_delay"
+                if stop_triggered:
+                    stop_trigger_date = session_dates[start_idx + day_index]
+                    first_exit = day_index + 1
+                    if first_exit >= rem_len:
+                        exit_status = "open_at_end"
+                        exit_bar_index = rem_len - 1
+                        stop_exit_reason = f"{stop_triggered}_pending_next_session"
+                        break
+                    last_exit = min(rem_len - 1, first_exit + max_exit_delay)
+                    executable = None
+                    for idx in range(first_exit, last_exit + 1):
+                        if bool(ok_arr[start_idx + idx]):
+                            executable = idx
+                            break
+                    if executable is not None:
+                        exit_status = stop_triggered if executable == first_exit else f"{stop_triggered}_delayed"
+                        exit_bar_index = executable
+                        stop_exit_reason = "next_tradable_bar"
                     else:
-                        # Do not invent a close at a suspended / limit-down bar.
-                        # The tranche stays open through the available price panel.
-                        exit_status = f"{stop_triggered}_pending_untradable"
-                        exit_bar_index = len(bars) - 1
-                        stop_exit_reason = "no_tradable_bar_within_max_exit_delay"
-                break
+                        resumed = None
+                        for idx in range(last_exit + 1, rem_len):
+                            if bool(ok_arr[start_idx + idx]):
+                                resumed = idx
+                                break
+                        if resumed is not None:
+                            exit_status = f"{stop_triggered}_delayed_after_max_delay"
+                            exit_bar_index = resumed
+                            stop_exit_reason = "resumed_after_max_exit_delay"
+                        else:
+                            exit_status = f"{stop_triggered}_pending_untradable"
+                            exit_bar_index = rem_len - 1
+                            stop_exit_reason = "no_tradable_bar_within_max_exit_delay"
+                    break
 
         pending_exit = exit_status == "open_at_end" or exit_status.endswith("pending_untradable")
-        final_ledger_index = len(bars) - 1 if pending_exit else exit_bar_index
-        recorded_exit_date = pd.NaT if pending_exit else bars.iloc[exit_bar_index].trade_date
-        for day_index, (_, bar) in enumerate(bars.iloc[:final_ledger_index + 1].iterrows()):
-            close = float(bar.close)
+        final_ledger_index = rem_len - 1 if pending_exit else exit_bar_index
+        recorded_exit_date = pd.NaT if pending_exit else session_dates[start_idx + exit_bar_index]
+        previous_price = entry_price
+        ffill_c = entry_price
+        is_short = side == "short"
+        strat_id = order.strategy_id
+        strat_ver = order.strategy_version
+        sig_dt = order.signal_date
+        ent_dt = order.entry_date
+        not_open_end = exit_status != "open_at_end"
+        entry_cost_val = entry_cost_rate * filled_w
+        exit_cost_val = exit_cost_rate * filled_w
+
+        for day_index in range(final_ledger_index + 1):
+            spos = start_idx + day_index
+            rc = raw_close[spos]
+            if rc == rc:
+                ffill_c = float(rc)
+            close = ffill_c
             is_exit = day_index == exit_bar_index and not pending_exit
 
-            price_return = close / previous_price - 1 if previous_price else np.nan
-            gross_return = -price_return if side == "short" else price_return
+            price_return = close / previous_price - 1.0 if previous_price else np.nan
+            gross_return = -price_return if is_short else price_return
             previous_price = close
-            entry_cost = entry_cost_rate * float(order.filled_weight) if day_index == 0 else 0.0
-            exit_cost = exit_cost_rate * float(order.filled_weight) if exit_status != "open_at_end" and is_exit else 0.0
+            e_cost = entry_cost_val if day_index == 0 else 0.0
+            x_cost = exit_cost_val if not_open_end and is_exit else 0.0
+            gross_contrib = gross_return * filled_w
 
             holdings.append(
                 {
                     "tranche_id": tranche_id,
-                    "strategy_id": order.strategy_id,
-                    "strategy_version": order.strategy_version,
-                    "signal_date": order.signal_date,
-                    "entry_date": order.entry_date,
+                    "strategy_id": strat_id,
+                    "strategy_version": strat_ver,
+                    "signal_date": sig_dt,
+                    "entry_date": ent_dt,
                     "exit_date": recorded_exit_date,
                     "exit_status": exit_status,
                     "stop_trigger_date": stop_trigger_date,
                     "stop_exit_reason": stop_exit_reason,
-                    "trade_date": bar.trade_date,
-                    "stock_code": order.stock_code,
-                    "weight": float(order.filled_weight),
-                    "requested_notional": float(order.requested_notional),
-                    "filled_notional": float(order.filled_notional),
-                    "entry_requested_notional": float(order.requested_notional) if day_index == 0 else 0.0,
-                    "entry_filled_notional": float(order.filled_notional) if day_index == 0 else 0.0,
-                    "exit_filled_notional": float(order.filled_notional) if exit_status != "open_at_end" and is_exit else 0.0,
-                    "scenario_id": order.get("scenario_id", "default"),
-                    "capital_base_cny": float(order.get("capital_base_cny", 1.0)),
-                    "gross_contribution": gross_return * float(order.filled_weight),
-                    "entry_cost": entry_cost,
-                    "exit_cost": exit_cost,
-                    "net_contribution": gross_return * float(order.filled_weight) - entry_cost - exit_cost,
+                    "trade_date": session_dates[spos],
+                    "stock_code": code,
+                    "weight": filled_w,
+                    "requested_notional": req_notional,
+                    "filled_notional": fill_notional,
+                    "entry_requested_notional": req_notional if day_index == 0 else 0.0,
+                    "entry_filled_notional": fill_notional if day_index == 0 else 0.0,
+                    "exit_filled_notional": fill_notional if not_open_end and is_exit else 0.0,
+                    "scenario_id": scenario_id,
+                    "capital_base_cny": cap_base,
+                    "gross_contribution": gross_contrib,
+                    "entry_cost": e_cost,
+                    "exit_cost": x_cost,
+                    "net_contribution": gross_contrib - e_cost - x_cost,
                     "day_index": day_index,
                 }
             )
