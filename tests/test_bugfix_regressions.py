@@ -606,3 +606,145 @@ def test_run_due_session_passes_enabled_runtime_roster(tmp_path: Path, monkeypat
     )
     assert captured["strategy_ids"] == ["small_cap_div_lowvol"]
 
+
+def test_audit_regressions_release_similarity_family_and_card_sources(tmp_path: Path) -> None:
+    from short_alpha_admission.config.card_loader import load_card
+    from short_alpha_admission.contracts.portfolio_release import (
+        build_strategy_budget_release,
+        load_portfolio_release,
+    )
+    from short_alpha_admission.plugins.registry import build_registry
+    from short_alpha_admission.workflows.integration import add_alpha_similarity_board
+
+    # 1. Sub-5e-7 weight must round to 0.0 with selected=False and round-trip cleanly
+    rel_payload = build_strategy_budget_release(
+        allocations={"alpha": 1e-7, "beta": 0.25},
+        valid_from="2026-12-01",
+    )
+    rel_path = tmp_path / "release.json"
+    rel_path.write_text(json.dumps(rel_payload), encoding="utf-8")
+    loaded = load_portfolio_release(rel_path, as_of="2026-12-02")
+    by_id = {item["strategy_id"]: item for item in loaded.allocations}
+    assert by_id["alpha"]["allocation"] == 0.0
+    assert by_id["alpha"]["selected"] is False
+    assert by_id["beta"]["allocation"] == pytest.approx(0.25)
+
+    # 2. Total > 1.0 after 6-decimal rounding (1.000001) must fail closed
+    with pytest.raises(ValueError, match="exceeds 1.0"):
+        build_strategy_budget_release(
+            allocations={"a": 0.333334, "b": 0.333334, "c": 0.333333},
+            valid_from="2026-12-01",
+        )
+
+    # 3. add_alpha_similarity_board reads admission staging/strategies/*/signal_board.parquet with score
+    staging = tmp_path / "staging"
+    stocks = [f"sh.6000{i:02d}" for i in range(10)]
+    for sid, scores in [("s1", list(range(1, 11))), ("s2", [x + 0.1 for x in range(1, 11)])]:
+        sdir = staging / "strategies" / sid
+        sdir.mkdir(parents=True)
+        pd.DataFrame({
+            "strategy_id": [sid] * 10,
+            "signal_date": pd.to_datetime(["2026-12-01"] * 10),
+            "stock_code": stocks,
+            "score": scores,
+        }).to_parquet(sdir / "signal_board.parquet", index=False)
+    add_alpha_similarity_board(staging, daily=None, specs=[], provider=None, config=None, holdings=None)
+    board_path = staging / "review_alpha_similarity_board.csv"
+    assert board_path.is_file()
+    board = pd.read_csv(board_path)
+    assert not board.empty
+    assert pd.notna(board["mean_rank_corr"].iloc[0])
+    assert board["mean_rank_corr"].iloc[0] > 0.99
+
+    # 4. structure_repair and structure_repair_d15 share the same family metadata
+    reg = build_registry(PROJECT_ROOT)
+    assert reg["structure_repair"].metadata["family"] == reg["structure_repair_d15"].metadata["family"] == "moneyflow_repair"
+
+    # 5. regime_continuous_allocation_v1 card declares mandatory price/benchmark/daily_basic
+    # without turning its optional fina_indicator overlay into a mandatory paper preflight blocker
+    rc_card = load_card(reg["regime_continuous_allocation_v1"].card_path)
+    rc_sources = {str(src.get("logical_name")) for src in rc_card.data_sources}
+    assert {"stock_daily", "benchmark_csi1000", "daily_basic"}.issubset(rc_sources)
+    assert "fina_indicator" not in rc_sources
+
+
+def test_regime_continuous_allocation_resets_held_across_zero_exposure_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Going to 0.0 exposure (full cash) must clear rank-buffer held state on re-entry."""
+    from short_alpha_admission_extensions.strategies import regime_continuous_allocation as rca
+
+    dates = pd.bdate_range("2025-01-02", periods=60)
+    codes = ["sh.600001", "sh.600002", "sh.600003", "sh.600004"]
+    rows = []
+    # Smooth trend paths:
+    # - sh.600001 & sh.600004 rise steadily through d[-3], then become choppy/flat
+    # - sh.600002 & sh.600003 are choppy early, then rise smoothly so they are strict top-2 on d[-1]
+    for i, dt in enumerate(dates):
+        for j, code in enumerate(codes):
+            if code in {"sh.600001", "sh.600004"}:
+                if i <= len(dates) - 3:
+                    close = 10.0 * (1.008 ** i)
+                else:
+                    close = 10.0 * (1.008 ** (len(dates) - 3)) * (0.90 if i == len(dates) - 2 else 0.85)
+            else:
+                if i < 30:
+                    close = 10.0 * (1.0 + 0.04 * (1 if i % 2 == 0 else -1))
+                else:
+                    close = 10.0 * (1.004 ** (i - 30))
+            rows.append({
+                "stock_code": code, "trade_date": dt, "open": close,
+                "high": close, "low": close, "close": close,
+                "volume": 1e6, "amount_cny": 5e7, "vwap": close,
+            })
+    stock_df = pd.DataFrame(rows)
+    basic_df = stock_df[["stock_code", "trade_date"]].assign(turnover_rate_f_pct=2.0)
+    bm_df = pd.DataFrame({"trade_date": dates, "close": 5000.0 + np.arange(len(dates))})
+    uh_df = pd.DataFrame({"snapshot_date": [dates[0]] * len(codes), "stock_code": codes})
+
+    class _StubProv:
+        def universe(self, pool, as_of=None):
+            return list(codes)
+
+        def universe_history(self, pool, start, end=None):
+            return uh_df.copy()
+
+        def read(self, dataset_id, request):
+            if dataset_id == "stock_daily":
+                return stock_df.copy()
+            if dataset_id == "daily_basic":
+                return basic_df.copy()
+            if dataset_id == "benchmark_csi1000":
+                return bm_df.copy()
+            if dataset_id == "fina_indicator":
+                raise ValueError("missing fina")
+            raise KeyError(dataset_id)
+
+        def known_at(self, _sources, s):
+            return pd.to_datetime(s).dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=16)
+
+    d_active1, d_cash, d_active2 = dates[-3], dates[-2], dates[-1]
+    exp_df = pd.DataFrame({
+        "trade_date": [d_active1, d_cash, d_active2],
+        "exposure_scale": [1.0, 0.0, 1.0],
+        "votes": [3, 0, 3],
+    })
+    monkeypatch.setattr(rca, "compute_continuous_exposure", lambda *_a, **_kw: exp_df)
+
+    sig, _ = rca.build_regime_continuous_allocation(
+        tmp_path,
+        d_active1.strftime("%Y-%m-%d"),
+        d_active2.strftime("%Y-%m-%d"),
+        top_n=2,
+        exit_rank=4,
+        data_provider=_StubProv(),
+    )
+    sig_dates = set(pd.to_datetime(sig["signal_date"]))
+    assert d_cash not in sig_dates
+    assert d_active1 in sig_dates and d_active2 in sig_dates
+    d1_codes = set(sig.loc[pd.to_datetime(sig["signal_date"]) == d_active1, "stock_code"])
+    d2_codes = set(sig.loc[pd.to_datetime(sig["signal_date"]) == d_active2, "stock_code"])
+    assert d1_codes == {"sh.600001", "sh.600004"}
+    # Because exit_rank=4 covers all 4 stocks, without cash-window reset d2_codes would stay {600001, 600004}.
+    # With the fix, d_cash clears held state so d_active2 picks fresh top-2 {600002, 600003}.
+    assert d2_codes == {"sh.600002", "sh.600003"}

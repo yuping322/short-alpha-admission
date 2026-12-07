@@ -73,10 +73,11 @@ def build_strategy_budget_release(
         weight = float(allocations[sid])
         if not math.isfinite(weight) or weight < 0.0:
             raise ValueError(f"invalid allocation for {sid}: {weight}")
-        selected = weight > 1e-9
+        rounded = round(weight, 6)
+        selected = rounded > 1e-9
         row: dict[str, Any] = {
             "strategy_id": str(sid),
-            "allocation": round(weight, 6),
+            "allocation": rounded,
             "selected": selected,
             "reason": "SELECTED" if selected else "ZERO_WEIGHT",
         }
@@ -86,7 +87,7 @@ def build_strategy_budget_release(
         total += row["allocation"]
 
     total = round(total, 6)
-    if total > 1.0 + 1e-6:
+    if total > 1.0 + 1e-9:
         raise ValueError(f"total allocation exceeds 1.0: {total}")
     cash_weight = round(max(0.0, 1.0 - total), 6)
 

@@ -139,11 +139,56 @@ def test_low_turnover_core_is_strictly_causal_zero_lookahead() -> None:
 
 
 def test_live_low_turnover_v1_config_preset_contract() -> None:
+    from short_alpha_admission.config.card_loader import load_card
+    from short_alpha_admission.control.allocation import resolve_base_allocations
+
     cfg = run_config("live_low_turnover_v1", project_root=PROJECT_ROOT)
-    assert len(cfg.allocations) == 3
-    assert sum(a.allocation for a in cfg.allocations) == 0.80
+    active = [a for a in cfg.allocations if a.allocation > 0]
+    shadow = [a for a in cfg.allocations if a.allocation == 0 and a.observe_when_zero]
+    assert len(active) == 3
+    assert len({a.family_id for a in active}) == 3  # strictly orthogonal active families
+    assert len(shadow) == 4  # long-term valuable reserve preserved in shadow mode
+    assert abs(sum(a.allocation for a in cfg.allocations) - 0.60) < 1e-9
+    specs = resolve_registry(PROJECT_ROOT, [a.strategy_id for a in cfg.allocations])
+    cards = [load_card(s.card_path) for s in specs]
+    resolved = resolve_base_allocations(cfg, specs, cards)
+    assert abs(sum(dec.base_weight for dec in resolved.values()) - 0.60) < 1e-9
     assert cfg.portfolio_risk.max_total_weight == 0.80
     assert cfg.portfolio_risk.max_single_name_weight == 0.05
     assert cfg.portfolio_risk.max_industry_weight == 0.25
     assert cfg.primary.stop_loss_pct == 0.12
     assert cfg.primary.trailing_stop_pct == 0.15
+
+
+def test_low_turnover_core_handles_us_ns_datetime_and_ma120_warmup() -> None:
+    from short_alpha_admission_extensions.strategies.low_turnover_core import (
+        _causal_macro_scale,
+        _merge_pit_industry,
+    )
+
+    provider = _SyntheticLowTurnoverProvider()
+    # Force microsecond timestamps on industry_pit while panel has nanosecond timestamps
+    provider._ind["trade_date"] = provider._ind["trade_date"].astype("datetime64[us]")
+    panel = provider._stock[["stock_code", "trade_date", "close"]].copy()
+    panel["trade_date"] = panel["trade_date"].astype("datetime64[ns]")
+    merged = _merge_pit_industry(panel, provider, "2025-01-02", "2025-07-15")
+    assert not merged.empty
+    assert merged["industry_tag"].notna().all()
+
+    # During bars 30..59 (ma60 valid, ma120 NaN), falling below MA60 must NOT halve exposure
+    dates = pd.bdate_range("2025-01-02", periods=65)
+    falling = pd.DataFrame({
+        "trade_date": dates,
+        "close": np.concatenate([np.full(30, 100.0), np.full(35, 80.0)]),
+        "daily_return": 0.0,
+    })
+
+    class _BenchOnly:
+        def read(self, _ds, _req):
+            return falling
+
+    scales = _causal_macro_scale(_BenchOnly(), "2025-01-02", "2025-05-01")
+    # Bar 45 has ma60 valid (~93) and close=80 < ma60, but ma120 is still NaN -> must stay 1.0
+    assert scales[dates[45]] == 1.0
+    # Bar 62 has both ma60 and ma120 valid and close=80 < both -> halves to 0.5
+    assert scales[dates[62]] == 0.5

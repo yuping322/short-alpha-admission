@@ -144,14 +144,31 @@ def build_regime_continuous_allocation(
     panel["trade_date"] = pd.to_datetime(panel["trade_date"])
     panel = panel.merge(exposure[["trade_date", "exposure_scale", "votes"]], on="trade_date", how="left")
     panel["exposure_scale"] = panel["exposure_scale"].fillna(0.0)
-    panel = panel[(panel["trade_date"] >= pd.Timestamp(start)) & (panel["exposure_scale"] > 0.0)].copy()
-    panel = panel.dropna(subset=["score"])
-    if panel.empty:
+    eval_panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
+    if eval_panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    selected = select_with_rank_buffer(panel, top_n=top_n, exit_rank=exit_rank, score_col="score")
-    if selected.empty:
+    # Reset rank-buffer held state whenever exposure drops to 0.0 (full cash)
+    # so re-entry after a cash window does not carry stale pre-bear holdings.
+    day_exp = eval_panel.groupby("trade_date", sort=True)["exposure_scale"].first()
+    active_flag = day_exp.gt(0.0)
+    active_run_map = (~active_flag).cumsum()[active_flag]
+    if active_run_map.empty:
         return pd.DataFrame(), pd.DataFrame()
+
+    active_panel = eval_panel[eval_panel["exposure_scale"] > 0.0].dropna(subset=["score"]).copy()
+    if active_panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    active_panel["_regime_run"] = active_panel["trade_date"].map(active_run_map)
+
+    selected_runs = [
+        select_with_rank_buffer(run_df, top_n=top_n, exit_rank=exit_rank, score_col="score")
+        for _, run_df in active_panel.groupby("_regime_run", sort=True)
+    ]
+    selected_runs = [df for df in selected_runs if not df.empty]
+    if not selected_runs:
+        return pd.DataFrame(), pd.DataFrame()
+    selected = pd.concat(selected_runs, ignore_index=False).drop(columns=["_regime_run"])
 
     counts = selected.groupby("trade_date")["stock_code"].transform("count")
     selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)

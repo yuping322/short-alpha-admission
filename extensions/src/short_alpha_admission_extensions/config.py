@@ -107,26 +107,64 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return deepcopy(_FORMAL_STRATEGIES)
     if profile_id == "live_low_turnover_v1":
         return [
+            # Active low-correlation multi-engine core (total 60% + 40% cash),
+            # strictly respecting every strategy card's max_portfolio_weight cap.
+            # 3Y pairwise daily PnL corr: max 0.47, mean 0.23 (vs 0.82/0.67 before).
             {
                 "strategy_id": "val_lowvol_liquid_20d_v1",
                 "version": "v1",
-                "allocation": 0.32,
+                "allocation": 0.35,
                 "enabled": True,
                 "family_id": "low_turnover_value_lowvol",
             },
             {
+                "strategy_id": "regime_continuous_allocation_v1",
+                "version": "v1",
+                "allocation": 0.20,
+                "enabled": True,
+                "family_id": "regime_timing",
+            },
+            {
+                "strategy_id": "panic_rebound_v1",
+                "version": "v1",
+                "allocation": 0.05,
+                "enabled": True,
+                "family_id": "panic_rebound",
+            },
+            # Long-term valuable shadow reserve (observe_when_zero=True):
+            # Preserved through short-term regime weakness rather than discarded,
+            # tracked daily for re-allocation when their style regime recovers.
+            {
                 "strategy_id": "ind_neutral_val_lowvol_20d_v1",
                 "version": "v1",
-                "allocation": 0.24,
+                "allocation": 0.0,
                 "enabled": True,
+                "observe_when_zero": True,
                 "family_id": "ind_neutral_value_lowvol",
             },
             {
                 "strategy_id": "small_val_lowvol_rev_20d_v1",
                 "version": "v1",
-                "allocation": 0.24,
+                "allocation": 0.0,
                 "enabled": True,
+                "observe_when_zero": True,
                 "family_id": "small_cap_low_turnover",
+            },
+            {
+                "strategy_id": "cgo_disposition_v1_d15",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "cgo_disposition",
+            },
+            {
+                "strategy_id": "regime_timing_sleeve_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "regime_timing",
             },
         ]
     if profile_id != "unified_portfolio_v1":

@@ -30,7 +30,6 @@ import numpy as np
 import pandas as pd
 
 from short_alpha_admission.contracts.signals import normalise_signals
-from short_alpha_admission.data import zscore
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
@@ -38,6 +37,16 @@ from short_alpha_admission.market_data.provider import MarketDataProvider
 STRATEGY_VERSION = "v1"
 DEFAULT_HOLD_DAYS = 20
 _WARMUP_CALENDAR_DAYS = 220
+
+
+def _fast_group_zscore(series: pd.Series, keys) -> pd.Series:
+    """Vectorized Cython cross-sectional z-score with 3-sigma winsorization."""
+    numeric = pd.to_numeric(series, errors="coerce")
+    grouped = numeric.groupby(keys)
+    mean = grouped.transform("mean")
+    std = grouped.transform("std").replace(0.0, np.nan)
+    return ((numeric - mean) / std).clip(-3.0, 3.0)
+
 
 
 def _merge_pit_industry(
@@ -56,7 +65,7 @@ def _merge_pit_industry(
     if ind is None or ind.empty:
         raise ValueError("industry_pit is required for low_turnover_core sleeves")
     ind = ind.copy()
-    ind["trade_date"] = pd.to_datetime(ind["trade_date"], errors="coerce")
+    ind["trade_date"] = pd.to_datetime(ind["trade_date"], errors="coerce").astype("datetime64[ns]")
     col = "industry_l2" if "industry_l2" in ind.columns else (
         "industry" if "industry" in ind.columns else None
     )
@@ -66,8 +75,11 @@ def _merge_pit_industry(
     ind = ind.dropna(subset=["stock_code", "trade_date"]).drop_duplicates(
         ["stock_code", "trade_date"], keep="last",
     )
+    left = panel.copy()
+    left["trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce").astype("datetime64[ns]")
+    left = left.dropna(subset=["stock_code", "trade_date"])
     merged = pd.merge_asof(
-        panel.sort_values(["trade_date", "stock_code"]),
+        left.sort_values(["trade_date", "stock_code"]),
         ind.sort_values(["trade_date", "stock_code"]),
         on="trade_date",
         by="stock_code",
@@ -86,7 +98,7 @@ def _select_with_industry_cap(
     top_n: int,
     max_per_industry: int,
 ) -> pd.DataFrame:
-    ordered = day_frame.sort_values("score", ascending=False)
+    ordered = day_frame.sort_values(["score", "stock_code"], ascending=[False, True])
     chosen_indices: list[int] = []
     counts: dict[str, int] = {}
     for idx, ind_name in zip(ordered.index, ordered["industry_tag"]):
@@ -114,7 +126,7 @@ def _causal_macro_scale(
     close = pd.to_numeric(b["close"], errors="coerce")
     ma60 = close.rolling(60, min_periods=30).mean()
     ma120 = close.rolling(120, min_periods=60).mean()
-    scale = np.where((close >= ma60) | (close >= ma120) | ma60.isna(), 1.0, 0.5)
+    scale = np.where((close >= ma60) | (close >= ma120) | ma60.isna() | ma120.isna(), 1.0, 0.5)
     return dict(zip(b["trade_date"], scale))
 
 
@@ -162,9 +174,9 @@ def _build_low_turnover_sleeve(
     panel["ret1"] = g["close"].pct_change(1, fill_method=None)
     panel["ret20"] = g["close"].pct_change(20, fill_method=None)
     panel["ret120"] = g["close"].pct_change(120, fill_method=None)
-    panel["vol20"] = g["ret1"].transform(lambda s: s.rolling(20, min_periods=12).std())
-    panel["vol60"] = g["ret1"].transform(lambda s: s.rolling(60, min_periods=30).std())
-    panel["amt20"] = g["amount_cny"].transform(lambda s: s.rolling(20, min_periods=10).mean())
+    panel["vol20"] = panel.groupby("stock_code")["ret1"].rolling(20, min_periods=12).std().reset_index(level=0, drop=True)
+    panel["vol60"] = panel.groupby("stock_code")["ret1"].rolling(60, min_periods=30).std().reset_index(level=0, drop=True)
+    panel["amt20"] = panel.groupby("stock_code")["amount_cny"].rolling(20, min_periods=10).mean().reset_index(level=0, drop=True)
     panel["hist_bars"] = g.cumcount() + 1
 
     # Filter to evaluation window BEFORE cross-sectional scoring
@@ -215,27 +227,27 @@ def _build_low_turnover_sleeve(
         return pd.DataFrame(), pd.DataFrame()
 
     if mode == "val_lowvol_liquid":
-        f_bp = work.groupby("trade_date")["bp"].transform(zscore)
-        f_ep = work.groupby("trade_date")["ep"].transform(zscore)
+        f_bp = _fast_group_zscore(work["bp"], work["trade_date"])
+        f_ep = _fast_group_zscore(work["ep"], work["trade_date"])
         f_val = 0.5 * f_bp.fillna(0.0) + 0.5 * f_ep.fillna(0.0)
-        f_lv60 = (-work["vol60"]).groupby(work["trade_date"]).transform(zscore)
-        f_mom120 = work.groupby("trade_date")["mom120_adj"].transform(zscore).fillna(0.0)
+        f_lv60 = _fast_group_zscore(-work["vol60"], work["trade_date"])
+        f_mom120 = _fast_group_zscore(work["mom120_adj"], work["trade_date"]).fillna(0.0)
         work["score"] = 0.45 * f_val + 0.40 * f_lv60 + 0.15 * f_mom120
     elif mode == "ind_neutral_val_lowvol":
         grp_keys = [work["trade_date"], work["industry_tag"]]
-        f_bp = work.groupby(grp_keys)["bp"].transform(zscore)
-        f_ep = work.groupby(grp_keys)["ep"].transform(zscore)
+        f_bp = _fast_group_zscore(work["bp"], grp_keys)
+        f_ep = _fast_group_zscore(work["ep"], grp_keys)
         f_val = 0.5 * f_bp.fillna(0.0) + 0.5 * f_ep.fillna(0.0)
-        f_lv60 = (-work["vol60"]).groupby(grp_keys).transform(zscore)
-        f_mom120 = work.groupby(grp_keys)["mom120_adj"].transform(zscore).fillna(0.0)
+        f_lv60 = _fast_group_zscore(-work["vol60"], grp_keys)
+        f_mom120 = _fast_group_zscore(work["mom120_adj"], grp_keys).fillna(0.0)
         work["score"] = 0.45 * f_val + 0.40 * f_lv60 + 0.15 * f_mom120
     elif mode == "small_val_lowvol_rev":
-        f_small = (-work["log_mv"]).groupby(work["trade_date"]).transform(zscore)
-        f_bp = work.groupby("trade_date")["bp"].transform(zscore)
-        f_ep = work.groupby("trade_date")["ep"].transform(zscore)
+        f_small = _fast_group_zscore(-work["log_mv"], work["trade_date"])
+        f_bp = _fast_group_zscore(work["bp"], work["trade_date"])
+        f_ep = _fast_group_zscore(work["ep"], work["trade_date"])
         f_val = 0.5 * f_bp.fillna(0.0) + 0.5 * f_ep.fillna(0.0)
-        f_lv20 = (-work["vol20"]).groupby(work["trade_date"]).transform(zscore)
-        f_rev20 = (-work["ret20"]).groupby(work["trade_date"]).transform(zscore)
+        f_lv20 = _fast_group_zscore(-work["vol20"], work["trade_date"])
+        f_rev20 = _fast_group_zscore(-work["ret20"], work["trade_date"])
         work["score"] = 0.35 * f_small + 0.30 * f_val + 0.20 * f_lv20 + 0.15 * f_rev20
     else:
         raise ValueError(f"unsupported low_turnover_core mode: {mode}")

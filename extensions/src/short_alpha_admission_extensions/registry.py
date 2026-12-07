@@ -381,7 +381,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             card_path=cards / "structure_repair.yaml", role="Core", default_weight=0.18,
             entry_model="next_vwap", hold_days=5,
             metadata={
-                "source_quality": "local_contract_v1", "family": "moneyflow_family",
+                "source_quality": "local_contract_v1", "family": "moneyflow_repair",
                 "known_at_policy": "T_after_close",
                 "research_evidence": "structure_stable_value_turn Rank IC 0.093, Sharpe 2.23, Turnover 0.048",
             },

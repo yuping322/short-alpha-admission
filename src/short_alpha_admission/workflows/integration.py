@@ -150,8 +150,17 @@ def add_alpha_similarity_board(
     from short_alpha_admission.review.similarity import build_alpha_similarity_board
 
     sig_path = staging / "signals.parquet"
+    strategy_boards = sorted((staging / "strategies").glob("*/signal_board.parquet")) if (staging / "strategies").is_dir() else []
     if sig_path.is_file():
         signals = pd.read_parquet(sig_path)
+    elif strategy_boards:
+        frames = []
+        for board_path in strategy_boards:
+            part = pd.read_parquet(board_path)
+            keep = [c for c in ("strategy_id", "signal_date", "stock_code", "score") if c in part.columns]
+            if {"strategy_id", "signal_date", "stock_code"}.issubset(keep):
+                frames.append(part[keep])
+        signals = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     elif holdings is not None and not holdings.empty and {"strategy_id", "stock_code"}.issubset(holdings.columns):
         date_col = "signal_date" if "signal_date" in holdings.columns else "trade_date"
         if date_col in holdings.columns:
@@ -169,8 +178,10 @@ def add_alpha_similarity_board(
         try:
             from short_alpha_admission.market_data import DataRequest
 
+            bench_id = str(getattr(config, "benchmark_id", None) or "csi1000")
+            bench_ds = bench_id if bench_id.startswith("benchmark_") else f"benchmark_{bench_id}"
             bench_df = provider.read(
-                "benchmark_csi1000",
+                bench_ds,
                 DataRequest.build(start=getattr(config, "start", None), end=getattr(config, "end", None)),
             )
             if isinstance(bench_df, pd.DataFrame) and not bench_df.empty and "daily_return" in bench_df.columns:
