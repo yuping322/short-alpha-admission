@@ -161,6 +161,25 @@ class TestFactorFunctions:
         raw = synthetic_panel.groupby("stock_code")["close"].pct_change(5)
         pd.testing.assert_series_equal(result.reset_index(drop=True), (-raw).reset_index(drop=True), check_names=False)
 
+    def test_low_vol_stability_prefers_calmer_stock(self):
+        from short_alpha_admission_extensions.strategies.c7_regime_adaptive import (
+            _compute_low_vol_stability,
+        )
+
+        dates = pd.bdate_range("2024-01-01", periods=25)
+        calm = 10.0 * (1.001 ** np.arange(25))
+        wild = 10.0 * np.where(np.arange(25) % 2 == 0, 1.06, 0.94)
+        panel = pd.DataFrame({
+            "stock_code": ["calm"] * 25 + ["wild"] * 25,
+            "trade_date": list(dates) + list(dates),
+            "close": np.concatenate([calm, wild]),
+            "amount_cny": 1e8,
+        })
+        scores = _compute_low_vol_stability(panel)
+        last_calm = scores[panel["stock_code"] == "calm"].iloc[-1]
+        last_wild = scores[panel["stock_code"] == "wild"].iloc[-1]
+        assert last_calm > last_wild
+
 
 class TestRegimePrior:
     def test_all_regimes_have_all_factors_and_sum_to_one(self):

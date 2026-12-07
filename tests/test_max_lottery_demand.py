@@ -92,18 +92,16 @@ class TestBuildMaxLotteryDemand:
         assert daily["strategy_version"].iloc[0] == STRATEGY_VERSION
         first_date = signals["signal_date"].min()
         top2 = set(signals[signals["signal_date"] == first_date]["stock_code"])
-        assert top2 == {"high_max", "mid_max"}
-        assert "low_max" not in top2
+        assert top2 == {"low_max", "mid_max"}
+        assert "high_max" not in top2
 
     def test_max_return_decays_out_of_window(self, mock_provider, project_root):
-        """Once the spike falls outside the 20-day trailing window, the
-        signal for that name should no longer reflect it (score converges
-        for all three names as the window empties out the difference)."""
+        """Low-MAX selects the calmest stock while the spike is inside the 20-day window."""
         signals_before, _ = build_max_lottery_demand(
             project_root, "2023-01-23", "2023-01-23", top_n=1, data_provider=mock_provider,
         )
         if not signals_before.empty:
-            assert signals_before["stock_code"].iloc[0] == "high_max"
+            assert signals_before["stock_code"].iloc[0] == "low_max"
 
     def test_weights_sum_to_one(self, mock_provider, project_root):
         signals, _ = build_max_lottery_demand(

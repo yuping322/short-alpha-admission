@@ -139,14 +139,12 @@ def _classify_c7_regime(benchmark: pd.DataFrame) -> pd.DataFrame:
 
 
 def _compute_low_vol_stability(panel: pd.DataFrame) -> pd.Series:
-    def _rolling_price_amount_correlation(group: pd.DataFrame) -> pd.Series:
-        return group["close"].rolling(10, min_periods=5).corr(group["amount_cny"])
-
-    corr = panel.groupby("stock_code", group_keys=False)[["close", "amount_cny"]].apply(
-        _rolling_price_amount_correlation,
+    """20-day realized low volatility (-hv_20d), preferring calmer stocks."""
+    daily_ret = panel.groupby("stock_code", group_keys=False)["close"].pct_change()
+    hv_20d = daily_ret.groupby(panel["stock_code"], group_keys=False).transform(
+        lambda x: x.rolling(20, min_periods=5).std(),
     )
-    corr.index = panel.index
-    return corr.fillna(0.0)
+    return (-hv_20d).fillna(0.0)
 
 
 def _compute_value(panel: pd.DataFrame) -> pd.Series:

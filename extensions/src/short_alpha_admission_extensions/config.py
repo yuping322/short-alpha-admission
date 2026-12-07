@@ -76,6 +76,17 @@ _UNIFIED_DISABLED = {
     "lhb_inst_buy_neglect_hi_variants": "exact_duplicate",
     "e5c_a_plus_ps": "exact_duplicate",
     "e5c_industry_gate_only": "exact_duplicate",
+    # Empirically irredeemable C-tier strategies confirmed by 2026 Tushare OOS & rescue ablations
+    "lhb_cross_sectional_v1": "oos_failed_2026",
+    "pv_short_cycle_v1": "oos_failed_2026",
+    "oversold_rebound_v1": "oos_failed_2026",
+    "limit_up_leader_v1": "oos_failed_2026",
+    "limit_up_continuation_v1": "oos_failed_2026",
+    "broken_board_reversal_v1": "oos_failed_2026",
+    "s5_top2pct_v1": "oos_failed_2026",
+    "industry_breadth_rotation_v1": "oos_failed_2026",
+    "flow_netmf_tech": "oos_failed_2026",
+    "pure_small_mv": "oos_failed_2026",
 }
 
 
