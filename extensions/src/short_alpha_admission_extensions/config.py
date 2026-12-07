@@ -107,22 +107,75 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return deepcopy(_FORMAL_STRATEGIES)
     if profile_id == "live_low_turnover_v1":
         return [
-            # Active low-correlation multi-engine core (total 60% + 40% cash),
-            # strictly respecting every strategy card's max_portfolio_weight cap.
-            # 3Y pairwise daily PnL corr: max 0.47, mean 0.23 (vs 0.82/0.67 before).
+            # Active 10-engine diversified core (total 70% + 30% cash):
+            # - Every single sleeve capped at <=10% (5%-10%) so no single strategy
+            #   failure can trigger a large portfolio drawdown.
+            # - Strictly respects every strategy card's max_portfolio_weight cap.
+            # - Spans 9 distinct economic families across price, valuation, earnings
+            #   surprise (SUE/PEAD), macro timing, industry rotation, moneyflow,
+            #   behavioral disposition (CGO), and panic events (mean alpha corr +0.28).
             {
                 "strategy_id": "val_lowvol_liquid_20d_v1",
                 "version": "v1",
-                "allocation": 0.35,
+                "allocation": 0.10,
                 "enabled": True,
                 "family_id": "low_turnover_value_lowvol",
             },
             {
+                "strategy_id": "sue_pead_v1",
+                "version": "v1",
+                "allocation": 0.09,
+                "enabled": True,
+                "family_id": "earnings_surprise",
+            },
+            {
                 "strategy_id": "regime_continuous_allocation_v1",
                 "version": "v1",
-                "allocation": 0.20,
+                "allocation": 0.09,
                 "enabled": True,
                 "family_id": "regime_timing",
+            },
+            {
+                "strategy_id": "industry_composite_rotation_v1",
+                "version": "v1",
+                "allocation": 0.08,
+                "enabled": True,
+                "family_id": "industry_rotation",
+            },
+            {
+                "strategy_id": "small_val_lowvol_rev_20d_v1",
+                "version": "v1",
+                "allocation": 0.07,
+                "enabled": True,
+                "family_id": "small_cap_low_turnover",
+            },
+            {
+                "strategy_id": "pead_profit_gap_v1",
+                "version": "v1",
+                "allocation": 0.06,
+                "enabled": True,
+                "family_id": "pead_event",
+            },
+            {
+                "strategy_id": "structure_repair_d15",
+                "version": "v1",
+                "allocation": 0.06,
+                "enabled": True,
+                "family_id": "moneyflow_repair",
+            },
+            {
+                "strategy_id": "regime_timing_sleeve_v1",
+                "version": "v1",
+                "allocation": 0.05,
+                "enabled": True,
+                "family_id": "regime_timing",
+            },
+            {
+                "strategy_id": "cgo_disposition_v1_d15",
+                "version": "v1",
+                "allocation": 0.05,
+                "enabled": True,
+                "family_id": "cgo_disposition",
             },
             {
                 "strategy_id": "panic_rebound_v1",
@@ -132,8 +185,7 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "family_id": "panic_rebound",
             },
             # Long-term valuable shadow reserve (observe_when_zero=True):
-            # Preserved through short-term regime weakness rather than discarded,
-            # tracked daily for re-allocation when their style regime recovers.
+            # Preserved and tracked daily for rotation/promotion across regimes.
             {
                 "strategy_id": "ind_neutral_val_lowvol_20d_v1",
                 "version": "v1",
@@ -143,28 +195,20 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "family_id": "ind_neutral_value_lowvol",
             },
             {
-                "strategy_id": "small_val_lowvol_rev_20d_v1",
+                "strategy_id": "quality_cashflow_lowvol_v1",
                 "version": "v1",
                 "allocation": 0.0,
                 "enabled": True,
                 "observe_when_zero": True,
-                "family_id": "small_cap_low_turnover",
+                "family_id": "quality_cashflow",
             },
             {
-                "strategy_id": "cgo_disposition_v1_d15",
+                "strategy_id": "industry_reversal_v1",
                 "version": "v1",
                 "allocation": 0.0,
                 "enabled": True,
                 "observe_when_zero": True,
-                "family_id": "cgo_disposition",
-            },
-            {
-                "strategy_id": "regime_timing_sleeve_v1",
-                "version": "v1",
-                "allocation": 0.0,
-                "enabled": True,
-                "observe_when_zero": True,
-                "family_id": "regime_timing",
+                "family_id": "industry_reversal",
             },
         ]
     if profile_id != "unified_portfolio_v1":

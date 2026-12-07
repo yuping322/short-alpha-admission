@@ -145,14 +145,15 @@ def test_live_low_turnover_v1_config_preset_contract() -> None:
     cfg = run_config("live_low_turnover_v1", project_root=PROJECT_ROOT)
     active = [a for a in cfg.allocations if a.allocation > 0]
     shadow = [a for a in cfg.allocations if a.allocation == 0 and a.observe_when_zero]
-    assert len(active) == 3
-    assert len({a.family_id for a in active}) == 3  # strictly orthogonal active families
-    assert len(shadow) == 4  # long-term valuable reserve preserved in shadow mode
-    assert abs(sum(a.allocation for a in cfg.allocations) - 0.60) < 1e-9
+    assert len(active) == 10
+    assert max(a.allocation for a in active) <= 0.10 + 1e-9  # small per-sleeve cap
+    assert len({a.family_id for a in active}) == 9  # broad multi-family diversification
+    assert len(shadow) == 3  # long-term valuable reserve preserved in shadow mode
+    assert abs(sum(a.allocation for a in cfg.allocations) - 0.70) < 1e-9
     specs = resolve_registry(PROJECT_ROOT, [a.strategy_id for a in cfg.allocations])
     cards = [load_card(s.card_path) for s in specs]
     resolved = resolve_base_allocations(cfg, specs, cards)
-    assert abs(sum(dec.base_weight for dec in resolved.values()) - 0.60) < 1e-9
+    assert abs(sum(dec.base_weight for dec in resolved.values()) - 0.70) < 1e-9
     assert cfg.portfolio_risk.max_total_weight == 0.80
     assert cfg.portfolio_risk.max_single_name_weight == 0.05
     assert cfg.portfolio_risk.max_industry_weight == 0.25
