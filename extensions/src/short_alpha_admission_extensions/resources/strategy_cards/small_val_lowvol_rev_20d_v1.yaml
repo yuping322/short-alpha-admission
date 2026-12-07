@@ -1,0 +1,84 @@
+schema_version: strategy_card/1.1
+strategy_id: small_val_lowvol_rev_20d_v1
+version: v1
+display_name: 小盘价值低波反转20日增强
+status: candidate
+hypothesis:
+  economic_logic: 将经典小盘因子与盈利估值、20日低波及20日温和反转结合，并通过20日均成交额>=6000万、20日低换手持仓和单行业<=20%约束克服传统5日小盘策略年化30%滑点损耗。
+  expected_edge: 在小盘修复与震荡牛市弹性强劲，与中大盘低波价值底仓形成市值风格互补。
+  falsification: 统一口径下扣费后跑输中证1000或在2倍成本压力下收益失效。
+signal_definition:
+  beta: liquid_small_cap_value_lowvol
+  alpha: 0.35*small + 0.30*val(bp+ep) + 0.20*lowvol20 + 0.15*rev20
+  selection: top 30 liquid profitable small-cap A-shares with <=20% per SW2021 industry
+  side: long
+  hold_days: 20
+  rebalance: daily_staggered_20d
+  overlay_semantics: none
+parameters:
+  top_n: 30
+  min_amount_20d: 60000000
+  max_per_industry: 6
+  hold_days: 20
+regime:
+  expected:
+  - risk_on_diffusion
+  - repair_window
+  - neutral_rotation
+  forbidden:
+  - stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+  stop_loss_pct: 0.12
+  trailing_stop_pct: 0.15
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_close
+  point_in_time_risks:
+  - historical_st_flag_coverage
+  - small_cap_liquidity_slippage
+evidence:
+  external_project: short_alpha_admission
+  external_evidence_id: low_turnover_3y_oos_2024_2026::B1
+  external_code_revision: local_tushare_contract_v1
+  experiment_family: small_cap_low_turnover
+  final_experiment_id: small_val_lowvol_rev_20d_v1
+  trial_census_status: populated
+  tested_variants: 4
+  selection_count: 1
+  research_period:
+  - 2024-03-01
+  - 2025-06-30
+  validation_period:
+  - 2025-07-01
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-01
+  - 2026-12-04
+expected_defects:
+- long_only_equity_beta
+- small_cap_style_drawdown_in_bear_markets
+risk_budget:
+  max_portfolio_weight: 0.25
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-06 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/low_turnover_core.py::build_small_val_lowvol_rev_20d
+  notes: Low-turnover small-cap value+lowvol+reversal sleeve replacing noisy 5-day small-cap churn.

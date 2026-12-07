@@ -90,7 +90,9 @@ from .strategies import (
    build_true_sue,
    build_quality_cashflow_lowvol,
    build_regime_continuous_allocation,
-
+   build_val_lowvol_liquid_20d,
+   build_ind_neutral_val_lowvol_20d,
+   build_small_val_lowvol_rev_20d,
 )
 from .strategies.moneyflow import (
     STRATEGY_VERSION as MONEYFLOW_VERSION,
@@ -934,6 +936,28 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             entry_model="next_vwap", hold_days=10,
             metadata={"source_quality": "local_artifact", "family": "e5c", "variant": vname,
                       "evaluation_mode": evaluation_mode, "known_at_policy": "T_after_close"},
+            uses_market_data_provider=True,
+        )
+    # ── Low-turnover industry-diversified 20d core sleeves ──
+    for sid, bfn, fam in [
+        ("val_lowvol_liquid_20d_v1", build_val_lowvol_liquid_20d, "low_turnover_value_lowvol"),
+        ("ind_neutral_val_lowvol_20d_v1", build_ind_neutral_val_lowvol_20d, "ind_neutral_value_lowvol"),
+        ("small_val_lowvol_rev_20d_v1", build_small_val_lowvol_rev_20d, "small_cap_low_turnover"),
+    ]:
+        registry[sid] = StrategySpec(
+            strategy_id=sid,
+            version="v1",
+            builder=bfn,
+            card_path=cards / f"{sid}.yaml",
+            role="Core",
+            default_weight=0.0,
+            entry_model="next_vwap",
+            hold_days=20,
+            metadata={
+                "source_quality": "local_contract_v1",
+                "family": fam,
+                "known_at_policy": "T_after_close",
+            },
             uses_market_data_provider=True,
         )
     fingerprint = _source_hash(Path(project_root))

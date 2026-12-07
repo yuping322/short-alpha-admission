@@ -44,3 +44,8 @@ from .industry_breadth_rotation import build_industry_breadth_rotation
 from .true_sue import build_true_sue
 from .quality_cashflow_lowvol import build_quality_cashflow_lowvol
 from .regime_continuous_allocation import build_regime_continuous_allocation
+from .low_turnover_core import (
+    build_ind_neutral_val_lowvol_20d,
+    build_small_val_lowvol_rev_20d,
+    build_val_lowvol_liquid_20d,
+)

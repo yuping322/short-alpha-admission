@@ -1,0 +1,82 @@
+schema_version: strategy_card/1.1
+strategy_id: val_lowvol_liquid_20d_v1
+version: v1
+display_name: 流动性价值低波20日核心
+status: candidate
+hypothesis:
+  economic_logic: 在高流动性盈利A股（20日均成交额>=1.5亿，排除ST/科创/北交所/亏损股）中，按45%估值收益(BP+EP)+40%60日低波+15%120日风险调整动量选股，并强制单申万行业不超过20%，20日持仓大幅压降小盘冲击滑点与换手损耗。
+  expected_edge: 低换手防御型底仓，震荡及熊市显著跑赢小盘基准，2倍成本与次日开盘价压力测试稳健。
+  falsification: 统一口径下相对中证1000无显著超额或2倍成本下长期净收益转负。
+signal_definition:
+  beta: liquid_mid_large_value_lowvol
+  alpha: 0.45*val(bp+ep) + 0.40*lowvol60 + 0.15*mom120_risk_adj
+  selection: top 25 liquid profitable A-shares with <=20% per SW2021 industry
+  side: long
+  hold_days: 20
+  rebalance: daily_staggered_20d
+  overlay_semantics: none
+parameters:
+  top_n: 25
+  min_amount_20d: 150000000
+  max_per_industry: 5
+  hold_days: 20
+regime:
+  expected:
+  - neutral_rotation
+  - repair_window
+  - risk_on_concentrated
+  forbidden: []
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+  stop_loss_pct: 0.12
+  trailing_stop_pct: 0.15
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_close
+  point_in_time_risks:
+  - historical_st_flag_coverage
+evidence:
+  external_project: short_alpha_admission
+  external_evidence_id: low_turnover_3y_oos_2024_2026::A1
+  external_code_revision: local_tushare_contract_v1
+  experiment_family: low_turnover_value_lowvol
+  final_experiment_id: val_lowvol_liquid_20d_v1
+  trial_census_status: populated
+  tested_variants: 4
+  selection_count: 1
+  research_period:
+  - 2024-03-01
+  - 2025-06-30
+  validation_period:
+  - 2025-07-01
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-01
+  - 2026-12-04
+expected_defects:
+- long_only_equity_beta
+- lags_speculative_small_cap_bubbles
+risk_budget:
+  max_portfolio_weight: 0.35
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-06 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/low_turnover_core.py::build_val_lowvol_liquid_20d
+  notes: Low-turnover diversified value+lowvol core sleeve validated across 2024-2026 bull/chop/bear regimes.

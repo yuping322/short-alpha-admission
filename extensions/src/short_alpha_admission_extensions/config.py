@@ -105,6 +105,30 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return allocated + observed
     if profile_id == "forward_paper_daily_v9":
         return deepcopy(_FORMAL_STRATEGIES)
+    if profile_id == "live_low_turnover_v1":
+        return [
+            {
+                "strategy_id": "val_lowvol_liquid_20d_v1",
+                "version": "v1",
+                "allocation": 0.32,
+                "enabled": True,
+                "family_id": "low_turnover_value_lowvol",
+            },
+            {
+                "strategy_id": "ind_neutral_val_lowvol_20d_v1",
+                "version": "v1",
+                "allocation": 0.24,
+                "enabled": True,
+                "family_id": "ind_neutral_value_lowvol",
+            },
+            {
+                "strategy_id": "small_val_lowvol_rev_20d_v1",
+                "version": "v1",
+                "allocation": 0.24,
+                "enabled": True,
+                "family_id": "small_cap_low_turnover",
+            },
+        ]
     if profile_id != "unified_portfolio_v1":
         raise KeyError(f"unknown Python config preset: {profile_id}")
     rows = []
@@ -130,6 +154,10 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     mode = "paper_replay" if profile_id == "paper_roster_v1" else "paper_daily"
     run_id = profile_id
     output_kind = "runs" if profile_id == "paper_roster_v1" else "paper"
+    execution = deepcopy(_EXECUTION)
+    if profile_id == "live_low_turnover_v1":
+        execution["stop_loss_pct"] = 0.12
+        execution["trailing_stop_pct"] = 0.15
     return {
         "schema_version": "runtime_config/2.0",
         "mode": mode,
@@ -137,7 +165,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "data": {"provider": "local_tushare", "root": "data", "strict": True},
         "run": {
             "run_id": run_id,
-            "start": "2021-01-01",
+            "start": "2024-03-01" if profile_id == "live_low_turnover_v1" else "2021-01-01",
             "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
         },
         "strategies": _strategy_rows(profile_id, project_root),
@@ -146,7 +174,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             "sleeve_mode": "portfolio", "benchmark": "csi1000",
             "enable_cross_strategy_coordination": False,
         },
-        "execution": deepcopy(_EXECUTION),
+        "execution": execution,
         "admission": (
             {"forward_paper_book": (
                 "var/short_alpha_review/paper/forward_paper_daily_v9_standalone_v1"
@@ -158,7 +186,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             "risk_limits": (
                 {"max_total_weight": 0.80, "max_single_name_weight": 0.05,
                  "max_industry_weight": 0.25}
-                if profile_id == "unified_portfolio_v1"
+                if profile_id in {"unified_portfolio_v1", "live_low_turnover_v1"}
                 else {"max_total_weight": 1.0, "max_single_name_weight": 0.10}
             ),
         },
@@ -277,7 +305,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9",
+            "forward_paper_daily_v9", "live_low_turnover_v1",
         )
 
     @staticmethod

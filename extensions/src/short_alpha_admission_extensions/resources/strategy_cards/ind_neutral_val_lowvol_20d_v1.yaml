@@ -1,0 +1,82 @@
+schema_version: strategy_card/1.1
+strategy_id: ind_neutral_val_lowvol_20d_v1
+version: v1
+display_name: 行业中性价值低波20日核心
+status: candidate
+hypothesis:
+  economic_logic: 在每个申万行业内部做横截面标准化（45%估值收益+40%60日低波+15%120日风险调整动量），筛选全行业均衡的优质低波价值股（20日均成交额>=1亿，单行业<=17%），避免价值因子过度押注银行/公用事业，在成长轮动市（如2025H2）保持强劲表现。
+  expected_edge: 跨行业全天候轮动 Alpha，与偏红利价值的 val_lowvol_liquid_20d_v1 风格互补。
+  falsification: 统一口径下行业中性后超额消失或2倍成本下净收益转负。
+signal_definition:
+  beta: industry_neutral_value_lowvol
+  alpha: ind_z(0.45*val + 0.40*lowvol60 + 0.15*mom120_risk_adj)
+  selection: top 30 liquid profitable A-shares with <=17% per SW2021 industry
+  side: long
+  hold_days: 20
+  rebalance: daily_staggered_20d
+  overlay_semantics: none
+parameters:
+  top_n: 30
+  min_amount_20d: 100000000
+  max_per_industry: 5
+  hold_days: 20
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - repair_window
+  forbidden: []
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+  stop_loss_pct: 0.12
+  trailing_stop_pct: 0.15
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_close
+  point_in_time_risks:
+  - historical_st_flag_coverage
+evidence:
+  external_project: short_alpha_admission
+  external_evidence_id: low_turnover_3y_oos_2024_2026::A3
+  external_code_revision: local_tushare_contract_v1
+  experiment_family: ind_neutral_value_lowvol
+  final_experiment_id: ind_neutral_val_lowvol_20d_v1
+  trial_census_status: populated
+  tested_variants: 2
+  selection_count: 1
+  research_period:
+  - 2024-03-01
+  - 2025-06-30
+  validation_period:
+  - 2025-07-01
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-01
+  - 2026-12-04
+expected_defects:
+- long_only_equity_beta
+- mild_drawdown_in_broad_bear_markets
+risk_budget:
+  max_portfolio_weight: 0.30
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-06 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/low_turnover_core.py::build_ind_neutral_val_lowvol_20d
+  notes: Industry-neutral low-turnover sleeve complementing large/mid value in growth/rotation regimes.

@@ -92,7 +92,7 @@ def test_approval_helper_seals_release_file_bytes(tmp_path: Path) -> None:
 
 def test_python_config_catalog_exposes_the_same_unified_roster() -> None:
     config = ConfigCatalog.run_config("unified_portfolio_v1", project_root=PROJECT)
-    assert len(config.allocations) == 109
+    assert len(config.allocations) == 112
     assert all(row.run_state is None for row in config.allocations)
     assert config.portfolio_risk.max_total_weight == 0.80
     assert config.portfolio_risk.max_single_name_weight == 0.05
