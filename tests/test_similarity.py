@@ -114,3 +114,41 @@ def test_similarity_handles_low_exposure_beta_without_spurious_residual_corr() -
     assert abs(row["residual_return_corr"]) < 0.45
     assert row["relation_class"] in {"DISTINCT", "CONDITIONALLY_DISTINCT"}
 
+
+def test_add_alpha_similarity_board_writes_staging_csv(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from short_alpha_admission.review.artifact_names import review_artifact_filename
+    from short_alpha_admission.workflows.integration import add_alpha_similarity_board
+
+    dates = [f"2026-10-{d:02d}" for d in range(1, 16)]
+    s_a = _make_signals("strat_a", dates, [f"sh.6000{i:02d}" for i in range(6)], list(range(6)))
+    s_b = _make_signals("strat_b", dates, [f"sz.0000{i:02d}" for i in range(6)], list(range(6)))
+    pd.concat([s_a, s_b], ignore_index=True).to_parquet(tmp_path / "signals.parquet", index=False)
+
+    daily = pd.concat([
+        pd.DataFrame({"strategy_id": "strat_a", "trade_date": pd.to_datetime(dates), "net_return": np.linspace(-0.01, 0.01, 15)}),
+        pd.DataFrame({"strategy_id": "strat_b", "trade_date": pd.to_datetime(dates), "net_return": np.linspace(0.01, -0.01, 15)}),
+    ], ignore_index=True)
+    specs = [
+        SimpleNamespace(strategy_id="strat_a", metadata={"family": "fam_a"}),
+        SimpleNamespace(strategy_id="strat_b", metadata={"family": "fam_b"}),
+    ]
+
+    add_alpha_similarity_board(
+        staging=tmp_path,
+        specs=specs,
+        daily=daily,
+        provider=None,
+        config=SimpleNamespace(start="2026-10-01", end="2026-10-15"),
+    )
+
+    out_path = tmp_path / review_artifact_filename("alpha_similarity_board")
+    assert out_path.is_file()
+    board = pd.read_csv(out_path)
+    assert len(board) == 1
+    assert board.loc[0, "relation_class"] == "DISTINCT"
+    assert board.loc[0, "family_a"] == "fam_a"
+    assert board.loc[0, "family_b"] == "fam_b"
+
+

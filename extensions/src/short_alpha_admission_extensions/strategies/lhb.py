@@ -465,7 +465,7 @@ def _weighted_target_weight(events: pd.DataFrame) -> pd.DataFrame:
     raw_w = out["_base"] * out["grade_multiplier"] * out["gap_risk_weight_factor"]
     daily_sum = out.groupby("trade_date")["stock_code"].transform(lambda x: raw_w[x.index].sum())
     out["target_weight"] = raw_w / daily_sum.replace(0, 1)
-    out.drop(columns="_base", inplace=True)
+    out = out.drop(columns="_base")
     return out
 
 

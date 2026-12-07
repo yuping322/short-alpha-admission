@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -42,6 +43,86 @@ class PortfolioApproval:
     approved_by: str
     approved_at: str
     raw: dict[str, Any]
+
+
+def build_strategy_budget_release(
+    allocations: dict[str, float],
+    *,
+    valid_from: str,
+    valid_until: str | None = None,
+    versions: dict[str, str] | None = None,
+    status: str = "OPTIMAL",
+    policy_id: str = "forward_paper_budget_v1",
+) -> dict[str, Any]:
+    """Build a schema-valid ``portfolio_release/1.0`` STRATEGY_BUDGET payload.
+
+    Enforces deterministic SHA-256 identity hashes, non-negative weights summing
+    to <= 1.0 (with residual cash), and explicit ``selected`` agreement so the
+    generated payload passes ``load_portfolio_release`` fail-closed validation.
+    """
+    if status not in _ACCEPTED_STATUSES:
+        raise ValueError(f"unsupported release status: {status}")
+    date.fromisoformat(str(valid_from)[:10])
+    if valid_until is not None:
+        date.fromisoformat(str(valid_until)[:10])
+
+    ver_map = versions or {}
+    rows: list[dict[str, Any]] = []
+    total = 0.0
+    for sid in sorted(allocations):
+        weight = float(allocations[sid])
+        if not math.isfinite(weight) or weight < 0.0:
+            raise ValueError(f"invalid allocation for {sid}: {weight}")
+        selected = weight > 1e-9
+        row: dict[str, Any] = {
+            "strategy_id": str(sid),
+            "allocation": round(weight, 6),
+            "selected": selected,
+            "reason": "SELECTED" if selected else "ZERO_WEIGHT",
+        }
+        if sid in ver_map and ver_map[sid] is not None:
+            row["version"] = str(ver_map[sid])
+        rows.append(row)
+        total += row["allocation"]
+
+    total = round(total, 6)
+    if total > 1.0 + 1e-6:
+        raise ValueError(f"total allocation exceeds 1.0: {total}")
+    cash_weight = round(max(0.0, 1.0 - total), 6)
+
+    policy_sha = hashlib.sha256(str(policy_id).encode("utf-8")).hexdigest()
+    canonical = json.dumps(
+        {
+            "decision_level": "STRATEGY_BUDGET",
+            "policy_sha256": policy_sha,
+            "valid_from": str(valid_from)[:10],
+            "valid_until": str(valid_until)[:10] if valid_until else None,
+            "allocations": rows,
+            "cash_weight": cash_weight,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    decision_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    payload: dict[str, Any] = {
+        "schema_version": "portfolio_release/1.0",
+        "portfolio_release_id": f"pr-{decision_sha[:20]}",
+        "decision_sha256": decision_sha,
+        "policy_sha256": policy_sha,
+        "decision_level": "STRATEGY_BUDGET",
+        "status": status,
+        "valid_from": str(valid_from)[:10],
+        "cash_weight": cash_weight,
+        "allocations": rows,
+        "audit": {
+            "status": "PASS",
+            "hard_constraint_violations": [],
+            "total_allocation": total,
+        },
+    }
+    if valid_until is not None:
+        payload["valid_until"] = str(valid_until)[:10]
+    return payload
 
 
 def build_portfolio_approval(

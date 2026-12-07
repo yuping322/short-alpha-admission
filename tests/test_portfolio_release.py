@@ -8,6 +8,7 @@ import pytest
 from short_alpha_admission.contracts.portfolio_release import (
     apply_strategy_budget_release,
     build_portfolio_approval,
+    build_strategy_budget_release,
     load_portfolio_approval,
     load_portfolio_release,
 )
@@ -96,3 +97,39 @@ def test_python_config_catalog_exposes_the_same_unified_roster() -> None:
     assert config.portfolio_risk.max_total_weight == 0.80
     assert config.portfolio_risk.max_single_name_weight == 0.05
     assert config.portfolio_risk.max_industry_weight == 0.25
+
+
+def test_build_strategy_budget_release_round_trip(tmp_path: Path) -> None:
+    config = ConfigCatalog.run_config("unified_portfolio_v1", project_root=PROJECT)
+    allocs = {
+        "true_sue_v1": 0.16,
+        "quality_cashflow_lowvol_v1": 0.16,
+        "regime_continuous_allocation_v1": 0.16,
+        "panic_rebound_v1": 0.12,
+        "cgo_disposition_v1": 0.12,
+        "industry_reversal_v1": 0.08,
+    }
+    payload = build_strategy_budget_release(
+        allocs,
+        valid_from="2026-12-07",
+        valid_until="2027-03-31",
+        policy_id="p_core_v2_forward_paper_v1",
+    )
+    release_path = tmp_path / "p_core_v2_release.json"
+    release_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    release = load_portfolio_release(release_path, as_of="2026-12-10")
+    overlaid = apply_strategy_budget_release(config, release)
+    active = {row.strategy_id: row.allocation for row in overlaid.allocations if row.allocation > 0}
+    assert active == pytest.approx(allocs)
+    assert release.cash_weight == pytest.approx(0.20)
+
+    approval_payload = build_portfolio_approval(
+        release_path, approved_by="portfolio_owner", approved_at="2026-12-07T09:00:00+08:00",
+    )
+    approval_path = tmp_path / "p_core_v2_approval.json"
+    approval_path.write_text(json.dumps(approval_payload, indent=2), encoding="utf-8")
+    approval = load_portfolio_approval(approval_path, release)
+    assert approval.approved_by == "portfolio_owner"
+    assert approval_payload["broker_live_eligible"] is False
+
