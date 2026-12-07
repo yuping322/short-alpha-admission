@@ -1,0 +1,68 @@
+schema_version: strategy_card/1.1
+strategy_id: quality_cashflow_lowvol_v1
+version: v1
+display_name: 低换手高质量现金流低波底仓
+status: research
+hypothesis:
+  economic_logic: 结合盈利能力(ROE/ROA)、现金流收益率与含金量(OCFPS/Close, OCF/Profit)、低估值与低负债(1/PB, -Debt/Assets)及60日低波，筛选高安全边际的稳健底仓。
+  expected_edge: 低频基本面+现金流质量与短周期量价正交，20日持仓配合Top40/100缓冲带大幅压低换手磨损。
+  falsification: 跨牛熊统一成本口径下剥离Beta纯Alpha持续为负，或与 structure_repair 高度冗余且无风险收益增量。
+signal_definition:
+  beta: quality_cashflow_lowvol
+  alpha: 0.30*profitability + 0.30*cashflow_yield_quality + 0.20*value_safety + 0.20*lowvol_60d
+  selection: daily top 40 csi1000 with exit_rank=100 buffer
+  side: long
+  hold_days: 20
+  rebalance: daily_buffered
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 40
+  exit_rank: 100
+regime:
+  expected:
+  - neutral_rotation
+  - repair_window
+  - stress
+  forbidden: []
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks: []
+evidence:
+  experiment_family: quality_cashflow
+  final_experiment_id: quality_cashflow_lowvol_v1
+  trial_census_status: complete
+  research_period:
+  - 2024-08-01
+  - 2025-11-13
+  validation_period:
+  - 2026-03-01
+  - 2026-12-03
+expected_defects:
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.25
+  max_single_name_weight: 0.04
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-06 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/quality_cashflow_lowvol.py::build_quality_cashflow_lowvol

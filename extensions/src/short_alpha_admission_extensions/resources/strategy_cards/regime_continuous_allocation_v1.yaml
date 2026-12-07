@@ -1,0 +1,70 @@
+schema_version: strategy_card/1.1
+strategy_id: regime_continuous_allocation_v1
+version: v1
+display_name: 连续仓位缩放宏观择时（牛熊+趋势+宽度三票制）
+status: research
+hypothesis:
+  economic_logic: 将二元0/1牛熊开关升级为基于T-1牛熊比、指数MA20/MA60趋势、全市场MA20宽度三票制的连续四档仓位控制(0%/30%/65%/100%)，牛市跟得上、熊市自动降仓避险。
+  expected_edge: 兼顾 regime_timing_sleeve_v1 的熊市空仓保护与牛市/反弹期的平滑参与，减少0/1踏空与反复打脸。
+  falsification: 跨牛熊测试中同时落后于纯多头基准与二元择时 regime_timing_sleeve_v1。
+signal_definition:
+  beta: continuous_regime_scaled_quality_lowvol
+  alpha: continuous_3vote_exposure * (mom20 + lowvol20 + roe_waa)
+  selection: daily top 40 csi1000 with exit_rank=100 buffer, scaled by exposure in {0, 0.3, 0.65, 1.0}
+  side: long
+  hold_days: 15
+  rebalance: daily_buffered
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 40
+  exit_rank: 100
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - repair_window
+  - stress
+  forbidden: []
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_close
+  point_in_time_risks: []
+evidence:
+  experiment_family: regime_timing
+  final_experiment_id: regime_continuous_allocation_v1
+  trial_census_status: complete
+  research_period:
+  - 2024-08-01
+  - 2025-11-13
+  validation_period:
+  - 2026-03-01
+  - 2026-12-03
+expected_defects:
+- bull_bear_uses_universe_turnover_proxy
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.25
+  max_single_name_weight: 0.04
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-06 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/regime_continuous_allocation.py::build_regime_continuous_allocation

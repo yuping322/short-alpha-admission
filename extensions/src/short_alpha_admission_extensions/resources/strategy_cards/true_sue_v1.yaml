@@ -1,0 +1,67 @@
+schema_version: strategy_card/1.1
+strategy_id: true_sue_v1
+version: v1
+display_name: 真季度EPS盈余惊喜漂移（True SUE + 现金流确认）
+status: research
+hypothesis:
+  economic_logic: 将A股累计季报EPS按PIT公告日拆解为真实单季EPS，计算同比季节性意外(SUE)，并叠加经营现金流/净利润正确认，捕捉低换手盈余公告后漂移(PEAD)。
+  expected_edge: 相比代理版 sue_pead_v1 使用单季EPS标准化意外+现金流质量+持仓缓冲带(Top40进/Top100出)，显著降低假利润干扰与换手摩擦。
+  falsification: 跨牛熊统一成本口径下剥离Beta纯Alpha持续为负，或与 sue_pead_v1 残差相关性>0.90且无净增益。
+signal_definition:
+  beta: quarterly_eps_surprise
+  alpha: 0.7*z(true_quarterly_sue) + 0.3*z(ocf_to_profit)
+  selection: daily top 40 csi1000 with exit_rank=100 buffer
+  side: long
+  hold_days: 20
+  rebalance: daily_buffered
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 40
+  exit_rank: 100
+regime:
+  expected:
+  - neutral_rotation
+  - risk_on_diffusion
+  - repair_window
+  forbidden:
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks: []
+evidence:
+  experiment_family: earnings_surprise
+  final_experiment_id: true_sue_v1
+  trial_census_status: complete
+  research_period:
+  - 2024-08-01
+  - 2025-11-13
+  validation_period:
+  - 2026-03-01
+  - 2026-12-03
+expected_defects:
+- no_trial_census
+risk_budget:
+  max_portfolio_weight: 0.25
+  max_single_name_weight: 0.04
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-06 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/true_sue.py::build_true_sue

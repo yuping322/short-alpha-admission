@@ -9,17 +9,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 def test_registry_strategy_ids_are_unique() -> None:
     registry = build_registry(PROJECT_ROOT)
-    assert len(registry) == 104
+    assert len(registry) == 107
     assert len({spec.strategy_id for spec in registry.values()}) == len(registry)
     resolve_registry(PROJECT_ROOT, list(registry))
 
 
 def test_unified_inventory_has_no_candidate_book_or_superseded_rows() -> None:
     config = run_config("unified_portfolio_v1", project_root=PROJECT_ROOT)
-    assert len(config.allocations) == 104
+    assert len(config.allocations) == 107
     assert not any(item.disabled_reason == "archived" for item in config.allocations)
     assert sum(item.participation_role == "ALLOCATED" for item in config.allocations) == 0
-    assert sum(item.enabled for item in config.allocations) == 47
+    assert sum(item.enabled for item in config.allocations) == 50
     assert sum(item.disabled_reason == "data_blocked" for item in config.allocations) == 0
     assert sum(item.disabled_reason == "error_blocked" for item in config.allocations) == 1
     assert sum(item.disabled_reason == "rejected" for item in config.allocations) == 4

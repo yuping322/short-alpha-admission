@@ -41,3 +41,6 @@ from .industry_composite_rotation import build_industry_composite_rotation
 from .sue_pead import build_sue_pead
 from .regime_timing_sleeve import build_regime_timing_sleeve
 from .industry_breadth_rotation import build_industry_breadth_rotation
+from .true_sue import build_true_sue
+from .quality_cashflow_lowvol import build_quality_cashflow_lowvol
+from .regime_continuous_allocation import build_regime_continuous_allocation

@@ -87,6 +87,9 @@ from .strategies import (
    build_sue_pead,
    build_regime_timing_sleeve,
    build_industry_breadth_rotation,
+   build_true_sue,
+   build_quality_cashflow_lowvol,
+   build_regime_continuous_allocation,
 
 )
 from .strategies.moneyflow import (
@@ -830,6 +833,39 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "source_quality": "research_derived", "family": "industry_breadth",
             "known_at_policy": "T_after_close",
             "research_evidence": "Rotate into SW L2 industries with highest breadth (% members above MA20). webcli #92 'unique industry-rotation alpha source', not OOS-tested -- exploratory. Complementary/opposite to industry_reversal_v1.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "true_sue_v1": StrategySpec(
+        strategy_id="true_sue_v1", version="v1", builder=_adapt(build_true_sue),
+        card_path=cards / "true_sue_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "earnings_surprise",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "True standalone quarterly EPS standardized unexpected earnings (SUE) decomposed strictly PIT from YTD eps, confirmed by positive ocf_to_profit with rank-buffer turnover control.",
+        },
+        uses_market_data_provider=True,
+    ),
+    "quality_cashflow_lowvol_v1": StrategySpec(
+        strategy_id="quality_cashflow_lowvol_v1", version="v1", builder=_adapt(build_quality_cashflow_lowvol),
+        card_path=cards / "quality_cashflow_lowvol_v1.yaml", role="Core", default_weight=0.0,
+        entry_model="next_vwap", hold_days=20,
+        metadata={
+            "source_quality": "research_derived", "family": "quality_cashflow",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Low-turnover fundamental quality + cash-flow yield + low-leverage + 60d low-vol core sleeve with rank-buffer (Top 40 / exit 100).",
+        },
+        uses_market_data_provider=True,
+    ),
+    "regime_continuous_allocation_v1": StrategySpec(
+        strategy_id="regime_continuous_allocation_v1", version="v1", builder=_adapt(build_regime_continuous_allocation),
+        card_path=cards / "regime_continuous_allocation_v1.yaml", role="Window", default_weight=0.0,
+        entry_model="next_vwap", hold_days=15,
+        metadata={
+            "source_quality": "research_derived", "family": "regime_timing",
+            "known_at_policy": "T_after_close",
+            "research_evidence": "Continuous 4-tier (0/30/65/100%) T-1 macro exposure controller combining bull-bear ratio, CSI1000 MA trend, and market breadth over a quality+low-vol+momentum base.",
         },
         uses_market_data_provider=True,
     ),
