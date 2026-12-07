@@ -14,6 +14,7 @@ REVIEW_ARTIFACT_FILENAMES: dict[str, str] = {
     "capacity_board": "review_capacity_board.csv",
     "tradability_board": "review_tradability_board.csv",
     "overlap_risk_board": "review_overlap_risk_board.csv",
+    "alpha_similarity_board": "review_alpha_similarity_board.csv",
     "holding_overlap_board": "review_holding_overlap.csv",
     "gate_review_board": "review_gate_board.csv",
     "activation_gate_board": "review_activation_gate_board.csv",

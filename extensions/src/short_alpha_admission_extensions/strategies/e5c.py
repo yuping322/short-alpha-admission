@@ -943,7 +943,7 @@ def build_e5c(
         date_variant = mapped_regime.map(
             lambda value: _resolve_regime_variant("e5c", value) if pd.notna(value) else "e5c"
         )
-        signals["regime"] = mapped_regime.fillna("UNMAPPED")
+        signals["regime"] = mapped_regime.astype("object").fillna("UNMAPPED")
         signals["e5c_date_variant"] = date_variant
         signals["e5c_variant"] = date_variant if auto_regime_history else "per_date"
         signals["beta_tag"] = date_variant

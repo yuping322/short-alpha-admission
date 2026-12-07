@@ -110,6 +110,8 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
     rows = []
     for strategy_id, spec in build_registry(project_root).items():
         disabled_reason = _UNIFIED_DISABLED.get(strategy_id)
+        if disabled_reason is None and spec.metadata.get("evaluation_mode") == "factor_research":
+            disabled_reason = "research_only"
         disabled = disabled_reason is not None
         rows.append({
             "strategy_id": strategy_id,

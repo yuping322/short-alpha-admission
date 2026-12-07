@@ -138,6 +138,62 @@ def add_gate_review_board(staging: Path, daily: pd.DataFrame, periods: list[dict
         gate.to_csv(staging / review_artifact_filename("gate_review_board"), index=False)
 
 
+def add_alpha_similarity_board(
+    staging: Path,
+    specs: list,
+    daily: pd.DataFrame,
+    provider,
+    config,
+    holdings: pd.DataFrame | None = None,
+) -> None:
+    """Emit cross-strategy alpha similarity & redundancy board into admission staging."""
+    from short_alpha_admission.review.similarity import build_alpha_similarity_board
+
+    sig_path = staging / "signals.parquet"
+    if sig_path.is_file():
+        signals = pd.read_parquet(sig_path)
+    elif holdings is not None and not holdings.empty and {"strategy_id", "stock_code"}.issubset(holdings.columns):
+        date_col = "signal_date" if "signal_date" in holdings.columns else "trade_date"
+        if date_col in holdings.columns:
+            signals = holdings[["strategy_id", date_col, "stock_code"]].rename(columns={date_col: "signal_date"})
+        else:
+            signals = pd.DataFrame()
+    else:
+        signals = pd.DataFrame()
+
+    if signals.empty and (daily is None or daily.empty):
+        return
+
+    bench_series = None
+    if provider is not None:
+        try:
+            from short_alpha_admission.market_data import DataRequest
+
+            bench_df = provider.read(
+                "benchmark_csi1000",
+                DataRequest.build(start=getattr(config, "start", None), end=getattr(config, "end", None)),
+            )
+            if isinstance(bench_df, pd.DataFrame) and not bench_df.empty and "daily_return" in bench_df.columns:
+                bench_series = bench_df.sort_values("trade_date").set_index("trade_date")["daily_return"]
+        except Exception:
+            bench_series = None
+
+    family_map = {
+        str(getattr(spec, "strategy_id", "")): str(
+            (getattr(spec, "metadata", None) or {}).get("family") or "unclassified"
+        )
+        for spec in (specs or [])
+    }
+    board = build_alpha_similarity_board(
+        signals,
+        daily_returns=daily if daily is not None and not daily.empty else None,
+        benchmark_returns=bench_series,
+        family_map=family_map,
+    )
+    if not board.empty:
+        board.to_csv(staging / review_artifact_filename("alpha_similarity_board"), index=False)
+
+
 def integrate_admission_features(
     staging: Path,
     provider,
@@ -175,12 +231,14 @@ def integrate_admission_features(
             with open(staging / "manifest_validation.json", "w", encoding="utf-8") as f:
                 json.dump({"missing_fields": missing}, f, indent=2)
 
-
     # 6. Publish-time assumption evidence (Direction 3: PIT timestamp logging)
     write_data_publish_time_evidence(staging, provider)
 
     # 7. Evidence enrichment — trial census status
     _write_trial_census_status(staging, specs, provider)
+
+    # 8. Cross-strategy alpha similarity & redundancy board
+    add_alpha_similarity_board(staging, specs, primary_daily, provider, config, holdings=holdings)
 
 
 def write_data_publish_time_evidence(staging: Path, provider) -> dict | None:

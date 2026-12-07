@@ -86,9 +86,9 @@ def merge_quality_into_panel(
     fina["_pub_dt"] = fina["_pub_dt"].astype("datetime64[ns]")
     panel["_trade_dt"] = panel["_trade_dt"].astype("datetime64[ns]")
 
-    quality_cols = [c for c in QUALITY_COLUMNS if c in fina.columns]
+    requested_cols = sorted((set(QUALITY_COLUMNS) | set(required_columns)) & set(fina.columns))
     left = panel.sort_values(["_trade_dt", "stock_code"]).reset_index(drop=True)
-    right = fina[["stock_code", "_pub_dt", *quality_cols]].sort_values(["_pub_dt", "stock_code"]).reset_index(drop=True)
+    right = fina[["stock_code", "_pub_dt", *requested_cols]].sort_values(["_pub_dt", "stock_code"]).reset_index(drop=True)
     result = pd.merge_asof(
         left,
         right,
@@ -99,7 +99,7 @@ def merge_quality_into_panel(
     )
     result = result.drop(columns=["_trade_dt", "_pub_dt"], errors="ignore")
     result = result.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
-    for col in QUALITY_COLUMNS:
+    for col in set(QUALITY_COLUMNS) | set(required_columns):
         if col not in result.columns:
             result[col] = np.nan
     return result

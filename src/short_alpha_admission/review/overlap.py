@@ -3,7 +3,20 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from quant_core.evaluation.performance import cumulative_nav, drawdown_series
+
+try:
+    from quant_core.evaluation.performance import cumulative_nav, drawdown_series
+except ModuleNotFoundError:  # pragma: no cover - fallback when private quant_core is unavailable
+    from types import SimpleNamespace
+
+    def cumulative_nav(returns: pd.Series) -> pd.Series:
+        clean = pd.to_numeric(returns, errors="coerce").fillna(0.0)
+        return (1.0 + clean).cumprod()
+
+    def drawdown_series(nav: pd.Series) -> object:
+        running_max = nav.cummax().replace(0.0, np.nan)
+        dd = (nav / running_max - 1.0).fillna(0.0)
+        return SimpleNamespace(series=dd)
 
 
 def _experiment_family(cards: list) -> dict[str, str]:

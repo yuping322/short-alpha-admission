@@ -802,8 +802,14 @@ class LocalTushareProvider:
             frame.sort_values(["stock_code", "stat_date", "pub_date"])
             .drop_duplicates(["stock_code", "stat_date"], keep="last")
         )
-        keep = ["stock_code", "pub_date", "stat_date", "roe_waa",
-                "netprofit_yoy", "ocf_to_profit", "grossprofit_margin"]
+        keep = [
+            "stock_code", "pub_date", "stat_date",
+            "roe", "roe_waa", "roa", "netprofit_margin", "grossprofit_margin",
+            "eps", "basic_eps", "dt_eps", "bps", "ocfps",
+            "netprofit_yoy", "dt_netprofit_yoy", "equity_yoy", "assets_yoy",
+            "ocf_to_profit", "current_ratio", "debt_to_assets",
+            "assets_to_eqt", "assets_turn", "inv_turn",
+        ]
         return frame[[c for c in keep if c in frame.columns]], paths, issues
 
     def _per_stock(self, relative_dir: str, request: DataRequest, *, source: str, aggregate_name: str | None = None) -> tuple[pd.DataFrame, list[Path]]:

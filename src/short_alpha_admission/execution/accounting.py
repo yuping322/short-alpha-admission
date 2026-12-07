@@ -304,8 +304,8 @@ def daily_pnl(
             .agg(entry_date=("entry_date", "first"), exit_date=("exit_date", "last"),
                  base_weight=("weight", "first"))
         )
-        tranche_info["entry_date"] = pd.to_datetime(tranche_info["entry_date"])
-        tranche_info["exit_date"] = pd.to_datetime(tranche_info["exit_date"])
+        tranche_info["entry_date"] = pd.to_datetime(tranche_info["entry_date"]).astype("datetime64[ns]")
+        tranche_info["exit_date"] = pd.to_datetime(tranche_info["exit_date"]).astype("datetime64[ns]")
         # ``NaT`` is the canonical ledger marker for an open tranche.  For
         # capital-allocation events it must behave like an exit in the
         # indefinite future, otherwise comparisons against ``NaT`` expire the
