@@ -123,9 +123,10 @@ def build_structure_repair(
     end: str | None,
     pool: str = "csi1000",
     top_n: int = 30,
+    hold_days: int = 5,
     *,
     data_provider: MarketDataProvider,
-        **kwargs,
+    **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Structure-only repair: value + stable pv + low vol + low turnover + small cap.
 
@@ -164,9 +165,10 @@ def build_structure_repair(
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "daily_basic"], selected["trade_date"]
     )
+    strategy_id = "structure_repair" if hold_days == 5 else f"structure_repair_d{hold_days}"
     signals = normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),
-        "structure_repair", STRUCTURE_VERSION, 5, "window",
+        strategy_id, STRUCTURE_VERSION, hold_days, "window",
         "local_contract_v1", "local_tushare:structure_only",
         entry_model="next_vwap",
     )
@@ -175,7 +177,7 @@ def build_structure_repair(
     signals["capacity_tag"] = "small_medium"
     signals["defect_tags"] = "structure_exposure;reversal_risk"
     daily = selected.groupby("trade_date").agg(n_names=("stock_code", "nunique")).reset_index()
-    daily["strategy_id"] = "structure_repair"
+    daily["strategy_id"] = strategy_id
     daily["strategy_version"] = STRUCTURE_VERSION
     daily["source_quality"] = "research_derived"
     return signals, daily

@@ -869,6 +869,30 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         },
         uses_market_data_provider=True,
     ),
+    "structure_repair_d15": StrategySpec(
+        strategy_id="structure_repair_d15", version=STRUCTURE_VERSION,
+        builder=_adapt(build_structure_repair, hold_days=15),
+        card_path=cards / "structure_repair_d15.yaml", role="Core", default_weight=0.0,
+        entry_model="next_vwap", hold_days=15,
+        metadata={
+            "source_quality": "research_derived", "family": "moneyflow_repair",
+            "parent": "structure_repair", "known_at_policy": "T_after_close",
+            "research_evidence": "2024-09..2026-12 cross-regime 2.25Y validation (15bp 1-way, next_vwap): extending hold_days 5->15 cuts daily turnover 19.4%->6.3% and lifts Pure Alpha from -6.09% to +12.08% (Bull +46.85% / PureA +9.31%, Bear -16.74% / Ex +9.49%).",
+        },
+        uses_market_data_provider=True,
+    ),
+    "cgo_disposition_v1_d15": StrategySpec(
+        strategy_id="cgo_disposition_v1_d15", version="v1",
+        builder=_adapt(build_cgo_disposition, hold_days=15),
+        card_path=cards / "cgo_disposition_v1_d15.yaml", role="Core", default_weight=0.0,
+        entry_model="next_vwap", hold_days=15,
+        metadata={
+            "source_quality": "research_derived", "family": "cgo_disposition",
+            "parent": "cgo_disposition_v1", "known_at_policy": "T_after_close",
+            "research_evidence": "2024-09..2026-12 cross-regime 2.25Y validation (15bp 1-way, next_vwap): extending hold_days 5->15 cuts daily turnover 19.1%->6.0% and lifts Full Ret +14.42%->+45.56% (CSI1000 +36.43%) and Pure Alpha -14.70%->+8.69% (Bull +1.44%, Bear +10.94%).",
+        },
+        uses_market_data_provider=True,
+    ),
     }
     # ── E5c variant specs (方向一) ──
     for vname in [

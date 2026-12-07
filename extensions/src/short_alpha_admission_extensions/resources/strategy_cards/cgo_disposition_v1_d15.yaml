@@ -1,0 +1,81 @@
+schema_version: strategy_card/1.1
+strategy_id: cgo_disposition_v1_d15
+version: v1
+display_name: CGO处置效应反转（低换手 D15）
+status: candidate
+hypothesis:
+  economic_logic: 与 cgo_disposition_v1（D5）相同的处置效应反转机制，持有期延长至 15 日以大幅降低换手摩擦（日换手 19.1% -> 6.0%），匹配行为金融套牢盘出清的中短期周期。
+  expected_edge: 2024-09..2026-12 跨牛熊 2.25 年实测净收益 +45.56%（跑赢中证1000 +9.13%），纯 Alpha 由 -14.70% 跃升至 +8.69%（牛市 +1.44%、熊市 +10.94%）。
+  falsification: 统一口径下 D15 相对 D5 的净收益衰减超过换手成本节省，应淘汰本卡。
+signal_definition:
+  beta: disposition_reversal
+  alpha: negate(cgo_turnover_weighted_100d)
+  selection: daily top 30 csi1000
+  side: long
+  hold_days: 15
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 30
+  hold_days: 15
+  lookback_days: 100
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - repair_window
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: stk_limit
+    known_at: T_close
+  point_in_time_risks:
+  - turnover_rate_data_quality
+  - reference_price_lookback_truncated_at_series_start
+evidence:
+  external_project: short_alpha_admission
+  external_evidence_id: p1_turnover_reduction_20261206
+  external_code_revision: analysis_v2@jk2bt_factors_design.md
+  experiment_family: cgo_disposition
+  final_experiment_id: cgo_disposition_v1_d15
+  trial_census_status: partial
+  research_period:
+  - 2024-09-01
+  - 2025-12-31
+  validation_period:
+  - 2026-03-01
+  - 2026-12-03
+  lockbox_period:
+  - 2026-12-07
+  - 2027-06-30
+expected_defects:
+- turnover_data_dependency
+- single_factor
+risk_budget:
+  max_portfolio_weight: 0.20
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-06 18:35:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/cgo_disposition.py::build_cgo_disposition
+  notes: 'Low-turnover D15 variant of cgo_disposition_v1 validated across 2024-2025 bull (+64%) and 2026 bear (-26%) regimes.'
