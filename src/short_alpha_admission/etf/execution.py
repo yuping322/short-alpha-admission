@@ -567,20 +567,27 @@ def project_etf_feasibility(
                 raise ValueError("scaled_targets weights must be finite and non-negative")
             cash_rows = df_in["security_code"].astype(str).eq(CASH)
             explicit_cash = float(df_in.loc[cash_rows, "_w"].sum())
-            tradable_in = (
-                df_in.loc[~cash_rows]
-                .groupby(df_in.loc[~cash_rows, "security_code"].astype(str), as_index=False)["_w"]
-                .sum()
-                .rename(columns={"_w": "requested_weight"})
-            )
-            if "contributing_strategy_count" in df_in.columns:
-                cnt_map = (
-                    df_in.loc[~cash_rows]
-                    .groupby(df_in.loc[~cash_rows, "security_code"].astype(str))["contributing_strategy_count"]
-                    .max()
-                    .to_dict()
+            tradable = df_in.loc[~cash_rows].copy()
+            if tradable.empty:
+                tradable_in = pd.DataFrame(columns=["security_code", "requested_weight"])
+            else:
+                # Group by a real column. Pandas 2.3 drops a grouper that is not
+                # one of the frame's columns; pandas 3.x keeps it.
+                tradable["security_code"] = tradable["security_code"].astype(str)
+                tradable_in = (
+                    tradable.groupby("security_code", as_index=False)["_w"]
+                    .sum()
+                    .rename(columns={"_w": "requested_weight"})
                 )
-                tradable_in["contributing_strategy_count"] = tradable_in["security_code"].map(cnt_map).fillna(1).astype(int)
+                if "contributing_strategy_count" in tradable.columns:
+                    cnt_map = (
+                        tradable.groupby("security_code")["contributing_strategy_count"]
+                        .max()
+                        .to_dict()
+                    )
+                    tradable_in["contributing_strategy_count"] = (
+                        tradable_in["security_code"].map(cnt_map).fillna(1).astype(int)
+                    )
             etf_budget = float(tradable_in["requested_weight"].sum()) + explicit_cash
         allocated_strategies = None
 
