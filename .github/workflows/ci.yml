@@ -21,11 +21,10 @@ jobs:
       # quant-core is a private repo (yuping322/quant-core), pinned by commit
       # SHA in pyproject.toml as a git+https dependency. The default
       # GITHUB_TOKEN this workflow gets is scoped to this repo only, so
-      # pip's underlying `git clone` of quant-core fails with "could not
-      # read Username for 'https://github.com'" unless a PAT/App token with
-      # read access to quant-core is provided here. Add one as the
-      # QUANT_CORE_CHECKOUT_TOKEN repo secret; without it this step is
-      # skipped and the next one fails with that same clone error.
+      # pip cannot clone it unless QUANT_CORE_CHECKOUT_TOKEN can read that
+      # repo. When the secret is absent, skip quant-core and install the
+      # public dependencies, then install this repo and the extensions with
+      # --no-deps. Tests that import quant_core skip themselves in that case.
       #
       # IMPORTANT: the `if:` below reads a prior step's $GITHUB_OUTPUT, not
       # `secrets.QUANT_CORE_CHECKOUT_TOKEN` directly. Referencing an
@@ -41,7 +40,17 @@ jobs:
         if: steps.quant_core_token.outputs.value == 'true'
         run: |
           git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
-      - run: python -m pip install -e '.[dev]' -e './extensions[dev,ops]'
+      - name: Install with quant-core
+        if: steps.quant_core_token.outputs.value == 'true'
+        run: python -m pip install -e '.[dev]' -e './extensions[dev,ops]'
+      - name: Install public dependencies without quant-core
+        if: steps.quant_core_token.outputs.value != 'true'
+        run: |
+          python -m pip install \
+            'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' \
+            'tushare>=1.4' 'akshare>=1.14' \
+            'pytest>=8' 'ruff>=0.4' 'build>=1.2' 'setuptools>=68'
+          python -m pip install --no-deps -e . -e ./extensions
       - run: python -m ruff check .
       - run: python -m pytest -q tests/ extensions/tests/
 
@@ -65,7 +74,16 @@ jobs:
       - run: python -m build
       - run: python -m build extensions
       - run: python -m venv /tmp/saa-venv
-      - run: /tmp/saa-venv/bin/pip install dist/*.whl extensions/dist/*.whl
+      - name: Install wheels with quant-core
+        if: steps.quant_core_token.outputs.value == 'true'
+        run: /tmp/saa-venv/bin/pip install dist/*.whl extensions/dist/*.whl
+      - name: Install wheels without quant-core
+        if: steps.quant_core_token.outputs.value != 'true'
+        run: |
+          /tmp/saa-venv/bin/pip install \
+            'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' \
+            'tushare>=1.4' 'akshare>=1.14'
+          /tmp/saa-venv/bin/pip install --no-deps dist/*.whl extensions/dist/*.whl
       - working-directory: /tmp
         run: /tmp/saa-venv/bin/short-alpha-admission --help
       - working-directory: /tmp

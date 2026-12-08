@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+pytest.importorskip("quant_core.runtime")
+
 from quant_core.runtime import AdmissionReceipts, BundleIdentity, RuntimeAdmissionError
 from short_alpha_admission.runtime import execute_admitted_strategy, load_admitted_strategy
 
