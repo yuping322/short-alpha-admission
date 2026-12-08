@@ -93,6 +93,8 @@ from .strategies import (
    build_val_lowvol_liquid_20d,
    build_ind_neutral_val_lowvol_20d,
    build_small_val_lowvol_rev_20d,
+   build_sniper_panic_pcr_breadth,
+   build_csi500_ind_pv_val_20d,
 )
 from .strategies.moneyflow import (
     STRATEGY_VERSION as MONEYFLOW_VERSION,
@@ -960,6 +962,39 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             },
             uses_market_data_provider=True,
         )
+    # ── Strictly verified SHADOW expansion sleeves (2026-12-08) ──
+    registry["sniper_panic_pcr_breadth_v1"] = StrategySpec(
+        strategy_id="sniper_panic_pcr_breadth_v1",
+        version="v1",
+        builder=build_sniper_panic_pcr_breadth,
+        card_path=cards / "sniper_panic_pcr_breadth_v1.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=5,
+        metadata={
+            "source_quality": "local_contract_v1",
+            "family": "sniper_panic_event",
+            "known_at_policy": "T_after_close",
+        },
+        uses_market_data_provider=True,
+    )
+    registry["csi500_ind_pv_val_20d_v1"] = StrategySpec(
+        strategy_id="csi500_ind_pv_val_20d_v1",
+        version="v1",
+        builder=build_csi500_ind_pv_val_20d,
+        card_path=cards / "csi500_ind_pv_val_20d_v1.yaml",
+        role="Core",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=20,
+        metadata={
+            "source_quality": "local_contract_v1",
+            "family": "csi500_industry_neutral_pv_value",
+            "known_at_policy": "T_after_close",
+        },
+        uses_market_data_provider=True,
+    )
     fingerprint = _source_hash(Path(project_root))
     # The catalog is the single place that stamps concrete strategy entries;
     # the core runtime records these values but never knows strategy code.

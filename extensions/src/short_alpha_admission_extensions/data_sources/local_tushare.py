@@ -35,7 +35,8 @@ class LocalTushareProvider:
     api_version = "1.0"
     carry_forward_sources = {
         "industry_pit", "industry_pit.sw2021_membership_daily",
-        "universe_csi1000_pit", "universe.csi1000_pit", "st_flags_pit",
+        "universe_csi1000_pit", "universe.csi1000_pit",
+        "universe_csi500_pit", "universe.csi500_pit", "st_flags_pit",
         "fina_indicator", "fina.indicator", "lhb_detail_summary",
     }
 
@@ -58,6 +59,8 @@ class LocalTushareProvider:
         "gdhs.daily": ("tushare/gdhs_daily_rebuilt.parquet",),
         "universe.csi1000_pit": ("tushare/index_weight/csi1000_pit.parquet",),
         "universe_csi1000_pit": ("tushare/index_weight/csi1000_pit.parquet",),
+        "universe.csi500_pit": ("tushare/index_weight/csi500_pit.parquet",),
+        "universe_csi500_pit": ("tushare/index_weight/csi500_pit.parquet",),
     }
 
     _SOURCE_COLUMNS = {
@@ -77,6 +80,8 @@ class LocalTushareProvider:
         "gdhs.daily": {"trade_date", "source_ann_date", "source_end_date", "gdhs_count_current"},
         "universe.csi1000_pit": {"snapshot_date", "stock_code", "weight"},
         "universe_csi1000_pit": {"snapshot_date", "stock_code", "weight"},
+        "universe.csi500_pit": {"snapshot_date", "stock_code", "weight"},
+        "universe_csi500_pit": {"snapshot_date", "stock_code", "weight"},
     }
 
     _POLICY_HOURS = {
@@ -265,6 +270,7 @@ class LocalTushareProvider:
            "gdhs_daily": self._gdhs_daily,
             "fina_indicator": self._fina_indicator,
             "universe_csi1000_pit": self._universe_csi1000_pit,
+            "universe_csi500_pit": self._universe_csi500_pit,
        }
         if canonical not in dispatch:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
@@ -345,14 +351,16 @@ class LocalTushareProvider:
         return codes
 
     def universe_history(self, pool: str, start: str, end: str | None = None) -> pd.DataFrame:
-        if pool != "csi1000":
-            raise DataContractError(f"only csi1000 is implemented for local provider, got {pool!r}")
-        return self.read("universe_csi1000_pit", DataRequest.build(start, end))
+        if pool == "csi1000":
+            return self.read("universe_csi1000_pit", DataRequest.build(start, end))
+        if pool == "csi500":
+            return self.read("universe_csi500_pit", DataRequest.build(start, end))
+        raise DataContractError(f"only csi1000 and csi500 are implemented for local provider, got {pool!r}")
 
-    def _universe_csi1000_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        path = self.data_root / "tushare" / "index_weight" / "csi1000_pit.parquet"
+    def _read_universe_pit(self, dataset_id: str, filename: str, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        path = self.data_root / "tushare" / "index_weight" / filename
         if not path.exists():
-            return self._empty("universe_csi1000_pit"), [], ["source_missing"]
+            return self._empty(dataset_id), [], ["source_missing"]
         frame = pd.read_parquet(path)
         frame["snapshot_date"] = pd.to_datetime(frame["snapshot_date"], errors="coerce")
         frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
@@ -362,6 +370,12 @@ class LocalTushareProvider:
         lower = prior if pd.notna(prior) else start_ts
         result = frame[frame["snapshot_date"].between(lower, end_ts)].copy()
         return result, [path], [] if not result.empty else ["no_rows"]
+
+    def _universe_csi1000_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        return self._read_universe_pit("universe_csi1000_pit", "csi1000_pit.parquet", request)
+
+    def _universe_csi500_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        return self._read_universe_pit("universe_csi500_pit", "csi500_pit.parquet", request)
 
     def known_at(self, dataset_ids: list[str], dates: pd.Series) -> pd.Series:
         policies = [contract_for(dataset_id).known_at_policy for dataset_id in dataset_ids]

@@ -1,0 +1,82 @@
+schema_version: strategy_card/1.1
+strategy_id: csi500_ind_pv_val_20d_v1
+version: v1
+display_name: 中证500行业中性量价估值（低换手20日）
+status: research
+hypothesis:
+  economic_logic: 在严格PIT中证500成分股内，按申万行业做2%/98%缩尾标准化，等权合成剔除近5日的60日动量、负5/20日成交额比（缩量平稳）、盈利收益率（EP）与账面市值比（BP）四因子，按行业成分占比（上限15%）等权分散选股，并去掉原研究中的40日强制清仓规则改用2.5倍排名缓冲续持，显著压低换手并稳定赚取中证500大中盘行业内阿尔法。
+  expected_edge: 2024-03至2026-12严格PIT中证500+PIT ST+100股+T+1 VWAP复核：去40日强卖后年化单边换手从4.87x-7.10x降至1.49x-1.58x；纯缓冲版20bp/40bp净收益+30.89%/+28.66%（夏普+0.60/+0.57，跑赢中证500 +10.91pp/+8.68pp，跑赢中证1000 +17.32pp，2026熊市仅-3.4%）；叠加25%单期换手预算达+38.75%/+36.73%（夏普+0.72/+0.69，最大残差相关+0.59）。
+  falsification: 前瞻模拟盘年化单边换手回升至6倍以上，或扣除单边20bp成本后连续两个滚动年度跑输中证500指数。
+signal_definition:
+  beta: csi500_industry_neutral
+  alpha: csi500_sw_pv_value_lowturn
+  selection: within-SW-industry top 20% of PIT CSI500 constituents with 2.5x rank buffer
+  side: long
+  hold_days: 20
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  pool: csi500
+  hold_days: 20
+  exit_mult: 2.5
+  sector_top_frac: 0.20
+  max_sector_budget: 0.15
+  min_amt20_med: 20000000
+regime:
+  expected:
+  - mid_cap_dispersion
+  - balanced_market
+  - bear_defensive_rotation
+  forbidden:
+  - extreme_micro_cap_mania
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: universe.csi500_pit
+    known_at: T_after_close
+  point_in_time_risks:
+  - csi500_pit_uses_monthly_tushare_index_weight_snapshots_without_future_leaks
+evidence:
+  external_project: large_mid_low_turnover_alpha_20261208
+  external_evidence_id: csi500_sw1_pv_value_noforce_em2_5
+  external_code_revision: 53634d6
+  experiment_family: csi500_industry_neutral_pv_value
+  final_experiment_id: csi500_ind_pv_val_20d_v1
+  trial_census_status: strict_3y_pit_csi500_verified
+  research_period:
+  - 2024-03-01
+  - 2024-12-31
+  validation_period:
+  - 2025-01-01
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-01
+  - 2026-12-04
+expected_defects:
+- moderate_residual_correlation_around_0.59_with_small_val_lowvol_rev
+risk_budget:
+  max_portfolio_weight: 0.15
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.15
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-08 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi500_ind_pv_val.py::build_csi500_ind_pv_val_20d
+  notes: 'Staged as SHADOW in live_low_turnover_v1 after removing the forced 40-day
+    liquidation bottleneck and passing strict 20bp/40bp PIT CSI500 verification.'

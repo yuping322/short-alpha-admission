@@ -141,6 +141,11 @@ CONTRACTS: dict[str, DatasetContract] = {
         ("snapshot_date", "stock_code", "weight"),
         "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
     ),
+    "universe_csi500_pit": DatasetContract(
+        "universe_csi500_pit", "market_data/1.0", ("snapshot_date", "stock_code"),
+        ("snapshot_date", "stock_code", "weight"),
+        "T_AFTER_CLOSE_POLICY", "weight=percentage points", "PASS",
+    ),
     "gdhs_daily": DatasetContract(
        "gdhs_daily", "market_data/1.1", ("stock_code", "trade_date"),
        ("stock_code", "trade_date", "source_ann_date", "source_end_date",
@@ -182,6 +187,7 @@ ALIASES = {
     "index.csi500_daily": "benchmark_zz500",
     "universe.csi1000": "universe_csi1000",
     "universe.csi1000_pit": "universe_csi1000_pit",
+    "universe.csi500_pit": "universe_csi500_pit",
    "equity.st_flags_pit": "st_flags_pit",
    "gdhs.daily": "gdhs_daily",
     "fina.indicator": "fina_indicator",

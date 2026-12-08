@@ -148,7 +148,7 @@ def test_live_low_turnover_v1_config_preset_contract() -> None:
     assert len(active) == 10
     assert max(a.allocation for a in active) <= 0.10 + 1e-9  # small per-sleeve cap
     assert len({a.family_id for a in active}) == 9  # broad multi-family diversification
-    assert len(shadow) == 3  # long-term valuable reserve preserved in shadow mode
+    assert len(shadow) == 5  # long-term valuable & verified reserve preserved in shadow mode
     assert abs(sum(a.allocation for a in cfg.allocations) - 0.70) < 1e-9
     specs = resolve_registry(PROJECT_ROOT, [a.strategy_id for a in cfg.allocations])
     cards = [load_card(s.card_path) for s in specs]

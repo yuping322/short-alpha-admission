@@ -1,0 +1,87 @@
+schema_version: strategy_card/1.1
+strategy_id: sniper_panic_pcr_breadth_v1
+version: v1
+display_name: 恐慌PCR宽度狙击（低频5日）
+status: research
+hypothesis:
+  economic_logic: 全市场出现恐慌性洗盘（50ETF期权PCR突破严格滞后60日极值伴随大盘转弱，或全市场20日均线宽度跌破18%且中证1000五日跌幅>=4%）时，流动性充裕且基本面盈利（EP>0、PIT ROE>0）的超跌低波股遭遇无差别错杀，随后5个交易日呈现高胜率均值回复。平时约76%交易日空仓不交摩擦学费，只在极端恐慌日出手。
+  expected_edge: 2024-03至2026-12严格逐笔A股回放（100股、最低5元佣金、历史印花税、涨跌停停牌拦截、滞后PCR窗口、单票<=1.5%）净收益+44.5%（夏普+1.21，回撤-7.6%，2024/2025/2026三年全正，胜率60%）；25bp压力滑点+35.0%（夏普+1.00）；严格SAA apply_execution+daily_pnl(netted) 20bp/35bp下净收益+35.0%/+26.1%，与现有10引擎最大残差相关仅+0.34。
+  falsification: 前瞻模拟盘开仓日净胜率显著跌破50%，或单边25bp压力口径下年度转负且与panic_rebound_v1残差相关性超过0.60。
+signal_definition:
+  beta: sniper_panic_event
+  alpha: pcr_breadth_oversold_rebound
+  selection: trigger-gated top 40 profitable oversold liquid A-shares (amt20>=60M)
+  side: long
+  hold_days: 5
+  rebalance: daily
+  overlay_semantics: none
+parameters:
+  top_n: 40
+  hold_days: 5
+  min_amount_20d: 60000000
+  pcr_z_threshold: 1.5
+  pcr_pct_threshold: 0.90
+  breadth_pcr_threshold: 0.35
+  breadth_washout_threshold: 0.18
+regime:
+  expected:
+  - systematic_selloff
+  - liquidity_stress
+  - panic_washout
+  forbidden:
+  - low_vol_melt_up
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  - logical_name: option_pcr
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks:
+  - option_pcr_uses_strictly_lagged_60d_window_to_prevent_self_inclusion
+  - roe_merged_strictly_backward_on_pub_date_ge_stat_date
+evidence:
+  external_project: internal_sniper_verify_20261208
+  external_evidence_id: sniper_panic_pcr_breadth_5d_strict_replay
+  external_code_revision: main
+  experiment_family: sniper_panic_event
+  final_experiment_id: sniper_panic_pcr_breadth_v1
+  trial_census_status: strict_3y_trade_by_trade_and_saa_verified
+  research_period:
+  - 2024-03-01
+  - 2024-12-31
+  validation_period:
+  - 2025-01-01
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-01
+  - 2026-12-04
+expected_defects:
+- sparse_activity_around_24pct_of_trading_days
+- depends_on_50etf_option_pcr_continuity
+risk_budget:
+  max_portfolio_weight: 0.10
+  max_single_name_weight: 0.015
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-08 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/sniper_panic_pcr_breadth.py::build_sniper_panic_pcr_breadth
+  notes: 'Staged as SHADOW in live_low_turnover_v1 after passing exact trade-by-trade
+    and SAA netted execution verification across 2024-2026.'

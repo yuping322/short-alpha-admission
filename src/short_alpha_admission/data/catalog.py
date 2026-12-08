@@ -40,6 +40,7 @@ FRESHNESS_RULES = {
     "option_pcr": {"required_gap_calendar_days": 5, "block_if_older_than": 10},
     "st_flags_pit": {"required_gap_calendar_days": 14, "block_if_older_than": 45},
     "universe_csi1000_pit": {"required_gap_calendar_days": 120, "block_if_older_than": 190},
+    "universe_csi500_pit": {"required_gap_calendar_days": 120, "block_if_older_than": 190},
     # LHB is event driven.  A quiet market or a delayed event feed is useful
     # operational information, but cannot by itself block unrelated sleeves.
     "lhb_detail_summary": {
@@ -436,6 +437,8 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
                 "st_flags_pit",
                 "universe_csi1000_pit",
                 "universe.csi1000_pit",
+                "universe_csi500_pit",
+                "universe.csi500_pit",
             }
             status = "WARN" if name in assumption_only else "BLOCK"
             if "pit_publish_timestamp_unavailable" not in issues:
