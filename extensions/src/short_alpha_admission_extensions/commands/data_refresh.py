@@ -880,6 +880,17 @@ def run_runtime_refresh(
         manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
         _record_lhb_alert(project, release, date_value)
         if manifest.get("status") != "DATA_READY":
-            return {"status": "DATA_BLOCKED", "dates": dates, "failed_date": date_value}
+            blocked_rows: list[dict[str, object]] = []
+            status_csv = release / "source_status.csv"
+            if status_csv.is_file():
+                board = pd.read_csv(status_csv)
+                bad = board[board["status"] == "BLOCK"] if "status" in board.columns else pd.DataFrame()
+                blocked_rows = bad[["strategy_id", "dataset_id", "reason"]].head(15).to_dict(orient="records")
+            return {
+                "status": "DATA_BLOCKED",
+                "dates": dates,
+                "failed_date": date_value,
+                "release_blocked_rows": blocked_rows,
+            }
         releases.append(str(release))
     return {"status": "DATA_READY", "dates": dates, "releases": releases}
