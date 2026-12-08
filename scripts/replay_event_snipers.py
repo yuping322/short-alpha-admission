@@ -305,7 +305,7 @@ class Lot:
 
 
 def replay(market: Market, signals: pd.DataFrame, hold: int, start: pd.Timestamp, end: pd.Timestamp,
-           slip_bps: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+           slip_bps: float, *, entry_allowed: np.ndarray | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     start_i, end_i = market.days.searchsorted(start), market.days.searchsorted(end, side="right") - 1
     prequalified = signals.sort_values(["i", "score", "j"], ascending=[True, False, True])
     orders = {i + 1: g.j.drop_duplicates().head(10).to_list()
@@ -342,6 +342,8 @@ def replay(market: Market, signals: pd.DataFrame, hold: int, start: pd.Timestamp
             price = market.open[i, j]
             # Both sides of the open band are excluded on buys to avoid filling into a locked market.
             if j in active or not (market.down[i, j] + .005 < price < market.up[i, j] - .005):
+                continue
+            if entry_allowed is not None and not entry_allowed[i, j]:
                 continue
             fill = price * (1 + slip)
             if fill >= market.up[i, j]:
