@@ -9,7 +9,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 import numpy as np
 import pandas as pd
@@ -53,6 +55,54 @@ def _periods(start: str, end: str) -> list[tuple[str, str]]:
          min(last, pd.Timestamp(year, 12, 31)).strftime("%Y%m%d"))
         for year in range(first.year, last.year + 1)
     ]
+
+
+def _http_get(url: str, referer: str) -> bytes:
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": referer})
+    with urlopen(request, timeout=30) as response:
+        return response.read()
+
+
+def _eastmoney_nav(code: str) -> pd.DataFrame:
+    text = _http_get(
+        f"https://fund.eastmoney.com/pingzhongdata/{code[:6]}.js",
+        "https://fund.eastmoney.com/",
+    ).decode("utf-8", "replace")
+    marker = text.find("Data_netWorthTrend")
+    start = text.find("[", marker)
+    depth = 0
+    end = start
+    for cursor, char in enumerate(text[start:], start):
+        depth += char == "["
+        depth -= char == "]"
+        if depth == 0:
+            end = cursor
+            break
+    rows = json.loads(text[start : end + 1])
+    frame = pd.DataFrame(rows)
+    dates = (
+        pd.to_datetime(frame["x"], unit="ms", utc=True)
+        .dt.tz_convert("Asia/Shanghai")
+        .dt.tz_localize(None)
+        .dt.normalize()
+        .astype("datetime64[ns]")
+    )
+    return pd.DataFrame({
+        "ts_code": code,
+        "ann_date": dates,
+        "nav_date": dates,
+        "unit_nav": pd.to_numeric(frame["y"], errors="coerce"),
+        "update_flag": "0",
+    }).dropna(subset=["unit_nav"]).drop_duplicates(["ts_code", "nav_date"])
+
+
+def _fund_nav(token: str, code: str, start: str, end: str) -> pd.DataFrame:
+    try:
+        return _history(token, "fund_nav", start, end, ts_code=code)
+    except ValueError as exc:
+        if "40204" not in str(exc):
+            raise
+    return _eastmoney_nav(code)
 
 
 def _history(token: str, api: str, start: str, end: str, **selector: str) -> pd.DataFrame:
@@ -100,7 +150,7 @@ def acquire(destination: Path, start: str, end: str) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     daily = pd.concat([_history(token, "fund_daily", start, end, ts_code=code) for code in ETF_CODES], ignore_index=True)
     adjustment = pd.concat([_history(token, "fund_adj", start, end, ts_code=code) for code in ETF_CODES], ignore_index=True)
-    nav = pd.concat([_history(token, "fund_nav", start, end, ts_code=code) for code in NAV_CODES], ignore_index=True)
+    nav = pd.concat([_fund_nav(token, code, start, end) for code in NAV_CODES], ignore_index=True)
     indexes = pd.concat([_history(token, "index_daily", start, end, ts_code=code) for code in INDEX_CODES], ignore_index=True)
     calendar = _history(token, "trade_cal", start, end, exchange="SSE")
     tables = {
@@ -119,8 +169,36 @@ def acquire(destination: Path, start: str, end: str) -> None:
         "end": end,
         "sha256": {name: sha256_file(destination / name) for name in TABLES},
     }
+    listed = _fetch_listed_contracts("IC", start, end)
+    listed = pd.concat([listed, _fetch_listed_contracts("IM", "2022-07", end)], ignore_index=True)
+    listed.to_parquet(destination / "futures_listed.parquet", index=False)
+    manifest["nav_source"] = "tushare fund_nav or eastmoney when fund_nav is 40204"
     (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"fund_daily": len(daily), "fund_nav": len(nav)}, ensure_ascii=False))
+    print(json.dumps({"fund_daily": len(daily), "fund_nav": len(nav), "futures": len(listed)}, ensure_ascii=False))
+
+
+def _fetch_listed_contracts(prefix: str, start: str, end: str) -> pd.DataFrame:
+    months = pd.period_range(start, end, freq="M")
+
+    def one(symbol: str) -> list[list[str]]:
+        try:
+            payload = json.loads(_http_get(
+                "https://stock2.finance.sina.com.cn/futures/api/json.php/"
+                f"CffexFuturesService.getCffexFuturesDailyKLine?symbol={symbol}",
+                "https://finance.sina.com.cn/",
+            ).decode())
+        except Exception:
+            return []
+        return payload or []
+
+    rows = []
+    symbols = [f"{prefix}{period.strftime('%y%m')}" for period in months]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for symbol, payload in zip(symbols, pool.map(one, symbols)):
+            expiry = _third_friday(2000 + int(symbol[-4:-2]), int(symbol[-2:]))
+            for record in payload:
+                rows.append((pd.Timestamp(record[0]), symbol, expiry, float(record[4])))
+    return pd.DataFrame(rows, columns=["trade_date", "symbol", "expiry", "close"]).dropna()
 
 
 def load_market(source: Path):
