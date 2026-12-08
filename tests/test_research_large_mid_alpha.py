@@ -45,6 +45,29 @@ def test_pv_value_scores_are_independent_of_other_industries():
     pd.testing.assert_series_equal(before, after)
 
 
+def test_sector_scoring_leaves_budget_in_cash_without_a_complete_industry():
+    rows = pd.DataFrame({
+        "ts_code": ["A", "B"], "l1_code": "A", "eligible": True, "amount_20": 30_000_000,
+        "gross_profitability": [.12, .09], "negative_asset_growth": [.01, -.02],
+    })
+    assert score_candidates(rows, "sw1_profitability_investment").score.empty
+
+
+def test_industry_classification_follows_the_historical_schema(monkeypatch):
+    def intervals(_root, *, legacy):
+        return pd.DataFrame({
+            "ts_code": ["A", "B"], "l1_name": ["industry", "other"],
+            "in_date": ["20210101", "20210101"], "out_date": [None, "20211210"],
+            "l1_code": ["legacy", "old"] if legacy else ["current", "ended"],
+        })
+
+    monkeypatch.setattr(research, "industry_intervals", intervals)
+    panel = pd.DataFrame({"trade_date": ["20211210", "20211213", "20211210"], "ts_code": ["A", "A", "B"]})
+    matched = research.add_industry(None, panel).l1_code
+    assert matched[:2].tolist() == ["legacy", "current"]
+    assert pd.isna(matched.iloc[2])
+
+
 def test_rebalance_sells_after_40_sessions_and_retries_a_blocked_exit():
     dates = pd.bdate_range("2024-03-01", periods=44).strftime("%Y%m%d").tolist()
     symbols = ["600001.SH", "600002.SH"]

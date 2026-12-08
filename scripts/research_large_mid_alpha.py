@@ -15,7 +15,11 @@ WARMUP = "20230901"
 POOLS = {"000300.SH": ("H00300.CSI", 300), "000905.SH": ("H00905.CSI", 500)}
 SMALL = "H00852.CSI"
 DIRECTIONS = ("dividend_fcf_lowvol", "earnings_quality", "sw1_pv_value")
-SECTOR_SCORE_MODES = {"sw1_pv_value", "sw1_value_lowvol", "sw1_profitability_investment"}
+RESIDUAL_MODES = {
+    "sw1_residual_momentum_value": "residual_momentum",
+    "sw1_residual_reversal_value": "residual_reversal",
+}
+SECTOR_SCORE_MODES = {"sw1_pv_value", "sw1_value_lowvol", "sw1_profitability_investment", *RESIDUAL_MODES}
 REVIEW_SESSIONS = 20
 MAX_HOLD_SESSIONS = 40
 ONE_WAY_COST = 0.002  # Includes brokerage, tax and a slippage allowance
@@ -45,17 +49,21 @@ def load_sessions(
     sessions = sorted(calendar.loc[calendar.cal_date.between(warmup, end), "cal_date"])
     if not any(day >= start for day in sessions):
         raise ValueError("Research window must include at least one trading day")
+    benchmarks = load_benchmark_returns(root, scopes=scopes)
+    needed = [day for day in sessions if day >= start]
+    if benchmarks.reindex(needed).isna().any().any():
+        raise ValueError("Full total-return benchmark coverage is required")
+    return sessions, benchmarks.loc[needed]
+
+
+def load_benchmark_returns(root: Path, *, scopes: tuple[str, ...] = tuple(POOLS)) -> pd.DataFrame:
     levels = {}
     for code in (*[POOLS[scope][0] for scope in scopes], SMALL):
         source = pd.concat(
             [pd.read_parquet(p, columns=["trade_date", "close"]) for p in sorted((root / "index_daily").glob(f"{code}*.parquet"))]
         ).drop_duplicates(["trade_date", "close"])
         levels[code] = source.set_index("trade_date", verify_integrity=True).close
-    benchmarks = pd.DataFrame(levels).sort_index().pct_change(fill_method=None)
-    needed = [day for day in sessions if day >= start]
-    if benchmarks.reindex(needed).isna().any().any():
-        raise ValueError("Full total-return benchmark coverage is required")
-    return sessions, benchmarks.loc[needed]
+    return pd.DataFrame(levels).sort_index().pct_change(fill_method=None)
 
 
 def constituent_history(
@@ -143,20 +151,35 @@ def daily_panel(root: Path, symbols: set[str], sessions: list[str]) -> pd.DataFr
     return panel.set_index(DAY).sort_index()
 
 
-def add_industry(root: Path, panel: pd.DataFrame) -> pd.DataFrame:
-    industry = pd.concat([
-        pd.read_parquet(p, columns=["ts_code", "in_date", "out_date", "l1_code", "l1_name"])
-        for p in sorted((root / "index_member_all").glob("*.parquet"))
+def industry_intervals(root: Path, *, legacy: bool) -> pd.DataFrame:
+    if not legacy:
+        return pd.concat([
+            pd.read_parquet(p, columns=["ts_code", "in_date", "out_date", "l1_code", "l1_name"])
+            for p in sorted((root / "index_member_all").glob("*.parquet"))
+        ]).drop_duplicates()
+    classes = pd.read_parquet(root / "index_classify/SW2014_L1.parquet")
+    history = pd.concat([
+        pd.read_parquet(p, columns=["con_code", "index_code", "in_date", "out_date"])
+        for p in sorted((root / "index_member").glob("*_SW2014_*.parquet"))
     ]).drop_duplicates()
-    # Collapse changes within the same L1 and require a unique classification on each session.
-    frame = panel.reset_index()
-    matches = frame[DAY].merge(industry, on="ts_code")
-    active = matches.trade_date.ge(matches.in_date) & matches.trade_date.lt(
-        matches.out_date.fillna("99999999")
+    return history.merge(classes[["index_code", "industry_name"]], on="index_code", validate="many_to_one").rename(
+        columns={"con_code": "ts_code", "index_code": "l1_code", "industry_name": "l1_name"}
     )
-    matches = matches.loc[active, [*DAY, "l1_code", "l1_name"]].drop_duplicates()
-    overlaps = matches.duplicated(DAY, keep=False)
-    return frame.merge(matches.loc[~overlaps], how="left", on=DAY, validate="one_to_one")
+
+
+def add_industry(root: Path, panel: pd.DataFrame) -> pd.DataFrame:
+    frame = panel.reset_index()
+    historical = frame.trade_date.lt("20211213")
+    assignments = []
+    for legacy, part in frame[DAY].groupby(historical):
+        intervals = industry_intervals(root, legacy=legacy)
+        matches = part.merge(intervals, on="ts_code")
+        active = matches.trade_date.ge(matches.in_date) & matches.trade_date.lt(
+            matches.out_date.fillna("99999999")
+        )
+        matches = matches.loc[active, [*DAY, "l1_code", "l1_name"]].drop_duplicates()
+        assignments.append(matches.loc[~matches.duplicated(DAY, keep=False)])
+    return frame.merge(pd.concat(assignments), how="left", on=DAY, validate="one_to_one")
 
 
 def financial_vintages(
@@ -287,14 +310,22 @@ def score_candidates(pool: pd.DataFrame, mode: str) -> pd.DataFrame:
             if mode == "sw1_pv_value":
                 data["calm_volume"] = -np.log(data.amount_ratio.where(data.amount_ratio.gt(0)))
                 factors = ["return_60_skip5", "calm_volume", *factors]
+            elif mode in RESIDUAL_MODES:
+                factors.append(RESIDUAL_MODES[mode])
             else:
                 data["low_vol"] = -data.vol_60
                 factors.append("low_vol")
         data = data.dropna(subset=factors)
         grouped = data.groupby("l1_code", observed=True)
         data = data.loc[grouped.ts_code.transform("size").ge(3)].copy()
+        if data.empty:
+            return data.assign(score=pd.Series(dtype=float))
         z = data.groupby("l1_code", observed=True)[factors].transform(standardized)
-        data["score"] = z.mean(axis=1, skipna=False)
+        if mode in RESIDUAL_MODES:
+            valuation = z[["earnings_yield", "book_yield"]].mean(axis=1, skipna=False)
+            data["score"] = (valuation + z[RESIDUAL_MODES[mode]]) / 2
+        else:
+            data["score"] = z.mean(axis=1, skipna=False)
     return data.dropna(subset=["score"]).sort_values(["score", "ts_code"], ascending=[False, True])
 
 
@@ -346,6 +377,35 @@ class PortfolioTarget:
             raise ValueError("Staggered stock cohorts need a two-review holding period and no ETF target")
 
 
+@dataclass(frozen=True)
+class EventAllocations:
+    by_signal_day: dict[str, dict[str, float]]
+    max_industry_weight: float
+
+
+def cap_event_buys(
+    buy: pd.Series,
+    retained: pd.Series,
+    sectors: pd.Series,
+    mark: float,
+    equity_weight: float,
+    industry_limit: float,
+) -> pd.Series:
+    """Fit positive event orders to live stock and sector headroom in score order."""
+    current_sector = retained.groupby(sectors.reindex(retained.index)).sum().to_dict()
+    remaining = max(0.0, equity_weight * mark - retained.sum())
+    fits = buy.copy()
+    for stock, requested in buy[buy.gt(0)].items():
+        sector = sectors.get(stock)
+        used = current_sector.get(sector, 0.0)
+        headroom = max(0.0, industry_limit * mark - used)
+        value = min(requested, remaining, headroom) if pd.notna(sector) else 0.0
+        fits[stock] = value
+        remaining -= value
+        current_sector[sector] = used + value
+    return fits
+
+
 def replay(
     pool: pd.DataFrame, market: pd.DataFrame, sessions: list[str],
     mode: str, snapshots: dict[str, pd.DataFrame] | None, fee: float,
@@ -353,11 +413,14 @@ def replay(
     *,
     entry_model: str = "next_close",
     review_offset: int = 0,
+    event_allocations: EventAllocations | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     if entry_model not in {"next_close", "next_open"}:
         raise ValueError(f"Unsupported research entry model: {entry_model}")
     if not 0 <= review_offset < REVIEW_SESSIONS:
         raise ValueError("Review offset must be within one review cycle")
+    if event_allocations and (portfolio is None or portfolio.reference_etf or portfolio.stagger_cohorts):
+        raise ValueError("Daily events need a standalone fixed holding budget")
     at_open = entry_model == "next_open"
     cash = INITIAL_CASH
     held = pd.Series(dtype=float)
@@ -384,7 +447,14 @@ def replay(
         pending_exits |= set(held.index) - members - {etf}
         pending_exits |= set(held.index).intersection(session.index[session.st])
         trade = pd.Series(dtype=float)
-        if review_day >= 0 and review_day % REVIEW_SESSIONS == 1:
+        if event_allocations is not None:
+            pending_exits |= {symbol for symbol, entry in entries.items() if i - entry >= max_hold_sessions}
+            orders = event_allocations.by_signal_day.get(sessions[i - 1], {}) if i else {}
+            trade = pd.Series(
+                {symbol: weight * mark for symbol, weight in orders.items() if symbol in members and symbol not in held.index},
+                dtype=float,
+            )
+        elif review_day >= 0 and review_day % REVIEW_SESSIONS == 1:
             pending_exits |= {symbol for symbol, entry in entries.items() if symbol != etf and i - entry >= max_hold_sessions}
             desired = pd.Series(target, dtype=float) * mark
             if stagger_cohorts:
@@ -396,7 +466,8 @@ def replay(
             trade.loc[~trade.index.isin(members | {etf}) & trade.gt(0)] = 0
         if pending_exits:
             forced = held.reindex(sorted(pending_exits)).dropna()
-            trade = trade.reindex(trade.index.union(forced.index), fill_value=0)
+            order_sort = False if event_allocations is not None else None
+            trade = trade.reindex(trade.index.union(forced.index, sort=order_sort), fill_value=0)
             trade.loc[forced.index] = -forced
         trade = trade.loc[trade.abs().gt(0.001)]
         if not trade.empty:
@@ -418,6 +489,12 @@ def replay(
                 remaining = max(0.0, gross_budget - sell.sum())
                 if buy.sum() > remaining:
                     buy *= remaining / buy.sum()
+            if event_allocations is not None:
+                sectors = index_rows.set_index("ts_code").l1_code
+                buy = cap_event_buys(
+                    buy, held.sub(sell, fill_value=0), sectors, mark, portfolio.equity_weight,
+                    event_allocations.max_industry_weight,
+                )
             cash += float(sell.sum() * (1 - fee))
             buy *= min(1.0, cash / (buy.sum() * (1 + fee))) if buy.sum() else 1.0
             cash -= float(buy.sum() * (1 + fee))
@@ -438,7 +515,10 @@ def replay(
         attributes = index_rows.set_index("ts_code")[["l1_name", "total_mv"]].reindex(held.index)
         for symbol, row in attributes.iterrows():
             position_rows.append((day, symbol, held[symbol] / nav, row.l1_name, row.total_mv))
-        if review_day >= 0 and review_day % REVIEW_SESSIONS == 0:
+        if event_allocations is not None:
+            count = len(event_allocations.by_signal_day.get(day, {}))
+            daily_rows[-1] += (count, count)
+        elif review_day >= 0 and review_day % REVIEW_SESSIONS == 0:
             score_input = (
                 index_rows.merge(snapshots[day], on="ts_code", how="left", validate="one_to_one")
                 if snapshots is not None else index_rows

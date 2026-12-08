@@ -25,6 +25,7 @@ ETF = "510500.SH"
 ETF_COLUMN = "etf_net_return"
 REFERENCE_PORTFOLIO = PortfolioTarget(ETF, equity_weight=0.75, rolling_turnover_limit=6.0)
 WINDOWS = {
+    "untouched_2021": ("20210401", "20210831", "20200901", "20210331", "historical_2021.parquet"),
     "undisturbed_history": ("20220301", "20240229", "20210901", "20220228", "historical.parquet"),
     "development": ("20240301", "20261207", "20230901", "20240229", "sse.parquet"),
 }
