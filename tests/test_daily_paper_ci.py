@@ -1,0 +1,166 @@
+"""Unit tests for scripts/run_daily_paper_ci.py (holiday skip & rich Chinese dashboard renderer)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+
+from scripts.run_daily_paper_ci import (
+    check_a_share_trading_day,
+    is_first_trading_day_of_month,
+    render_daily_report_markdown,
+)
+
+
+def test_check_a_share_trading_day_respects_weekends_and_local_calendar(tmp_path: Path) -> None:
+    cal_dir = tmp_path / "tushare" / "trade_cal"
+    cal_dir.mkdir(parents=True)
+    pd.DataFrame([
+        {"trade_date": "2026-10-01", "is_open": 0},
+        {"trade_date": "2026-10-08", "is_open": 1},
+        {"trade_date": "2026-10-09", "is_open": 1},
+    ]).to_parquet(cal_dir / "all.parquet", index=False)
+
+    is_open_sat, reason_sat = check_a_share_trading_day("2026-10-03", tmp_path, allow_remote_lookup=False)
+    assert is_open_sat is False
+    assert "周末" in reason_sat
+
+    is_open_hol, reason_hol = check_a_share_trading_day("2026-10-01", tmp_path, allow_remote_lookup=False)
+    assert is_open_hol is False
+    assert "休市" in reason_hol
+
+    is_open_ok, _ = check_a_share_trading_day("2026-10-08", tmp_path, allow_remote_lookup=False)
+    assert is_open_ok is True
+    assert is_first_trading_day_of_month("2026-10-08", tmp_path) is True
+    assert is_first_trading_day_of_month("2026-10-09", tmp_path) is False
+
+
+def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    (data_root / "tushare" / "stock_basic").mkdir(parents=True)
+    (data_root / "benchmark").mkdir(parents=True)
+    (data_root / "cross_asset").mkdir(parents=True)
+
+    pd.DataFrame([
+        {"stock_code": "sh.600000", "name": "浦发银行"},
+        {"stock_code": "sz.000001", "name": "平安银行"},
+        {"stock_code": "sh.600519", "name": "贵州茅台"},
+    ]).to_parquet(data_root / "tushare" / "stock_basic" / "static.parquet", index=False)
+
+    pd.DataFrame([
+        {"trade_date": "2026-12-03", "close": 5800.0, "daily_return": -0.005},
+        {"trade_date": "2026-12-04", "close": 5858.0, "daily_return": 0.010},
+    ]).to_parquet(data_root / "benchmark" / "benchmark_csi1000.parquet", index=False)
+
+    pd.DataFrame([
+        {"trade_date": "2026-12-03", "pcr_volume": 0.72},
+        {"trade_date": "2026-12-04", "pcr_volume": 0.94},
+    ]).to_parquet(data_root / "cross_asset" / "option_pcr.parquet", index=False)
+
+    sessions_root = tmp_path / "book" / "sessions"
+    s_prev = sessions_root / "trade_date=2026-12-03"
+    session = sessions_root / "trade_date=2026-12-04"
+    s_prev.mkdir(parents=True)
+    session.mkdir(parents=True)
+
+    pd.DataFrame([{"trade_date": "2026-12-03", "net_return": 0.0030, "active_strategy_count": 10}]).to_parquet(
+        s_prev / "portfolio_daily_pnl.parquet", index=False
+    )
+
+    pd.DataFrame([
+        {"strategy_id": "val_lowvol_liquid_20d_v1", "dataset_id": "stock_daily", "status": "PASS", "reason": "ok"},
+        {"strategy_id": "sniper_panic_pcr_breadth_v1", "dataset_id": "option_pcr", "status": "PASS", "reason": "ok"},
+    ]).to_parquet(session / "data_health.parquet", index=False)
+
+    pd.DataFrame([
+        {"stock_code": "sh.600000", "industry": "银行", "feasible_weight": 0.03, "contributing_strategy_count": 2},
+        {"stock_code": "sz.000001", "industry": "银行", "feasible_weight": 0.02, "contributing_strategy_count": 1},
+        {"stock_code": "sh.600519", "industry": "食品饮料", "feasible_weight": 0.04, "contributing_strategy_count": 1},
+    ]).to_parquet(session / "portfolio_targets.parquet", index=False)
+
+    pd.DataFrame([
+        {"strategy_id": "sniper_panic_pcr_breadth_v1", "stock_code": "sh.600519", "feasible_portfolio_weight": 0.04},
+        {"strategy_id": "csi500_ind_pv_val_20d_v1", "stock_code": "sh.600000", "feasible_portfolio_weight": 0.03},
+    ]).to_parquet(session / "planned_orders.parquet", index=False)
+
+    pd.DataFrame([
+        {"strategy_id": "sniper_panic_pcr_breadth_v1", "net_return": 0.0125, "capital_usage": 0.07, "active_positions": 20},
+        {"strategy_id": "csi500_ind_pv_val_20d_v1", "net_return": -0.0040, "capital_usage": 0.05, "active_positions": 40},
+    ]).to_parquet(session / "daily_pnl.parquet", index=False)
+
+    pd.DataFrame([
+        {
+            "strategy_id": "sniper_panic_pcr_breadth_v1",
+            "run_state": "ACTIVE",
+            "status": "READY",
+            "current_signal_count": 20,
+            "planned_order_count": 20,
+            "reason": "",
+            "execution_status": "SUCCEEDED",
+        },
+        {
+            "strategy_id": "csi500_ind_pv_val_20d_v1",
+            "run_state": "ACTIVE",
+            "status": "READY",
+            "current_signal_count": 40,
+            "planned_order_count": 40,
+            "reason": "",
+            "execution_status": "SUCCEEDED",
+        },
+        {
+            "strategy_id": "ind_neutral_val_lowvol_20d_v1",
+            "run_state": "SHADOW",
+            "status": "OBSERVATION_ONLY",
+            "current_signal_count": 30,
+            "planned_order_count": 0,
+            "reason": "zero_allocation_observation",
+            "execution_status": "SUCCEEDED",
+        },
+    ]).to_csv(session / "strategy_status.csv", index=False)
+
+    pd.DataFrame([{"trade_date": "2026-12-04", "net_return": 0.0042, "active_strategy_count": 12}]).to_parquet(
+        session / "portfolio_daily_pnl.parquet", index=False
+    )
+    pd.DataFrame([
+        {"action": "BUY", "stock_code": "sh.600519", "industry": "食品饮料", "current_weight": 0.0, "target_weight": 0.04, "order_shares": 200, "order_notional": 30000.0, "delta_weight": 0.04},
+        {"action": "SELL", "stock_code": "sz.000001", "industry": "银行", "current_weight": 0.03, "target_weight": 0.02, "order_shares": 800, "order_notional": 10000.0, "delta_weight": -0.01},
+    ]).to_parquet(session / "netted_orders.parquet", index=False)
+
+    pd.DataFrame([
+        {"stock_code": "sh.600519", "can_enter": True, "slippage_bps": 10.0, "reject_reason": ""},
+        {"stock_code": "sh.600000", "can_enter": False, "slippage_bps": 10.0, "reject_reason": "limit_up_locked"},
+    ]).to_parquet(session / "fills.parquet", index=False)
+
+    etf_targets = pd.DataFrame([
+        {"signal_date_str": "2026-12-04", "security_code": "511360.SH", "target_weight": 0.8},
+        {"signal_date_str": "2026-12-04", "security_code": "511090.SH", "target_weight": 0.2},
+    ])
+
+    md = render_daily_report_markdown(
+        trade_date="2026-12-04",
+        profile_id="live_low_turnover_v1",
+        book_id="live_low_turnover_v1_rehearsal",
+        book_kind="REHEARSAL",
+        session_dir=session,
+        refresh_status="COMPLETE",
+        data_root=data_root,
+        etf_targets=etf_targets,
+        etf_status="COMPLETE",
+        monthly_rebalance_due=True,
+        runtime_context_path=tmp_path / "runtime_context_2026-12-04.yaml",
+    )
+
+    assert "## 0. 今日市场与组合核心仪表盘" in md
+    assert "贵州茅台" in md
+    assert "浦发银行" in md
+    assert "511360.SH` 短融ETF" in md
+    assert "🔥 触发恐慌信号!" in md
+    assert "+1.25%" in md
+    assert "## 2. 持仓行业分布 Top 10" in md
+    assert "## 3. 次日净额调仓单" in md
+    assert "## 4. 当前目标持仓股票" in md
+    assert "## 5. 近期累计净值走势 & 成交拦截审计" in md
+    assert "limit_up_locked" in md
+    assert "2/2 PASS" in md
+    assert "✅ 无告警" in md

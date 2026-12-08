@@ -104,6 +104,7 @@ _STATIC_DATASETS = {"stock_basic", "universe_csi1000"}
 _PIT_ASOF_DATASETS = {
     "fina_indicator": "pub_date",
     "universe_csi1000_pit": "snapshot_date",
+    "universe_csi500_pit": "snapshot_date",
 }
 
 

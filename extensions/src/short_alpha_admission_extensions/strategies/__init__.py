@@ -49,3 +49,5 @@ from .low_turnover_core import (
     build_small_val_lowvol_rev_20d,
     build_val_lowvol_liquid_20d,
 )
+from .sniper_panic_pcr_breadth import build_sniper_panic_pcr_breadth
+from .csi500_ind_pv_val import build_csi500_ind_pv_val_20d

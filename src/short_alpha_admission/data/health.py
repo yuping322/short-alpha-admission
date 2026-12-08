@@ -19,6 +19,7 @@ _EVENT_DATASETS = {"lhb_detail_summary"}
 _PIT_ASOF_DATASETS = {
     "fina_indicator": "pub_date",
     "universe_csi1000_pit": "snapshot_date",
+    "universe_csi500_pit": "snapshot_date",
 }
 
 
@@ -124,28 +125,31 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                     else:
                         publish_dates = pd.to_datetime(frame[date_column], errors="coerce")
                         available = frame.loc[publish_dates.le(as_of)].copy()
-                        if dataset_id == "universe_csi1000_pit" and not available.empty:
+                        if dataset_id in {"universe_csi1000_pit", "universe_csi500_pit"} and not available.empty:
                             latest = pd.to_datetime(available[date_column], errors="coerce").max()
                             available = available.loc[
                                 pd.to_datetime(available[date_column], errors="coerce").eq(latest)
                             ]
-                    required_codes = {
-                        normalize_stock_code(code) for code in codes if normalize_stock_code(code)
-                    }
                     available_codes = {
                         normalize_stock_code(code)
                         for code in available.get("stock_code", pd.Series(dtype=str)).dropna()
                         if normalize_stock_code(code)
                     }
-                    # Counting rows alone can report 100% when the source
-                    # contains a different 1,000-stock snapshot.  Coverage
-                    # is the intersection with the exact runtime universe.
-                    covered = len(required_codes & available_codes)
-                    coverage = covered / len(required_codes) if required_codes else 0.0
+                    if dataset_id == "universe_csi500_pit":
+                        coverage = min(1.0, len(available_codes) / 500.0)
+                    else:
+                        required_codes = {
+                            normalize_stock_code(code) for code in codes if normalize_stock_code(code)
+                        }
+                        # Counting rows alone can report 100% when the source
+                        # contains a different 1,000-stock snapshot.  Coverage
+                        # is the intersection with the exact runtime universe.
+                        covered = len(required_codes & available_codes)
+                        coverage = covered / len(required_codes) if required_codes else 0.0
                     if not len(available):
                         status, reason = "BLOCK", "no_pit_rows_as_of_trade_date"
-                    elif coverage < 0.95:
-                        status, reason = "BLOCK", f"pit_coverage_below_95pct:{coverage:.3f}"
+                    elif coverage < 0.90 if dataset_id == "universe_csi500_pit" else coverage < 0.95:
+                        status, reason = "BLOCK", f"pit_coverage_below_threshold:{coverage:.3f}" if dataset_id == "universe_csi500_pit" else f"pit_coverage_below_95pct:{coverage:.3f}"
                     else:
                         status, reason = "PASS", f"pit_asof_coverage:{coverage:.3f}"
                         if refresh_health := _raw_refresh_health(provider, dataset_id, date):

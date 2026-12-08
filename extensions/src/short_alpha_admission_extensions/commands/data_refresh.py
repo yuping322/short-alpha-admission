@@ -26,7 +26,6 @@ from short_alpha_admission.market_data.contracts import canonical_dataset_id
 from short_alpha_admission.plugins.registry import build_registry
 from short_alpha_admission_extensions.data_sources.refresh_sources import (
     AkshareLHBSource,
-    AksharePCRSource,
     TushareDailySource,
 )
 
@@ -816,7 +815,20 @@ def run_runtime_refresh(
         )
         return {"status": str(payload.get("status", "FAILED")), "details": payload}
 
-    selected = CORE_DATASETS + EXTENDED_DATASETS
+    registry = build_registry(project)
+    profile_datasets: set[str] = set()
+    for alloc in profile.allocations:
+        if alloc.enabled and alloc.strategy_id in registry:
+            card = load_card(registry[alloc.strategy_id].card_path)
+            profile_datasets.update(
+                canonical_dataset_id(str(src.get("logical_name", "")))
+                for src in card.data_sources
+            )
+    selected = tuple(
+        ds
+        for ds in (CORE_DATASETS + EXTENDED_DATASETS)
+        if ds != "lhb_detail_summary" or "lhb_detail_summary" in profile_datasets
+    )
     token = _token(project)
     if not token:
         raise RuntimeError("TUSHARE_TOKEN is required for daily data refresh")
@@ -828,12 +840,10 @@ def run_runtime_refresh(
     routes = {
         dataset: tushare
         for dataset in selected
-        if dataset not in {"lhb_detail_summary", "option_pcr"}
+        if dataset != "lhb_detail_summary"
     }
     if "lhb_detail_summary" in selected:
         routes["lhb_detail_summary"] = AkshareLHBSource()
-    if "option_pcr" in selected:
-        routes["option_pcr"] = AksharePCRSource()
     refresher = DailyRefresh(root, RoutedSource(routes), data_root=data_root)
     candidates = _completed_open_dates(data_root, trade_date)
     dates = _missing_receipt_dates(
@@ -856,11 +866,31 @@ def run_runtime_refresh(
     for date_value in dates:
         result = refresher.run(date_value, datasets=selected, publish=True)
         if result.status != "DATA_READY":
-            return {"status": "DATA_BLOCKED", "dates": dates, "failed_date": date_value}
+            return {
+                "status": "DATA_BLOCKED",
+                "dates": dates,
+                "failed_date": date_value,
+                "blocked_datasets": [
+                    {"dataset_id": r.dataset_id, "status": r.status, "reason": r.reason}
+                    for r in getattr(result, "results", ())
+                    if getattr(r, "status", "") != "PASS"
+                ],
+            }
         release = publish_existing_release(root, project, profile, date_value)
         manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
         _record_lhb_alert(project, release, date_value)
         if manifest.get("status") != "DATA_READY":
-            return {"status": "DATA_BLOCKED", "dates": dates, "failed_date": date_value}
+            blocked_rows: list[dict[str, object]] = []
+            status_csv = release / "source_status.csv"
+            if status_csv.is_file():
+                board = pd.read_csv(status_csv)
+                bad = board[board["status"] == "BLOCK"] if "status" in board.columns else pd.DataFrame()
+                blocked_rows = bad[["strategy_id", "dataset_id", "reason"]].head(15).to_dict(orient="records")
+            return {
+                "status": "DATA_BLOCKED",
+                "dates": dates,
+                "failed_date": date_value,
+                "release_blocked_rows": blocked_rows,
+            }
         releases.append(str(release))
     return {"status": "DATA_READY", "dates": dates, "releases": releases}
