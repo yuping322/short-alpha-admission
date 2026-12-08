@@ -22,9 +22,9 @@ on:
         default: 'live_low_turnover_v1_rehearsal'
         type: string
       code_ref:
-        description: 'Git tag/branch to run (defaults to stable tag v0.1.38 so main experiments never break daily paper)'
+        description: 'Git tag/branch to run (defaults to stable tag v0.1.38.1 so main experiments never break daily paper)'
         required: false
-        default: 'v0.1.38'
+        default: 'v0.1.38.1'
         type: string
 
 concurrency:
@@ -42,7 +42,7 @@ jobs:
       - name: Checkout stable release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_ref || 'v0.1.38' }}
+          ref: ${{ inputs.code_ref || 'v0.1.38.1' }}
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
