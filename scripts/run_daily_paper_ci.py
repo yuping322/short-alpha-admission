@@ -393,8 +393,8 @@ def render_daily_report_markdown(
     lines.extend(shadow_lines)
     lines.append("")
 
-    # 5. Daily PnL & Netted orders
-    lines.append("## 5. 今日绩效与净额调仓摘要")
+    # 5. Daily PnL & Netted orders + Top Holdings/Orders preview
+    lines.append("## 5. 今日绩效与次日净额调仓摘要")
     pnl_path = session_dir / "portfolio_daily_pnl.parquet"
     if pnl_path.is_file():
         pnl = pd.read_parquet(pnl_path)
@@ -415,8 +415,42 @@ def render_daily_report_markdown(
                 f"- **次日净额调仓单**：买入 **{len(buys)}** 笔（约 ¥{buy_notional:,.0f}），"
                 f"卖出 **{len(sells)}** 笔（约 ¥{sell_notional:,.0f}），估算单边换手 **{turnover_est * 100:.2f}%**"
             )
+            top_ords = ords.assign(_abs=ords["order_notional"].abs() if "order_notional" in ords.columns else 0.0)
+            top_ords = top_ords.sort_values("_abs", ascending=False).head(15)
+            lines.extend([
+                "",
+                "### 主要调仓单 Top 15（完整清单见下载附件 `netted_orders_*.csv`）",
+                "| 方向 | 股票代码 | 行业 | 目标权重 | 调仓股数 | 预估金额(元) |",
+                "| :---: | :--- | :--- | :---: | :---: | :---: |",
+            ])
+            for _, row in top_ords.iterrows():
+                act = str(row.get("action", "")).upper()
+                code = str(row.get("stock_code", ""))
+                ind = str(row.get("industry", "-"))
+                tw = float(pd.to_numeric(row.get("target_weight", 0.0), errors="coerce") or 0.0)
+                sh = int(pd.to_numeric(row.get("order_shares", 0), errors="coerce") or 0)
+                notional = float(pd.to_numeric(row.get("order_notional", 0.0), errors="coerce") or 0.0)
+                lines.append(f"| {act} | `{code}` | {ind} | {tw * 100:.2f}% | {sh:,} | ¥{abs(notional):,.0f} |")
         else:
             lines.append("- **次日净额调仓单**：0 笔（维持现状）。")
+    if pt_path.is_file():
+        pt_top = pd.read_parquet(pt_path)
+        w_col = "feasible_weight" if "feasible_weight" in pt_top.columns else "target_weight"
+        if not pt_top.empty and w_col in pt_top.columns:
+            pt_top = pt_top[pt_top[w_col] > 1e-6].sort_values(w_col, ascending=False).head(20)
+            if not pt_top.empty:
+                lines.extend([
+                    "",
+                    "### 当前目标持仓 Top 20（完整股票清单见下载附件 `holdings_*.csv`）",
+                    "| 排名 | 股票代码 | 行业 | 目标权重 | 命中策略数 |",
+                    "| :---: | :--- | :--- | :---: | :---: |",
+                ])
+                for rank_idx, (_, row) in enumerate(pt_top.iterrows(), start=1):
+                    code = str(row.get("stock_code", ""))
+                    ind = str(row.get("industry", "-"))
+                    w_val = float(row[w_col])
+                    cnt = int(pd.to_numeric(row.get("contributing_strategy_count", 1), errors="coerce") or 1)
+                    lines.append(f"| {rank_idx} | `{code}` | {ind} | {w_val * 100:.2f}% | {cnt} |")
     lines.append("")
 
     # 6. Alerts
@@ -636,6 +670,22 @@ def main(argv: list[str] | None = None) -> int:
         runtime_context_path=rt_ctx_path,
     )
     (reports_dir / f"daily_report_{trade_date}.md").write_text(report_md, encoding="utf-8")
+    # Export Excel-friendly UTF-8-BOM CSV copies so full holdings & orders open directly without Python
+    for src_name, dst_prefix, sort_col in (
+        ("portfolio_targets.parquet", "holdings", "feasible_weight"),
+        ("netted_orders.parquet", "netted_orders", "order_notional"),
+    ):
+        src_p = session_dir / src_name
+        if src_p.is_file():
+            try:
+                df_exp = pd.read_parquet(src_p)
+                if not df_exp.empty and sort_col in df_exp.columns:
+                    df_exp = df_exp.assign(_sort=df_exp[sort_col].abs()).sort_values("_sort", ascending=False).drop(
+                        columns=["_sort"]
+                    )
+                df_exp.to_csv(reports_dir / f"{dst_prefix}_{trade_date}.csv", index=False, encoding="utf-8-sig")
+            except Exception:
+                pass
     print(report_md)
     _write_step_summary(report_md)
 

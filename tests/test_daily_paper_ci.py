@@ -116,6 +116,9 @@ def test_render_daily_report_markdown_formats_all_six_sections(tmp_path: Path) -
     assert "511360.SH" in md
     assert "触发恐慌信号!" in md
     assert "## 4. SHADOW 影子观察池记录" in md
-    assert "## 5. 今日绩效与净额调仓摘要" in md
+    assert "## 5. 今日绩效与次日净额调仓摘要" in md
+    assert "### 主要调仓单 Top 15" in md
+    assert "### 当前目标持仓 Top 20" in md
+    assert "sh.600519" in md
     assert "+0.42%" in md
     assert "- 无告警" in md
