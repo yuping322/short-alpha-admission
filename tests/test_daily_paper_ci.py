@@ -137,6 +137,15 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
         {"signal_date_str": "2026-12-04", "security_code": "511090.SH", "target_weight": 0.2},
     ])
 
+    etf_dir = tmp_path / "etf_latest"
+    etf_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([
+        {"trade_date": "2026-12-03", "strategy_id": "etf_defense_momentum_no_equity", "scenario_id": "20bp_stress", "net_return": 0.0020},
+        {"trade_date": "2026-12-04", "strategy_id": "etf_defense_momentum_no_equity", "scenario_id": "20bp_stress", "net_return": 0.0035},
+        {"trade_date": "2026-12-03", "strategy_id": "etf_defense_risk_parity_no_equity", "scenario_id": "20bp_stress", "net_return": 0.0015},
+        {"trade_date": "2026-12-04", "strategy_id": "etf_defense_risk_parity_no_equity", "scenario_id": "20bp_stress", "net_return": 0.0025},
+    ]).to_parquet(etf_dir / "standalone_strategy_daily_pnl.parquet", index=False)
+
     md = render_daily_report_markdown(
         trade_date="2026-12-04",
         profile_id="live_low_turnover_v1",
@@ -147,6 +156,7 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
         data_root=data_root,
         etf_targets=etf_targets,
         etf_status="COMPLETE",
+        etf_dir=etf_dir,
         monthly_rebalance_due=True,
         runtime_context_path=tmp_path / "runtime_context_2026-12-04.yaml",
     )
@@ -161,6 +171,9 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
     assert "## 3. 次日净额调仓单" in md
     assert "## 4. 当前目标持仓股票" in md
     assert "## 5. 近期累计净值走势 & 成交拦截审计" in md
+    assert "跨资产无权益ETF动量" in md
+    assert "跨资产无权益ETF风险平价" in md
+    assert "+0.35%" in md
     assert "limit_up_locked" in md
     assert "2/2 PASS" in md
     assert "✅ 无告警" in md

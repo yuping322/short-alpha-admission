@@ -57,6 +57,7 @@ STRATEGY_LABELS: dict[str, str] = {
     "ind_neutral_val_lowvol_20d_v1": "影子:行业中性价值低波",
     "quality_cashflow_lowvol_v1": "影子:质量现金流低波",
     "industry_reversal_v1": "影子:行业超跌反转",
+    "linear_trend_momentum_v1": "影子:120日线性趋势动量",
 }
 
 ETF_LABELS: dict[str, str] = {
@@ -274,6 +275,57 @@ def _load_latest_etf_targets(etf_out_dir: Path, trade_date: str) -> pd.DataFrame
     return sub[sub["signal_date_str"] == latest].sort_values("target_weight", ascending=False)
 
 
+def _load_etf_shadow_ledger(etf_out_dir: Path | None, trade_date: str) -> list[dict[str, Any]]:
+    """Load daily, 20d, and YTD performance for the two Gate 3/4-verified no-equity ETF shadow sleeves."""
+    if etf_out_dir is None:
+        return []
+    path = etf_out_dir / "standalone_strategy_daily_pnl.parquet"
+    if not path.is_file():
+        return []
+    try:
+        df = pd.read_parquet(path)
+    except Exception:
+        return []
+    if df.empty or "strategy_id" not in df.columns or "net_return" not in df.columns:
+        return []
+    df = df.copy()
+    if "scenario_id" in df.columns:
+        scens = sorted(df["scenario_id"].dropna().astype(str).unique().tolist())
+        chosen = next((s for s in scens if "20bp" in s), scens[0] if scens else None)
+        if chosen:
+            df = df[df["scenario_id"].astype(str) == chosen]
+    df["dt"] = pd.to_datetime(df["trade_date"], errors="coerce").dt.normalize()
+    target = pd.Timestamp(trade_date)
+    df = df[df["dt"].notna() & (df["dt"] <= target)].sort_values("dt")
+    rows: list[dict[str, Any]] = []
+    for sid, label in (
+        ("etf_defense_momentum_no_equity", "跨资产无权益ETF动量"),
+        ("etf_defense_risk_parity_no_equity", "跨资产无权益ETF风险平价"),
+    ):
+        sub = df[df["strategy_id"] == sid].copy()
+        if sub.empty:
+            continue
+        r = pd.to_numeric(sub["net_return"], errors="coerce").fillna(0.0)
+        last_dt = sub["dt"].iloc[-1].date().isoformat()
+        ret1 = float(r.iloc[-1])
+        ret20 = float((1.0 + r.tail(20)).prod() - 1.0)
+        ytd_sub = sub[sub["dt"].dt.year == target.year]
+        ytd_r = pd.to_numeric(ytd_sub["net_return"], errors="coerce").fillna(0.0)
+        ytd_nav = (1.0 + ytd_r).cumprod()
+        ytd_ret = float(ytd_nav.iloc[-1] - 1.0) if not ytd_nav.empty else float("nan")
+        ytd_mdd = float((ytd_nav / ytd_nav.cummax() - 1.0).min()) if not ytd_nav.empty else float("nan")
+        rows.append({
+            "strategy_id": sid,
+            "label": label,
+            "last_date": last_dt,
+            "ret1": ret1,
+            "ret20": ret20,
+            "ytd_ret": ytd_ret,
+            "ytd_mdd": ytd_mdd,
+        })
+    return rows
+
+
 def _load_stock_name_map(data_root: Path | None) -> dict[str, str]:
     if data_root is None:
         return {}
@@ -431,6 +483,7 @@ def render_daily_report_markdown(
     data_root: Path | None = None,
     etf_targets: pd.DataFrame | None = None,
     etf_status: str = "SKIPPED",
+    etf_dir: Path | None = None,
     monthly_rebalance_due: bool = False,
     runtime_context_path: Path | None = None,
 ) -> str:
@@ -594,16 +647,38 @@ def render_daily_report_markdown(
 
         if not shadow_df.empty:
             shadow_lines.extend([
-                "### 影子观察池（不占资金，每日记账）",
-                "| 影子策略 | 观察状态 | 今日信号股数 | 说明 |",
-                "| :--- | :---: | :---: | :--- |",
+                "### A 股股票影子观察池（不占资金，每日记账）",
+                "| 影子策略 | 观察状态 | 当日净收益 | 今日信号股数 | 今日前 3 只代表选股 | 说明 |",
+                "| :--- | :---: | :---: | :---: | :--- | :--- |",
             ])
             for _, row in shadow_df.iterrows():
                 sid = str(row.get("strategy_id", ""))
                 st = str(row.get("status", ""))
                 sig_n = int(pd.to_numeric(row.get("current_signal_count", 0), errors="coerce") or 0)
+                pnl_info = dp_map.get(sid)
+                ret_txt = f"**{pnl_info['net_return'] * 100:+.2f}%**" if pnl_info is not None else "-"
+                top3 = strat_to_stocks.get(sid, [])[:3]
+                top3_txt = "、".join(_stock_label(c) for c in top3) if top3 else "-"
                 reason = "" if pd.isna(row.get("reason")) else str(row.get("reason"))
-                shadow_lines.append(f"| {_short_strat(sid)} (`{sid}`) | `{st}` | {sig_n} | {reason or '-'} |")
+                shadow_lines.append(
+                    f"| {_short_strat(sid)} (`{sid}`) | `{st}` | {ret_txt} | {sig_n} | {top3_txt} | {reason or '-'} |"
+                )
+
+        etf_shadow_rows = _load_etf_shadow_ledger(etf_dir, trade_date)
+        if etf_shadow_rows:
+            shadow_lines.extend([
+                "",
+                "### 跨资产无权益 ETF 影子账本（0% A股权益，已过修后 Gate 3 & Gate 4）",
+                "| ETF 影子策略 | 统计日 | 当日净收益 | 近 20 日收益 | 今年累计收益 | 今年最大回撤 |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: |",
+            ])
+            for er in etf_shadow_rows:
+                ytd_r = f"**{er['ytd_ret'] * 100:+.2f}%**" if pd.notna(er["ytd_ret"]) else "-"
+                ytd_m = f"`{er['ytd_mdd'] * 100:.2f}%`" if pd.notna(er["ytd_mdd"]) else "-"
+                shadow_lines.append(
+                    f"| {er['label']} (`{er['strategy_id']}`) | `{er['last_date']}` | "
+                    f"**{er['ret1'] * 100:+.2f}%** | {er['ret20'] * 100:+.2f}% | {ytd_r} | {ytd_m} |"
+                )
     else:
         lines.append("- 未找到 `strategy_status.csv`。")
     lines.append("")
@@ -988,6 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
         data_root=app.paths.data_root,
         etf_targets=etf_targets,
         etf_status=etf_status,
+        etf_dir=etf_out_dir if not args.skip_etf else None,
         monthly_rebalance_due=monthly_due,
         runtime_context_path=rt_ctx_path,
     )
