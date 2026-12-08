@@ -7,6 +7,7 @@ from typing import Any
 from short_alpha_admission.config import RunConfig, config_from_mapping
 
 from .registry import build_registry
+from .strategies import rfscore7_pb10
 from .strategies.v3_plus_csi300 import STRATEGY_ID as V3_PLUS_ID, VERSION as V3_PLUS_VERSION
 
 
@@ -15,6 +16,7 @@ _PERIODS = {
     "validation": ["2023-01-01", "2024-06-30"],
     "lockbox": ["2024-07-01", "2026-12-31"],
 }
+_RFSCORE_PROFILE = "rfscore7_pb10_research"
 
 _EXECUTION = {
     "default_entry": "next_vwap",
@@ -97,6 +99,12 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             "strategy_id": V3_PLUS_ID, "version": V3_PLUS_VERSION, "allocation": 0.0,
             "enabled": True, "observe_when_zero": True, "family_id": "csi300_ml_value_price_volume",
         }]
+    if profile_id == _RFSCORE_PROFILE:
+        return [
+            {"strategy_id": sid, "version": rfscore7_pb10.VERSION, "allocation": 0.0,
+             "enabled": True, "observe_when_zero": True, "family_id": rfscore7_pb10.FAMILY}
+            for sid in (rfscore7_pb10.BASE_ID, rfscore7_pb10.STR_ID)
+        ]
     if profile_id == "paper_roster_v1":
         allocated = [
             {"strategy_id": sid, "version": version, "allocation": allocation,
@@ -255,7 +263,7 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
 
 def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     research = profile_id == "v3_plus_csi300_research"
-    replay = research or profile_id == "paper_roster_v1"
+    replay = research or profile_id in {"paper_roster_v1", _RFSCORE_PROFILE}
     mode = "paper_replay" if replay else "paper_daily"
     run = {
         "run_id": profile_id,
@@ -417,6 +425,7 @@ class ConfigCatalog:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
             "forward_paper_daily_v9", "live_low_turnover_v1", "v3_plus_csi300_research",
+            _RFSCORE_PROFILE,
         )
 
     @staticmethod

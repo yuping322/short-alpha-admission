@@ -37,6 +37,7 @@ def test_extension_resources_are_package_owned() -> None:
     assert set(configs.profile_ids()) == {
         "paper_roster_v1", "unified_portfolio_v1",
         "forward_paper_daily_v9", "live_low_turnover_v1",
+        "v3_plus_csi300_research", "rfscore7_pb10_research",
     }
     assert not (root / "config" / "paper_roster_v1.yaml").is_file()
     assert not (root / "profiles" / "forward_paper_daily_v9.yaml").is_file()

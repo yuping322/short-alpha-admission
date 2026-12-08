@@ -37,6 +37,7 @@ class LocalTushareProvider:
         "industry_pit", "industry_pit.sw2021_membership_daily",
         "universe_csi1000_pit", "universe.csi1000_pit",
         "universe_csi500_pit", "universe.csi500_pit", "st_flags_pit",
+        "universe_csi300_pit", "rfscore7_financials",
         "fina_indicator", "fina.indicator", "lhb_detail_summary",
     }
 
@@ -61,6 +62,8 @@ class LocalTushareProvider:
         "universe_csi1000_pit": ("tushare/index_weight/csi1000_pit.parquet",),
         "universe.csi500_pit": ("tushare/index_weight/csi500_pit.parquet",),
         "universe_csi500_pit": ("tushare/index_weight/csi500_pit.parquet",),
+        "universe_csi300_pit": ("tushare/index_weight/csi300_pit.parquet",),
+        "rfscore7_financials": ("research/rfscore7_financials.parquet",),
     }
 
     _SOURCE_COLUMNS = {
@@ -82,6 +85,8 @@ class LocalTushareProvider:
         "universe_csi1000_pit": {"snapshot_date", "stock_code", "weight"},
         "universe.csi500_pit": {"snapshot_date", "stock_code", "weight"},
         "universe_csi500_pit": {"snapshot_date", "stock_code", "weight"},
+        "universe_csi300_pit": {"snapshot_date", "stock_code", "weight"},
+        "rfscore7_financials": set(contract_for("rfscore7_financials").required_columns),
     }
 
     _POLICY_HOURS = {
@@ -271,6 +276,8 @@ class LocalTushareProvider:
             "fina_indicator": self._fina_indicator,
             "universe_csi1000_pit": self._universe_csi1000_pit,
             "universe_csi500_pit": self._universe_csi500_pit,
+           "universe_csi300_pit": self._universe_csi300_pit,
+           "rfscore7_financials": self._rfscore7_financials,
        }
         if canonical not in dispatch:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
@@ -355,7 +362,9 @@ class LocalTushareProvider:
             return self.read("universe_csi1000_pit", DataRequest.build(start, end))
         if pool == "csi500":
             return self.read("universe_csi500_pit", DataRequest.build(start, end))
-        raise DataContractError(f"only csi1000 and csi500 are implemented for local provider, got {pool!r}")
+        if pool == "csi300":
+            return self.read("universe_csi300_pit", DataRequest.build(start, end))
+        raise DataContractError(f"unsupported local PIT universe {pool!r}")
 
     def _read_universe_pit(self, dataset_id: str, filename: str, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         path = self.data_root / "tushare" / "index_weight" / filename
@@ -376,6 +385,28 @@ class LocalTushareProvider:
 
     def _universe_csi500_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         return self._read_universe_pit("universe_csi500_pit", "csi500_pit.parquet", request)
+
+    def _universe_csi300_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        return self._read_universe_pit("universe_csi300_pit", "csi300_pit.parquet", request)
+
+    def _rfscore7_financials(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        path = self.data_root / "research" / "rfscore7_financials.parquet"
+        if not path.is_file():
+            return self._empty("rfscore7_financials"), [], ["source_missing"]
+        columns = list(contract_for("rfscore7_financials").required_columns)
+        frame = pd.read_parquet(path, columns=columns)
+        frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
+        for column in ("stat_date", "pub_date"):
+            frame[column] = pd.to_datetime(frame[column], errors="raise").dt.normalize().astype("datetime64[ns]")
+        for column in columns[3:]:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce").astype(float)
+        if request.stock_codes:
+            frame = frame.loc[frame.stock_code.isin(request.stock_codes)]
+        if request.start:
+            frame = frame.loc[frame.pub_date.ge(pd.Timestamp(request.start))]
+        if request.end:
+            frame = frame.loc[frame.pub_date.le(pd.Timestamp(request.end))]
+        return frame, [path], [] if not frame.empty else ["no_rows"]
 
     def known_at(self, dataset_ids: list[str], dates: pd.Series) -> pd.Series:
         policies = [contract_for(dataset_id).known_at_policy for dataset_id in dataset_ids]

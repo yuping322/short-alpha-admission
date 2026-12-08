@@ -102,6 +102,7 @@ from .strategies.v3_plus_csi300 import (
     VERSION as V3_PLUS_VERSION,
     build_v3_plus_csi300,
 )
+from .strategies import rfscore7_pb10
 from .strategies.moneyflow import (
     STRATEGY_VERSION as MONEYFLOW_VERSION,
     STRUCTURE_VERSION,
@@ -1017,6 +1018,16 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "known_at_policy": "T_after_close",
         },
     )
+    for strategy_id, use_str in ((rfscore7_pb10.BASE_ID, False), (rfscore7_pb10.STR_ID, True)):
+        registry[strategy_id] = StrategySpec(
+            strategy_id=strategy_id, version=rfscore7_pb10.VERSION,
+            builder=_adapt(rfscore7_pb10.build_rfscore7_pb10, use_str=use_str),
+            card_path=cards / f"{strategy_id}.yaml", role="Core", default_weight=0.0,
+            entry_model="next_vwap", hold_days=rfscore7_pb10.HOLD_DAYS,
+            metadata={"family": rfscore7_pb10.FAMILY, "source_quality": "local_contract_v1",
+                      "evaluation_mode": "factor_research", "known_at_policy": "T_after_close"},
+            uses_market_data_provider=True,
+        )
     fingerprint = _source_hash(Path(project_root))
     # The catalog is the single place that stamps concrete strategy entries;
     # the core runtime records these values but never knows strategy code.

@@ -47,7 +47,7 @@ def fill_bar(vwap: float, volume: float, wanted: int, lot: int, band: tuple[floa
 
 def execution(vwap: np.ndarray, volume: np.ndarray, arrival: float, close: float, date: pd.Timestamp,
               shares: int, side: str, lot: int, band: tuple[float, float], fractions: np.ndarray,
-              case: str, slip: float, impact: float) -> dict:
+              case: str, slip: float, impact: float, *, start_slot: int = 0) -> dict:
     if case == "urgent":
         cumulative = np.ones(48)
     elif case == "twap_5m":
@@ -59,7 +59,7 @@ def execution(vwap: np.ndarray, volume: np.ndarray, arrival: float, close: float
         cumulative = np.r_[np.cumsum(np.repeat(block_shares / 6, 6)), np.ones(48 - blocks * 6)]
     filled, notional, fees, children = 0, 0.0, 0.0, 0
     direction = 1 if side == "buy" else -1
-    for k in range(48):
+    for k in range(start_slot, 48):
         wanted = min(shares, lot_floor(shares * min(1, cumulative[k] + 1e-10), lot)) - filled
         quantity, price = fill_bar(vwap[k], volume[k], wanted, lot, band, side, slip, impact, .02)
         if not quantity:

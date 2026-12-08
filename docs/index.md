@@ -51,6 +51,7 @@
 - [大白话概览](guides/PLAIN_LANGUAGE_OVERVIEW.md)
 - [策略迁入规范](guides/STRATEGY_IMPORT_GUIDE.md)
 - [本地 Tushare Provider](guides/LOCAL_TUSHARE_PROVIDER.md)
+- [testlixingren 策略研究](guides/TESTLIXINGREN_RESEARCH.md)
 
 ### 运维
 
