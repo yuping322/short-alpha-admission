@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +22,9 @@ PARTICIPATION = 0.02
 INITIAL_CASH = 10_000_000.0
 EXCLUDED_FINANCIAL = {"801780.SI", "801790.SI"}
 DAY = ["trade_date", "ts_code"]
+# Stable instrument key for a 1:1 ticker change, confirmed by the issuer and SZSE.
+CODE_CHANGE = ("300114.SZ", "302132.SZ", "20250217")
+
 FIN_FIELDS = {
     "income_vip": ("total_revenue", "n_income", "n_income_attr_p"),
     "cashflow_vip": ("n_cashflow_act", "c_pay_acq_const_fiolta"),
@@ -28,27 +32,37 @@ FIN_FIELDS = {
 }
 
 
-def load_sessions(root: Path, end: str) -> tuple[list[str], pd.DataFrame]:
-    calendar = pd.read_parquet(root / "trade_cal/sse.parquet")
-    sessions = sorted(calendar.loc[calendar.cal_date.between(WARMUP, end), "cal_date"])
-    if not any(day >= START for day in sessions):
+def stable_code(code: str) -> str:
+    old, current, _ = CODE_CHANGE
+    return current if code == old else code
+
+def load_sessions(
+    root: Path, end: str, *, start: str = START, warmup: str = WARMUP,
+    scopes: tuple[str, ...] = tuple(POOLS), calendar_file: str = "sse.parquet",
+) -> tuple[list[str], pd.DataFrame]:
+    calendar = pd.read_parquet(root / "trade_cal" / calendar_file)
+    sessions = sorted(calendar.loc[calendar.cal_date.between(warmup, end), "cal_date"])
+    if not any(day >= start for day in sessions):
         raise ValueError("Research window must include at least one trading day")
     levels = {}
-    for code in (*[item[0] for item in POOLS.values()], SMALL):
+    for code in (*[POOLS[scope][0] for scope in scopes], SMALL):
         source = pd.concat(
             [pd.read_parquet(p) for p in sorted((root / "index_daily").glob(f"{code}*.parquet"))]
         ).drop_duplicates(["trade_date", "close"])
         levels[code] = source.set_index("trade_date", verify_integrity=True).close
     benchmarks = pd.DataFrame(levels).sort_index().pct_change(fill_method=None)
-    needed = [day for day in sessions if day >= START]
+    needed = [day for day in sessions if day >= start]
     if benchmarks.reindex(needed).isna().any().any():
         raise ValueError("Full total-return benchmark coverage is required")
     return sessions, benchmarks.loc[needed]
 
 
-def constituent_history(root: Path, events_path: Path, sessions: list[str]) -> pd.DataFrame:
+def constituent_history(
+    root: Path, events_path: Path, sessions: list[str], *, start: str = START,
+    anchor: str = ANCHOR, scopes: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
     events = pd.read_csv(events_path, dtype=str)
-    events = events.loc[events.effective_date.between(START, sessions[-1])]
+    events = events.loc[events.effective_date.between(start, sessions[-1])]
     if not events.effective_date.isin(sessions).all() or not (
         events.announced_date < events.effective_date
     ).all():
@@ -56,15 +70,17 @@ def constituent_history(root: Path, events_path: Path, sessions: list[str]) -> p
     if not events.index_code.isin(POOLS).all():
         raise ValueError("Unexpected index")
     result = []
-    for code, (_, size) in POOLS.items():
+    for code in scopes or POOLS:
+        _, size = POOLS[code]
         snapshots = pd.concat([
             pd.read_parquet(p) for p in sorted((root / "index_weight").glob(f"{code}*.parquet"))
         ])
-        checks = {date: set(g.con_code) for date, g in snapshots.groupby("trade_date")}
-        members = checks[ANCHOR].copy()
-        for day in (date for date in sessions if date >= START):
+        checks = {date: set(g.con_code.map(stable_code)) for date, g in snapshots.groupby("trade_date")}
+        members = checks[anchor].copy()
+        for day in (date for date in sessions if date >= start):
             for row in events.loc[(events.index_code == code) & (events.effective_date == day)].itertuples():
-                removed, added = set(row.removed.split()), set(row.added.split())
+                removed = set(map(stable_code, row.removed.split()))
+                added = set(map(stable_code, row.added.split()))
                 if not removed <= members or added & members or len(removed) != len(added):
                     raise ValueError(f"Invalid {code} constituent transition on {day}")
                 members = (members - removed) | added
@@ -79,12 +95,18 @@ def constituent_history(root: Path, events_path: Path, sessions: list[str]) -> p
 
 def daily_panel(root: Path, symbols: set[str], sessions: list[str]) -> pd.DataFrame:
     sources = {}
+    old, current, effective = CODE_CHANGE
     for table in ("daily", "daily_basic", "stk_limit", "stock_st", "suspend_d"):
         shards = []
         for day in sessions:
             rows = pd.read_parquet(root / table / f"{day}.parquet")
             if len(rows) and not rows.trade_date.eq(day).all():
                 raise ValueError(f"Invalid session in {table} {day}")
+            if day < effective and current in symbols:
+                # Some vendor files retroactively duplicate the current symbol.
+                # Read the original quote, limit and status from its live ticker.
+                rows = rows.loc[~rows.ts_code.eq(current)].copy()
+                rows["ts_code"] = rows.ts_code.replace(old, current)
             shards.append(rows.loc[rows.ts_code.isin(symbols)])
         frame = pd.concat(shards, ignore_index=True).drop_duplicates()
         if table == "suspend_d":
@@ -251,9 +273,23 @@ def targets_at_review(scored: pd.DataFrame, index_rows: pd.DataFrame, held: pd.S
     return result
 
 
+@dataclass(frozen=True)
+class PortfolioTarget:
+    """An explicit index holding and realized gross-trading budget for a complete sleeve."""
+
+    reference_etf: str
+    equity_weight: float
+    rolling_turnover_limit: float
+
+    def __post_init__(self) -> None:
+        if not self.reference_etf or not 0 < self.equity_weight < 1 or self.rolling_turnover_limit <= 0:
+            raise ValueError("Invalid target exposure or turnover budget")
+
+
 def replay(
     pool: pd.DataFrame, market: pd.DataFrame, sessions: list[str],
-    mode: str, snapshots: dict[str, pd.DataFrame], fee: float,
+    mode: str, snapshots: dict[str, pd.DataFrame] | None, fee: float,
+    portfolio: PortfolioTarget | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     cash = INITIAL_CASH
     held = pd.Series(dtype=float)
@@ -261,25 +297,27 @@ def replay(
     nav = cash
     trade_rows, daily_rows, position_rows = [], [], []
     pending_exits: set[str] = set()
+    turnover_history: list[float] = []
+    etf = portfolio.reference_etf if portfolio else None
     entries: dict[str, int] = {}
     for i, day in enumerate(sessions):
         session = market.loc[day]
-        index_rows = pool.loc[day]
+        index_rows = pool.loc[[day]]
         members = set(index_rows.ts_code)
         prior = nav
         factors = session.price_factor.reindex(held.index).fillna(1)
         held = held * factors
         mark = cash + held.sum()
 
-        pending_exits |= set(held.index) - members
+        pending_exits |= set(held.index) - members - {etf}
         pending_exits |= set(held.index).intersection(session.index[session.st])
         trade = pd.Series(dtype=float)
         if i % REVIEW_SESSIONS == 1:
-            pending_exits |= {symbol for symbol, entry in entries.items() if i - entry >= MAX_HOLD_SESSIONS}
+            pending_exits |= {symbol for symbol, entry in entries.items() if symbol != etf and i - entry >= MAX_HOLD_SESSIONS}
             pending_exits |= set(held.index) - target.keys()
             desired = pd.Series(target, dtype=float) * mark
             trade = desired.sub(held, fill_value=0)
-            trade.loc[~trade.index.isin(members) & trade.gt(0)] = 0
+            trade.loc[~trade.index.isin(members | {etf}) & trade.gt(0)] = 0
         if pending_exits:
             forced = held.reindex(sorted(pending_exits)).dropna()
             trade = trade.reindex(trade.index.union(forced.index), fill_value=0)
@@ -290,6 +328,18 @@ def replay(
             limit = flags.prev_amount_20.combine(flags.amount * 1000, np.minimum).fillna(0) * PARTICIPATION
             sell = (-trade).clip(lower=0).clip(upper=limit).where(flags.can_sell.eq(True), 0)
             buy = trade.clip(lower=0).clip(upper=limit).where(flags.can_buy.eq(True), 0)
+            if portfolio:
+                gross_budget = max(0.0, 2 * (portfolio.rolling_turnover_limit - sum(turnover_history[-251:]))) * mark
+                # Expiry and risk exits take priority even when the budget is exhausted.
+                mandatory = sell.where(sell.index.isin(pending_exits), 0.0)
+                optional = sell - mandatory
+                remaining = max(0.0, gross_budget - mandatory.sum())
+                if optional.sum() > remaining:
+                    optional *= remaining / optional.sum()
+                sell = mandatory + optional
+                remaining = max(0.0, gross_budget - sell.sum())
+                if buy.sum() > remaining:
+                    buy *= remaining / buy.sum()
             cash += float(sell.sum() * (1 - fee))
             buy *= min(1.0, cash / (buy.sum() * (1 + fee))) if buy.sum() else 1.0
             cash -= float(buy.sum() * (1 + fee))
@@ -300,6 +350,7 @@ def replay(
             bought, sold = buy.sum(), sell.sum()
         else:
             bought = sold = 0
+        turnover_history.append((bought + sold) / (2 * mark))
         pending_exits.intersection_update(held.index)
         nav = cash + held.sum()
         daily_rows.append((day, nav, nav / prior - 1, bought / mark, sold / mark, cash / nav, len(held)))
@@ -308,12 +359,18 @@ def replay(
         for symbol, row in attributes.iterrows():
             position_rows.append((day, symbol, held[symbol] / nav, row.l1_name, row.total_mv))
         if i % REVIEW_SESSIONS == 0:
-            score_input = index_rows.merge(snapshots[day], on="ts_code", how="left", validate="one_to_one")
+            score_input = (
+                index_rows.merge(snapshots[day], on="ts_code", how="left", validate="one_to_one")
+                if snapshots is not None else index_rows
+            )
             scored = score_candidates(score_input, mode)
             expiring = {symbol for symbol, entry in entries.items() if i + 1 - entry >= MAX_HOLD_SESSIONS}
             scored = scored.loc[~scored.ts_code.isin(expiring | pending_exits)]
             target = targets_at_review(scored, index_rows, held, mode)
             daily_rows[-1] += (len(scored), len(target))
+            if portfolio:
+                target = {symbol: weight * portfolio.equity_weight for symbol, weight in target.items()}
+                target[portfolio.reference_etf] = 1 - portfolio.equity_weight
         else:
             daily_rows[-1] += (np.nan, np.nan)
 
@@ -323,6 +380,12 @@ def replay(
     ]).set_index("trade_date")
     trades = pd.DataFrame(trade_rows, columns=["trade_date", "ts_code", "bought", "sold"])
     positions = pd.DataFrame(position_rows, columns=["trade_date", "ts_code", "weight", "industry", "total_mv"])
+    if portfolio:
+        old, current, effective = CODE_CHANGE
+        for frame in (trades, positions):
+            frame["execution_ts_code"] = frame.ts_code.mask(
+                frame.ts_code.eq(current) & frame.trade_date.lt(effective), old,
+            )
     return daily, trades, positions
 
 

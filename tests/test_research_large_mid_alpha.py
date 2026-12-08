@@ -90,3 +90,41 @@ def test_constituents_change_on_effective_session_and_reconcile_to_snapshot(tmp_
     events.iloc[:0].to_csv(event_file, index=False)
     with pytest.raises(ValueError, match="fails membership reconciliation"):
         research.constituent_history(tmp_path, event_file, dates)
+
+
+def test_rolling_budget_scales_buys_including_etf_but_prioritizes_risk_exits():
+    dates = ["20240301", "20240304", "20240305"]
+    stock, etf = "600001.SH", "510500.SH"
+    keys = pd.MultiIndex.from_product([dates, [stock, etf]], names=["trade_date", "ts_code"])
+    market = pd.DataFrame({
+        "st": False, "can_sell": True, "can_buy": True, "price_factor": 1.0,
+        "amount": 2_000_000, "prev_amount_20": 2_000_000_000.0,
+    }, index=keys)
+    market.loc[(dates[2], stock), "st"] = True
+    pool = pd.DataFrame({
+        "ts_code": stock, "eligible": True, "amount_20": 1_000_000_000, "l1_code": "801010.SI",
+        "l1_name": "农林牧渔", "total_mv": 1_000_000, "vol_60": .02, "dv_ttm": 5, "fcf": 500_000,
+    }, index=pd.Index(dates, name="trade_date"))
+    cfg = research.PortfolioTarget(etf, equity_weight=.75, rolling_turnover_limit=.40)
+    daily, trades, positions = replay(pool, market, dates, DIRECTIONS[0], None, .002, cfg)
+    assert daily.loc[dates[1], "buy_turnover"] / 2 == pytest.approx(.40)
+    assert trades.loc[trades.trade_date.eq(dates[1]), "bought"].sum() == pytest.approx(8_000_000)
+    assert daily.loc[dates[2], "sell_turnover"] > 0
+    assert positions.loc[positions.trade_date.eq(dates[2]), "execution_ts_code"].tolist() == [etf]
+
+
+def test_security_rename_reconciles_old_official_and_current_vendor_code(tmp_path, monkeypatch):
+    monkeypatch.setattr(research, "POOLS", {"000905.SH": ("H00905.CSI", 1)})
+    weights = tmp_path / "index_weight"
+    weights.mkdir()
+    old, new, _ = research.CODE_CHANGE
+    pd.DataFrame({
+        "trade_date": ["20240229", "20240329"], "con_code": ["A", new],
+    }).to_parquet(weights / "000905.SH_snapshots.parquet", index=False)
+    events = tmp_path / "events.csv"
+    pd.DataFrame({
+        "index_code": ["000905.SH"], "effective_date": ["20240304"],
+        "announced_date": ["20240301"], "removed": ["A"], "added": [old],
+    }).to_csv(events, index=False)
+    actual = research.constituent_history(tmp_path, events, ["20240301", "20240304", "20240329"])
+    assert actual.ts_code.tolist() == ["A", new, new]
