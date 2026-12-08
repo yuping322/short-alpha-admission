@@ -128,3 +128,21 @@ def test_security_rename_reconciles_old_official_and_current_vendor_code(tmp_pat
     }).to_csv(events, index=False)
     actual = research.constituent_history(tmp_path, events, ["20240301", "20240304", "20240329"])
     assert actual.ts_code.tolist() == ["A", new, new]
+
+
+def test_open_entry_captures_only_the_intraday_return_on_entry_day():
+    dates = ["20240301", "20240304", "20240305"]
+    stock = "600001.SH"
+    keys = pd.MultiIndex.from_product([dates, [stock]], names=["trade_date", "ts_code"])
+    market = pd.DataFrame({
+        "st": False, "can_sell_open": True, "can_buy_open": True,
+        "overnight_factor": [1.0, 1.30, 0.95], "intraday_factor": [1.0, 1.10, 1.02],
+        "price_factor": [1.0, 1.43, 0.969],
+        "amount": 2_000_000, "prev_amount_20": 2_000_000_000.0,
+    }, index=keys)
+    pool = pd.DataFrame({
+        "ts_code": stock, "eligible": True, "amount_20": 1_000_000_000, "l1_code": "801010.SI",
+        "l1_name": "农林牧渔", "total_mv": 1_000_000, "vol_60": .02, "dv_ttm": 5, "fcf": 500_000,
+    }, index=pd.Index(dates, name="trade_date"))
+    daily, _, _ = replay(pool, market, dates, DIRECTIONS[0], None, fee=0, entry_model="next_open")
+    assert daily.net_return.to_list() == pytest.approx([0, .10, -.031])
