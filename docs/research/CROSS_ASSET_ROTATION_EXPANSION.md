@@ -58,7 +58,7 @@
 ## 四条硬线
 
 Gate 2 的常驻策略除了周双边换手低于 2 倍，压力成本后的样本收益也必须为正。Gate 4 在 R² 低于 35% 时仍要求样本净收益和年化 alpha 都为正。
-Gate 3 需要 `live_low_turnover_v1` 十个股票引擎的日收益（通过 `--engines` 传入），Gate 4 还需要五因子日频（通过 `--factors` 传入）。这两块没有接上之前，没有任何策略可以通过全部四条硬线，也不注册 SHADOW。
+Gate 3 需要 `live_low_turnover_v1` 十个股票引擎的日收益，Gate 4 还需要五因子日频。用 `scripts/build_pure_alpha_panels.py` 生成 `var/pure_alpha_panels/` 后，`research_cross_asset_candidates.py` 会自动加载（见 `docs/research/PURE_ALPHA_PANELS.md`）。**下表 Gate 3/4 为修复准入口径与面板接通之前的快照**；接通完整面板后应复跑双周 `etf_multi_asset_macro_tsmom_v1` 与 `etf_rate_duration_rotation_v1`，再与 12 引擎 + 现金组合做同区间、同成本口径的配对回放（含再平衡成本）。
 贴水腿只有在逐月合约覆盖 2020、2021、2022 时才计分。缺这些年份就整段不评。
 快照 SHA-256：`{"fund_daily.parquet": "55661820c9325325acfac4e758656b70680009857c7ca77f0c446f54bed724bd", "fund_adj.parquet": "dd7c90ec4f8cb6f2c3d8f4c1e2680c5ef78696b376426c59d7e1c21397ed42a9", "fund_nav.parquet": "fb0e0cd357d3fb7cc38168017fcd9a55eeb94ff7e7a247fc1a9529e0be1a2c76", "index_daily.parquet": "5112c9f8e8566e5cad8b21c58080d60a999ce420c7a24be4eca564a1ed7688e1", "trade_cal.parquet": "3c8a166ddbb6105a2f08addb595aeb450348ae9d3d672b7b806fa9d81c627391", "futures_listed.parquet": "9eddc5abfb550ee945df7dfeeefc09b8474754309ada61b64a6560d89f256d0e"}`。
 
