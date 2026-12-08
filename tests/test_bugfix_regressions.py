@@ -697,7 +697,11 @@ def test_regime_continuous_allocation_resets_held_across_zero_exposure_window(
                 if i < 30:
                     close = 10.0 * (1.0 + 0.04 * (1 if i % 2 == 0 else -1))
                 else:
-                    close = 10.0 * (1.004 ** (i - 30))
+                    # A 1% day-to-day wiggle stays inside the 20-day window, so
+                    # these names keep a real volatility gap versus the smooth
+                    # compounders. A pure geometric series has std around 1e-16,
+                    # and pandas 2.3 / 3.1 do not rank that noise the same way.
+                    close = 10.0 * (1.004 ** (i - 30)) * (1.01 if i % 2 == 0 else 0.99)
             rows.append({
                 "stock_code": code, "trade_date": dt, "open": close,
                 "high": close, "low": close, "close": close,
