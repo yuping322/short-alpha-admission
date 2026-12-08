@@ -391,6 +391,23 @@ def main(argv: list[str] | None = None) -> int:
             _write_step_summary(err_msg)
             return 2
         ensure_trade_calendar_bootstrapped(app.paths.data_root)
+        from dataclasses import replace
+
+        backfill_start = os.environ.get("SAA_BACKFILL_START_DATE", "").strip() or app.refresh.backfill_start
+        if not backfill_start:
+            ledger_path = app.paths.data_root / "source_publish_times.json"
+            if ledger_path.is_file():
+                try:
+                    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+                    sd_dates = sorted(
+                        ledger.get("datasets", {}).get("stock_daily", {}).get("by_trade_date", {}).keys()
+                    )
+                    if sd_dates:
+                        backfill_start = str(sd_dates[-1])[:10]
+                except Exception:
+                    pass
+        if backfill_start:
+            app = replace(app, refresh=replace(app.refresh, backfill_start=backfill_start))
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
         refresh_status = str(refresh_res.get("status", "UNKNOWN"))
         print(json.dumps({"stage": "data_refresh", "status": refresh_status, "trade_date": trade_date}, ensure_ascii=False))
