@@ -301,6 +301,7 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
         if not required.issubset(ind.columns):
             raise ValueError("industry_pit is empty or missing required columns")
         ind = ind[["stock_code", "trade_date", "industry_l2"]].copy()
+        ind["stock_code"] = ind["stock_code"].astype("string")
         ind["trade_date"] = pd.to_datetime(ind["trade_date"], errors="coerce").astype("datetime64[ns]")
         ind = ind.dropna(subset=["stock_code", "trade_date"]).drop_duplicates(
             ["stock_code", "trade_date"], keep="last",
@@ -308,6 +309,7 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
         ind = ind.rename(columns={"industry_l2": "industry"})
 
         out["trade_date"] = dates.astype("datetime64[ns]")
+        out["stock_code"] = out["stock_code"].astype("string")
         order_col = "__pit_ind_order__"
         out[order_col] = range(len(out))
         merged = pd.merge_asof(

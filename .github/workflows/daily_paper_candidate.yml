@@ -1,0 +1,156 @@
+name: Daily Paper Candidate
+
+on:
+  schedule:
+    - cron: '26 12 * * 1-5'
+    - cron: '20 13 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      trade_date:
+        description: Trading date in Shanghai (YYYY-MM-DD), defaults to today
+        type: string
+      initialize:
+        description: Create a candidate book if no checkpoint exists
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: daily-paper-candidate
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.PAPER_CANDIDATE_SCHEDULE == 'true')
+    runs-on: ${{ vars.PAPER_CANDIDATE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    env:
+      SAA_STATE_ROOT: ${{ github.workspace }}/var/paper_candidate
+      SAA_PROJECT_ROOT: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set trading date
+        id: day
+        env:
+          INPUT_DATE: ${{ inputs.trade_date }}
+        run: |
+          trade_date="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%F)}"
+          test "$(date -d "$trade_date" +%F)" = "$trade_date"
+          echo "date=$trade_date" >> "$GITHUB_OUTPUT"
+
+      - name: Restore candidate checkpoint
+        id: checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INITIALIZE: ${{ inputs.initialize }}
+          TRADE_DATE: ${{ steps.day.outputs.date }}
+        run: |
+          latest=$(gh api --paginate --slurp -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -F per_page=100 | jq -c '[.[].artifacts[] |
+              select(.expired == false and .workflow_run.head_branch == "main" and (.name | startswith("saa-paper-candidate-checkpoint-"))) |
+              {id, name, run_id: .workflow_run.id}] | sort_by(.id) | last // empty')
+          run_id=$(jq -r '.run_id // empty' <<< "$latest")
+          if [ -n "$run_id" ]; then
+            work=$(mktemp -d)
+            gh run download "$run_id" -n "$(jq -r .name <<< "$latest")" -D "$work"
+            mkdir -p "$SAA_STATE_ROOT"
+            tar -xzf "$work/checkpoint.tar.gz" -C "$SAA_STATE_ROOT"
+          elif [ "$INITIALIZE" != 'true' ]; then
+            echo "::error::Candidate checkpoint missing. Restore it or explicitly initialize a new book."
+            exit 1
+          fi
+          receipt="published/$TRADE_DATE/$GITHUB_SHA.sha256"
+          if [ -s "$SAA_STATE_ROOT/$receipt" ] &&
+            (cd "$SAA_STATE_ROOT" && sha256sum --status -c "$receipt"); then
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+            echo "Candidate report for $TRADE_DATE is already published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-python@v6
+        if: steps.checkpoint.outputs.skip != 'true'
+        with:
+          python-version: '3.12'
+      - name: Install paper dependencies
+        if: steps.checkpoint.outputs.skip != 'true'
+        run: |
+          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
+          python -m pip install --no-deps -e '.' -e './extensions'
+
+      - uses: actions/cache/restore@v5
+        if: steps.checkpoint.outputs.skip != 'true'
+        with:
+          path: data
+          key: saa-paper-candidate-data-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: saa-paper-candidate-data-v1-
+      - name: Restore historical market data seed
+        if: steps.checkpoint.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f data/source_publish_times.json ] && gh release view data-seed-v1 >/dev/null 2>&1; then
+            work=$(mktemp -d)
+            gh release download data-seed-v1 -p saa_data_seed.tar.gz -D "$work"
+            tar -xzf "$work/saa_data_seed.tar.gz"
+          fi
+
+      - name: Run candidate paper session
+        id: paper
+        if: steps.checkpoint.outputs.skip != 'true'
+        env:
+          TRADE_DATE: ${{ steps.day.outputs.date }}
+          TUSHARE_TOKEN: ${{ secrets.PAPER_CANDIDATE_TUSHARE_TOKEN }}
+        run: python scripts/run_daily_paper_ci.py --date "$TRADE_DATE"
+
+      - name: Upload report and reconciliation evidence
+        id: report
+        if: always() && (steps.paper.outcome == 'success' || steps.paper.outcome == 'failure')
+        uses: actions/upload-artifact@v6
+        with:
+          name: saa-paper-candidate-report-${{ steps.day.outputs.date }}-${{ github.run_attempt }}
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            ${{ env.SAA_STATE_ROOT }}/daily_reports/*${{ steps.day.outputs.date }}.*
+            ${{ env.SAA_STATE_ROOT }}/short_alpha_review/paper/live_low_turnover_v1_candidate/sessions/trade_date=${{ steps.day.outputs.date }}/
+            ${{ env.SAA_STATE_ROOT }}/etf_defense/latest/etf_targets.parquet
+
+      - name: Save candidate ledger checkpoint
+        if: always() && steps.checkpoint.outcome == 'success' && steps.checkpoint.outputs.skip != 'true'
+        env:
+          TRADE_DATE: ${{ steps.day.outputs.date }}
+          PAPER_OUTCOME: ${{ steps.paper.outcome }}
+          REPORT_OUTCOME: ${{ steps.report.outcome }}
+        run: |
+          mkdir -p "$SAA_STATE_ROOT"
+          if [ "$PAPER_OUTCOME" = success ] && [ "$REPORT_OUTCOME" = success ]; then
+            (
+              cd "$SAA_STATE_ROOT"
+              receipt="published/$TRADE_DATE/$GITHUB_SHA.sha256"
+              mkdir -p "$(dirname "$receipt")"
+              report="daily_reports/daily_report_$TRADE_DATE.md"
+              files=("$report")
+              session="short_alpha_review/paper/live_low_turnover_v1_candidate/sessions/trade_date=$TRADE_DATE"
+              if [ -d "$session" ]; then
+                files+=("daily_reports/holdings_$TRADE_DATE.csv" "daily_reports/netted_orders_$TRADE_DATE.csv"
+                  "$session/manifest.json" "$session/paper_report.html")
+              fi
+              sha256sum "${files[@]}" > "$receipt.tmp"
+              mv "$receipt.tmp" "$receipt"
+            )
+          fi
+          tar -czf "$RUNNER_TEMP/checkpoint.tar.gz" -C "$SAA_STATE_ROOT" .
+      - uses: actions/upload-artifact@v6
+        if: always() && steps.checkpoint.outcome == 'success' && steps.checkpoint.outputs.skip != 'true'
+        with:
+          name: saa-paper-candidate-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checkpoint.tar.gz
+          retention-days: 90
+          if-no-files-found: error
+      - uses: actions/cache/save@v5
+        if: always() && steps.checkpoint.outcome == 'success' && steps.checkpoint.outputs.skip != 'true' && hashFiles('data/source_publish_times.json') != ''
+        with:
+          path: data
+          key: saa-paper-candidate-data-v1-${{ github.run_id }}-${{ github.run_attempt }}

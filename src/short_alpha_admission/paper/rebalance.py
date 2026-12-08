@@ -125,6 +125,8 @@ def plan_netted_delta_orders(
     capital_base_cny: float,
     reference_prices: dict[str, float] | pd.DataFrame | None = None,
     lot_size: int = 100,
+    block_b_share: bool = False,
+    block_star_board: bool = False,
     signal_date: pd.Timestamp | str | None = None,
     planned_entry_date: pd.Timestamp | str | None = None,
 ) -> pd.DataFrame:
@@ -141,7 +143,7 @@ def plan_netted_delta_orders(
         "contributing_strategy_count", "current_weight", "target_weight", "delta_weight",
         "current_notional", "target_notional", "delta_notional",
         "reference_price", "current_shares", "target_shares", "delta_shares",
-        "order_shares", "order_notional", "action",
+        "order_shares", "order_notional", "action", "reason",
     ]
     target_map: dict[str, float] = {}
     industry_map: dict[str, str] = {}
@@ -207,23 +209,31 @@ def plan_netted_delta_orders(
         c_notional = cw * cap
         d_notional = dw * cap
         px = px_map.get(code, np.nan)
+        reason = ""
+        is_star = code.startswith("sh.688") and len(code) == 9
+        increment = 1 if is_star else lot
+        minimum = 200 if is_star else lot
         if np.isfinite(px) and px > 0:
-            t_shares = float(np.floor(t_notional / px / lot) * lot)
+            t_shares = float(np.floor(t_notional / px / increment) * increment)
             if code in current_shares_explicit:
                 c_shares = float(current_shares_explicit[code])
             else:
-                c_shares = float(np.floor(c_notional / px / lot) * lot)
+                c_shares = float(np.floor(c_notional / px / increment) * increment)
             if tw <= 1e-12 and c_shares > 0:
                 # Full liquidation: sell entire held balance (including any odd lot).
                 d_shares = -c_shares
             else:
-                d_shares = t_shares - c_shares
+                raw_delta = t_shares - c_shares
+                d_shares = float(np.sign(raw_delta) * np.floor(abs(raw_delta) / increment) * increment)
+                if 0 < abs(d_shares) < minimum:
+                    d_shares = 0.0
             if d_shares > 0:
                 action = "BUY"
             elif d_shares < 0:
                 action = "SELL"
-            elif c_shares <= 0 and tw > 1e-12:
+            elif abs(t_shares - c_shares) > 1e-12 or (c_shares <= 0 and tw > 1e-12):
                 action = "LOT_TOO_SMALL"
+                reason = action
             else:
                 action = "HOLD"
             order_shares = abs(d_shares)
@@ -235,11 +245,17 @@ def plan_netted_delta_orders(
             order_shares = np.nan
             order_notional = abs(d_notional)
             if dw > 1e-12:
-                action = "BUY"
+                action = reason = "PRICE_MISSING"
             elif dw < -1e-12:
-                action = "SELL"
+                action = reason = "PRICE_MISSING"
             else:
                 action = "HOLD"
+        if action == "BUY" and (
+            (block_star_board and is_star)
+            or (block_b_share and code.split(".")[-1].startswith(("200", "900")))
+        ):
+            action, reason = "BLOCKED", "STAR_BOARD" if is_star else "B_SHARE"
+            order_shares = order_notional = 0.0
         rows.append({
             "signal_date": inferred_signal_date,
             "planned_entry_date": entry_ts,
@@ -259,6 +275,7 @@ def plan_netted_delta_orders(
             "order_shares": order_shares,
             "order_notional": order_notional,
             "action": action,
+            "reason": reason,
         })
     return pd.DataFrame(rows)[columns]
 

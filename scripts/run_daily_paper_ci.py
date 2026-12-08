@@ -9,11 +9,12 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
+from tempfile import TemporaryDirectory
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -25,9 +26,12 @@ from short_alpha_admission.commands._common import (
     resolve_runtime_paths,
 )
 from short_alpha_admission.contracts.fpe_context import export_strategy_runtime_context
+from short_alpha_admission.config.runtime import config_sha256
 from short_alpha_admission.etf.research import run_research as run_etf_research
 from short_alpha_admission.etf.sources import acquire as acquire_etf_sources
-from short_alpha_admission.infrastructure.paths import canonical_output_root
+from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
+from short_alpha_admission.paper.book import release_manifest
+from short_alpha_admission.paper.evidence import session_artifact_issues
 from short_alpha_admission.paper.main import run_paper_daily
 from short_alpha_admission.plugins.configs import policy, run_config
 from short_alpha_admission.workflows.data_refresh import run_refresh
@@ -39,7 +43,7 @@ from short_alpha_admission.workflows.paper import (
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_PROFILE = "live_low_turnover_v1"
-DEFAULT_REHEARSAL_BOOK = "live_low_turnover_v1_rehearsal"
+DEFAULT_REHEARSAL_BOOK = "live_low_turnover_v1_candidate"
 
 STRATEGY_LABELS: dict[str, str] = {
     "val_lowvol_liquid_20d_v1": "全A价值低波(9%)",
@@ -117,11 +121,16 @@ def check_a_share_trading_day(
     return True, "工作日（未命中本地交易日历，按交易日继续）"
 
 
-def ensure_trade_calendar_bootstrapped(data_root: Path, *, end_year: int = 2027) -> Path:
+def ensure_trade_calendar_bootstrapped(data_root: Path, *, trade_date: str) -> Path:
     """Ensure ``data/tushare/trade_cal/all.parquet`` exists before running ``run_refresh``."""
     cal_path = data_root / "tushare" / "trade_cal" / "all.parquet"
+    end_year = pd.Timestamp(trade_date).year + 1
     if cal_path.is_file():
-        return cal_path
+        existing = pd.read_parquet(cal_path, columns=["trade_date", "is_open"])
+        dates = pd.to_datetime(existing["trade_date"], errors="coerce")
+        future = dates.gt(pd.Timestamp(trade_date)) & pd.to_numeric(existing["is_open"], errors="coerce").eq(1)
+        if dates.eq(pd.Timestamp(trade_date)).any() and future.any():
+            return cal_path
     token = os.environ.get("TUSHARE_TOKEN", "").strip()
     if not token:
         raise RuntimeError(f"trade calendar missing ({cal_path}) and TUSHARE_TOKEN is not set")
@@ -149,6 +158,21 @@ def ensure_trade_calendar_bootstrapped(data_root: Path, *, end_year: int = 2027)
     frame.to_parquet(tmp, index=False)
     os.replace(tmp, cal_path)
     return cal_path
+
+
+def missed_exchange_sessions(book: Path, trade_date: str, calendar_path: Path) -> list[str]:
+    completed = sorted(
+        path.parent.name.removeprefix("trade_date=")
+        for path in (book / "sessions").glob("trade_date=*/manifest.json")
+    )
+    if not completed or completed[-1] >= trade_date:
+        return []
+    calendar = pd.read_parquet(calendar_path, columns=["trade_date", "is_open"])
+    days = pd.to_datetime(calendar.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1), "trade_date"])
+    dates = days.dt.strftime("%Y-%m-%d")
+    if trade_date not in dates.values:
+        raise RuntimeError(f"Missing official exchange calendar coverage for {trade_date}")
+    return sorted(set(dates[dates.gt(completed[-1]) & dates.lt(trade_date)]))
 
 
 def _ts_to_stock_code(ts_code: str) -> str:
@@ -261,9 +285,12 @@ def _load_latest_etf_targets(etf_out_dir: Path, trade_date: str) -> pd.DataFrame
     if not path.is_file():
         return pd.DataFrame()
     df = pd.read_parquet(path)
-    if df.empty or "strategy_id" not in df.columns:
+    if df.empty:
         return pd.DataFrame()
+    if not {"strategy_id", "signal_date", "security_code", "target_weight", "cadence"}.issubset(df.columns):
+        raise ValueError("ETF target snapshot does not match its schema")
     sub = df[df["strategy_id"] == "etf_defense_momentum_no_equity"].copy()
+    sub = sub[sub["cadence"] == "monthly"]
     if sub.empty:
         return pd.DataFrame()
     sub["signal_date_str"] = pd.to_datetime(sub["signal_date"], errors="coerce").dt.strftime("%Y-%m-%d")
@@ -271,7 +298,57 @@ def _load_latest_etf_targets(etf_out_dir: Path, trade_date: str) -> pd.DataFrame
     if sub.empty:
         return pd.DataFrame()
     latest = sub["signal_date_str"].max()
-    return sub[sub["signal_date_str"] == latest].sort_values("target_weight", ascending=False)
+    if pd.Timestamp(trade_date) - pd.Timestamp(latest) > pd.Timedelta(days=45):
+        raise ValueError(f"monthly ETF target is stale: {latest}")
+    snapshot = sub[sub["signal_date_str"] == latest].copy()
+    weights = pd.to_numeric(snapshot["target_weight"], errors="coerce")
+    if (
+        weights.isna().any() or not weights.between(0.0, 1.0).all()
+        or weights.sum() > 1.000001 or snapshot["security_code"].duplicated().any()
+    ):
+        raise ValueError("ETF target snapshot contains invalid weights or duplicate securities")
+    return snapshot.sort_values("target_weight", ascending=False)
+
+
+def refresh_etf_snapshot(
+    *, root: Path, trade_date: str, token: str, refresh: bool,
+) -> tuple[pd.DataFrame, str]:
+    """Publish the validated target file in a single replacement."""
+    latest = root / "latest"
+    try:
+        cached = _load_latest_etf_targets(latest, trade_date)
+    except (OSError, ValueError) as exc:
+        cached = pd.DataFrame()
+        cache_status = f"WARN:ETF_CACHE:{type(exc).__name__}"
+    else:
+        cache_status = "WARN:ETF_CACHE_MISSING" if cached.empty else "CACHED"
+    if not cached.empty and "research_through" in cached and cached["research_through"].eq(trade_date).all():
+        return cached, "COMPLETE"
+    if refresh:
+        root.mkdir(parents=True, exist_ok=True)
+        try:
+            with TemporaryDirectory(dir=root) as work:
+                source = Path(work) / "source"
+                output = Path(work) / "run"
+                acquire_etf_sources(token, "2019-01-01", trade_date, source)
+                run_etf_research(source, output, "2020-01-01", trade_date, None)
+                targets = _load_latest_etf_targets(output, trade_date)
+                if targets.empty:
+                    raise ValueError("ETF run produced no usable non-equity targets")
+                latest.mkdir(parents=True, exist_ok=True)
+                source_targets = output / "etf_targets.parquet"
+                published = output / "published_targets.parquet"
+                pd.read_parquet(source_targets).assign(research_through=trade_date).to_parquet(published, index=False)
+                published.replace(latest / "etf_targets.parquet")
+                return targets, "COMPLETE"
+        except Exception as exc:
+            detail = " ".join(str(exc).split())
+            if token:
+                detail = detail.replace(token, "[redacted]")
+            print(f"ETF refresh failed: {type(exc).__name__}: {detail[:500]}", file=sys.stderr)
+            status = f"WARN:{type(exc).__name__}"
+            return cached, status
+    return cached, cache_status
 
 
 def _load_stock_name_map(data_root: Path | None) -> dict[str, str]:
@@ -315,7 +392,7 @@ def _load_market_snapshot(data_root: Path | None, trade_date: str) -> dict[str, 
             close = pd.to_numeric(df["close"], errors="coerce")
             ret1 = float(pd.to_numeric(df["daily_return"], errors="coerce").iloc[-1])
             ret20 = float(close.iloc[-1] / close.iloc[-21] - 1.0) if len(close) >= 21 else float("nan")
-            ma60 = float(close.tail(60).mean()) if len(close) >= 20 else float("nan")
+            ma60 = float(close.tail(60).mean()) if len(close) >= 60 else float("nan")
             above_ma60 = bool(close.iloc[-1] >= ma60) if pd.notna(ma60) else None
             snap[key] = {
                 "date": str(df["dt"].iloc[-1].date()),
@@ -338,7 +415,7 @@ def _load_market_snapshot(data_root: Path | None, trade_date: str) -> dict[str, 
             if not daily_pcr.empty:
                 cur = float(daily_pcr["pcr_volume"].iloc[-1])
                 win = daily_pcr["pcr_volume"].tail(60)
-                pct60 = float((win <= cur).mean()) if len(win) >= 5 else float("nan")
+                pct60 = float((win <= cur).mean()) if len(win) >= 60 else float("nan")
                 snap["pcr"] = {
                     "date": str(daily_pcr["dt"].iloc[-1].date()),
                     "value": cur,
@@ -359,7 +436,7 @@ def _load_book_nav_history(session_dir: Path, data_root: Path | None) -> pd.Data
         try:
             df = pd.read_parquet(p)
             if not df.empty and {"trade_date", "net_return"}.issubset(df.columns):
-                rows.append(df[["trade_date", "net_return", *[c for c in ("active_strategy_count",) if c in df.columns]]])
+                rows.append(df)
         except Exception:
             continue
     if not rows:
@@ -367,10 +444,11 @@ def _load_book_nav_history(session_dir: Path, data_root: Path | None) -> pd.Data
     hist = pd.concat(rows, ignore_index=True)
     hist["trade_date"] = pd.to_datetime(hist["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
     hist = hist.dropna(subset=["trade_date"]).drop_duplicates("trade_date", keep="last").sort_values("trade_date")
-    hist["net_return"] = pd.to_numeric(hist["net_return"], errors="coerce").fillna(0.0)
+    hist["net_return"] = pd.to_numeric(hist["net_return"], errors="coerce")
+    hist = hist.dropna(subset=["net_return"])
     hist["nav"] = (1.0 + hist["net_return"]).cumprod()
     hist["cum_ret"] = hist["nav"] - 1.0
-    hist["drawdown"] = hist["nav"] / hist["nav"].cummax() - 1.0
+    hist["drawdown"] = hist["nav"] / hist["nav"].cummax().clip(lower=1.0) - 1.0
 
     bench_map: dict[str, float] = {}
     if data_root is not None:
@@ -379,12 +457,12 @@ def _load_book_nav_history(session_dir: Path, data_root: Path | None) -> pd.Data
             try:
                 bdf = pd.read_parquet(bp)
                 bdf["d"] = pd.to_datetime(bdf["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
-                bench_map = dict(zip(bdf["d"], pd.to_numeric(bdf["daily_return"], errors="coerce").fillna(0.0)))
+                bench_map = dict(zip(bdf["d"], pd.to_numeric(bdf["daily_return"], errors="coerce")))
             except Exception:
                 pass
     hist["bench_ret"] = hist["trade_date"].map(bench_map)
     hist["excess_day"] = hist["net_return"] - hist["bench_ret"]
-    hist["bench_nav"] = (1.0 + hist["bench_ret"].fillna(0.0)).cumprod()
+    hist["bench_nav"] = (1.0 + hist["bench_ret"]).cumprod(skipna=False)
     hist["cum_excess"] = hist["nav"] - hist["bench_nav"]
     return hist.reset_index(drop=True)
 
@@ -438,6 +516,8 @@ def render_daily_report_markdown(
     name_map = _load_stock_name_map(data_root)
     market_snap = _load_market_snapshot(data_root, trade_date)
     nav_hist = _load_book_nav_history(session_dir, data_root)
+    if not nav_hist.empty:
+        nav_hist = nav_hist[nav_hist["trade_date"].le(trade_date)]
     stock_to_strats, strat_to_stocks = _strategy_stock_map(session_dir)
 
     def _stock_label(code: str) -> str:
@@ -463,6 +543,13 @@ def render_daily_report_markdown(
         lines.append("")
 
     alerts: list[str] = []
+    if etf_status.startswith(("WARN", "DEGRADED")):
+        alerts.append(f"ETF 通道降级（{etf_status}）")
+    for key, label in (("csi1000", "中证1000"), ("csi500", "中证500"), ("pcr", "期权 PCR")):
+        snapshot = market_snap.get(key)
+        if snapshot is None or snapshot["date"] != trade_date:
+            source_date = snapshot["date"] if snapshot else "缺失"
+            alerts.append(f"{label}数据日期为 {source_date}")
 
     # 0. Market & Portfolio KPI banner
     lines.append("## 0. 今日市场与组合核心仪表盘")
@@ -472,24 +559,26 @@ def render_daily_report_markdown(
     ]
     if "csi1000" in market_snap:
         c1k = market_snap["csi1000"]
-        trend_txt = "站上60日线（偏强）" if c1k["above_ma60"] else "位于60日线下（弱势防御）"
+        trend_txt = {True: "站上60日线", False: "位于60日线下"}.get(c1k["above_ma60"], "60日均线样本不足")
         r20_txt = f"近20日 {c1k['ret20'] * 100:+.2f}%" if pd.notna(c1k["ret20"]) else ""
         kpi_rows.append(
-            f"| **中证 1000** | 收盘 `{c1k['close']:.2f}`（当日 **{c1k['ret1'] * 100:+.2f}%**） | {r20_txt} ｜ {trend_txt} |"
+            f"| **中证 1000** | 收盘 `{c1k['close']:.2f}`（**{c1k['ret1'] * 100:+.2f}%**） | {c1k['date']} ｜ {r20_txt} ｜ {trend_txt} |"
         )
     if "csi500" in market_snap:
         c5 = market_snap["csi500"]
         r20_txt = f"近20日 {c5['ret20'] * 100:+.2f}%" if pd.notna(c5["ret20"]) else ""
         kpi_rows.append(
-            f"| **中证 500** | 收盘 `{c5['close']:.2f}`（当日 **{c5['ret1'] * 100:+.2f}%**） | {r20_txt} |"
+            f"| **中证 500** | 收盘 `{c5['close']:.2f}`（**{c5['ret1'] * 100:+.2f}%**） | {c5['date']} ｜ {r20_txt} |"
         )
     if "pcr" in market_snap:
         pcr = market_snap["pcr"]
         pct_txt = f"60日分位 **{pcr['pct60'] * 100:.0f}%**" if pd.notna(pcr["pct60"]) else ""
-        mood = "⚠️ 极端恐慌区（易触发狙击信号）" if pd.notna(pcr["pct60"]) and pcr["pct60"] >= 0.85 else "正常区间"
-        kpi_rows.append(f"| **上交所期权 PCR** | `{pcr['value']:.3f}`（{pct_txt}） | {mood} |")
+        mood = "分位样本不足"
+        if pd.notna(pcr["pct60"]):
+            mood = "⚠️ 极端恐慌区" if pcr["pct60"] >= 0.85 else "正常区间"
+        kpi_rows.append(f"| **上交所期权 PCR** | `{pcr['value']:.3f}` {pct_txt} | {pcr['date']} ｜ {mood} |")
 
-    if not nav_hist.empty:
+    if not nav_hist.empty and nav_hist.iloc[-1]["trade_date"] == trade_date:
         last = nav_hist.iloc[-1]
         mdd = float(nav_hist["drawdown"].min())
         ex_day_txt = f"{float(last['excess_day']) * 100:+.2f}%" if pd.notna(last["excess_day"]) else "-"
@@ -498,6 +587,18 @@ def render_daily_report_markdown(
             f"| **模拟盘净值（已跑 {len(nav_hist)} 日）** | 当日 **{float(last['net_return']) * 100:+.2f}%** ｜ "
             f"累计 **{float(last['cum_ret']) * 100:+.2f}%** | 当日超额 `{ex_day_txt}` ｜ 累计超额 **{ex_cum_txt}** ｜ 最大回撤 `{mdd * 100:.2f}%` |"
         )
+        if pd.notna(last.get("cash_cny")) and pd.notna(last.get("equity_cny")) and last["equity_cny"] > 0:
+            cash_weight_actual = float(last["cash_cny"] / last["equity_cny"])
+            kpi_rows.append(
+                f"| **收盘实际仓位** | 股票 **{1 - cash_weight_actual:.2%}** / 现金 **{cash_weight_actual:.2%}** "
+                f"| 现金 ¥{last['cash_cny']:,.2f} ｜ 净资产 ¥{last['equity_cny']:,.2f} |"
+            )
+        if pd.notna(last.get("one_way_turnover")):
+            kpi_rows.append(
+                f"| **当日成交** | 单边换手 **{last['one_way_turnover']:.2%}** "
+                f"| 买入 ¥{last['buy_notional_cny']:,.2f} ｜ 卖出 ¥{last['sell_notional_cny']:,.2f} "
+                f"｜ 费用 ¥{last['fees_cny']:,.2f} |"
+            )
 
     pt_path = session_dir / "portfolio_targets.parquet"
     active_pt = pd.DataFrame()
@@ -523,7 +624,7 @@ def render_daily_report_markdown(
                     max_ind_name = str(ind_grp.index[0])
                     max_ind_w = float(ind_grp.iloc[0])
             kpi_rows.append(
-                f"| **仓位与集中度** | 股票 **{stock_weight * 100:.2f}%** / 现金 **{cash_weight * 100:.2f}%**（**{n_stocks}** 只） "
+                f"| **目标仓位与集中度** | 股票 **{stock_weight * 100:.2f}%** / 现金 **{cash_weight * 100:.2f}%**（**{n_stocks}** 只） "
                 f"| 最大单票 **{max_stock_w * 100:.2f}%**（{_stock_label(max_stock_code)}）｜ 最大行业 **{max_ind_w * 100:.2f}%**（{max_ind_name}） |"
             )
             if max_stock_w > 0.05 + 1e-6:
@@ -541,7 +642,9 @@ def render_daily_report_markdown(
                 code = str(r["security_code"])
                 lbl = ETF_LABELS.get(code, "")
                 parts.append(f"`{code}` {lbl} **{w_etf * 100:.0f}%**".strip())
-        kpi_rows.append("| **无权益 ETF 防御参考** | " + " + ".join(parts) + f" | 最新双周信号日 `{sig_dt}`（可配 15%～20% 现金） |")
+        effective = pd.to_datetime(etf_targets.get("effective_date"), errors="coerce")
+        effective_text = f"，生效日 `{effective.iloc[0].date()}`" if isinstance(effective, pd.Series) and pd.notna(effective.iloc[0]) else ""
+        kpi_rows.append("| **无权益 ETF 观察** | " + " + ".join(parts) + f" | 月度信号日 `{sig_dt}`{effective_text} |")
 
     lines.extend(kpi_rows)
     lines.append("")
@@ -557,13 +660,12 @@ def render_daily_report_markdown(
                     dp_map[str(row["strategy_id"])] = {
                         "net_return": float(pd.to_numeric(row.get("net_return"), errors="coerce") or 0.0),
                         "capital_usage": float(pd.to_numeric(row.get("capital_usage"), errors="coerce") or 0.0),
-                        "active_positions": int(pd.to_numeric(row.get("active_positions"), errors="coerce") or 0),
                     }
         except Exception:
             pass
 
     ss_path = session_dir / "strategy_status.csv"
-    lines.append("## 1. 12 个 ACTIVE 现役策略全景（开/空仓 + 当日收益 + 代表选股）")
+    lines.append("## 1. ACTIVE 策略信号与当日收益")
     shadow_lines: list[str] = ["## 6. SHADOW 影子观察池 & 数据源健康度"]
     if ss_path.is_file():
         ss = pd.read_csv(ss_path)
@@ -578,9 +680,11 @@ def render_daily_report_markdown(
             sid = str(row.get("strategy_id", ""))
             st = str(row.get("status", ""))
             sig_n = int(pd.to_numeric(row.get("current_signal_count", 0), errors="coerce") or 0)
-            pos_label = "🟢 开仓" if sig_n > 0 else "⚪ 空仓"
             pnl_info = dp_map.get(sid)
-            ret_txt = f"**{pnl_info['net_return'] * 100:+.2f}%**" if pnl_info is not None else "-"
+            pos_label = "有新信号" if sig_n > 0 else "无新信号"
+            if pnl_info is not None and pd.notna(pnl_info["capital_usage"]):
+                pos_label += f" / 策略资金使用 {pnl_info['capital_usage']:.2%}"
+            ret_txt = f"**{pnl_info['net_return'] * 100:+.2f}%**" if pnl_info is not None and pd.notna(pnl_info["net_return"]) else "-"
             top3 = strat_to_stocks.get(sid, [])[:3]
             top3_txt = "、".join(_stock_label(c) for c in top3) if top3 else "-"
             reason = "" if pd.isna(row.get("reason")) else str(row.get("reason"))
@@ -642,10 +746,16 @@ def render_daily_report_markdown(
             ords["_abs_n"] = pd.to_numeric(ords.get("order_notional", 0.0), errors="coerce").abs().fillna(0.0)
             buys = ords[ords["_act"] == "BUY"].sort_values("_abs_n", ascending=False)
             sells = ords[ords["_act"] == "SELL"].sort_values("_abs_n", ascending=False)
+            executable = pd.concat([buys, sells], ignore_index=True)
             turnover_est = float(pd.to_numeric(ords.get("delta_weight", 0.0), errors="coerce").abs().sum()) / 2.0
+            latest = nav_hist.iloc[-1] if not nav_hist.empty else pd.Series(dtype=float)
+            equity = latest.get("equity_cny")
+            ordered_turnover = f" ｜ 下单单边换手 {executable['_abs_n'].sum() / (2 * equity):.2%}" if pd.notna(equity) and equity > 0 else ""
             lines.append(
                 f"- **调仓汇总**：买入 **{len(buys)}** 笔（约 ¥{float(buys['_abs_n'].sum()):,.0f}），"
-                f"卖出 **{len(sells)}** 笔（约 ¥{float(sells['_abs_n'].sum()):,.0f}），估算单边换手 **{turnover_est * 100:.2f}%**"
+                f"卖出 **{len(sells)}** 笔（约 ¥{float(sells['_abs_n'].sum()):,.0f}），目标单边换手 **{turnover_est * 100:.2f}%**"
+                f" ｜ 维持 {ords['_act'].eq('HOLD').sum()} 行，"
+                f"不足最小申报数量 {ords['_act'].eq('LOT_TOO_SMALL').sum()} 行{ordered_turnover}"
             )
             lines.append("")
 
@@ -662,22 +772,23 @@ def render_daily_report_markdown(
                     ind = str(r.get("industry", "-"))
                     cw = float(pd.to_numeric(r.get("current_weight", 0.0), errors="coerce") or 0.0)
                     tw = float(pd.to_numeric(r.get("target_weight", 0.0), errors="coerce") or 0.0)
-                    sh = int(pd.to_numeric(r.get("order_shares", 0), errors="coerce") or 0)
+                    sh = pd.to_numeric(r.get("order_shares"), errors="coerce")
+                    sh_text = f"{int(sh):,}" if pd.notna(sh) else "-"
                     notional = float(r["_abs_n"])
                     src_list = [STRATEGY_LABELS.get(s, s).split("(")[0] for s in stock_to_strats.get(code, [])[:3]]
                     src_txt = "、".join(src_list) if src_list else "-"
                     icon = "🟢 买" if r["_act"] == "BUY" else "🔴 卖"
                     lines.append(
-                        f"| {icon} | {_stock_label(code)} | {ind} | {cw * 100:.2f}%→{tw * 100:.2f}% | {sh:,} | ¥{notional:,.0f} | {src_txt} |"
+                        f"| {icon} | {_stock_label(code)} | {ind} | {cw * 100:.2f}%→{tw * 100:.2f}% | {sh_text} | ¥{notional:,.0f} | {src_txt} |"
                     )
                 lines.append("")
 
             _render_order_table(buys, "主要买入单 Top 15", 15)
             _render_order_table(sells, "主要卖出单 Top 15", 15)
-            if len(ords) > 15:
-                lines.append(f"<details><summary>📋 点击展开全部 {len(ords)} 笔次日净额调仓单（完整 Excel 版见底部 Artifacts `netted_orders_{trade_date}.csv`）</summary>\n")
-                _render_order_table(ords.sort_values(["_act", "_abs_n"], ascending=[True, False]), "全部净额调仓单", 200)
-                if len(ords) > 200:
+            if max(len(buys), len(sells)) > 15:
+                lines.append(f"<details><summary>📋 展开 {len(executable)} 笔次日净额调仓单（完整 Excel 版见底部 Artifacts `netted_orders_{trade_date}.csv`）</summary>\n")
+                _render_order_table(executable, "买卖订单", 200)
+                if len(executable) > 200:
                     lines.append(f"*（仅在网页展示前 200 笔，其余请下载 `netted_orders_{trade_date}.csv` 查看）*")
                 lines.append("</details>\n")
         else:
@@ -739,15 +850,25 @@ def render_daily_report_markdown(
         try:
             fl = pd.read_parquet(fills_path)
             if not fl.empty:
-                total_f = len(fl)
-                entered = int(fl["can_enter"].astype(bool).sum()) if "can_enter" in fl.columns else total_f
-                rejected = total_f - entered
-                avg_slip = float(pd.to_numeric(fl.get("slippage_bps"), errors="coerce").mean()) if "slippage_bps" in fl.columns else float("nan")
+                if "execution_status" in fl.columns:
+                    status = fl["execution_status"]
+                    counts = status.value_counts()
+                    rejected_rows = fl[status.eq("REJECTED")]
+                    accepted = fl[status.isin(["FILLED", "PARTIAL"])]
+                    message = (
+                        f"- **成交审计**：全成 `{counts.get('FILLED', 0)}` 笔，"
+                        f"部分成交 `{counts.get('PARTIAL', 0)}` 笔，拒绝 `{counts.get('REJECTED', 0)}` 笔，"
+                        f"内部划转 `{int(fl.get('internal_shares', pd.Series(dtype=float)).gt(0).sum())}` 行"
+                    )
+                else:
+                    accepted_mask = fl.get("can_enter", pd.Series(True, index=fl.index)).fillna(False)
+                    accepted, rejected_rows = fl[accepted_mask], fl[~accepted_mask]
+                    message = f"- **成交审计**：成功成交 `{len(accepted)}` 笔，拦截/拒单 `{len(rejected_rows)}` 笔"
+                avg_slip = float(pd.to_numeric(accepted["slippage_bps"], errors="coerce").mean()) if "slippage_bps" in fl.columns else float("nan")
                 slip_txt = f"，平均滑点 `{avg_slip:.1f}bp`" if pd.notna(avg_slip) else ""
-                lines.append(f"- **成交审计**：计划入场 `{total_f}` 笔，成功成交 `{entered}` 笔，拦截/拒单 `{rejected}` 笔{slip_txt}")
-                if rejected > 0 and "reject_reason" in fl.columns:
-                    rej_df = fl[~fl["can_enter"].astype(bool)]
-                    reasons_cnt = rej_df["reject_reason"].astype(str).value_counts().head(5).to_dict()
+                lines.append(message + slip_txt)
+                if not rejected_rows.empty and "reject_reason" in rejected_rows:
+                    reasons_cnt = rejected_rows["reject_reason"].astype(str).value_counts().head(5).to_dict()
                     reasons_fmt = "、".join(f"`{k}` ×{v}" for k, v in reasons_cnt.items())
                     lines.append(f"  - 拦截原因分布：{reasons_fmt}")
         except Exception:
@@ -808,26 +929,90 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--portfolio-approval", default="", help="Optional FPE portfolio_approval.json")
     parser.add_argument("--export-runtime-context", action="store_true", help="Force export runtime context")
     args = parser.parse_args(argv)
+    if args.book == "live_low_turnover_v1_rehearsal":
+        parser.error("the stable rehearsal book is reserved for v0.1.38.1")
+    if not args.book or not all(character.isascii() and (character.isalnum() or character in "_-") for character in args.book):
+        parser.error("--book must contain only letters, digits, underscores, or hyphens")
 
     project = project_root()
     app, _ = resolve_app_config([])
     trade_date = args.date.strip() or shanghai_today_iso()
+    try:
+        if datetime.strptime(trade_date, "%Y-%m-%d").date().isoformat() != trade_date:
+            raise ValueError
+    except ValueError:
+        parser.error("--date must be in YYYY-MM-DD format")
+    state_root = canonical_output_root(project).parent
+    book_dir = canonical_output_root(project) / "paper" / args.book
+    committed_session = book_dir / "sessions" / f"trade_date={trade_date}"
 
     is_open, cal_reason = check_a_share_trading_day(
         trade_date,
         app.paths.data_root,
         allow_remote_lookup=not args.skip_refresh,
     )
+    if cal_reason.endswith("按交易日继续）"):
+        _write_step_summary(f"无法确认 {trade_date} 的交易日历，请检查 SSE 日历覆盖和 Tushare 访问。")
+        return 2
     if not is_open:
         msg = f"# 📊 量化模拟盘每日全景日报（{trade_date}）\n\n- 今日 A 股休市（{cal_reason}），已自动跳过增量刷新与模拟盘。\n"
         print(msg)
+        reports_dir = state_root / "daily_reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        (reports_dir / f"daily_report_{trade_date}.md").write_text(msg, encoding="utf-8")
         _write_step_summary(msg)
         return 0
+
+    runtime = resolve_runtime_paths(run_config(args.profile, project_root=project), app)
+    activation = policy(app.daily.activation_policy)
+    contract = execution_contract(runtime, app)
+    roster = [item.strategy_id for item in runtime.allocations if item.enabled]
+    effective_history_start = runtime.start
+    previous_receipts = sorted((book_dir / "sessions").glob("trade_date=*/manifest.json"))
+    if previous_receipts:
+        previous_manifest = json.loads(previous_receipts[-1].read_text(encoding="utf-8"))
+        effective_history_start = str(previous_manifest.get("history_start") or effective_history_start)
+
+    release_text = args.portfolio_release.strip() or os.environ.get("SAA_PORTFOLIO_RELEASE", "").strip()
+    approval_text = args.portfolio_approval.strip() or os.environ.get("SAA_PORTFOLIO_APPROVAL", "").strip()
+    release_path = Path(release_text).expanduser().resolve() if release_text else None
+    approval_path = Path(approval_text).expanduser().resolve() if approval_text else None
+
+    run_session = partial(
+        run_paper_daily,
+        root=project,
+        project_root=project,
+        strategy_ids=roster,
+        output_root=canonical_output_root(project) / "paper",
+        run_id=args.book,
+        config=runtime,
+        config_id=args.profile,
+        cost=contract["one_way_cost"],
+        paper_slippage_bps=contract["paper_slippage_bps"],
+        capital_base_cny=contract["capital_base_cny"],
+        min_amount_cny=contract["min_amount_cny"],
+        max_open_gap=contract["max_open_gap"],
+        participation_rate=contract["participation_rate"],
+        book_kind="REHEARSAL",
+        activation_policy=activation,
+        account_execution=True,
+        code_revision=os.environ.get("GITHUB_SHA"),
+    )
+    if previous_receipts and not committed_session.is_dir() and not (release_path or approval_path):
+        for missing in missed_exchange_sessions(
+            book_dir, trade_date, app.paths.data_root / "tushare" / "trade_cal" / "all.parquet",
+        ):
+            print(f"Recovering verified paper session {missing}")
+            recovered = run_session(trade_date=missing, history_start=effective_history_start, require_data_release=True)
+            if recovered.parent.name != "sessions":
+                raise RuntimeError(f"Paper recovery did not complete for {missing}")
 
     refresh_status = "SKIPPED"
     cold_start = False
     backfill_start = ""
-    if not args.skip_refresh:
+    if committed_session.is_dir():
+        refresh_status = "REUSED_SESSION"
+    elif not args.skip_refresh:
         if not os.environ.get("TUSHARE_TOKEN", "").strip():
             err_msg = (
                 f"# 量化模拟盘执行失败（{trade_date}）\n\n"
@@ -837,7 +1022,7 @@ def main(argv: list[str] | None = None) -> int:
             print(err_msg, file=sys.stderr)
             _write_step_summary(err_msg)
             return 2
-        ensure_trade_calendar_bootstrapped(app.paths.data_root)
+        ensure_trade_calendar_bootstrapped(app.paths.data_root, trade_date=trade_date)
         ensure_index_weights_bootstrapped(app.paths.data_root, trade_date)
 
         backfill_start = os.environ.get("SAA_BACKFILL_START_DATE", "").strip() or (app.refresh.backfill_start or "")
@@ -874,51 +1059,38 @@ def main(argv: list[str] | None = None) -> int:
                 default=str,
             )
         )
+        if refresh_status not in {"COMPLETE", "DATA_READY", "SKIPPED"}:
+            _write_step_summary(f"数据刷新未完成（{trade_date}）\n\n- `{refresh_status}`")
+            return 2
+        _, data_release = release_manifest(data_release_root(project), trade_date, config_sha256(runtime))
+        if not data_release or data_release.get("status") != "DATA_READY":
+            _write_step_summary(f"缺少 {trade_date} 对应的 DATA_READY 数据发布凭证，模拟盘未结算。")
+            return 2
+
+    if cold_start and backfill_start and not previous_receipts:
+        effective_history_start = max(str(runtime.start)[:10], backfill_start)
 
     etf_status = "SKIPPED"
-    etf_base_dir = project / "var" / "etf_defense"
-    etf_out_dir = etf_base_dir / "latest"
+    etf_base_dir = state_root / "etf_defense"
     etf_targets = pd.DataFrame()
     if not args.skip_etf:
         token = os.environ.get("TUSHARE_TOKEN", "").strip()
-        etf_src_dir = etf_base_dir / f"source_{trade_date}"
-        etf_run_dir = etf_base_dir / f"run_{trade_date}"
-        try:
-            if not args.skip_refresh and token:
-                if etf_src_dir.exists():
-                    shutil.rmtree(etf_src_dir)
-                if etf_run_dir.exists():
-                    shutil.rmtree(etf_run_dir)
-                acquire_etf_sources(token, "2020-01-01", trade_date, etf_src_dir)
-                run_etf_research(etf_src_dir, etf_run_dir, "2020-01-01", trade_date, None)
-                if etf_out_dir.exists():
-                    shutil.rmtree(etf_out_dir)
-                shutil.copytree(etf_run_dir, etf_out_dir)
-                shutil.rmtree(etf_src_dir, ignore_errors=True)
-                shutil.rmtree(etf_run_dir, ignore_errors=True)
-                etf_status = "COMPLETE"
-            elif (etf_out_dir / "etf_targets.parquet").is_file():
-                etf_status = "CACHED"
-            etf_targets = _load_latest_etf_targets(etf_out_dir, trade_date)
-        except Exception as exc:
-            etf_status = f"WARN:{type(exc).__name__}"
-
-    runtime = resolve_runtime_paths(run_config(args.profile, project_root=project), app)
-    activation = policy(app.daily.activation_policy)
-    contract = execution_contract(runtime, app)
-    roster = [item.strategy_id for item in runtime.allocations if item.enabled]
-    effective_history_start = (
-        max(str(runtime.start)[:10], backfill_start)
-        if cold_start and backfill_start
-        else runtime.start
-    )
-
-    release_text = args.portfolio_release.strip() or os.environ.get("SAA_PORTFOLIO_RELEASE", "").strip()
-    approval_text = args.portfolio_approval.strip() or os.environ.get("SAA_PORTFOLIO_APPROVAL", "").strip()
-    release_path = Path(release_text).expanduser().resolve() if release_text else None
-    approval_path = Path(approval_text).expanduser().resolve() if approval_text else None
-
-    if release_path and approval_path and release_path.is_file() and approval_path.is_file():
+        etf_targets, etf_status = refresh_etf_snapshot(
+            root=etf_base_dir, trade_date=trade_date, token=token, refresh=not args.skip_refresh,
+        )
+    if committed_session.is_dir():
+        session_dir = committed_session
+        manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
+        book_kind = str(manifest["book_kind"])
+        if (
+            manifest.get("status") != "COMPLETE"
+            or manifest.get("trade_date") != trade_date
+            or manifest.get("runtime_config_id") != args.profile
+        ):
+            raise RuntimeError(f"Invalid committed session for {args.book} {trade_date}")
+        if session_artifact_issues(session_dir, manifest, require_forward_context=book_kind == "FORWARD"):
+            raise RuntimeError(f"Committed session evidence failed integrity checks for {args.book} {trade_date}")
+    elif release_path and approval_path and release_path.is_file() and approval_path.is_file():
         book_kind = "FORWARD"
         ensure_python_book(
             project_root=project,
@@ -945,27 +1117,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         book_kind = "REHEARSAL"
-        session_dir = run_paper_daily(
-            root=project,
-            project_root=project,
-            strategy_ids=roster,
-            trade_date=trade_date,
-            history_start=effective_history_start,
-            output_root=canonical_output_root(project) / "paper",
-            run_id=args.book,
-            config=runtime,
-            config_id=args.profile,
-            cost=contract["one_way_cost"],
-            paper_slippage_bps=contract["paper_slippage_bps"],
-            capital_base_cny=contract["capital_base_cny"],
-            min_amount_cny=contract["min_amount_cny"],
-            max_open_gap=contract["max_open_gap"],
-            participation_rate=contract["participation_rate"],
-            book_kind="REHEARSAL",
-            activation_policy=activation,
-        )
+        session_dir = run_session(trade_date=trade_date, history_start=effective_history_start)
 
-    reports_dir = project / "var" / "daily_reports"
+    reports_dir = state_root / "daily_reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
     monthly_due = args.export_runtime_context or is_first_trading_day_of_month(trade_date, app.paths.data_root)
     rt_ctx_path: Path | None = None
@@ -1000,36 +1154,29 @@ def main(argv: list[str] | None = None) -> int:
         ("portfolio_targets.parquet", "holdings", "feasible_weight"),
         ("netted_orders.parquet", "netted_orders", "order_notional"),
     ):
-        src_p = session_dir / src_name
-        if src_p.is_file():
-            try:
-                df_exp = pd.read_parquet(src_p)
-                if not df_exp.empty:
-                    if "stock_code" in df_exp.columns:
-                        df_exp.insert(
-                            df_exp.columns.get_loc("stock_code") + 1,
-                            "stock_name",
-                            df_exp["stock_code"].astype(str).map(lambda c: name_map.get(c, "")),
-                        )
-                        df_exp["contributing_strategies"] = df_exp["stock_code"].astype(str).map(
-                            lambda c: ";".join(stock_to_strats.get(c, []))
-                        )
-                    if sort_col in df_exp.columns:
-                        df_exp = df_exp.assign(_sort=df_exp[sort_col].abs()).sort_values("_sort", ascending=False).drop(
-                            columns=["_sort"]
-                        )
-                df_exp.to_csv(reports_dir / f"{dst_prefix}_{trade_date}.csv", index=False, encoding="utf-8-sig")
-            except Exception:
-                pass
+        df_exp = pd.read_parquet(session_dir / src_name)
+        if "stock_code" in df_exp.columns:
+            df_exp.insert(
+                df_exp.columns.get_loc("stock_code") + 1,
+                "stock_name",
+                df_exp["stock_code"].astype(str).map(lambda c: name_map.get(c, "")),
+            )
+            df_exp["contributing_strategies"] = df_exp["stock_code"].astype(str).map(
+                lambda c: ";".join(stock_to_strats.get(c, []))
+            )
+        if sort_col in df_exp.columns:
+            df_exp = df_exp.assign(_sort=df_exp[sort_col].abs()).sort_values("_sort", ascending=False).drop(
+                columns=["_sort"]
+            )
+        df_exp.to_csv(reports_dir / f"{dst_prefix}_{trade_date}.csv", index=False, encoding="utf-8-sig")
 
     print(report_md)
     _write_step_summary(report_md)
 
     manifest_path = session_dir / "manifest.json"
-    if manifest_path.is_file():
-        manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
-        return 0 if manifest.get("status") == "COMPLETE" else 3
-    return 0
+    if not manifest_path.is_file() or json.loads(manifest_path.read_text(encoding="utf-8")).get("status") != "COMPLETE":
+        return 3
+    return 3 if etf_status.startswith("WARN") else 0
 
 
 if __name__ == "__main__":

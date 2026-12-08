@@ -325,7 +325,7 @@ def _performance_metrics(history: pd.DataFrame) -> dict[str, Any]:
             "positive_day_ratio": None, "latest_nav": None,
         }
     nav = (1.0 + returns).cumprod()
-    drawdown = nav / nav.cummax() - 1.0
+    drawdown = nav / nav.cummax().clip(lower=1.0) - 1.0
     return {
         "observation_days": int(len(returns)),
         "cumulative_return": float(nav.iloc[-1] - 1.0),
@@ -499,9 +499,10 @@ def _fills_section(fills: pd.DataFrame, limit: int | None = None) -> str:
     if fills.empty:
         return _empty_section("成交明细", "本交易日没有成交、部分成交或拒绝记录。")
     fills = _with_fill_ratios(fills)
-    cols = [c for c in ["strategy_id", "stock_code", "signal_date", "entry_date",
+    cols = [c for c in ["strategy_id", "stock_code", "action", "signal_date", "entry_date",
                          "execution_status", "can_enter", "reject_reason",
                          "requested_notional", "filled_notional", "requested_shares", "filled_shares",
+                         "internal_shares", "fee_cny",
                          "entry_open", "entry_vwap", "entry_close", "model_entry_price",
                          "paper_fill_price", "paper_slippage_bps", "fill_ratio",
                          "share_fill_ratio", "notional_fill_ratio",
@@ -889,16 +890,27 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         list(research_signals["strategy_id"].unique() if "strategy_id" in research_signals else []) +
         list(research_observations["strategy_id"].unique() if "strategy_id" in research_observations else [])
     )) or ["unknown"]
-    book_dir = session_dir.parent.parent
+    book_dir = next(
+        (parent.parent for parent in session_dir.parents if parent.name == "sessions"),
+        session_dir.parent.parent,
+    )
     portfolio_history = pd.DataFrame()
     portfolio_path = book_dir / "paper_portfolio_daily_pnl.parquet"
     if portfolio_path.exists():
         portfolio_history = pd.read_parquet(portfolio_path)
+    session_portfolio_path = session_dir / "portfolio_daily_pnl.parquet"
+    if session_portfolio_path.is_file():
+        session_portfolio = pd.read_parquet(session_portfolio_path)
+        if not session_portfolio.empty:
+            portfolio_history = pd.concat([portfolio_history, session_portfolio], ignore_index=True)
+            portfolio_history["trade_date"] = pd.to_datetime(portfolio_history["trade_date"])
+            portfolio_history = portfolio_history.drop_duplicates("trade_date", keep="last")
     strategy_history = pd.DataFrame()
     history_path = book_dir / "paper_daily_pnl.parquet"
     if history_path.exists():
         strategy_history = pd.read_parquet(history_path)
-    history = portfolio_history if not portfolio_history.empty else strategy_history
+    standalone = not session_portfolio_path.is_file() and len(strategy_ids) == 1
+    history = strategy_history if standalone else portfolio_history
     if "trade_date" in history.columns:
         history = history[pd.to_datetime(history["trade_date"], errors="coerce").le(pd.Timestamp(trade_date))]
     performance = _performance_metrics(history)
@@ -907,7 +919,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         current_performance = current_performance[
             pd.to_datetime(current_performance["trade_date"], errors="coerce").eq(pd.Timestamp(trade_date))
         ]
-    if current_performance.empty:
+    if standalone:
         current_performance = pnl
     budget_fill_ratio, share_fill_ratio, notional_fill_ratio = _aggregate_fill_ratios(fills)
     execution = fills.get("execution_status", pd.Series(dtype=str)).fillna("UNKNOWN").astype(str)
@@ -929,7 +941,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
         ),
         "run_state": ", ".join(sorted(status_df.get("run_state", pd.Series(dtype=str)).dropna().astype(str).unique())) or "--",
         "strategy_status": ", ".join(sorted(status_df.get("status", pd.Series(dtype=str)).dropna().astype(str).unique())) or manifest.get("status", "--"),
-        "today_net_return": float(pd.to_numeric(current_performance["net_return"], errors="coerce").sum())
+        "today_net_return": float(pd.to_numeric(current_performance["net_return"], errors="coerce").sum(min_count=1))
         if not current_performance.empty and "net_return" in current_performance else None,
         "capital_usage": float(pd.to_numeric(current_performance["capital_usage"], errors="coerce").sum())
         if not current_performance.empty and "capital_usage" in current_performance else 0.0,

@@ -24,6 +24,7 @@ from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.infrastructure.paths import data_release_root
 from short_alpha_admission.plugins.configs import run_config as preset_run_config
 from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.paper.account import plan_account, settle_account
 from short_alpha_admission.paper.book import release_manifest, require_book
 from short_alpha_admission.paper.evidence import evidence_class_for_timestamp, session_artifact_issues
 from short_alpha_admission.artifacts.store import source_tree_hash
@@ -287,11 +288,11 @@ def _next_trade_date(provider, date: pd.Timestamp) -> pd.Timestamp:
     return opens.min()
 
 
-def _pending_orders_for_date(book: Path, date: str) -> pd.DataFrame:
+def _pending_orders_for_date(book: Path, date: str, filename: str = "planned_orders.parquet") -> pd.DataFrame:
     """Read immutable orders created by earlier sessions for today's entry."""
     frames = []
     for session in _verified_committed_sessions(book):
-        path = session / "planned_orders.parquet"
+        path = session / filename
         if not path.exists():
             continue
         orders = pd.read_parquet(path)
@@ -1013,6 +1014,9 @@ def run_paper_daily(
     activation_policy: dict | None = None,
     portfolio_release_path: Path | None = None,
     portfolio_approval_path: Path | None = None,
+    account_execution: bool = False,
+    require_data_release: bool = False,
+    code_revision: str | None = None,
 ) -> Path:
     """Append one deterministic paper session.
 
@@ -1103,6 +1107,19 @@ def run_paper_daily(
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"regime check manifest is invalid: {regime_manifest}") from exc
     regime_manifest_hash = sha256_file(regime_manifest) if regime_manifest else None
+    if account_execution and (
+        book_kind.upper() != "REHEARSAL" or not configured_entry_model or config.portfolio_risk.style_bucket_limits
+    ):
+        raise ValueError("net account execution requires a rehearsal book with one execution model and standard risk limits")
+    if require_data_release:
+        if not release or release.get("status") != "DATA_READY":
+            raise RuntimeError(f"historical paper recovery requires the frozen DATA_READY release for {date}")
+        created = pd.Timestamp(release.get("created_at"))
+        if pd.isna(created) or created.tzinfo is None or created.tz_convert("Asia/Shanghai").date().isoformat() != date:
+            raise RuntimeError(f"historical paper recovery requires same-day data evidence for {date}")
+        mismatches = _release_read_set_mismatches(project_root, runtime_identity, date, provider, release)
+        if mismatches:
+            raise RuntimeError(f"historical paper recovery cannot verify source files for {date}: {mismatches[:5]}")
     if book_kind.upper() == "FORWARD":
         if regime_payload.get("status") == "BLOCK":
             raise RuntimeError("forward paper refuses a BLOCK regime data-health result")
@@ -1150,6 +1167,7 @@ def run_paper_daily(
         "regime_check_manifest_sha256": regime_manifest_hash,
         "regime_health_status": regime_payload.get("status"),
         "activation_application": "OBSERVE_ONLY",
+        **({"account_execution": "netted_shares_v1"} if account_execution else {}),
         "activation_policy_sha256": (
             hashlib.sha256(json.dumps(activation_policy, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             if activation_policy is not None else sha256_file(activation_policy_path.resolve()) if activation_policy_path else None
@@ -1331,6 +1349,8 @@ def run_paper_daily(
         signals_all["run_state"] = run_state
         validate_signals(signals_all)
         current_signals = signals_all[signals_all["signal_date"].eq(pd.Timestamp(date))].copy()
+        if account_execution and not current_signals["side"].eq("long").all():
+            raise ValueError("net account execution requires long-only signals")
         history_signal_count = int(len(signals_all))
         current_signal_count = int(len(current_signals))
         if current_signals.empty:
@@ -1362,82 +1382,132 @@ def run_paper_daily(
     # rebuilds historical signals with today's code or data.  Run settlement
     # and mark-to-market accounting before account risk projection so live
     # carry-over positions are known before sizing today's netted delta book.
-    prior_open_holdings = _prior_open_holdings(root_out, date, states, capital_base_cny)
-    current_fills = _settle_pending_orders(
-        provider, _pending_orders_for_date(root_out, date), specs, weights, states, config,
-        date=date, cost=cost, paper_slippage_bps=paper_slippage_bps,
-        capital_base_cny=capital_base_cny, min_amount_cny=min_amount_cny,
-        max_open_gap=max_open_gap, participation_rate=participation_rate,
-        history_start=history_start,
-        prior_open_holdings=prior_open_holdings if not prior_open_holdings.empty else None,
-    )
-    if not current_fills.empty:
-        fill_frames.append(current_fills)
-    prior_fills = _prior_fills(root_out)
-    fill_history = [frame for frame in [prior_fills, current_fills] if not frame.empty]
-    all_fills = pd.concat(fill_history, ignore_index=True) if fill_history else pd.DataFrame()
-    open_portfolio_holdings = pd.DataFrame()
-    if not all_fills.empty:
-        accounting_start = str(pd.to_datetime(all_fills["signal_date"]).min().date())
-        prices = _prices(provider, all_fills, accounting_start, date)
-        calendar = _execution_calendar(provider, accounting_start, date)
-        entered_fills = all_fills[all_fills["can_enter"]].copy() if "can_enter" in all_fills.columns else all_fills.copy()
-        daily, holdings = daily_pnl(
-            entered_fills, prices, cost=None,
-            max_exit_delay=config.max_exit_delay,
-            block_exit_limit_down=config.block_limit_locked,
-            block_exit_suspended=config.block_suspended,
-            calendar=calendar,
+    account_snapshot: dict[str, float] | None = None
+    if account_execution:
+        previous = _latest_committed_session(root_out)
+        cash = capital_base_cny
+        prior = pd.DataFrame()
+        if previous is not None:
+            previous_pnl = pd.read_parquet(previous / "portfolio_daily_pnl.parquet")
+            if "cash_cny" not in previous_pnl or len(previous_pnl) != 1:
+                raise RuntimeError("net account execution requires a fresh rehearsal book")
+            cash = float(previous_pnl.iloc[0]["cash_cny"])
+            prior = pd.read_parquet(previous / "holdings.parquet")
+        net_plan = _pending_orders_for_date(root_out, date, "netted_orders.parquet")
+        pending = _pending_orders_for_date(root_out, date)
+        symbol_frames = [frame[["stock_code"]] for frame in (prior, net_plan) if not frame.empty]
+        prices = pd.DataFrame()
+        calendar = pd.DataFrame()
+        if symbol_frames:
+            signal_day = str(pd.Timestamp(net_plan["signal_date"].min()).date()) if not net_plan.empty else date
+            price_start = max(pd.Timestamp(history_start), pd.Timestamp(signal_day) - pd.Timedelta(days=45))
+            prices = _prices(provider, pd.concat(symbol_frames), str(price_start.date()), date)
+            calendar = _execution_calendar(provider, signal_day, date)
+        account_config = _paper_execution_config(
+            config, cost=cost, capital_base_cny=capital_base_cny, min_amount_cny=min_amount_cny,
+            max_open_gap=max_open_gap, participation_rate=participation_rate,
+            entry_model=configured_entry_model, paper_slippage_bps=paper_slippage_bps,
         )
-        if not daily.empty and "trade_date" in daily.columns:
-            daily = daily[daily["trade_date"].eq(pd.Timestamp(date))].copy()
-        else:
-            daily = pd.DataFrame()
-        if not holdings.empty and "trade_date" in holdings.columns:
-            holdings = holdings[holdings["trade_date"].eq(pd.Timestamp(date))].copy()
-        else:
-            holdings = pd.DataFrame()
-        effective_held_weights: dict[str, float] = {}
-        if not holdings.empty:
-            holdings["run_state"] = holdings["strategy_id"].map(states).fillna("ACTIVE")
-            if capital_base_cny > 0 and "capital_base_cny" in holdings.columns:
-                held_ratio = (
-                    pd.to_numeric(holdings["capital_base_cny"], errors="coerce").fillna(0.0) / float(capital_base_cny)
-                )
-                for sid, grp in holdings.assign(_ratio=held_ratio).groupby("strategy_id"):
-                    if states.get(str(sid)) != "SHADOW":
-                        effective_held_weights[str(sid)] = float(grp["_ratio"].mean())
-            is_open_next = (
-                holdings["exit_date"].isna()
-                | pd.to_datetime(holdings["exit_date"], errors="coerce").gt(pd.Timestamp(date))
+        open_portfolio_holdings, daily, account_fills, account_snapshot = settle_account(
+            net_plan, pending, prior, prices, calendar, account_config, date=date, cash=cash,
+            risk=config.portfolio_risk, sleeve_budgets=weights,
+        )
+        if not open_portfolio_holdings.empty:
+            open_portfolio_holdings["run_state"] = open_portfolio_holdings["strategy_id"].map(states).fillna("DISABLED")
+            open_portfolio_holdings["portfolio_weight"] = (
+                open_portfolio_holdings["filled_notional"] / account_snapshot["equity_cny"]
             )
-            open_rows = holdings.loc[is_open_next & holdings["run_state"].ne("SHADOW")].copy()
-            if not open_rows.empty:
-                sleeve_ratio = (
-                    pd.to_numeric(open_rows.get("capital_base_cny", capital_base_cny), errors="coerce").fillna(0.0)
-                    / float(capital_base_cny)
-                    if capital_base_cny > 0 else 0.0
+            if config.portfolio_risk.max_industry_weight is not None:
+                open_portfolio_holdings = attach_pit_industry(
+                    open_portfolio_holdings.drop(columns=["industry"], errors="ignore"), provider,
                 )
-                open_rows["portfolio_weight"] = (
-                    pd.to_numeric(open_rows["weight"], errors="coerce").fillna(0.0) * sleeve_ratio
+            if config.portfolio_risk.style_bucket_limits:
+                open_portfolio_holdings = attach_pit_style_metrics(
+                    open_portfolio_holdings, provider, config.portfolio_risk.style_bucket_limits,
                 )
-                open_rows = open_rows[open_rows["portfolio_weight"] > 1e-12].copy()
-                if not open_rows.empty:
-                    if config.portfolio_risk.max_industry_weight is not None:
-                        open_rows = attach_pit_industry(open_rows, provider)
-                    if config.portfolio_risk.style_bucket_limits:
-                        open_rows = attach_pit_style_metrics(
-                            open_rows, provider, config.portfolio_risk.style_bucket_limits
-                        )
-                    open_portfolio_holdings = open_rows
-        daily = _annotate_daily_run_state(
-            daily, specs, states, weights, effective_weights=effective_held_weights,
-        )
+            holding_frames.append(open_portfolio_holdings)
         if not daily.empty:
-            daily = _chain_session_nav(root_out, daily, date)
-            pnl_frames.append(daily)
-        if not holdings.empty:
-            holding_frames.append(holdings)
+            daily["run_state"] = daily["strategy_id"].map(states).fillna("DISABLED")
+            pnl_frames.append(_chain_session_nav(root_out, daily, date))
+        if not account_fills.empty:
+            fill_frames.append(account_fills)
+    else:
+        prior_open_holdings = _prior_open_holdings(root_out, date, states, capital_base_cny)
+        current_fills = _settle_pending_orders(
+            provider, _pending_orders_for_date(root_out, date), specs, weights, states, config,
+            date=date, cost=cost, paper_slippage_bps=paper_slippage_bps,
+            capital_base_cny=capital_base_cny, min_amount_cny=min_amount_cny,
+            max_open_gap=max_open_gap, participation_rate=participation_rate,
+            history_start=history_start,
+            prior_open_holdings=prior_open_holdings if not prior_open_holdings.empty else None,
+        )
+        if not current_fills.empty:
+            fill_frames.append(current_fills)
+        prior_fills = _prior_fills(root_out)
+        fill_history = [frame for frame in [prior_fills, current_fills] if not frame.empty]
+        all_fills = pd.concat(fill_history, ignore_index=True) if fill_history else pd.DataFrame()
+        open_portfolio_holdings = pd.DataFrame()
+        if not all_fills.empty:
+            accounting_start = str(pd.to_datetime(all_fills["signal_date"]).min().date())
+            prices = _prices(provider, all_fills, accounting_start, date)
+            calendar = _execution_calendar(provider, accounting_start, date)
+            entered_fills = all_fills[all_fills["can_enter"]].copy() if "can_enter" in all_fills.columns else all_fills.copy()
+            daily, holdings = daily_pnl(
+                entered_fills, prices, cost=None,
+                max_exit_delay=config.max_exit_delay,
+                block_exit_limit_down=config.block_limit_locked,
+                block_exit_suspended=config.block_suspended,
+                calendar=calendar,
+            )
+            if not daily.empty and "trade_date" in daily.columns:
+                daily = daily[daily["trade_date"].eq(pd.Timestamp(date))].copy()
+            else:
+                daily = pd.DataFrame()
+            if not holdings.empty and "trade_date" in holdings.columns:
+                holdings = holdings[holdings["trade_date"].eq(pd.Timestamp(date))].copy()
+            else:
+                holdings = pd.DataFrame()
+            effective_held_weights: dict[str, float] = {}
+            if not holdings.empty:
+                holdings["run_state"] = holdings["strategy_id"].map(states).fillna("ACTIVE")
+                if capital_base_cny > 0 and "capital_base_cny" in holdings.columns:
+                    held_ratio = (
+                        pd.to_numeric(holdings["capital_base_cny"], errors="coerce").fillna(0.0) / float(capital_base_cny)
+                    )
+                    for sid, grp in holdings.assign(_ratio=held_ratio).groupby("strategy_id"):
+                        if states.get(str(sid)) != "SHADOW":
+                            effective_held_weights[str(sid)] = float(grp["_ratio"].mean())
+                is_open_next = (
+                    holdings["exit_date"].isna()
+                    | pd.to_datetime(holdings["exit_date"], errors="coerce").gt(pd.Timestamp(date))
+                )
+                open_rows = holdings.loc[is_open_next & holdings["run_state"].ne("SHADOW")].copy()
+                if not open_rows.empty:
+                    sleeve_ratio = (
+                        pd.to_numeric(open_rows.get("capital_base_cny", capital_base_cny), errors="coerce").fillna(0.0)
+                        / float(capital_base_cny)
+                        if capital_base_cny > 0 else 0.0
+                    )
+                    open_rows["portfolio_weight"] = (
+                        pd.to_numeric(open_rows["weight"], errors="coerce").fillna(0.0) * sleeve_ratio
+                    )
+                    open_rows = open_rows[open_rows["portfolio_weight"] > 1e-12].copy()
+                    if not open_rows.empty:
+                        if config.portfolio_risk.max_industry_weight is not None:
+                            open_rows = attach_pit_industry(open_rows, provider)
+                        if config.portfolio_risk.style_bucket_limits:
+                            open_rows = attach_pit_style_metrics(
+                                open_rows, provider, config.portfolio_risk.style_bucket_limits
+                            )
+                        open_portfolio_holdings = open_rows
+            daily = _annotate_daily_run_state(
+                daily, specs, states, weights, effective_weights=effective_held_weights,
+            )
+            if not daily.empty:
+                daily = _chain_session_nav(root_out, daily, date)
+                pnl_frames.append(daily)
+            if not holdings.empty:
+                holding_frames.append(holdings)
 
     risk_projection = pd.DataFrame()
     portfolio_targets = pd.DataFrame()
@@ -1476,6 +1546,19 @@ def run_paper_daily(
             if not open_portfolio_holdings.empty and "strategy_id" in open_portfolio_holdings.columns
             else pd.DataFrame()
         )
+        if account_snapshot is not None and not open_portfolio_holdings.empty:
+            # Unexpired positions occupy risk budget even when their strategy
+            # emits a new signal. Only request incremental shares beyond them.
+            carry_only_holdings = open_portfolio_holdings[~open_portfolio_holdings["exit_due"]].copy()
+            already_held = carry_only_holdings.groupby(["strategy_id", "stock_code"])["portfolio_weight"].sum()
+            existing = pd.MultiIndex.from_frame(merged_signals[["strategy_id", "stock_code"]]).map(already_held)
+            budget = merged_signals["strategy_id"].map(weights).replace(0, np.nan)
+            reduction = pd.Series(existing, index=merged_signals.index).fillna(0.0).div(budget).fillna(0.0)
+            incremental = merged_signals["target_weight"].sub(reduction).clip(lower=0.0)
+            used = merged_signals["strategy_id"].map(carry_only_holdings.groupby("strategy_id")["portfolio_weight"].sum())
+            available = (1.0 - used.fillna(0.0).div(budget)).clip(lower=0.0).fillna(0.0)
+            requested = incremental.groupby(merged_signals["strategy_id"]).transform("sum").replace(0.0, np.nan)
+            merged_signals["target_weight"] = incremental * available.div(requested).clip(upper=1.0).fillna(0.0)
         projected, risk_projection = project_account_intents(
             merged_signals,
             weights,
@@ -1505,9 +1588,12 @@ def run_paper_daily(
             if row.get("status") == "READY":
                 row["planned_order_count"] = int(planned_counts.get(str(row["strategy_id"]), 0))
                 if row["planned_order_count"] == 0:
-                    row["status"] = "NO_SIGNAL"
-                    row["reason"] = "account_risk_projected_to_zero"
-                    row["zero_signal_reason_code"] = "account_risk_projected_to_zero"
+                    if account_snapshot is not None:
+                        row["reason"] = "no_incremental_position_after_account_projection"
+                    else:
+                        row["status"] = "NO_SIGNAL"
+                        row["reason"] = "account_risk_projected_to_zero"
+                        row["zero_signal_reason_code"] = "account_risk_projected_to_zero"
 
     if not portfolio_targets.empty or not open_portfolio_holdings.empty:
         net_codes = sorted(
@@ -1532,15 +1618,31 @@ def run_paper_daily(
             pe_series = pd.to_datetime(order_frames[0].get("planned_entry_date"), errors="coerce").dropna()
             if not pe_series.empty:
                 planned_entry_ts = pe_series.iloc[0]
-        netted_orders = plan_netted_delta_orders(
-            portfolio_targets,
-            open_portfolio_holdings if not open_portfolio_holdings.empty else None,
-            capital_base_cny=capital_base_cny,
-            reference_prices=ref_prices,
-            lot_size=100,
-            signal_date=date,
-            planned_entry_date=planned_entry_ts,
-        )
+        if account_snapshot is not None:
+            netted_orders = plan_account(
+                portfolio_targets, open_portfolio_holdings, ref_prices, equity=account_snapshot["equity_cny"],
+                signal_date=date, entry_date=_next_trade_date(provider, pd.Timestamp(date)),
+                block_b_share=config.block_b_share, block_star_board=config.block_star_board,
+            )
+            if order_frames:
+                order_frames[0] = order_frames[0].assign(
+                    capital_base_cny=order_frames[0]["strategy_id"].map(weights) * capital_base_cny,
+                )
+            portfolio_targets = netted_orders.rename(columns={
+                "target_weight": "feasible_weight",
+            })[["signal_date", "stock_code", "industry", "feasible_weight", "contributing_strategy_count"]]
+        else:
+            netted_orders = plan_netted_delta_orders(
+                portfolio_targets,
+                open_portfolio_holdings if not open_portfolio_holdings.empty else None,
+                capital_base_cny=capital_base_cny,
+                reference_prices=ref_prices,
+                lot_size=100,
+                block_b_share=config.block_b_share,
+                block_star_board=config.block_star_board,
+                signal_date=date,
+                planned_entry_date=planned_entry_ts,
+            )
 
     (pd.concat(signal_frames, ignore_index=True) if signal_frames else pd.DataFrame()).to_parquet(
         session / "signals.parquet", index=False
@@ -1578,7 +1680,7 @@ def run_paper_daily(
     )
     pd.concat(fill_frames, ignore_index=True).to_parquet(session / "fills.parquet", index=False) if fill_frames else pd.DataFrame().to_parquet(session / "fills.parquet", index=False)
     # Enhance daily PnL with dual-book fields
-    if pnl_frames and fill_frames:
+    if pnl_frames and fill_frames and account_snapshot is None:
         pnl_all = pd.concat(pnl_frames, ignore_index=True)
         fills_all = pd.concat(fill_frames, ignore_index=True)
         pnl_all = enhance_daily_pnl(pnl_all, fills_all, capital_base_cny)
@@ -1598,6 +1700,11 @@ def run_paper_daily(
         )
     else:
         portfolio_pnl = pd.DataFrame(columns=["trade_date", "net_return", "active_strategy_count"])
+    if account_snapshot is not None:
+        active_count = int(pnl_session["strategy_id"].nunique()) if not pnl_session.empty else 0
+        portfolio_pnl = pd.DataFrame([{
+            "trade_date": pd.Timestamp(date), "active_strategy_count": active_count, **account_snapshot,
+        }])
     portfolio_pnl.to_parquet(session / "portfolio_daily_pnl.parquet", index=False)
     pd.concat(holding_frames, ignore_index=True).to_parquet(session / "holdings.parquet", index=False) if holding_frames else pd.DataFrame().to_parquet(session / "holdings.parquet", index=False)
     summary = pd.DataFrame([{
@@ -1667,7 +1774,7 @@ def run_paper_daily(
     # is therefore covered by the final manifest hash set.
     from .reconcile import reconcile_pending
     pending_list = previous_state.get("pending_t_plus_1", [])
-    if isinstance(pending_list, list) and pending_list:
+    if isinstance(pending_list, list) and pending_list and account_snapshot is None:
         pending_df = pd.DataFrame(pending_list)
         fills_today = pd.concat(fill_frames, ignore_index=True) if fill_frames else pd.DataFrame()
         broken = reconcile_pending(pending_df, fills_today, date)
@@ -1725,6 +1832,8 @@ def run_paper_daily(
             "path": str(regime_check_dir) if regime_check_dir else None,
         },
         "strategy_status": strategy_status,
+        **({"account_execution": "netted_shares_v1"} if account_execution else {}),
+        **({"code_revision": code_revision} if code_revision else {}),
         "risk_projection": {
             "max_total_weight": config.portfolio_risk.max_total_weight,
             "max_single_name_weight": config.portfolio_risk.max_single_name_weight,

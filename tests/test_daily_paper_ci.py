@@ -52,6 +52,9 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
         {"trade_date": "2026-12-03", "close": 5800.0, "daily_return": -0.005},
         {"trade_date": "2026-12-04", "close": 5858.0, "daily_return": 0.010},
     ]).to_parquet(data_root / "benchmark" / "benchmark_csi1000.parquet", index=False)
+    pd.DataFrame([
+        {"trade_date": "2026-12-04", "close": 6500.0, "daily_return": 0.005},
+    ]).to_parquet(data_root / "benchmark" / "benchmark_zz500.parquet", index=False)
 
     pd.DataFrame([
         {"trade_date": "2026-12-03", "pcr_volume": 0.72},
@@ -164,3 +167,55 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
     assert "limit_up_locked" in md
     assert "2/2 PASS" in md
     assert "✅ 无告警" in md
+
+
+def test_etf_refresh_keeps_previous_snapshot_on_failure(tmp_path: Path, monkeypatch) -> None:
+    from scripts import run_daily_paper_ci as runner
+
+    def acquire(_token, start, end, source):
+        assert start == "2019-01-01"
+        assert end in {"2026-12-08", "2026-12-09"}
+        source.mkdir()
+
+    def research(_source, output, start, _end, _returns):
+        assert start == "2020-01-01"
+        output.mkdir()
+        pd.DataFrame([
+            {"strategy_id": "etf_defense_momentum_no_equity", "cadence": cadence,
+             "signal_date": "2026-12-07", "security_code": "511360.SH", "target_weight": 1.0}
+            for cadence in ("monthly", "biweekly")
+        ]).to_parquet(output / "etf_targets.parquet")
+
+    monkeypatch.setattr(runner, "acquire_etf_sources", acquire)
+    monkeypatch.setattr(runner, "run_etf_research", research)
+    targets, status = runner.refresh_etf_snapshot(root=tmp_path, trade_date="2026-12-08", token="test", refresh=True)
+    assert status == "COMPLETE"
+    assert list(targets["cadence"]) == ["monthly"]
+    published = tmp_path / "latest" / "etf_targets.parquet"
+    original = published.read_bytes()
+
+    def rejected(*_args):
+        raise ValueError("insufficient warm-up")
+
+    monkeypatch.setattr(runner, "run_etf_research", rejected)
+    targets, status = runner.refresh_etf_snapshot(root=tmp_path, trade_date="2026-12-08", token="test", refresh=True)
+    assert status == "COMPLETE"
+    targets, status = runner.refresh_etf_snapshot(root=tmp_path, trade_date="2026-12-09", token="test", refresh=True)
+    assert status == "WARN:ValueError"
+    assert list(targets["signal_date_str"]) == ["2026-12-07"]
+    assert published.read_bytes() == original
+
+
+def test_daily_report_does_not_replace_missing_benchmark_with_zero(tmp_path: Path) -> None:
+    session = tmp_path / "sessions" / "trade_date=2026-12-08"
+    session.mkdir(parents=True)
+    pd.DataFrame([{"trade_date": "2026-12-08", "net_return": -0.05}]).to_parquet(
+        session / "portfolio_daily_pnl.parquet",
+    )
+    result = render_daily_report_markdown(
+        trade_date="2026-12-08", profile_id="live_low_turnover_v1", book_id="candidate",
+        book_kind="REHEARSAL", session_dir=session, refresh_status="COMPLETE", etf_status="WARN:ValueError",
+    )
+    assert "累计超额 **-**" in result
+    assert "最大回撤 `-5.00%`" in result
+    assert "ETF 通道降级" in result

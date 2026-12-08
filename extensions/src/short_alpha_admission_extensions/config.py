@@ -285,6 +285,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             one_way_costs=[0.002, 0.004], primary_scenario="next_open_20bp_2pct",
         )
     if profile_id == "live_low_turnover_v1":
+        execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.12
         execution["trailing_stop_pct"] = 0.15
     return {

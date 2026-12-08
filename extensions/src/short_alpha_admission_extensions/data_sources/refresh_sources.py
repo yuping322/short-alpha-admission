@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import time
+
 import pandas as pd
 
 @dataclass
@@ -20,8 +21,12 @@ class TushareDailySource:
         for attempt in range(max(1, int(self.max_retries))):
             try:
                 return fn()
-            except Exception as exc:
+            except OSError as exc:
                 last_exc = exc
+                response = getattr(exc, "response", None)
+                status = getattr(response, "status_code", None)
+                if status is not None and status != 429 and status < 500:
+                    raise
                 if attempt + 1 >= max(1, int(self.max_retries)):
                     raise
                 time.sleep(self.retry_delay_seconds * (attempt + 1))

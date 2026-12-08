@@ -72,6 +72,14 @@ class ExecutionConfig:
             raise ValueError("lot_size must be a positive integer")
 
 
+def round_entry_shares(shares: pd.Series, stock_codes: pd.Series, lot_size: int) -> pd.Series:
+    """Round a simulated entry to the exchange's minimum and increment."""
+    star = stock_codes.astype(str).str.fullmatch(r"sh\.688\d{3}")
+    whole_shares = np.floor(shares)
+    return (np.floor(shares / lot_size) * lot_size).where(
+        ~star, whole_shares.where(whole_shares.ge(200), 0.0),
+    )
+
 
 def _estimate_slippage_bps(adv_percentile: float) -> int:
     """Estimate round-trip slippage in bps from ADV liquidity percentile.
@@ -212,9 +220,15 @@ def apply_execution(
     out["entry_price"] = pd.to_numeric(out[price_col], errors="coerce")
     out["requested_weight"] = out["target_weight"] / out["hold_days"].clip(lower=1)
     out["requested_notional"] = out["requested_weight"] * config.capital_base_cny
-    out["requested_shares"] = np.floor(
-        out["requested_notional"] / out["entry_price"].replace(0, np.nan) / config.lot_size
-    ) * config.lot_size
+    requested_shares = out["requested_notional"] / out["entry_price"].replace(0, np.nan)
+    if "order_shares" in out:
+        fixed_shares = pd.to_numeric(out["order_shares"], errors="coerce")
+        requested_shares = fixed_shares.fillna(requested_shares)
+        out["requested_notional"] = (fixed_shares * out["entry_price"]).fillna(out["requested_notional"])
+        out["requested_weight"] = out["requested_notional"] / config.capital_base_cny
+    out["requested_shares"] = round_entry_shares(requested_shares, out["stock_code"], config.lot_size)
+    liquidate = out.get("liquidate", pd.Series(False, index=out.index)).fillna(False)
+    out["requested_shares"] = out["requested_shares"].where(~liquidate, np.floor(requested_shares))
     out["can_enter"] = True
     out["reject_reason"] = ""
 
@@ -235,7 +249,8 @@ def apply_execution(
     selected_up_locked = out["entry_up_limit"].notna() & out["entry_price"].ge(out["entry_up_limit"] * 0.999)
     selected_down_locked = out["entry_down_limit"].notna() & out["entry_price"].le(out["entry_down_limit"] * 1.001)
     if config.block_entry_limit_locked:
-        reject(selected_up_locked, "LIMIT_UP_LOCKED")
+        liquidation_order = out.get("action", pd.Series("", index=out.index)).eq("SELL")
+        reject(selected_up_locked & ~liquidation_order, "LIMIT_UP_LOCKED")
         reject(selected_down_locked, "LIMIT_DOWN_LOCKED")
     if config.block_static_st:
         reject(out["entry_is_st_static"].fillna(False), "ST_BLOCKED_STATIC")
@@ -292,14 +307,20 @@ def apply_execution(
         reject(out["capacity_amount_cny"] < config.min_amount_cny, "AMOUNT_TOO_LOW")
 
     out["capacity_notional"] = pd.to_numeric(out["capacity_amount_cny"], errors="coerce") * config.participation_rate
-    out["capacity_shares"] = np.floor(
-        out["capacity_notional"] / out["entry_price"].replace(0, np.nan) / config.lot_size
-    ) * config.lot_size
+    capacity_shares = out["capacity_notional"] / out["entry_price"].replace(0, np.nan)
+    if "order_shares" in out:
+        # Frozen share orders cannot assume more liquidity than traded in the
+        # simulated execution session, even when trailing ADV was higher.
+        session_capacity = np.minimum(
+            pd.to_numeric(out["entry_amount_cny"], errors="coerce") / out["entry_price"].replace(0, np.nan),
+            pd.to_numeric(out["entry_volume"], errors="coerce"),
+        ) * config.participation_rate
+        capacity_shares = np.minimum(capacity_shares, session_capacity.fillna(0.0))
     if entry_quotes is not None:
-        bar_capacity_shares = np.floor(
-            out["overlay_volume_shares"] * config.participation_rate / config.lot_size
-        ) * config.lot_size
-        out["capacity_shares"] = np.minimum(out["capacity_shares"], bar_capacity_shares)
+        capacity_shares = np.minimum(capacity_shares, out["overlay_volume_shares"] * config.participation_rate)
+    out["capacity_shares"] = round_entry_shares(capacity_shares, out["stock_code"], config.lot_size)
+    can_liquidate = liquidate & capacity_shares.ge(out["requested_shares"])
+    out["capacity_shares"] = out["capacity_shares"].where(~can_liquidate, out["requested_shares"])
     out["filled_shares"] = np.where(
         out["can_enter"], np.minimum(out["requested_shares"], out["capacity_shares"]), 0.0
     )
