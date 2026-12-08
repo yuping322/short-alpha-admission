@@ -157,6 +157,14 @@ CONTRACTS: dict[str, DatasetContract] = {
          "total_assets_cny", "non_current_liabilities_cny", "gross_margin_pct", "revenue_cny"),
         "T_AFTER_CLOSE_POLICY", "financial amounts=CNY; ratios=percentage points; flows=single quarter", "WARN",
     ),
+    "rfscore7_csi300": DatasetContract(
+        "rfscore7_csi300", "market_data/1.0", ("trade_date",), ("trade_date",),
+        "T_CLOSE", "index high/low=points; PE=ratio", "WARN",
+    ),
+    "rfscore7_pmi": DatasetContract(
+        "rfscore7_pmi", "market_data/1.0", ("pub_date",), ("pub_date", "pmi"),
+        "T_AFTER_CLOSE_POLICY", "PMI=0–100", "WARN",
+    ),
     "gdhs_daily": DatasetContract(
        "gdhs_daily", "market_data/1.1", ("stock_code", "trade_date"),
        ("stock_code", "trade_date", "source_ann_date", "source_end_date",

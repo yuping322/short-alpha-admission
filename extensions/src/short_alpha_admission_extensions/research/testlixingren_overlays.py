@@ -7,17 +7,19 @@ import pandas as pd
 
 def market_overlays(index: pd.DataFrame, pmi: pd.DataFrame | None = None) -> pd.DataFrame:
     """Score three independent overlays on the index calendar, available after its close."""
-    daily = index[["trade_date", "high", "low", "pe_ratio"]].copy()
+    daily = index.copy()
     daily["trade_date"] = pd.to_datetime(daily.trade_date, errors="raise").dt.normalize()
     if daily.empty or daily.trade_date.isna().any() or daily.trade_date.duplicated().any():
         raise ValueError("index input needs unique dates and at least one row")
     daily = daily.sort_values("trade_date")
-    high = pd.to_numeric(daily.high, errors="raise")
-    low = pd.to_numeric(daily.low, errors="raise")
-    if not (np.isfinite(high) & np.isfinite(low) & low.gt(0) & high.ge(low)).all():
+    high = pd.to_numeric(daily.get("high", pd.Series(np.nan, index=daily.index)), errors="raise")
+    low = pd.to_numeric(daily.get("low", pd.Series(np.nan, index=daily.index)), errors="raise")
+    pe = pd.to_numeric(daily.get("pe_ratio", pd.Series(np.nan, index=daily.index)), errors="raise")
+    if (high.notna().ne(low.notna()) | (low.notna() & ~(
+        np.isfinite(high) & np.isfinite(low) & low.gt(0) & high.ge(low)
+    ))).any():
         raise ValueError("index has invalid high/low prices")
-    pe = pd.to_numeric(daily.pe_ratio, errors="raise")
-    if not (np.isfinite(pe) & pe.gt(0)).all():
+    if (pe.notna() & ~(np.isfinite(pe) & pe.gt(0))).any():
         raise ValueError("index PE must be a positive point-in-time valuation")
 
     # N=18 OLS fits, using only previous slopes to standardise against M=600.
@@ -38,8 +40,13 @@ def market_overlays(index: pd.DataFrame, pmi: pd.DataFrame | None = None) -> pd.
 
     if pmi is None:
         return daily.assign(pub_date=pd.NaT, pmi=np.nan, pmi_pass=pd.array([pd.NA] * len(daily), dtype="boolean"))
+    return daily.merge(pmi_filter(daily.trade_date, pmi), on="trade_date", validate="one_to_one")
+
+
+def pmi_filter(dates: pd.Series, pmi: pd.DataFrame) -> pd.DataFrame:
+    daily = pd.DataFrame({"trade_date": pd.to_datetime(dates).astype("datetime64[ns]")}).sort_values("trade_date")
     releases = pmi[["pub_date", "pmi"]].copy()
-    releases["pub_date"] = pd.to_datetime(releases.pub_date, errors="raise").dt.normalize()
+    releases["pub_date"] = pd.to_datetime(releases.pub_date, errors="raise").dt.normalize().astype("datetime64[ns]")
     if releases.empty or releases.pub_date.isna().any() or releases.pub_date.duplicated().any():
         raise ValueError("PMI input needs unique publication dates and at least one row")
     releases["pmi"] = pd.to_numeric(releases.pmi, errors="raise")

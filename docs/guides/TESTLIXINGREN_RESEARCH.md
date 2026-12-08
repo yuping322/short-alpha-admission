@@ -29,6 +29,17 @@ STR 版以当时成分股的等权日收益为参照，在每只股票最近 20 
 
 ## 市场过滤器与买点对照
 
+四个变体分别注册到 SAA，与 RFScore 基线使用同一股票池、评分和持有期。可通过 `rfscore7_pb10_all_research` 一次运行六版，或用下表中的配置只跑基线及对应变体。所有配置的组合预算为零。
+
+| 研究配置 | 策略 ID | SAA 输入与执行 |
+|---|---|---|
+| `rfscore7_pb10_pmi_research` | `rfscore7_pb10_pmi_v1` | `research/rfscore7_pmi.parquet`，字段为实际公布日 `pub_date`、制造业 `pmi`。PMI 达到 50 才可开新批次。 |
+| `rfscore7_pb10_pe_research` | `rfscore7_pb10_pe_v1` | `research/rfscore7_csi300.parquet`，字段为 `trade_date,pe_ratio`。PE 延迟一个交易日生效，按五档缩放批次仓位。 |
+| `rfscore7_pb10_rsrs_research` | `rfscore7_pb10_rsrs_v1` | 同一指数文件需要 `trade_date,high,low`。RSRS 分数非负才可开新批次。 |
+| `rfscore7_pb10_entry_research` | `rfscore7_pb10_entry_v1` | `research/rfscore7_minute_bars/<stock_code>.parquet`，使用北京时间 5 分钟 bar 的 `bar_end,high,low,close,amount_cny,volume_shares`。分数触发后取下一根 bar 的 VWAP，未触发取 14:30 结束的 bar。单笔同时受日均成交额和该 bar 参与率约束，缺 bar 的订单拒绝。 |
+
+例如 `short-alpha-admission admission --profile rfscore7_pb10_rsrs_research --start YYYY-MM-DD --end YYYY-MM-DD`。下方脚本仍可独立计算市场信号或多根 bar 的配对执行对照。
+
 ```sh
 python scripts/research_testlixingren_overlays.py market \
   --index csi300_ohlc_pe.csv --pmi manufacturing_pmi_releases.csv --out market_overlays.csv

@@ -1,0 +1,62 @@
+schema_version: strategy_card/1.1
+strategy_id: rfscore7_pb10_entry_v1
+version: v1
+display_name: RFScore7 PB10＋盘中买点
+status: research
+hypothesis:
+  economic_logic: 以财务质量改善筛选低估值大中盘股。
+  expected_edge: 财务改善对低市净率股票提供额外区分度。
+  falsification: 统一股票池、成本和成交约束后，扣费表现未超越纯低 PB 对照。
+signal_definition:
+  beta: csi300_csi500_equity
+  alpha: rfscore7_quality_improvement_entry
+  selection: RFScore 满分，先 PB10 主池再 PB20 次池，最多 15 席，行业最多 4 席。按 ROA、经营现金流质量、毛利率及周转改善排序。保留基础选股，用次日分钟买点决定模拟成交窗口。
+  side: long
+  hold_days: 20
+  rebalance: daily_staggered_20d
+  overlay_semantics: none
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  research_quote: first_eligible_five_minute_vwap
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: previous_date
+  - logical_name: universe_csi500_pit
+    known_at: previous_date
+  - logical_name: rfscore7_financials
+    known_at: previous_date
+  - logical_name: industry_pit
+    known_at: T_close
+  - logical_name: rfscore7_minute_bars
+    known_at: entry_session
+  point_in_time_risks:
+  - 仅使用早于信号日的成分权重快照及公告、修订。按源缓存二级行业限额。
+evidence:
+  external_project: testlixingren
+  external_code_revision: 2db5c52d
+  experiment_family: rfscore7_pb10
+  final_experiment_id: rfscore7_pb10_entry_v1
+  trial_census_status: pending
+expected_defects:
+- long_only_equity_beta
+- historical_financial_publication_coverage_unverified
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.07
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-08 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/rfscore7_pb10.py::build_rfscore7_pb10

@@ -5,11 +5,11 @@ import sys
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from short_alpha_admission_extensions.research.testlixingren_overlays import entry_scores
 from short_alpha_admission_extensions.strategies.rfscore7_pb10 import BASE_ID, STR_ID, salience_str
 from short_alpha_admission.refresh.receipts import append_receipt
+from short_alpha_admission_extensions.strategies.rfscore7_overlays import OVERLAY_IDS, SLOTS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,7 +19,7 @@ def _parquet(path, data):
     pd.DataFrame(data).to_parquet(path, index=False)
 
 
-def test_rfscore_and_str_run_native_admission(tmp_path, monkeypatch):
+def test_all_six_rfscore_variants_run_native_admission(tmp_path, monkeypatch):
     data = tmp_path / "data"
     state = tmp_path / "state"
     monkeypatch.setenv("SAA_PROJECT_ROOT", str(ROOT))
@@ -44,8 +44,26 @@ def test_rfscore_and_str_run_native_admission(tmp_path, monkeypatch):
              {"stock_code": codes, "name": "样本", "list_date": "2000-01-01"})
     _parquet(data / "industry_pit/sw2021_membership_daily.parquet",
              panel.assign(industry_l2=panel.stock_code.str[-1:]))
+    market_dates = pd.bdate_range("2022-03-01", dates[-1])
     _parquet(data / "tushare/trade_cal/all.parquet",
-             {"exchange": "SSE", "trade_date": dates, "is_open": 1})
+             {"exchange": "SSE", "trade_date": market_dates, "is_open": 1})
+    idx = np.arange(len(market_dates), dtype=float)
+    low_idx = 3000 + 2 * idx + 50 * np.sin(idx / 17)
+    _parquet(data / "research/rfscore7_csi300.parquet", {
+        "trade_date": market_dates, "low": low_idx, "high": low_idx + 30 + 9 * np.sin(idx / 7),
+        "pe_ratio": 12 + np.cos(idx / 20),
+    })
+    _parquet(data / "research/rfscore7_pmi.parquet", {
+        "pub_date": ["2025-02-27", "2025-03-10"], "pmi": [48., 51.],
+    })
+    for code, history in panel.assign(close=close).loc[lambda x: x.stock_code.isin(codes[:5])].groupby("stock_code"):
+        bars = history.merge(pd.DataFrame({"slot": SLOTS}), how="cross")
+        bar_end = pd.to_datetime(bars.trade_date.dt.strftime("%Y-%m-%d") + " " + bars.slot)
+        price = bars.close + .01
+        _parquet(data / f"research/rfscore7_minute_bars/{code}.parquet", {
+            "bar_end": bar_end, "high": price + .01, "low": price - .01, "close": price,
+            "amount_cny": price * 10_000, "volume_shares": 10_000,
+        })
     _parquet(data / "benchmark/benchmark_csi1000.parquet",
              {"trade_date": dates, "close": 1000., "daily_return": .0001})
     for pool, members in (("csi300", codes[:10]), ("csi500", codes[10:]), ("csi1000", codes)):
@@ -73,7 +91,7 @@ def test_rfscore_and_str_run_native_admission(tmp_path, monkeypatch):
     )
 
     result = subprocess.run(
-        [sys.executable, "-m", "short_alpha_admission", "admission", "--profile", "rfscore7_pb10_research",
+        [sys.executable, "-m", "short_alpha_admission", "admission", "--profile", "rfscore7_pb10_all_research",
          "--run-id", "rf7_smoke", "--start", "2025-03-03", "--end", "2025-04-18"],
         capture_output=True, text=True,
     )
@@ -84,18 +102,35 @@ def test_rfscore_and_str_run_native_admission(tmp_path, monkeypatch):
     assert manifest["measurement_scope"] == "standalone_shadow_zero_portfolio"
     assert result.returncode == 4 and manifest["review_decision"] == "NO_DECISION"
     assert not manifest["errors"]
-    for sid in (BASE_ID, STR_ID):
+    for sid in (BASE_ID, STR_ID, *OVERLAY_IDS.values()):
         run_paths = list(run.glob(f"**/{sid}/standalone/*/signal_board.parquet"))
         assert len(run_paths) == 1
         signals = pd.read_parquet(run_paths[0])
-        assert signals.target_weight.max() == pytest.approx(1 / 15)
+        assert signals.target_weight.max() <= 1 / 15
         assert signals.groupby("signal_date").target_weight.sum().max() < 1
         subject = signals.loc[signals.stock_code.eq(codes[0])]
-        assert subject.signal_date.max() == pd.Timestamp("2025-03-05")
+        if sid in {BASE_ID, STR_ID, OVERLAY_IDS["entry"]}:
+            assert subject.signal_date.max() == pd.Timestamp("2025-03-05")
         assert (subject.pub_date < subject.signal_date).all()
         assert pd.read_parquet(run_paths[0].with_name("holdings.parquet")).shape[0] > 0
         if sid == STR_ID:
             assert signals.str_value.notna().all()
+        elif sid == OVERLAY_IDS["pmi"]:
+            assert signals.signal_date.min() == pd.Timestamp("2025-03-11")
+        elif sid == OVERLAY_IDS["pe"]:
+            assert np.allclose(signals.target_weight, signals.overlay_multiplier / 15)
+            assert signals.overlay_multiplier.between(.05, .95).all()
+        elif sid == OVERLAY_IDS["rsrs"]:
+            assert signals.rsrs_score.ge(0).all()
+        elif sid == OVERLAY_IDS["entry"]:
+            execution = pd.read_parquet(run_paths[0].with_name("execution_board.parquet"))
+            fills = execution.loc[execution.filled_shares.gt(0)]
+            assert not fills.empty
+            assert fills.filled_shares.le(200).all()
+            assert fills.entry_bar_end.notna().all()
+            triggered = fills.loc[fills.entry_trigger_bar_end.notna()]
+            assert triggered.entry_trigger_bar_end.lt(triggered.entry_bar_end).all()
+            np.testing.assert_allclose(fills.entry_price, fills.overlay_entry_price)
 
 
 def test_overlay_commands_use_only_point_in_time_inputs(tmp_path):

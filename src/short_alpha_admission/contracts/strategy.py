@@ -19,6 +19,10 @@ class StrategyBuilder(Protocol):
     ) -> tuple[pd.DataFrame, pd.DataFrame]: ...
 
 
+class ResearchEntryQuotes(Protocol):
+    def __call__(self, provider: Any, signals: pd.DataFrame, calendar: pd.DataFrame) -> pd.DataFrame: ...
+
+
 @dataclass(frozen=True)
 class StrategySpec:
     """Stable runtime description supplied by a strategy extension."""
@@ -38,6 +42,7 @@ class StrategySpec:
     plugin_api_version: str = "1"
     plugin_source_hash: str = ""
     plugin_entry_point: str = ""
+    research_entry_quotes: ResearchEntryQuotes | None = None
 
 
 __all__ = ["StrategyBuilder", "StrategySpec"]

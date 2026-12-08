@@ -12,6 +12,7 @@ from short_alpha_admission.contracts.signals import normalise_signals
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
+from .rfscore7_overlays import OVERLAY_IDS, market_adjustment
 from .small_cap_universe import apply_universe_history
 
 BASE_ID = "rfscore7_pb10_v1"
@@ -99,9 +100,10 @@ def build_rfscore7_pb10(
     *,
     data_provider: MarketDataProvider,
     use_str: bool = False,
+    overlay: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     del root
-    strategy_id = STR_ID if use_str else BASE_ID
+    strategy_id = OVERLAY_IDS[overlay] if overlay else STR_ID if use_str else BASE_ID
     warmup = str((pd.Timestamp(start) - pd.Timedelta(days=90)).date())
     histories = [
         data_provider.universe_history(pool, warmup, end).copy() for pool in ("csi300", "csi500")
@@ -187,6 +189,12 @@ def build_rfscore7_pb10(
     selected["industry_tag"] = selected.industry_l2
     selected["beta_tag"] = "csi300_csi500_equity"
     observations = candidates.assign(strategy_id=strategy_id, strategy_version=VERSION)
+    if overlay in {"pmi", "pe", "rsrs"}:
+        sizing = market_adjustment(data_provider, start, end, overlay)
+        observations = observations.merge(sizing, on="trade_date", how="left", validate="many_to_one")
+        selected = selected.merge(sizing, on="trade_date", how="left", validate="many_to_one")
+        selected = selected.loc[selected.overlay_multiplier.gt(0)].copy()
+        selected["target_weight"] *= selected.overlay_multiplier
     return normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),
         strategy_id, VERSION, HOLD_DAYS, "quality_value", "local_contract_v1", FINANCIALS,

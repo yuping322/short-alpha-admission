@@ -38,6 +38,7 @@ class LocalTushareProvider:
         "universe_csi1000_pit", "universe.csi1000_pit",
         "universe_csi500_pit", "universe.csi500_pit", "st_flags_pit",
         "universe_csi300_pit", "rfscore7_financials",
+        "rfscore7_pmi",
         "fina_indicator", "fina.indicator", "lhb_detail_summary",
     }
 
@@ -64,6 +65,9 @@ class LocalTushareProvider:
         "universe_csi500_pit": ("tushare/index_weight/csi500_pit.parquet",),
         "universe_csi300_pit": ("tushare/index_weight/csi300_pit.parquet",),
         "rfscore7_financials": ("research/rfscore7_financials.parquet",),
+        "rfscore7_csi300": ("research/rfscore7_csi300.parquet",),
+        "rfscore7_pmi": ("research/rfscore7_pmi.parquet",),
+        "rfscore7_minute_bars": ("research/rfscore7_minute_bars",),
     }
 
     _SOURCE_COLUMNS = {
@@ -87,6 +91,9 @@ class LocalTushareProvider:
         "universe_csi500_pit": {"snapshot_date", "stock_code", "weight"},
         "universe_csi300_pit": {"snapshot_date", "stock_code", "weight"},
         "rfscore7_financials": set(contract_for("rfscore7_financials").required_columns),
+        "rfscore7_csi300": {"trade_date"},
+        "rfscore7_pmi": {"pub_date", "pmi"},
+        "rfscore7_minute_bars": {"bar_end", "high", "low", "close", "amount_cny", "volume_shares"},
     }
 
     _POLICY_HOURS = {
@@ -278,6 +285,8 @@ class LocalTushareProvider:
             "universe_csi500_pit": self._universe_csi500_pit,
            "universe_csi300_pit": self._universe_csi300_pit,
            "rfscore7_financials": self._rfscore7_financials,
+           "rfscore7_csi300": lambda req: self._research_market("rfscore7_csi300", "trade_date", req),
+           "rfscore7_pmi": lambda req: self._research_market("rfscore7_pmi", "pub_date", req),
        }
         if canonical not in dispatch:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
@@ -407,6 +416,18 @@ class LocalTushareProvider:
         if request.end:
             frame = frame.loc[frame.pub_date.le(pd.Timestamp(request.end))]
         return frame, [path], [] if not frame.empty else ["no_rows"]
+
+    def _research_market(self, dataset: str, date_key: str, request: DataRequest):
+        paths = self.source_files(dataset)
+        if not paths:
+            return self._empty(dataset), [], ["source_missing"]
+        frame = pd.read_parquet(paths[0])
+        frame[date_key] = pd.to_datetime(frame[date_key], errors="raise").dt.normalize().astype("datetime64[ns]")
+        if request.start:
+            frame = frame.loc[frame[date_key].ge(pd.Timestamp(request.start))]
+        if request.end:
+            frame = frame.loc[frame[date_key].le(pd.Timestamp(request.end))]
+        return frame, paths, [] if not frame.empty else ["no_rows"]
 
     def known_at(self, dataset_ids: list[str], dates: pd.Series) -> pd.Series:
         policies = [contract_for(dataset_id).known_at_policy for dataset_id in dataset_ids]

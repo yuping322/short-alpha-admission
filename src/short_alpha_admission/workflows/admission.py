@@ -151,7 +151,8 @@ def _scenario_run(root: Path, spec: StrategySpec, signals: pd.DataFrame, prices:
                   calendar: pd.DataFrame, benchmark: pd.DataFrame, scenario: ExecutionScenario,
                   allocation: float, config: RunConfig,
                   card_stop_loss_pct: float | None = None,
-                  card_trailing_stop_pct: float | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+                  card_trailing_stop_pct: float | None = None,
+                  entry_quotes: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     candidate = _prepare_signals(signals, spec, config.run_id, scenario, allocation)
     validate_signals(candidate)
     sleeve_capital = config.capital_base_cny if config.sleeve_mode == "standalone" else config.capital_base_cny * allocation
@@ -169,7 +170,7 @@ def _scenario_run(root: Path, spec: StrategySpec, signals: pd.DataFrame, prices:
         block_star_board=config.block_star_board, scenario_id=scenario.scenario_id,
         stop_loss_pct=effective_stop_loss,
         trailing_stop_pct=effective_trailing_stop,
-    ), calendar=calendar)
+    ), calendar=calendar, entry_quotes=entry_quotes)
     daily, holdings = daily_pnl(
         executions, prices, cost=None, max_exit_delay=config.max_exit_delay,
         block_exit_limit_down=config.block_limit_locked,
@@ -893,6 +894,11 @@ def run_registered(
                 pit_rejections.to_parquet(strategy_dir / "signal_rejections.parquet", index=False)
                 if not pit_rejections.empty:
                     raise RuntimeError(f"PIT validation rejected {len(pit_rejections)} signal rows")
+                entry_quotes = None
+                if spec.research_entry_quotes is not None:
+                    if state != "SHADOW" or allocation != 0:
+                        raise ValueError("research execution quotes require zero-weight SHADOW state")
+                    entry_quotes = spec.research_entry_quotes(provider, raw_signals, calendar)
 
                 for scenario in scenario_list:
                     if scenario.entry_model not in card.allowed_entry_models:
@@ -911,6 +917,7 @@ def run_registered(
                         root, spec, raw_signals, prices, calendar, benchmark, scenario, 1.0, config,
                         card_stop_loss_pct=card_stop_loss_pct,
                         card_trailing_stop_pct=card_trailing_stop_pct,
+                        entry_quotes=entry_quotes,
                     )
                     scenario_dir = strategy_dir / "scenarios" / scenario.scenario_id
                     scenario_dir.mkdir(parents=True, exist_ok=True)

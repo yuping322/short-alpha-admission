@@ -185,6 +185,7 @@ def apply_execution(
     config: ExecutionConfig,
     *,
     calendar: pd.DataFrame | pd.Series | None = None,
+    entry_quotes: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Apply T+1 tradability and finite ADV capacity without changing signals."""
     if signals.empty:
@@ -202,6 +203,12 @@ def apply_execution(
     )
     if price_col is None:
         raise ValueError(f"unsupported entry model: {config.entry_model}")
+    if entry_quotes is not None:
+        if config.entry_model != "next_vwap":
+            raise ValueError("research entry quotes require a VWAP entry scenario")
+        keys = ["stock_code", "entry_date"]
+        out = out.merge(entry_quotes, on=keys, how="left", validate="many_to_one")
+        price_col = "overlay_entry_price"
     out["entry_price"] = pd.to_numeric(out[price_col], errors="coerce")
     out["requested_weight"] = out["target_weight"] / out["hold_days"].clip(lower=1)
     out["requested_notional"] = out["requested_weight"] * config.capital_base_cny
@@ -216,6 +223,10 @@ def apply_execution(
         out.loc[active, "can_enter"] = False
         out.loc[active, "reject_reason"] = reason
 
+    if entry_quotes is not None:
+        reject(~(np.isfinite(out["entry_price"]) & out["entry_price"].gt(0)
+                 & np.isfinite(out["overlay_volume_shares"]) & out["overlay_volume_shares"].gt(0)),
+               "RESEARCH_ENTRY_QUOTE_UNAVAILABLE")
     reject(out["entry_date"].isna() | out["entry_price"].isna() | out["entry_price"].le(0), "PRICE_MISSING")
     if config.block_entry_suspended:
         reject(out["entry_is_suspended"], "SUSPENDED")
@@ -284,6 +295,11 @@ def apply_execution(
     out["capacity_shares"] = np.floor(
         out["capacity_notional"] / out["entry_price"].replace(0, np.nan) / config.lot_size
     ) * config.lot_size
+    if entry_quotes is not None:
+        bar_capacity_shares = np.floor(
+            out["overlay_volume_shares"] * config.participation_rate / config.lot_size
+        ) * config.lot_size
+        out["capacity_shares"] = np.minimum(out["capacity_shares"], bar_capacity_shares)
     out["filled_shares"] = np.where(
         out["can_enter"], np.minimum(out["requested_shares"], out["capacity_shares"]), 0.0
     )
@@ -324,6 +340,8 @@ def apply_execution(
     out["execution_config"] = (
         f"{config.entry_model}|cost={config.one_way_cost:.6f}|part={config.participation_rate:.4f}|slippage={config.slippage_mode}"
     )
+    if entry_quotes is not None:
+        out["execution_config"] += "|research_entry_quotes"
     out["scenario_id"] = config.scenario_id
     out["capital_base_cny"] = config.capital_base_cny
     out["entry_model"] = config.entry_model
