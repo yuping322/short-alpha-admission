@@ -309,6 +309,7 @@ def test_normalize_stock_code_canonicalizes_beijing_prefix() -> None:
 def test_a_share_classifier_rejects_other_exchange_instruments() -> None:
     assert is_a_share_stock_code("600000.SH")
     assert is_a_share_stock_code("sz.000001")
+    assert is_a_share_stock_code("sz.302132")
     assert is_a_share_stock_code("920000.BJ")
     assert not is_a_share_stock_code("113707.SH")
     assert not is_a_share_stock_code("sh.510300")

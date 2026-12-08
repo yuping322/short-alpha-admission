@@ -94,6 +94,12 @@ from .strategies import (
    build_ind_neutral_val_lowvol_20d,
    build_small_val_lowvol_rev_20d,
 )
+from .strategies.v3_plus_csi300 import (
+    HORIZON as V3_PLUS_HORIZON,
+    STRATEGY_ID as V3_PLUS_ID,
+    VERSION as V3_PLUS_VERSION,
+    build_v3_plus_csi300,
+)
 from .strategies.moneyflow import (
     STRATEGY_VERSION as MONEYFLOW_VERSION,
     STRUCTURE_VERSION,
@@ -960,6 +966,22 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             },
             uses_market_data_provider=True,
         )
+    registry[V3_PLUS_ID] = StrategySpec(
+        strategy_id=V3_PLUS_ID,
+        version=V3_PLUS_VERSION,
+        builder=build_v3_plus_csi300,
+        card_path=cards / f"{V3_PLUS_ID}.yaml",
+        role="Core",
+        default_weight=0.0,
+        entry_model="next_open",
+        hold_days=V3_PLUS_HORIZON,
+        metadata={
+            "source_quality": "local_artifact",
+            "family": "csi300_ml_value_price_volume",
+            "evaluation_mode": "factor_research",
+            "known_at_policy": "T_after_close",
+        },
+    )
     fingerprint = _source_hash(Path(project_root))
     # The catalog is the single place that stamps concrete strategy entries;
     # the core runtime records these values but never knows strategy code.

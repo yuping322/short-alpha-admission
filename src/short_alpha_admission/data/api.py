@@ -61,7 +61,8 @@ def is_a_share_stock_code(value: object) -> bool:
         digits = re.sub(r"\D", "", text)
     if len(digits) != 6:
         return False
-    return digits.startswith(_A_SHARE_PREFIXES + _BEIJING_A_SHARE_PREFIXES)
+    # AVIC Chengfei has used this Shenzhen A-share code since 2025-02-17.
+    return digits == "302132" or digits.startswith(_A_SHARE_PREFIXES + _BEIJING_A_SHARE_PREFIXES)
 
 
 def zscore(values: pd.Series) -> pd.Series:

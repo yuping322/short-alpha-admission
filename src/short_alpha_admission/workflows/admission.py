@@ -800,7 +800,8 @@ def run_registered(
                     ).hexdigest() if source_items else "unknown"
                 )
                 raw_signals = raw_signals.copy()
-                raw_signals["source_fingerprint"] = source_fingerprint
+                if source_items or "source_fingerprint" not in raw_signals:
+                    raw_signals["source_fingerprint"] = source_fingerprint
 
                 # ── Route: multiplicative overlay → overlay_signals ──
                 if _is_multiplicative(card):

@@ -7,6 +7,7 @@ from typing import Any
 from short_alpha_admission.config import RunConfig, config_from_mapping
 
 from .registry import build_registry
+from .strategies.v3_plus_csi300 import STRATEGY_ID as V3_PLUS_ID, VERSION as V3_PLUS_VERSION
 
 
 _PERIODS = {
@@ -91,6 +92,11 @@ _UNIFIED_DISABLED = {
 
 
 def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
+    if profile_id == "v3_plus_csi300_research":
+        return [{
+            "strategy_id": V3_PLUS_ID, "version": V3_PLUS_VERSION, "allocation": 0.0,
+            "enabled": True, "observe_when_zero": True, "family_id": "csi300_ml_value_price_volume",
+        }]
     if profile_id == "paper_roster_v1":
         allocated = [
             {"strategy_id": sid, "version": version, "allocation": allocation,
@@ -233,10 +239,22 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
 
 
 def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
-    mode = "paper_replay" if profile_id == "paper_roster_v1" else "paper_daily"
-    run_id = profile_id
-    output_kind = "runs" if profile_id == "paper_roster_v1" else "paper"
+    research = profile_id == "v3_plus_csi300_research"
+    replay = research or profile_id == "paper_roster_v1"
+    mode = "paper_replay" if replay else "paper_daily"
+    run = {
+        "run_id": profile_id,
+        "start": "2024-03-01" if profile_id == "live_low_turnover_v1" else "2021-01-01",
+        "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
+    }
+    output_kind = "runs" if replay else "paper"
     execution = deepcopy(_EXECUTION)
+    if research:
+        run.update(start="2024-03-01", end="2026-12-07")
+        execution.update(
+            default_entry="next_open", scenarios=["next_open"],
+            one_way_costs=[0.002, 0.004], primary_scenario="next_open_20bp_2pct",
+        )
     if profile_id == "live_low_turnover_v1":
         execution["stop_loss_pct"] = 0.12
         execution["trailing_stop_pct"] = 0.15
@@ -245,11 +263,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "mode": mode,
         "config_id": profile_id,
         "data": {"provider": "local_tushare", "root": "data", "strict": True},
-        "run": {
-            "run_id": run_id,
-            "start": "2024-03-01" if profile_id == "live_low_turnover_v1" else "2021-01-01",
-            "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
-        },
+        "run": run,
         "strategies": _strategy_rows(profile_id, project_root),
         "periods": deepcopy(_PERIODS),
         "evaluation": {
@@ -387,7 +401,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "v3_plus_csi300_research",
         )
 
     @staticmethod
