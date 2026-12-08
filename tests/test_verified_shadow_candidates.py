@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -16,9 +15,7 @@ from short_alpha_admission.plugins.configs import run_config
 from short_alpha_admission_extensions.registry import resolve_registry
 from short_alpha_admission.config.card_loader import load_card
 from short_alpha_admission_extensions.strategies.csi500_ind_pv_val import (
-    _score_csi500_day,
     _select_industry_neutral_targets,
-    build_csi500_ind_pv_val_20d,
 )
 from short_alpha_admission_extensions.strategies.sniper_panic_pcr_breadth import (
     build_sniper_panic_pcr_breadth,
