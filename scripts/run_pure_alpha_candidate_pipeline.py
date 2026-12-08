@@ -136,6 +136,31 @@ def _tier1_event_formula_smoke() -> dict[str, Any]:
     distress = ef.distress_first_profit(fina)
     return {
         "pass": True,
+        "mode": "synthetic",
+        "slow_bleed_rows": len(yang),
+        "distress_rows": len(distress),
+    }
+
+
+def _tier1_event_formula_tushare(token: str, *, start: str, end: str) -> dict[str, Any]:
+    sys.path.insert(0, str(PROJECT_ROOT / "extensions" / "src"))
+    from short_alpha_admission_extensions.research import event_formulas as ef
+    from short_alpha_admission_extensions.research.tushare_research_fetch import (
+        fetch_fina_indicator_net_profit,
+        fetch_stock_daily,
+    )
+
+    bars = fetch_stock_daily(token, start=start, end=end)
+    yang = ef.slow_bleed_first_yang(bars)
+    fina = fetch_fina_indicator_net_profit(token, start=start, end=end)
+    distress = ef.distress_first_profit(fina) if not fina.empty else pd.DataFrame()
+    return {
+        "pass": True,
+        "mode": "tushare",
+        "start": start,
+        "end": end,
+        "bar_rows": len(bars),
+        "symbols": int(bars["stock_code"].nunique()),
         "slow_bleed_rows": len(yang),
         "distress_rows": len(distress),
     }
@@ -152,6 +177,22 @@ def _tier1_for_row(row: dict[str, str]) -> dict[str, Any]:
     return {"pass": True, "reason": "tier1_ok", "fd": fd}
 
 
+def _prepare_gate_panels(snapshot: Path, run_dir: Path) -> tuple[Path | None, Path | None]:
+    sys.path.insert(0, str(PROJECT_ROOT / "extensions" / "src"))
+    from short_alpha_admission_extensions.research.tushare_research_fetch import write_gate_panels
+
+    panel_dir = run_dir / "gate_panels"
+    try:
+        engines_path, factors_path = write_gate_panels(snapshot, panel_dir)
+        return engines_path, factors_path
+    except (FileNotFoundError, ValueError) as exc:
+        (panel_dir / "gate_panels_error.json").write_text(
+            json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return None, None
+
+
 def _run_cross_asset(
     run_dir: Path,
     *,
@@ -160,6 +201,7 @@ def _run_cross_asset(
     end: str,
     engines: Path | None,
     factors: Path | None,
+    build_gate_panels: bool,
 ) -> dict[str, Any]:
     snap = run_dir / "cross_asset_snapshot"
     out = run_dir / "cross_asset_run"
@@ -185,10 +227,15 @@ def _run_cross_asset(
     ]
     if fetch:
         cmd.append("--fetch")
-    if engines and engines.is_file():
-        cmd.extend(["--engines", str(engines)])
-    if factors and factors.is_file():
-        cmd.extend(["--factors", str(factors)])
+    engines_path = engines
+    factors_path = factors
+    if build_gate_panels and engines_path is None and factors_path is None and snap.is_dir():
+        eng, fac = _prepare_gate_panels(snap, run_dir)
+        engines_path, factors_path = eng, fac
+    if engines_path and engines_path.is_file():
+        cmd.extend(["--engines", str(engines_path)])
+    if factors_path and factors_path.is_file():
+        cmd.extend(["--factors", str(factors_path)])
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
     summary: dict[str, Any] = {
         "exit_code": proc.returncode,
@@ -308,6 +355,9 @@ def _write_summary_md(
         "",
         f"```json\n{json.dumps(smoke, ensure_ascii=False, indent=2)}\n```",
         "",
+        "Event bars and income statements default to TuShare (`var/tushare_research/*.parquet` cache).",
+        "Cross-asset Gate 3/4 panels are built from the same run's `cross_asset_snapshot` unless `--engines` / `--factors` are passed.",
+        "",
         "## Cross-asset Tier2/3",
         "",
         f"exit_code={cross_asset.get('exit_code')}",
@@ -342,20 +392,50 @@ def main() -> None:
     parser.add_argument("--cross-end", default="2026-12-08")
     parser.add_argument("--engines", type=Path, default=None)
     parser.add_argument("--factors", type=Path, default=None)
-    parser.add_argument("--skip-av2-discover", action="store_true")
+    parser.add_argument(
+        "--synthetic-smoke",
+        action="store_true",
+        help="Use toy bars for event-formula smoke instead of Tushare daily",
+    )
+    parser.add_argument("--formula-start", default="2023-01-01")
+    parser.add_argument("--formula-end", default=None)
+    parser.add_argument(
+        "--build-gate-panels",
+        action="store_true",
+        default=True,
+        help="After cross-asset fetch, build engines/factors CSV from snapshot",
+    )
+    parser.add_argument("--no-build-gate-panels", action="store_false", dest="build_gate_panels")
+    parser.add_argument(
+        "--reuse-snapshot",
+        type=Path,
+        default=None,
+        help="Copy an existing cross_asset_snapshot directory instead of re-fetching",
+    )
+    parser.add_argument("--skip-av2-discover", action="store_true", default=True)
+    parser.add_argument("--run-av2-discover", action="store_false", dest="skip_av2_discover")
     args = parser.parse_args()
 
     token = os.environ.get("TUSHARE_TOKEN", "")
     if args.fetch_cross_asset and not token:
         print("TUSHARE_TOKEN is required for cross-asset fetch", file=sys.stderr)
         sys.exit(1)
+    if not args.synthetic_smoke and not token:
+        print("TUSHARE_TOKEN is required for real-data event formula pull", file=sys.stderr)
+        sys.exit(1)
+
+    formula_end = args.formula_end or datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     run_name = _run_id()
     run_dir = args.output_root / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
 
     rows = _load_queue(args.queue)
-    smoke = _tier1_event_formula_smoke()
+    if args.synthetic_smoke:
+        smoke = _tier1_event_formula_smoke()
+    else:
+        print("Pulling Tushare daily/fina for event-formula smoke...", flush=True)
+        smoke = _tier1_event_formula_tushare(token, start=args.formula_start, end=formula_end)
     (run_dir / "tier1_formula_smoke.json").write_text(
         json.dumps(smoke, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -375,14 +455,29 @@ def main() -> None:
 
     cross_asset: dict[str, Any] = {"skipped": True}
     if args.fetch_cross_asset:
-        print("Fetching/scoring cross-asset candidates...", flush=True)
+        snap = run_dir / "cross_asset_snapshot"
+        print("Fetching cross-asset TuShare snapshot...", flush=True)
+        sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+        from research_cross_asset_candidates import acquire
+
+        if args.reuse_snapshot and args.reuse_snapshot.is_dir():
+            import shutil
+
+            if snap.exists():
+                shutil.rmtree(snap)
+            shutil.copytree(args.reuse_snapshot, snap)
+            print(f"Reused snapshot from {args.reuse_snapshot}", flush=True)
+        else:
+            acquire(snap, "2017-01-01", args.cross_end)
+        print("Scoring cross-asset candidates...", flush=True)
         cross_asset = _run_cross_asset(
             run_dir,
-            fetch=True,
+            fetch=False,
             start=args.cross_start,
             end=args.cross_end,
             engines=args.engines,
             factors=args.factors,
+            build_gate_panels=args.build_gate_panels,
         )
     (run_dir / "cross_asset_summary.json").write_text(
         json.dumps(cross_asset, ensure_ascii=False, indent=2, default=str) + "\n",

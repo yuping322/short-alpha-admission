@@ -25,3 +25,4 @@ def test_tier1_event_formula_smoke() -> None:
 
     out = _tier1_event_formula_smoke()
     assert out["pass"] is True
+    assert out.get("mode") == "synthetic"
