@@ -140,11 +140,11 @@ def _eastmoney_nav(code: str) -> pd.DataFrame:
 
 
 def _query_with_retry(token: str, api: str, **params: str) -> pd.DataFrame:
-    for attempt in range(4):
+    for attempt in range(6):
         try:
             return query(token, api, **params)
         except ValueError as exc:
-            if "40203" in str(exc) and attempt < 3:
+            if any(code in str(exc) for code in ("40203", "40204")) and attempt < 5:
                 time.sleep(5 * (attempt + 1))
                 continue
             raise
@@ -269,7 +269,8 @@ def acquire(destination: Path, start: str, end: str) -> None:
     if not token:
         raise ValueError("TUSHARE_TOKEN is required; Tencent bars are not an acceptable substitute")
     destination.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    # Tushare rate-limits parallel fund_* pulls; keep concurrency low.
+    with ThreadPoolExecutor(max_workers=2) as pool:
         daily = pd.concat(
             list(pool.map(lambda code: _history(token, "fund_daily", start, end, ts_code=code), ETF_CODES)),
             ignore_index=True,
@@ -280,7 +281,10 @@ def acquire(destination: Path, start: str, end: str) -> None:
             ignore_index=True,
         )
         print(f"fetched fund_adj: {len(adjustment)} rows", flush=True)
-        nav_results = list(pool.map(lambda code: _fund_nav(token, code, start, end), NAV_CODES))
+        nav_results = []
+        for code in NAV_CODES:
+            nav_results.append(_fund_nav(token, code, start, end))
+            time.sleep(0.2)
         nav_frames = [frame for frame, _ in nav_results]
         fallback_nav_codes = [code for code, (_, used) in zip(NAV_CODES, nav_results) if used]
         nav = pd.concat(nav_frames, ignore_index=True)
