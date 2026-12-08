@@ -525,6 +525,38 @@ def main() -> None:
     )
 
     docs_path = _write_summary_md(run_dir, run_name, results, cross_asset, smoke, unbacktested)
+    cross_run_dir = run_dir / "cross_asset_run"
+    cross_snap_dir = run_dir / "cross_asset_snapshot"
+    if token and cross_run_dir.is_dir() and cross_snap_dir.is_dir():
+        print("Computing per-candidate returns table...", flush=True)
+        ret_script = PROJECT_ROOT / "scripts" / "run_candidate_queue_returns.py"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ret_script),
+                "--cross-run",
+                str(cross_run_dir),
+                "--cross-snapshot",
+                str(cross_snap_dir),
+                "--start",
+                args.cross_start,
+                "--end",
+                args.cross_end,
+                "--output-root",
+                str(args.output_root),
+            ],
+            env={**os.environ, "PYTHONPATH": f"{PROJECT_ROOT / 'src'}:{PROJECT_ROOT / 'extensions' / 'src'}"},
+            capture_output=True,
+            text=True,
+        )
+        returns_manifest = {"exit_code": proc.returncode, "stdout_tail": proc.stdout[-2000:] if proc.stdout else ""}
+        if proc.returncode != 0:
+            returns_manifest["stderr_tail"] = proc.stderr[-2000:] if proc.stderr else ""
+        (run_dir / "candidate_returns_invoke.json").write_text(
+            json.dumps(returns_manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     print(f"Summary: {docs_path}")
     print(f"Artifacts: {run_dir}")
