@@ -2,8 +2,11 @@ name: Daily Paper Simulation (live_low_turnover_v1)
 
 on:
   schedule:
-    # UTC 12:15 Mon-Fri == Asia/Shanghai 20:15 Mon-Fri (clears SAA's 20:00 T_AFTER_CLOSE_POLICY cutoff)
-    - cron: '15 12 * * 1-5'
+    # Off-peak minutes avoid GitHub Actions :00/:15/:30/:45 cron congestion/drops:
+    # 1) Primary: UTC 12:23 Mon-Fri == Asia/Shanghai 20:23 Mon-Fri (clears 20:00 T_AFTER_CLOSE_POLICY cutoff)
+    - cron: '23 12 * * 1-5'
+    # 2) Backup safety net: UTC 13:17 Mon-Fri == Asia/Shanghai 21:17 Mon-Fri (auto-skips in ~10s if primary succeeded)
+    - cron: '17 13 * * 1-5'
   workflow_dispatch:
     inputs:
       trade_date:
@@ -44,44 +47,6 @@ jobs:
         with:
           ref: ${{ inputs.code_ref || 'v0.1.38.1' }}
 
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      # Safe secret-existence checks via $GITHUB_OUTPUT (never reference secrets.* directly in step `if:`)
-      - name: Check required secrets
-        id: secret_check
-        run: |
-          echo "has_quant_core=${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
-          echo "has_tushare=${{ secrets.TUSHARE_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
-
-      - name: Configure quant-core private-repo credentials
-        if: steps.secret_check.outputs.has_quant_core == 'true'
-        run: |
-          git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
-
-      - name: Install short-alpha-admission and extensions (full with quant-core)
-        if: steps.secret_check.outputs.has_quant_core == 'true'
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e '.' -e './extensions[ops]'
-
-      - name: Install short-alpha-admission and extensions (public runtime deps without private quant-core)
-        if: steps.secret_check.outputs.has_quant_core != 'true'
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
-          python -m pip install --no-deps -e '.' -e './extensions'
-
-      - name: Restore incremental market data cache
-        uses: actions/cache/restore@v4
-        with:
-          path: data
-          key: saa-data-v1-${{ github.run_id }}
-          restore-keys: |
-            saa-data-v1-
-
       - name: Restore paper simulation ledger and ETF state cache
         uses: actions/cache/restore@v4
         with:
@@ -92,7 +57,67 @@ jobs:
           restore-keys: |
             saa-paper-state-v1-
 
+      - name: Check if today's scheduled run already completed
+        id: already_ran
+        if: github.event_name == 'schedule'
+        run: |
+          TODAY=$(TZ=Asia/Shanghai date +%F)
+          BOOK="${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}"
+          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TODAY}/paper_report.html"
+          if [ -f "$REPORT" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "## ✅ 例行补漏巡检跳过（${TODAY}）"
+              echo ""
+              echo "- 今日（\`${TODAY}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已由首轮定时任务生成完毕，本次补漏巡检无需重复执行。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python 3.12
+        if: steps.already_ran.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Safe secret-existence checks via $GITHUB_OUTPUT (never reference secrets.* directly in step `if:`)
+      - name: Check required secrets
+        id: secret_check
+        if: steps.already_ran.outputs.skip != 'true'
+        run: |
+          echo "has_quant_core=${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+          echo "has_tushare=${{ secrets.TUSHARE_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure quant-core private-repo credentials
+        if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core == 'true'
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
+
+      - name: Install short-alpha-admission and extensions (full with quant-core)
+        if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.' -e './extensions[ops]'
+
+      - name: Install short-alpha-admission and extensions (public runtime deps without private quant-core)
+        if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core != 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
+          python -m pip install --no-deps -e '.' -e './extensions'
+
+      - name: Restore incremental market data cache
+        if: steps.already_ran.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: saa-data-v1-${{ github.run_id }}
+          restore-keys: |
+            saa-data-v1-
+
       - name: Cold-start seed restore from private release (if data cache is empty)
+        if: steps.already_ran.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -108,6 +133,7 @@ jobs:
           fi
 
       - name: Run daily incremental refresh and live_low_turnover_v1 paper simulation
+        if: steps.already_ran.outputs.skip != 'true'
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           SAA_PROJECT_ROOT: ${{ github.workspace }}
@@ -122,14 +148,14 @@ jobs:
           python scripts/run_daily_paper_ci.py "${args[@]}"
 
       - name: Save incremental market data cache (always, preserves resumable progress)
-        if: always()
+        if: always() && steps.already_ran.outputs.skip != 'true'
         uses: actions/cache/save@v4
         with:
           path: data
           key: saa-data-v1-${{ github.run_id }}
 
       - name: Save paper simulation ledger and ETF state cache
-        if: always()
+        if: always() && steps.already_ran.outputs.skip != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -138,7 +164,7 @@ jobs:
           key: saa-paper-state-v1-${{ github.run_id }}
 
       - name: Upload daily report and paper session artifacts
-        if: always()
+        if: always() && steps.already_ran.outputs.skip != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: daily-paper-report-${{ github.run_id }}
