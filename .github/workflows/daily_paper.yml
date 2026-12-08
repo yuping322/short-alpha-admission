@@ -32,7 +32,7 @@ permissions:
 jobs:
   daily-paper:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -67,16 +67,16 @@ jobs:
           python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
           python -m pip install --no-deps -e '.' -e './extensions'
 
-      - name: Restore/save incremental market data cache
-        uses: actions/cache@v4
+      - name: Restore incremental market data cache
+        uses: actions/cache/restore@v4
         with:
           path: data
           key: saa-data-v1-${{ github.run_id }}
           restore-keys: |
             saa-data-v1-
 
-      - name: Restore/save paper simulation ledger and ETF state cache
-        uses: actions/cache@v4
+      - name: Restore paper simulation ledger and ETF state cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             var/short_alpha_review/paper
@@ -96,7 +96,7 @@ jobs:
               tar -xzf /tmp/saa_data_seed.tar.gz -C .
               rm -f /tmp/saa_data_seed.tar.gz
             else
-              echo "No data-seed-v1 release found; proceeding with fresh Tushare bootstrap."
+              echo "No data-seed-v1 release found; proceeding with self-contained 210d Tushare cold-start bootstrap."
             fi
           fi
 
@@ -113,6 +113,22 @@ jobs:
             args+=(--skip-refresh)
           fi
           python scripts/run_daily_paper_ci.py "${args[@]}"
+
+      - name: Save incremental market data cache (always, preserves resumable progress)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: saa-data-v1-${{ github.run_id }}
+
+      - name: Save paper simulation ledger and ETF state cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            var/short_alpha_review/paper
+            var/etf_defense
+          key: saa-paper-state-v1-${{ github.run_id }}
 
       - name: Upload daily report and paper session artifacts
         if: always()

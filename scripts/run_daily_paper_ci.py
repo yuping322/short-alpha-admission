@@ -118,6 +118,91 @@ def ensure_trade_calendar_bootstrapped(data_root: Path, *, end_year: int = 2027)
     return cal_path
 
 
+def _ts_to_stock_code(ts_code: str) -> str:
+    text = str(ts_code or "").strip()
+    if "." not in text:
+        return text
+    digits, market = text.split(".", 1)
+    return f"{market.lower()}.{digits}"
+
+
+def ensure_index_weights_bootstrapped(
+    data_root: Path,
+    trade_date: str,
+    *,
+    lookback_months: int = 12,
+) -> None:
+    """Ensure ``csi1000_pit.parquet`` and ``csi500_pit.parquet`` exist and are fresh."""
+    out_dir = data_root / "tushare" / "index_weight"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = pd.Timestamp(trade_date)
+    token = os.environ.get("TUSHARE_TOKEN", "").strip()
+    if not token:
+        return
+
+    specs = (
+        ("000852.SH", out_dir / "csi1000_pit.parquet"),
+        ("000905.SH", out_dir / "csi500_pit.parquet"),
+    )
+    need_fetch: list[tuple[str, Path]] = []
+    for index_code, path in specs:
+        if not path.is_file():
+            need_fetch.append((index_code, path))
+            continue
+        try:
+            existing = pd.read_parquet(path, columns=["snapshot_date"])
+            latest = pd.to_datetime(existing["snapshot_date"], errors="coerce").max()
+            if pd.isna(latest) or (target - latest).days > 40:
+                need_fetch.append((index_code, path))
+        except Exception:
+            need_fetch.append((index_code, path))
+    if not need_fetch:
+        return
+
+    import time
+    import tushare as ts_sdk
+
+    pro = ts_sdk.pro_api(token, timeout=60)
+    months = pd.date_range(end=target, periods=lookback_months, freq="ME")
+    for index_code, path in need_fetch:
+        chunks: list[pd.DataFrame] = []
+        if path.is_file():
+            try:
+                chunks.append(pd.read_parquet(path))
+            except Exception:
+                pass
+        for m_end in months:
+            m_start = m_end.replace(day=1)
+            try:
+                raw = pro.index_weight(
+                    index_code=index_code,
+                    start_date=m_start.strftime("%Y%m%d"),
+                    end_date=min(m_end, target).strftime("%Y%m%d"),
+                )
+            except Exception:
+                raw = None
+            time.sleep(0.15)
+            if raw is None or raw.empty:
+                continue
+            df = pd.DataFrame({
+                "snapshot_date": pd.to_datetime(raw["trade_date"], format="%Y%m%d", errors="coerce"),
+                "stock_code": raw["con_code"].map(_ts_to_stock_code),
+                "weight": pd.to_numeric(raw["weight"], errors="coerce").fillna(0.0) / 100.0,
+            }).dropna(subset=["snapshot_date", "stock_code"])
+            if not df.empty:
+                chunks.append(df)
+        if chunks:
+            combined = (
+                pd.concat(chunks, ignore_index=True)
+                .drop_duplicates(subset=["snapshot_date", "stock_code"], keep="last")
+                .sort_values(["snapshot_date", "stock_code"])
+                .reset_index(drop=True)
+            )
+            tmp = path.with_suffix(".parquet.writing")
+            combined.to_parquet(tmp, index=False)
+            os.replace(tmp, path)
+
+
 def is_first_trading_day_of_month(trade_date: str, data_root: Path) -> bool:
     cal_path = data_root / "tushare" / "trade_cal" / "all.parquet"
     ts = pd.Timestamp(trade_date)
@@ -391,9 +476,11 @@ def main(argv: list[str] | None = None) -> int:
             _write_step_summary(err_msg)
             return 2
         ensure_trade_calendar_bootstrapped(app.paths.data_root)
+        ensure_index_weights_bootstrapped(app.paths.data_root, trade_date)
         from dataclasses import replace
 
         backfill_start = os.environ.get("SAA_BACKFILL_START_DATE", "").strip() or app.refresh.backfill_start
+        cold_start = False
         if not backfill_start:
             ledger_path = app.paths.data_root / "source_publish_times.json"
             if ledger_path.is_file():
@@ -406,11 +493,17 @@ def main(argv: list[str] | None = None) -> int:
                         backfill_start = str(sd_dates[-1])[:10]
                 except Exception:
                     pass
+            if not backfill_start:
+                cold_start = True
+                backfill_start = (pd.Timestamp(trade_date) - pd.Timedelta(days=210)).date().isoformat()
         if backfill_start:
             app = replace(app, refresh=replace(app.refresh, backfill_start=backfill_start))
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
         refresh_status = str(refresh_res.get("status", "UNKNOWN"))
         print(json.dumps({"stage": "data_refresh", "status": refresh_status, "trade_date": trade_date}, ensure_ascii=False))
+    else:
+        cold_start = False
+        backfill_start = ""
 
     etf_status = "SKIPPED"
     etf_out_dir = project / "var" / "etf_defense" / "latest"
@@ -433,6 +526,11 @@ def main(argv: list[str] | None = None) -> int:
     activation = policy(app.daily.activation_policy)
     contract = execution_contract(runtime, app)
     roster = [item.strategy_id for item in runtime.allocations if item.enabled]
+    effective_history_start = (
+        max(str(runtime.start)[:10], backfill_start)
+        if cold_start and backfill_start
+        else runtime.start
+    )
 
     release_text = args.portfolio_release.strip() or os.environ.get("SAA_PORTFOLIO_RELEASE", "").strip()
     approval_text = args.portfolio_approval.strip() or os.environ.get("SAA_PORTFOLIO_APPROVAL", "").strip()
@@ -471,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
             project_root=project,
             strategy_ids=roster,
             trade_date=trade_date,
-            history_start=runtime.start,
+            history_start=effective_history_start,
             output_root=canonical_output_root(project) / "paper",
             run_id=args.book,
             config=runtime,
