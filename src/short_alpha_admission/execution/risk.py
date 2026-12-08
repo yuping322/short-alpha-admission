@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 import math
-from typing import Any
+from typing import Any, Sequence
 
 import pandas as pd
 
@@ -12,6 +13,19 @@ def _append_reason(current: pd.Series, code: str) -> pd.Series:
     return current.astype(str).map(lambda value: code if not value else f"{value};{code}")
 
 
+def _style_bucket_mask(values: pd.Series, operator: str, threshold: float) -> pd.Series:
+    numeric = pd.to_numeric(values, errors="coerce")
+    if operator == "lte":
+        return numeric <= threshold
+    if operator == "lt":
+        return numeric < threshold
+    if operator == "gte":
+        return numeric >= threshold
+    if operator == "gt":
+        return numeric > threshold
+    raise ValueError(f"unsupported style bucket operator: {operator!r}")
+
+
 def project_account_intents(
     signals: pd.DataFrame,
     allocations: dict[str, float],
@@ -19,6 +33,7 @@ def project_account_intents(
     max_total_weight: float,
     max_single_name_weight: float,
     max_industry_weight: float | None = None,
+    style_bucket_limits: Sequence[Any] | None = None,
     existing_holdings: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Deterministically project merged strategy intents into account limits.
@@ -28,12 +43,16 @@ def project_account_intents(
     cash.  Duplicate stock intents therefore cannot silently exceed an
     account-level single-name cap.  When ``existing_holdings`` is provided,
     live carry-over exposure is deducted from each bucket's remaining budget
-    before sizing new intents.
+    before sizing new intents.  Optional ``style_bucket_limits`` apply coarse
+    PIT style-bucket caps after industry caps and before total-weight caps.
     """
+    active_style_limits = tuple(style_bucket_limits or ())
     if signals.empty:
         return signals.copy(), pd.DataFrame(columns=[
             "signal_date", "requested_weight", "feasible_weight", "cash_weight",
-            "single_name_breach_count", "industry_breach_count", "total_breached",
+            "single_name_breach_count", "industry_breach_count",
+            "style_bucket_breach_count", "style_clipped_weight",
+            "utilization_ratio", "style_bucket_exposures_json", "total_breached",
         ])
     required = {"strategy_id", "stock_code", "signal_date", "target_weight"}
     missing = sorted(required - set(signals.columns))
@@ -55,6 +74,7 @@ def project_account_intents(
 
     existing_name_map: dict[str, float] = {}
     existing_industry_map: dict[str, float] = {}
+    existing_style_bucket_map: dict[str, float] = {}
     existing_total = 0.0
     if existing_holdings is not None and not existing_holdings.empty:
         existing = existing_holdings.copy()
@@ -69,13 +89,32 @@ def project_account_intents(
                 raise ValueError("max_industry_weight requires point-in-time industry data on existing holdings")
             existing_ind = existing["industry"].astype("string").str.strip()
             if existing_ind.isna().any() or existing_ind.eq("").any():
-                raise ValueError("max_industry_weight cannot be verified because existing holdings industry data is missing")
+                raise ValueError(
+                    "max_industry_weight cannot be verified because existing holdings industry data is missing"
+                )
             existing_industry_map = existing.assign(_ind=existing_ind).groupby("_ind")["_w"].sum().to_dict()
+        for limit in active_style_limits:
+            metric = str(limit.metric)
+            if metric not in existing.columns:
+                raise ValueError(
+                    f"style_bucket_limits ({limit.bucket_id}) requires point-in-time {metric} on existing holdings"
+                )
+            metric_vals = pd.to_numeric(existing[metric], errors="coerce")
+            if metric_vals.isna().any() or (~metric_vals.map(math.isfinite)).any():
+                raise ValueError(
+                    f"style_bucket_limits ({limit.bucket_id}) cannot be verified because existing holdings "
+                    f"{metric} data is missing"
+                )
+            mask = _style_bucket_mask(metric_vals, str(limit.operator), float(limit.threshold))
+            existing_style_bucket_map[str(limit.bucket_id)] = float(existing.loc[mask, "_w"].sum())
 
     out["feasible_portfolio_weight"] = out["requested_portfolio_weight"]
     out["risk_reason_codes"] = ""
     single_breaches: dict[pd.Timestamp, int] = {}
     industry_breaches: dict[pd.Timestamp, int] = {}
+    style_breaches: dict[pd.Timestamp, int] = {}
+    style_clipped: dict[pd.Timestamp, float] = {}
+    style_exposures_by_date: dict[pd.Timestamp, dict[str, dict[str, float]]] = {}
     total_breached_dates: set[pd.Timestamp] = set()
 
     by_name = out.groupby(["signal_date", "stock_code"])["feasible_portfolio_weight"].transform("sum")
@@ -116,6 +155,42 @@ def project_account_intents(
                 out.loc[industry_mask, "risk_reason_codes"], "INDUSTRY_CAP"
             )
 
+    if active_style_limits:
+        pre_style_by_date = out.groupby("signal_date")["feasible_portfolio_weight"].sum().to_dict()
+        bucket_masks: dict[str, pd.Series] = {}
+        for limit in active_style_limits:
+            bucket_id = str(limit.bucket_id)
+            metric = str(limit.metric)
+            if metric not in out.columns:
+                raise ValueError(f"style_bucket_limits ({bucket_id}) requires point-in-time {metric} data")
+            metric_vals = pd.to_numeric(out[metric], errors="coerce")
+            if metric_vals.isna().any() or (~metric_vals.map(math.isfinite)).any():
+                raise ValueError(
+                    f"style_bucket_limits ({bucket_id}) cannot be verified because {metric} data is missing"
+                )
+            mask = _style_bucket_mask(metric_vals, str(limit.operator), float(limit.threshold))
+            bucket_masks[bucket_id] = mask
+            existing_bucket = existing_style_bucket_map.get(bucket_id, 0.0)
+            remaining_bucket = max(0.0, float(limit.max_weight) - existing_bucket)
+
+            bucket_weights = out["feasible_portfolio_weight"].where(mask, 0.0)
+            by_bucket = bucket_weights.groupby(out["signal_date"]).transform("sum")
+            bucket_scale = (
+                remaining_bucket / by_bucket.replace(0, pd.NA)
+            ).clip(lower=0.0, upper=1.0).fillna(1.0)
+            breach_mask = mask & by_bucket.gt(1e-12) & bucket_scale.lt(1.0 - 1e-12)
+            if breach_mask.any():
+                for dt in out.loc[breach_mask, "signal_date"].unique():
+                    style_breaches[dt] = style_breaches.get(dt, 0) + 1
+                out.loc[breach_mask, "feasible_portfolio_weight"] *= bucket_scale.loc[breach_mask]
+                out.loc[breach_mask, "risk_reason_codes"] = _append_reason(
+                    out.loc[breach_mask, "risk_reason_codes"], f"STYLE_BUCKET_CAP:{bucket_id}"
+                )
+
+        post_style_by_date = out.groupby("signal_date")["feasible_portfolio_weight"].sum().to_dict()
+        for dt, pre_val in pre_style_by_date.items():
+            style_clipped[dt] = max(0.0, float(pre_val) - float(post_style_by_date.get(dt, 0.0)))
+
     by_date = out.groupby("signal_date")["feasible_portfolio_weight"].transform("sum")
     remaining_total = max(0.0, float(max_total_weight) - existing_total)
     total_scale = (remaining_total / by_date.replace(0, pd.NA)).clip(lower=0.0, upper=1.0).fillna(1.0)
@@ -127,6 +202,24 @@ def project_account_intents(
             out.loc[total_mask, "risk_reason_codes"], "TOTAL_WEIGHT_CAP"
         )
 
+    if active_style_limits:
+        for dt, group in out.groupby("signal_date"):
+            date_exposures: dict[str, dict[str, float]] = {}
+            for limit in active_style_limits:
+                bucket_id = str(limit.bucket_id)
+                mask = bucket_masks[bucket_id].loc[group.index]
+                existing_w = existing_style_bucket_map.get(bucket_id, 0.0)
+                requested_new_w = float(group.loc[mask, "requested_portfolio_weight"].sum())
+                feasible_new_w = float(group.loc[mask, "feasible_portfolio_weight"].sum())
+                date_exposures[bucket_id] = {
+                    "existing_weight": round(existing_w, 6),
+                    "requested_new_weight": round(requested_new_w, 6),
+                    "feasible_new_weight": round(feasible_new_w, 6),
+                    "post_trade_total_weight": round(existing_w + feasible_new_w, 6),
+                    "max_weight": float(limit.max_weight),
+                }
+            style_exposures_by_date[dt] = date_exposures
+
     # apply_execution works in sleeve capital.  Convert the projected account
     # target back to a sleeve-relative target while retaining both audit views.
     out["target_weight"] = out["feasible_portfolio_weight"] / out["strategy_allocation"]
@@ -137,6 +230,19 @@ def project_account_intents(
     summary["cash_weight"] = (1.0 - (summary["feasible_weight"] + existing_total)).clip(lower=0.0)
     summary["single_name_breach_count"] = summary["signal_date"].map(single_breaches).fillna(0).astype(int)
     summary["industry_breach_count"] = summary["signal_date"].map(industry_breaches).fillna(0).astype(int)
+    summary["style_bucket_breach_count"] = summary["signal_date"].map(style_breaches).fillna(0).astype(int)
+    summary["style_clipped_weight"] = summary["signal_date"].map(style_clipped).fillna(0.0).astype(float)
+    summary["utilization_ratio"] = summary.apply(
+        lambda row: (
+            float(row["feasible_weight"]) / float(row["requested_weight"])
+            if float(row["requested_weight"]) > 1e-12
+            else 1.0
+        ),
+        axis=1,
+    )
+    summary["style_bucket_exposures_json"] = summary["signal_date"].map(
+        lambda dt: json.dumps(style_exposures_by_date.get(dt, {}), sort_keys=True, separators=(",", ":"))
+    )
     summary["total_breached"] = summary["signal_date"].isin(total_breached_dates)
     return out, summary
 
@@ -201,6 +307,99 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
     except Exception as exc:
         out["industry"] = pd.NA
         out["industry_data_issue"] = f"{type(exc).__name__}:{exc}"
+    return out
+
+
+def attach_pit_style_metrics(
+    holdings: pd.DataFrame,
+    provider: object,
+    style_bucket_limits: Sequence[Any],
+) -> pd.DataFrame:
+    """Attach PIT coarse style metrics needed by ``style_bucket_limits``.
+
+    Reads only ``daily_basic`` (``circ_mv_cny``, ``turnover_rate_f_pct``, ``pb``)
+    and/or ``stock_daily`` (for 20-day annualized realized volatility ``vol20``)
+    up to each holding's ``trade_date``. Missing data leaves NA values and
+    records ``style_data_issue`` so ``project_account_intents`` fails closed.
+    """
+    limits = tuple(style_bucket_limits or ())
+    if holdings.empty or not limits:
+        return holdings.copy()
+    needed = sorted({str(limit.metric) for limit in limits})
+    out = holdings.drop(columns=[*needed, "style_data_issue"], errors="ignore").copy()
+    dates = pd.to_datetime(out["trade_date"], errors="coerce")
+    out["trade_date"] = dates
+    codes = sorted(out["stock_code"].dropna().astype(str).unique())
+    issues: list[str] = []
+
+    daily_basic_cols = [col for col in ("circ_mv_cny", "turnover_rate_f_pct", "pb") if col in needed]
+    if daily_basic_cols:
+        try:
+            basic = provider.read(
+                "daily_basic",
+                DataRequest.build(
+                    start=str(dates.min().date()),
+                    end=str(dates.max().date()),
+                    stock_codes=codes,
+                ),
+            )
+            required = {"stock_code", "trade_date", *daily_basic_cols}
+            if basic.empty or not required.issubset(basic.columns):
+                raise ValueError(f"daily_basic is empty or missing required columns: {sorted(required)}")
+            basic = basic[["stock_code", "trade_date", *daily_basic_cols]].copy()
+            basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce")
+            out = out.merge(
+                basic,
+                on=["stock_code", "trade_date"],
+                how="left",
+                validate="many_to_one",
+            )
+        except ModuleNotFoundError:
+            raise
+        except Exception as exc:
+            for col in daily_basic_cols:
+                out[col] = pd.NA
+            issues.append(f"daily_basic:{type(exc).__name__}:{exc}")
+
+    if "vol20" in needed:
+        try:
+            lookback_start = (dates.min() - pd.Timedelta(days=60)).date()
+            prices = provider.read(
+                "stock_daily",
+                DataRequest.build(
+                    start=str(lookback_start),
+                    end=str(dates.max().date()),
+                    stock_codes=codes,
+                ),
+            )
+            required = {"stock_code", "trade_date", "close"}
+            if prices.empty or not required.issubset(prices.columns):
+                raise ValueError("stock_daily is empty or missing close for vol20 calculation")
+            px = prices[["stock_code", "trade_date", "close"]].copy()
+            px["trade_date"] = pd.to_datetime(px["trade_date"], errors="coerce")
+            px["close"] = pd.to_numeric(px["close"], errors="coerce")
+            px = px.sort_values(["stock_code", "trade_date"])
+            px["_ret"] = px.groupby("stock_code")["close"].pct_change()
+            px["vol20"] = (
+                px.groupby("stock_code")["_ret"]
+                .transform(lambda s: s.rolling(20, min_periods=20).std(ddof=1) * math.sqrt(252.0))
+            )
+            vol_frame = px[["stock_code", "trade_date", "vol20"]].drop_duplicates(
+                subset=["stock_code", "trade_date"], keep="last"
+            )
+            out = out.merge(
+                vol_frame,
+                on=["stock_code", "trade_date"],
+                how="left",
+                validate="many_to_one",
+            )
+        except ModuleNotFoundError:
+            raise
+        except Exception as exc:
+            out["vol20"] = pd.NA
+            issues.append(f"vol20:{type(exc).__name__}:{exc}")
+
+    out["style_data_issue"] = ";".join(issues)
     return out
 
 

@@ -108,6 +108,21 @@ class StrategyAllocation:
         return not self.is_runnable
 
 
+_ALLOWED_STYLE_BUCKET_METRICS = frozenset({"circ_mv_cny", "vol20", "turnover_rate_f_pct", "pb"})
+_ALLOWED_STYLE_BUCKET_OPERATORS = frozenset({"lte", "lt", "gte", "gt"})
+
+
+@dataclass(frozen=True)
+class StyleBucketLimit:
+    """Coarse PIT style-bucket cap enforced before execution (Scheme A)."""
+
+    bucket_id: str
+    metric: str
+    operator: str
+    threshold: float
+    max_weight: float
+
+
 @dataclass(frozen=True)
 class PortfolioRiskConfig:
     """Account-level limits applied after every strategy intent is merged."""
@@ -115,6 +130,8 @@ class PortfolioRiskConfig:
     max_total_weight: float = 1.0
     max_single_name_weight: float = 0.10
     max_industry_weight: float | None = None
+    style_bucket_limits: tuple[StyleBucketLimit, ...] = ()
+
 
 
 @dataclass(frozen=True)
@@ -315,6 +332,9 @@ def config_from_mapping(raw: dict[str, Any], *, project_root: Path,
                 if (portfolio.get("risk_limits") or {}).get("max_industry_weight") is not None
                 else None
             ),
+            style_bucket_limits=_parse_style_bucket_limits(
+                (portfolio.get("risk_limits") or {}).get("style_bucket_limits")
+            ),
         ),
         block_st=bool(execution.get("block_st", True)),
         block_suspended=bool(execution.get("block_suspended", True)),
@@ -371,12 +391,43 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None,
     )
 
 
+def _parse_style_bucket_limits(raw: Any) -> tuple[StyleBucketLimit, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("portfolio.risk_limits.style_bucket_limits must be a list")
+    limits: list[StyleBucketLimit] = []
+    for item in raw:
+        if isinstance(item, StyleBucketLimit):
+            limits.append(item)
+            continue
+        if not isinstance(item, dict):
+            raise ValueError("each style_bucket_limits entry must be a mapping")
+        bucket_id = str(item.get("bucket_id", "")).strip()
+        metric = str(item.get("metric", "")).strip()
+        operator = str(item.get("operator", "")).strip()
+        if "threshold" not in item or "max_weight" not in item:
+            raise ValueError(f"style bucket {bucket_id!r} requires threshold and max_weight")
+        limits.append(
+            StyleBucketLimit(
+                bucket_id=bucket_id,
+                metric=metric,
+                operator=operator,
+                threshold=float(item["threshold"]),
+                max_weight=float(item["max_weight"]),
+            )
+        )
+    return tuple(limits)
+
+
 def config_payload(config: RunConfig) -> dict[str, Any]:
     """Return the canonical JSON-compatible identity of a runtime config."""
     payload = asdict(config)
     payload["output_root"] = str(config.output_root)
     payload["schema_version"] = "runtime_config/2.0"
     payload.pop("extra", None)
+    if not config.portfolio_risk.style_bucket_limits:
+        payload["portfolio_risk"].pop("style_bucket_limits", None)
     return payload
 
 
@@ -452,6 +503,19 @@ def validate_config(config: RunConfig) -> None:
         risk_values.append(config.portfolio_risk.max_industry_weight)
     if any(not math.isfinite(value) or value <= 0 or value > 1 for value in risk_values):
         raise ValueError("portfolio risk limits must be finite and in (0, 1]")
+    seen_buckets: set[str] = set()
+    for limit in config.portfolio_risk.style_bucket_limits:
+        if not limit.bucket_id or limit.bucket_id in seen_buckets:
+            raise ValueError(f"style_bucket_limits requires unique non-empty bucket_id: {limit.bucket_id!r}")
+        seen_buckets.add(limit.bucket_id)
+        if limit.metric not in _ALLOWED_STYLE_BUCKET_METRICS:
+            raise ValueError(f"unsupported style bucket metric: {limit.metric!r}")
+        if limit.operator not in _ALLOWED_STYLE_BUCKET_OPERATORS:
+            raise ValueError(f"unsupported style bucket operator: {limit.operator!r}")
+        if not math.isfinite(limit.threshold):
+            raise ValueError(f"style bucket threshold must be finite for {limit.bucket_id!r}")
+        if not math.isfinite(limit.max_weight) or limit.max_weight <= 0 or limit.max_weight > 1:
+            raise ValueError(f"style bucket max_weight must be in (0, 1] for {limit.bucket_id!r}")
     if any(
         not math.isfinite(s.one_way_cost) or s.one_way_cost < 0 or s.one_way_cost >= 1
         for s in config.scenarios
