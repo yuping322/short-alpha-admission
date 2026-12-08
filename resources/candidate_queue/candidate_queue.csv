@@ -1,0 +1,36 @@
+strategy_id,source_repo,tier_hint,corr_score,indep_score,potential_score,verify_cmd,status,notes
+sniper_panic_pcr_breadth_v1,saa,A,5,5,4,shadow_ruler,queued,已 SHADOW 7%
+event_open_gap_recovery_v1,saa,A,4,5,3,research_event_expansion,queued,研究保留项
+sniper_slow_bleed_first_yang_v1,saa,A,4,5,4,event_formula_replay,queued,公式已有
+sniper_basis_etf_discount_v1,saa,A,5,5,3,cross_asset,queued,cross_asset builder
+etf_multi_asset_macro_tsmom_v1,saa,A,5,5,4,cross_asset,queued,cross_asset builder
+etf_defense_momentum_no_equity,saa,A,5,5,3,etf_defense_pnl,queued,低相关防御
+cb_double_low_rotation_v1,av2_saa,A,5,5,4,convertible_bond_ingest,queued,需转债数据
+event_distress_first_profit_v1,saa,A,4,5,3,event_formula_fina,queued,fina_indicator PIT
+index_rebalance_passive_v1,new,A,4,4,4,index_weight_pit,queued,指数调样窗
+strategy_lottery_limit20_v1,av2,A,4,4,5,factor_discovery_limit_up_20d,queued,limit_up_20d_count PASS
+strategy_sue_pead_sparse_v1,av2,A,5,4,4,factor_discovery_sue,queued,sue 低相关
+macro_ah_premium_sniper_v1,av2,A,5,5,3,ah_premium_factor,queued,宏观状态
+macro_northbound_regime_v1,av2,A,4,4,3,northbound_signal,queued,regime sleeve
+ETFRotation_Beta,av2,A,5,5,4,analysis_v2_etf_backtest,queued,纯 ETF 层
+sniper_margin_liquidation_rebound_v1,saa,B,4,4,4,margin_pit,queued,个股两融 PIT
+event_cancellation_buyback_v1,saa,B,4,5,4,buyback_pit,queued,注销回购
+slow_holder_count_v1,saa,B,4,4,3,gdhs_pit,queued,与 zhihu_gdhs 分池
+slow_analyst_rev_uncrowded_v1,saa,B,4,4,3,consensus_snapshots,queued,共识快照
+event_insider_cluster_value_v1,saa,B,4,4,3,insider_ann_time,queued,增持时间
+etf_rate_duration_rotation_v1,saa,B,5,5,3,cross_asset,queued,cross_asset builder
+block_premium_event_v1,av2,B,4,4,3,fetch_event_block,queued,大宗溢价
+dt_strength_cross_v1,av2,B,3,4,3,defense_dt_strength,queued,与 lhb_cross 二选一
+limit_down_washout_v1,av2,B,4,4,2,limit_down_20d,queued,与跌停打开对照
+unlock_absorb_v1,saa,B,3,4,2,event_expansion_unlock,queued,观察项
+g2_microstructure_bundle,av2,B,5,3,5,minute_bars_cache,queued,smart_money/vpin 等
+g3_event_diffusion_bundle,av2,B,5,4,4,event_tables_sync,queued,repurchase/shareholder 等
+csi500_ind_pv_val_20d_v1,saa,shadow,3,4,4,shadow_ruler,queued,已 SHADOW 5%
+emac_conditional_ic_top,av2,C,2,3,3,e5c_kill_then_ic,queued,停止清单后验
+bbic_conditional_ic_top,av2,C,2,3,3,e5c_kill_then_ic,queued,停止清单后验
+theme_temp_composite,av2,C,2,3,3,e5c_kill_then_ic,queued,停止清单后验
+cgo_disposition_v1,saa,C,2,3,3,stoplist_equity_long,queued,不扩
+panic_rebound_v1,saa,C,2,4,2,overlap_sniper,queued,与 sniper 重叠
+quality_cashflow_lowvol_v1,saa,C,1,2,2,stoplist,queued,价值低波
+e5c_core,saa,C,1,2,3,stoplist,queued,价值低波门控
+small_cap_fusion_v1,saa,C,1,2,2,stoplist,queued,小盘
