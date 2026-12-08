@@ -519,15 +519,28 @@ def main(argv: list[str] | None = None) -> int:
         backfill_start = ""
 
     etf_status = "SKIPPED"
-    etf_out_dir = project / "var" / "etf_defense" / "latest"
+    etf_base_dir = project / "var" / "etf_defense"
+    etf_out_dir = etf_base_dir / "latest"
     etf_targets = pd.DataFrame()
     if not args.skip_etf:
+        import shutil
+
         token = os.environ.get("TUSHARE_TOKEN", "").strip()
-        etf_src_dir = project / "var" / "etf_defense" / "source_latest"
+        etf_src_dir = etf_base_dir / f"source_{trade_date}"
+        etf_run_dir = etf_base_dir / f"run_{trade_date}"
         try:
             if not args.skip_refresh and token:
+                if etf_src_dir.exists():
+                    shutil.rmtree(etf_src_dir)
+                if etf_run_dir.exists():
+                    shutil.rmtree(etf_run_dir)
                 acquire_etf_sources(token, "2020-01-01", trade_date, etf_src_dir)
-                run_etf_research(etf_src_dir, etf_out_dir, "2020-01-01", trade_date, None)
+                run_etf_research(etf_src_dir, etf_run_dir, "2020-01-01", trade_date, None)
+                if etf_out_dir.exists():
+                    shutil.rmtree(etf_out_dir)
+                shutil.copytree(etf_run_dir, etf_out_dir)
+                shutil.rmtree(etf_src_dir, ignore_errors=True)
+                shutil.rmtree(etf_run_dir, ignore_errors=True)
                 etf_status = "COMPLETE"
             elif (etf_out_dir / "etf_targets.parquet").is_file():
                 etf_status = "CACHED"
