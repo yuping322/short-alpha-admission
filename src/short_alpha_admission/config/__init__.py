@@ -10,6 +10,7 @@ from .runtime import (
     RunConfig,
     StrategyAllocation,
     PortfolioRiskConfig,
+    StyleBucketLimit,
     load_config,
     validate_config,
 )
@@ -24,7 +25,7 @@ __all__ = [
     "AdmissionCommandConfig", "AlertConfig", "AppConfig", "DailyConfig", "DataConfig", "ExecutionScenario",
     "PaperCommandConfig", "PathsConfig", "ParameterProfile", "PeriodSpec",
     "PortfolioRiskConfig", "RefreshConfig", "RetryConfig", "ReviewCommandConfig",
-    "RunConfig", "StrategyAllocation", "StrategyCard", "app_config_payload", "app_config_sha256",
+    "RunConfig", "StrategyAllocation", "StrategyCard", "StyleBucketLimit", "app_config_payload", "app_config_sha256",
     "apply_overrides", "build_default_profile", "config_from_mapping",
     "config_payload", "config_sha256", "default_app_config", "load_card",
     "load_config", "profile_hash", "resolved_trade_date", "validate_app_config",

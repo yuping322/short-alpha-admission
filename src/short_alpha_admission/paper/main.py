@@ -35,7 +35,11 @@ from short_alpha_admission.contracts.portfolio_release import (
     load_portfolio_release,
     load_portfolio_approval,
 )
-from short_alpha_admission.execution.risk import attach_pit_industry, project_account_intents
+from short_alpha_admission.execution.risk import (
+    attach_pit_industry,
+    attach_pit_style_metrics,
+    project_account_intents,
+)
 from short_alpha_admission.paper.report import generate_paper_session_report, generate_paper_book_report
 from short_alpha_admission.data.health import source_health as _source_health
 from short_alpha_admission.paper.rebalance import (
@@ -1158,6 +1162,22 @@ def run_paper_daily(
             "max_total_weight": config.portfolio_risk.max_total_weight,
             "max_single_name_weight": config.portfolio_risk.max_single_name_weight,
             "max_industry_weight": config.portfolio_risk.max_industry_weight,
+            **(
+                {
+                    "style_bucket_limits": [
+                        {
+                            "bucket_id": item.bucket_id,
+                            "metric": item.metric,
+                            "operator": item.operator,
+                            "threshold": item.threshold,
+                            "max_weight": item.max_weight,
+                        }
+                        for item in config.portfolio_risk.style_bucket_limits
+                    ]
+                }
+                if config.portfolio_risk.style_bucket_limits
+                else {}
+            ),
         },
     }
     config_hash = hashlib.sha256(json.dumps(config_payload, sort_keys=True).encode()).hexdigest()
@@ -1404,6 +1424,10 @@ def run_paper_daily(
                 if not open_rows.empty:
                     if config.portfolio_risk.max_industry_weight is not None:
                         open_rows = attach_pit_industry(open_rows, provider)
+                    if config.portfolio_risk.style_bucket_limits:
+                        open_rows = attach_pit_style_metrics(
+                            open_rows, provider, config.portfolio_risk.style_bucket_limits
+                        )
                     open_portfolio_holdings = open_rows
         daily = _annotate_daily_run_state(
             daily, specs, states, weights, effective_weights=effective_held_weights,
@@ -1420,9 +1444,25 @@ def run_paper_daily(
     if signal_frames:
         merged_signals = pd.concat(signal_frames, ignore_index=True)
         if config.portfolio_risk.max_industry_weight is not None:
-            risk_input = merged_signals.rename(columns={"signal_date": "trade_date"})
+            saved_trade_date = merged_signals["trade_date"].copy() if "trade_date" in merged_signals.columns else None
+            risk_input = merged_signals.drop(columns=["trade_date"], errors="ignore").rename(
+                columns={"signal_date": "trade_date"}
+            )
             risk_input = attach_pit_industry(risk_input, provider)
             merged_signals = risk_input.rename(columns={"trade_date": "signal_date"})
+            if saved_trade_date is not None:
+                merged_signals["trade_date"] = saved_trade_date
+        if config.portfolio_risk.style_bucket_limits:
+            saved_trade_date = merged_signals["trade_date"].copy() if "trade_date" in merged_signals.columns else None
+            style_input = merged_signals.drop(columns=["trade_date"], errors="ignore").rename(
+                columns={"signal_date": "trade_date"}
+            )
+            style_input = attach_pit_style_metrics(
+                style_input, provider, config.portfolio_risk.style_bucket_limits
+            )
+            merged_signals = style_input.rename(columns={"trade_date": "signal_date"})
+            if saved_trade_date is not None:
+                merged_signals["trade_date"] = saved_trade_date
         # Holdings from sleeves that are NOT actively signaling today (e.g.
         # winding-down de-allocated sleeves) still occupy account risk budget.
         # Sleeves actively emitting today's target book are rebalanced via netted
@@ -1441,6 +1481,7 @@ def run_paper_daily(
             max_total_weight=config.portfolio_risk.max_total_weight,
             max_single_name_weight=config.portfolio_risk.max_single_name_weight,
             max_industry_weight=config.portfolio_risk.max_industry_weight,
+            style_bucket_limits=config.portfolio_risk.style_bucket_limits or None,
             existing_holdings=carry_only_holdings if not carry_only_holdings.empty else None,
         )
         signal_frames = [projected]
@@ -1692,6 +1733,32 @@ def run_paper_daily(
             "clipped_weight": float(
                 (risk_projection["requested_weight"] - risk_projection["feasible_weight"]).sum()
             ) if not risk_projection.empty else 0.0,
+            "style_clipped_weight": (
+                float(risk_projection["style_clipped_weight"].sum())
+                if not risk_projection.empty and "style_clipped_weight" in risk_projection.columns
+                else 0.0
+            ),
+            "style_bucket_breach_count": (
+                int(risk_projection["style_bucket_breach_count"].sum())
+                if not risk_projection.empty and "style_bucket_breach_count" in risk_projection.columns
+                else 0
+            ),
+            "utilization_ratio": (
+                float(risk_projection["feasible_weight"].sum()) / float(risk_projection["requested_weight"].sum())
+                if not risk_projection.empty and float(risk_projection["requested_weight"].sum()) > 1e-12
+                else 1.0
+            ),
+            **(
+                {
+                    "style_bucket_exposures": json.loads(
+                        str(risk_projection["style_bucket_exposures_json"].iloc[-1])
+                    )
+                    if not risk_projection.empty and "style_bucket_exposures_json" in risk_projection.columns
+                    else {}
+                }
+                if config.portfolio_risk.style_bucket_limits
+                else {}
+            ),
         },
         "netted_order_plan": {
             "total_stocks": int(len(netted_orders)),
