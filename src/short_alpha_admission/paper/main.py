@@ -38,6 +38,12 @@ from short_alpha_admission.contracts.portfolio_release import (
 from short_alpha_admission.execution.risk import attach_pit_industry, project_account_intents
 from short_alpha_admission.paper.report import generate_paper_session_report, generate_paper_book_report
 from short_alpha_admission.data.health import source_health as _source_health
+from short_alpha_admission.paper.rebalance import (
+    cap_sparse_sleeve_weights,
+    card_top_n,
+    plan_netted_delta_orders,
+    settle_netted_delta_orders,
+)
 from short_alpha_admission.contracts.status import (
     PreflightStatus,
     RunStatus,
@@ -581,6 +587,48 @@ def _zero_signal_diagnostic(
     )
 
 
+def _prior_open_holdings(
+    book: Path,
+    date: str,
+    states: dict[str, str],
+    capital_base_cny: float,
+) -> pd.DataFrame:
+    """Load live active holdings carried into ``date`` from the latest prior session."""
+    target = pd.Timestamp(date)
+    sessions = list(reversed(_verified_committed_sessions(book)))
+    for session in sessions:
+        try:
+            session_date = pd.Timestamp(session.name.removeprefix("trade_date="))
+        except ValueError:
+            continue
+        if session_date >= target:
+            continue
+        path = session / "holdings.parquet"
+        if not path.is_file():
+            continue
+        frame = pd.read_parquet(path)
+        if frame.empty or "stock_code" not in frame.columns or "weight" not in frame.columns:
+            return pd.DataFrame()
+        out = frame.copy()
+        if "run_state" not in out.columns and "strategy_id" in out.columns:
+            out["run_state"] = out["strategy_id"].map(states).fillna("ACTIVE")
+        if "run_state" in out.columns:
+            out = out[out["run_state"].ne("SHADOW")].copy()
+        if "exit_date" in out.columns:
+            exit_ts = pd.to_datetime(out["exit_date"], errors="coerce")
+            out = out[exit_ts.isna() | exit_ts.ge(target)].copy()
+        if out.empty:
+            return pd.DataFrame()
+        sleeve_ratio = (
+            pd.to_numeric(out.get("capital_base_cny", capital_base_cny), errors="coerce").fillna(0.0)
+            / float(capital_base_cny)
+            if capital_base_cny > 0 else 0.0
+        )
+        out["portfolio_weight"] = pd.to_numeric(out["weight"], errors="coerce").fillna(0.0) * sleeve_ratio
+        return out[out["portfolio_weight"] > 1e-12].copy()
+    return pd.DataFrame()
+
+
 def _settle_pending_orders(
     provider,
     pending: pd.DataFrame,
@@ -597,52 +645,87 @@ def _settle_pending_orders(
     max_open_gap: float,
     participation_rate: float,
     history_start: str | None = None,
+    prior_open_holdings: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Turn yesterday's persisted orders into today's simulated fills."""
+    """Turn yesterday's persisted orders into today's simulated fills via netted delta sizing."""
     if pending.empty:
         return pd.DataFrame()
-    fills = []
-    for spec in specs:
-        orders = pending[pending["strategy_id"].eq(spec.strategy_id)].copy()
-        if orders.empty:
-            continue
-        entry_model = str(orders.get("entry_model", pd.Series([spec.entry_model])).iloc[0])
-        min_signal = pd.to_datetime(orders["signal_date"]).min()
+    spec_by_id = {spec.strategy_id: spec for spec in specs}
+    scoped = pending[pending["strategy_id"].isin(spec_by_id)].copy()
+    if scoped.empty:
+        return pd.DataFrame()
+
+    # Separate active portfolio orders (netted at account level) from any
+    # standalone SHADOW orders (which never share capital with the live book).
+    is_shadow = scoped["strategy_id"].map(lambda sid: states.get(str(sid), "ACTIVE") == "SHADOW")
+    if "portfolio_weight" in scoped.columns:
+        pw_num = pd.to_numeric(scoped["portfolio_weight"], errors="coerce").fillna(0.0)
+        is_shadow = is_shadow & pw_num.le(1e-12)
+    active_orders = scoped[~is_shadow].copy()
+    shadow_orders = scoped[is_shadow].copy()
+
+    fills: list[pd.DataFrame] = []
+    if not active_orders.empty:
+        if "entry_model" not in active_orders.columns:
+            active_orders["entry_model"] = active_orders["strategy_id"].map(
+                lambda sid: spec_by_id[str(sid)].entry_model
+            )
+        else:
+            active_orders["entry_model"] = active_orders["entry_model"].fillna(
+                active_orders["strategy_id"].map(lambda sid: spec_by_id[str(sid)].entry_model)
+            )
+        min_signal = pd.to_datetime(active_orders["signal_date"]).min()
         price_start_ts = min_signal - pd.Timedelta(days=45)
         if history_start:
             price_start_ts = max(price_start_ts, pd.Timestamp(history_start))
-        prices = _prices(provider, orders, str(price_start_ts.date()), date)
+        prices = _prices(provider, active_orders, str(price_start_ts.date()), date)
         calendar = _execution_calendar(provider, str(min_signal.date()), date)
-        persisted = (
-            pd.to_numeric(orders["portfolio_weight"], errors="coerce").dropna()
-            if "portfolio_weight" in orders.columns else pd.Series(dtype=float)
-        )
-        positive_persisted = persisted[persisted > 1e-12]
-        if not positive_persisted.empty:
-            # Always settle Day-T persisted orders at Day-T's approved
-            # allocation so a T+1 FPE rebalance never oversizes or breaches
-            # Day-T's account risk projection.
-            capital_weight = float(positive_persisted.iloc[0])
-        elif states.get(spec.strategy_id, "ACTIVE") == "ACTIVE":
-            capital_weight = float(weights[spec.strategy_id])
-        elif states.get(spec.strategy_id) == "SHADOW":
-            capital_weight = 1.0
-        else:
-            continue
-        executions = apply_execution(orders, prices, _paper_execution_config(
-            config, cost=cost, capital_base_cny=capital_base_cny * capital_weight,
-            min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
-            participation_rate=participation_rate, entry_model=entry_model,
-            paper_slippage_bps=paper_slippage_bps,
-        ), calendar=calendar)
-        executions = _apply_paper_fill_price(executions, paper_slippage_bps)
-        # ``pending`` was selected by planned_entry_date.  Do not discard a
-        # due order merely because today's bar is absent: its PRICE_MISSING
-        # rejection is required evidence for planned-to-settled reconciliation.
-        executions["scheduled_entry_date"] = pd.Timestamp(date)
-        executions["paper_status"] = executions["can_enter"].map({True: "SIMULATED", False: "REJECTED"})
-        executions["paper_slippage_bps"] = paper_slippage_bps
-        fills.append(executions)
+        for entry_model, model_orders in active_orders.groupby("entry_model", sort=True):
+            exec_cfg = _paper_execution_config(
+                config, cost=cost, capital_base_cny=capital_base_cny,
+                min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
+                participation_rate=participation_rate, entry_model=str(entry_model),
+                paper_slippage_bps=paper_slippage_bps,
+            )
+            settled = settle_netted_delta_orders(
+                model_orders,
+                prices,
+                calendar,
+                exec_cfg,
+                sleeve_weights=weights,
+                states=states,
+                prior_open_holdings=prior_open_holdings,
+                total_capital_base_cny=capital_base_cny,
+                paper_slippage_bps=paper_slippage_bps,
+                settle_date=date,
+                apply_paper_fill_price_fn=_apply_paper_fill_price,
+            )
+            if not settled.empty:
+                fills.append(settled)
+
+    if not shadow_orders.empty:
+        for spec in specs:
+            orders = shadow_orders[shadow_orders["strategy_id"].eq(spec.strategy_id)].copy()
+            if orders.empty:
+                continue
+            entry_model = str(orders.get("entry_model", pd.Series([spec.entry_model])).iloc[0])
+            min_signal = pd.to_datetime(orders["signal_date"]).min()
+            price_start_ts = min_signal - pd.Timedelta(days=45)
+            if history_start:
+                price_start_ts = max(price_start_ts, pd.Timestamp(history_start))
+            prices = _prices(provider, orders, str(price_start_ts.date()), date)
+            calendar = _execution_calendar(provider, str(min_signal.date()), date)
+            executions = apply_execution(orders, prices, _paper_execution_config(
+                config, cost=cost, capital_base_cny=capital_base_cny,
+                min_amount_cny=min_amount_cny, max_open_gap=max_open_gap,
+                participation_rate=participation_rate, entry_model=entry_model,
+                paper_slippage_bps=paper_slippage_bps,
+            ), calendar=calendar)
+            executions = _apply_paper_fill_price(executions, paper_slippage_bps)
+            executions["scheduled_entry_date"] = pd.Timestamp(date)
+            executions["paper_status"] = executions["can_enter"].map({True: "SIMULATED", False: "REJECTED"})
+            executions["paper_slippage_bps"] = paper_slippage_bps
+            fills.append(executions)
     return pd.concat(fills, ignore_index=True) if fills else pd.DataFrame()
 
 
@@ -799,6 +882,7 @@ def run_paper_session(
     order_frames: list[pd.DataFrame] = []
     fill_frames: list[pd.DataFrame] = []
     pnl_frames: list[pd.DataFrame] = []
+    card_by_strategy = {spec.strategy_id: card for spec, card in zip(specs, cards)}
     for spec in specs:
         signals, observations = spec.builder(root, start, end, data_provider=provider)
         if signals.empty:
@@ -809,6 +893,12 @@ def run_paper_session(
         signals["entry_model"] = entry_model
         validate_signals(signals)
         state = states.get(spec.strategy_id, "ACTIVE")
+        if state == "ACTIVE":
+            signals = cap_sparse_sleeve_weights(
+                signals,
+                sleeve_allocation=float(weights[spec.strategy_id]),
+                top_n=card_top_n(card_by_strategy.get(spec.strategy_id)),
+            )
         effective_weight = weights[spec.strategy_id] if state == "ACTIVE" else 1.0
         signals["portfolio_weight"] = weights[spec.strategy_id] if state == "ACTIVE" else 0.0
         signals["run_state"] = state
@@ -1229,6 +1319,12 @@ def run_paper_daily(
                                     "current_signal_count": 0, "planned_order_count": 0,
                                     "zero_signal_reason_code": diagnostic_reason})
             continue
+        if run_state == "ACTIVE":
+            current_signals = cap_sparse_sleeve_weights(
+                current_signals,
+                sleeve_allocation=float(weights[spec.strategy_id]),
+                top_n=card_top_n(card),
+            )
         current_signals["portfolio_weight"] = weights[spec.strategy_id] if run_state == "ACTIVE" else 0.0
         current_signals["paper_status"] = "PENDING_T_PLUS_1"
         current_signals["planned_entry_date"] = _next_trade_date(provider, pd.Timestamp(date))
@@ -1244,14 +1340,15 @@ def run_paper_daily(
     # Settlement deliberately reads yesterday's persisted orders.  It never
     # rebuilds historical signals with today's code or data.  Run settlement
     # and mark-to-market accounting before account risk projection so live
-    # carry-over positions are deducted from today's single-name, industry,
-    # and total weight budgets.
+    # carry-over positions are known before sizing today's netted delta book.
+    prior_open_holdings = _prior_open_holdings(root_out, date, states, capital_base_cny)
     current_fills = _settle_pending_orders(
         provider, _pending_orders_for_date(root_out, date), specs, weights, states, config,
         date=date, cost=cost, paper_slippage_bps=paper_slippage_bps,
         capital_base_cny=capital_base_cny, min_amount_cny=min_amount_cny,
         max_open_gap=max_open_gap, participation_rate=participation_rate,
         history_start=history_start,
+        prior_open_holdings=prior_open_holdings if not prior_open_holdings.empty else None,
     )
     if not current_fills.empty:
         fill_frames.append(current_fills)
@@ -1319,19 +1416,32 @@ def run_paper_daily(
 
     risk_projection = pd.DataFrame()
     portfolio_targets = pd.DataFrame()
+    netted_orders = pd.DataFrame()
     if signal_frames:
         merged_signals = pd.concat(signal_frames, ignore_index=True)
         if config.portfolio_risk.max_industry_weight is not None:
             risk_input = merged_signals.rename(columns={"signal_date": "trade_date"})
             risk_input = attach_pit_industry(risk_input, provider)
             merged_signals = risk_input.rename(columns={"trade_date": "signal_date"})
+        # Holdings from sleeves that are NOT actively signaling today (e.g.
+        # winding-down de-allocated sleeves) still occupy account risk budget.
+        # Sleeves actively emitting today's target book are rebalanced via netted
+        # delta rather than stacked additively on top of prior holdings.
+        active_signaling_sids = set(merged_signals["strategy_id"].astype(str).unique())
+        carry_only_holdings = (
+            open_portfolio_holdings[
+                ~open_portfolio_holdings["strategy_id"].astype(str).isin(active_signaling_sids)
+            ].copy()
+            if not open_portfolio_holdings.empty and "strategy_id" in open_portfolio_holdings.columns
+            else pd.DataFrame()
+        )
         projected, risk_projection = project_account_intents(
             merged_signals,
             weights,
             max_total_weight=config.portfolio_risk.max_total_weight,
             max_single_name_weight=config.portfolio_risk.max_single_name_weight,
             max_industry_weight=config.portfolio_risk.max_industry_weight,
-            existing_holdings=open_portfolio_holdings if not open_portfolio_holdings.empty else None,
+            existing_holdings=carry_only_holdings if not carry_only_holdings.empty else None,
         )
         signal_frames = [projected]
         executable = projected[projected["feasible_portfolio_weight"] > 1e-12].copy()
@@ -1357,6 +1467,39 @@ def run_paper_daily(
                     row["reason"] = "account_risk_projected_to_zero"
                     row["zero_signal_reason_code"] = "account_risk_projected_to_zero"
 
+    if not portfolio_targets.empty or not open_portfolio_holdings.empty:
+        net_codes = sorted(
+            set(portfolio_targets.get("stock_code", pd.Series(dtype=str)).dropna().astype(str))
+            | set(open_portfolio_holdings.get("stock_code", pd.Series(dtype=str)).dropna().astype(str))
+        )
+        ref_prices = None
+        if net_codes:
+            try:
+                ref_prices = provider.read(
+                    "stock_daily",
+                    DataRequest.build(start=date, end=date, stock_codes=net_codes),
+                )
+            except Exception:
+                ref_prices = None
+        if (ref_prices is None or ref_prices.empty) and signal_frames:
+            sig_ref = pd.concat(signal_frames, ignore_index=True)
+            if "close" in sig_ref.columns:
+                ref_prices = sig_ref[["stock_code", "close"]].dropna()
+        planned_entry_ts = None
+        if order_frames:
+            pe_series = pd.to_datetime(order_frames[0].get("planned_entry_date"), errors="coerce").dropna()
+            if not pe_series.empty:
+                planned_entry_ts = pe_series.iloc[0]
+        netted_orders = plan_netted_delta_orders(
+            portfolio_targets,
+            open_portfolio_holdings if not open_portfolio_holdings.empty else None,
+            capital_base_cny=capital_base_cny,
+            reference_prices=ref_prices,
+            lot_size=100,
+            signal_date=date,
+            planned_entry_date=planned_entry_ts,
+        )
+
     (pd.concat(signal_frames, ignore_index=True) if signal_frames else pd.DataFrame()).to_parquet(
         session / "signals.parquet", index=False
     )
@@ -1364,6 +1507,7 @@ def run_paper_daily(
         session / "planned_orders.parquet", index=False
     )
     portfolio_targets.to_parquet(session / "portfolio_targets.parquet", index=False)
+    netted_orders.to_parquet(session / "netted_orders.parquet", index=False)
     risk_projection.to_parquet(session / "risk_projection.parquet", index=False)
     expectations = {
         spec.strategy_id: _signal_expectation(spec, card_by_strategy[spec.strategy_id])
@@ -1548,6 +1692,14 @@ def run_paper_daily(
             "clipped_weight": float(
                 (risk_projection["requested_weight"] - risk_projection["feasible_weight"]).sum()
             ) if not risk_projection.empty else 0.0,
+        },
+        "netted_order_plan": {
+            "total_stocks": int(len(netted_orders)),
+            "buy_count": int(netted_orders["action"].eq("BUY").sum()) if not netted_orders.empty else 0,
+            "sell_count": int(netted_orders["action"].eq("SELL").sum()) if not netted_orders.empty else 0,
+            "hold_count": int(netted_orders["action"].eq("HOLD").sum()) if not netted_orders.empty else 0,
+            "lot_too_small_count": int(netted_orders["action"].eq("LOT_TOO_SMALL").sum()) if not netted_orders.empty else 0,
+            "wash_trade_count": 0,
         },
         "status": session_status,
         "preflight_status": session_preflight_status,

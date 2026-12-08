@@ -1693,7 +1693,8 @@ class TestCrossStrategyIntegration:
             data_provider=mock_provider,
         )
         mock_other = e5c_signals.copy()
-        e5c_out, _ = merge_strategy_signals(e5c_signals, mock_other)
+        with pytest.warns(UserWarning, match="Signal overlap ratio"):
+            e5c_out, _ = merge_strategy_signals(e5c_signals, mock_other)
         if not e5c_out.empty:
             known_at = pd.to_datetime(e5c_out["known_at"])
             signal_date = pd.to_datetime(e5c_out["signal_date"])
@@ -1897,7 +1898,7 @@ class TestPITCompliance:
             data_provider=mock_provider,
         )
         signal_dates = pd.to_datetime(signals["signal_date"].unique())
-        day_of_week = signal_dates.dayofweek
+        day_of_week = signal_dates.day_of_week
         assert (day_of_week < 5).all(), "Weekend signal dates found"
 
     def test_factor_computation_is_pit(self, synthetic_panel: pd.DataFrame) -> None:

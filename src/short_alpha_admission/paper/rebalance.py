@@ -1,0 +1,495 @@
+"""Sparse-sleeve concentration caps and unified netted delta rebalancing for paper planning."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+
+
+DEFAULT_SPARSE_SINGLE_STOCK_CAP = 0.015  # 1.5% portfolio weight default cap
+
+
+def card_top_n(card: object | None) -> int | None:
+    """Extract target basket size ``top_n`` from a StrategyCard when declared."""
+    if card is None:
+        return None
+    raw = getattr(card, "raw", None) or {}
+    params = raw.get("parameters") or {}
+    for key in ("top_n", "n_stocks", "basket_size"):
+        value = params.get(key)
+        if value is not None:
+            try:
+                parsed = int(value)
+                if parsed > 0:
+                    return parsed
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def cap_sparse_sleeve_weights(
+    signals: pd.DataFrame,
+    *,
+    sleeve_allocation: float,
+    top_n: int | None = None,
+    max_single_stock_weight: float | None = None,
+    default_single_stock_cap: float = DEFAULT_SPARSE_SINGLE_STOCK_CAP,
+) -> pd.DataFrame:
+    """Cap per-stock target weights so sparse sleeves leave unused budget as CASH.
+
+    When fewer than ``top_n`` stocks fire (or a single stock's implied portfolio
+    weight exceeds the cap), each stock's portfolio weight is capped at:
+
+        min(sleeve_allocation / top_n, effective_single_stock_cap)
+
+    where ``effective_single_stock_cap`` uses ``max_single_stock_weight`` when
+    explicitly supplied and otherwise falls back to ``default_single_stock_cap``
+    (default 1.5%). Unallocated sleeve weight remains CASH rather than being
+    renormalized into the firing stock(s).
+    """
+    if signals.empty or sleeve_allocation <= 0.0 or "target_weight" not in signals.columns:
+        return signals.copy()
+    out = signals.copy()
+    tw = pd.to_numeric(out["target_weight"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    date_counts = out.groupby("signal_date")["stock_code"].transform("count")
+
+    valid_top_n = int(top_n) if (top_n is not None and int(top_n) > 0) else None
+    explicit_cap = (
+        float(max_single_stock_weight)
+        if (max_single_stock_weight is not None and float(max_single_stock_weight) > 0.0)
+        else None
+    )
+    default_cap = float(default_single_stock_cap)
+
+    if valid_top_n is not None:
+        implied_cap = float(sleeve_allocation) / float(valid_top_n)
+        # Never exceed implied allocation / top_n; when sparse (n < top_n), also
+        # enforce the single-stock cap (explicit or default 1.5%).
+        sparse_single_cap = (
+            min(explicit_cap, default_cap) if explicit_cap is not None else default_cap
+        )
+        full_cap = min(implied_cap, explicit_cap) if explicit_cap is not None else implied_cap
+        sparse_cap = min(implied_cap, sparse_single_cap)
+        is_sparse = date_counts.lt(valid_top_n).to_numpy()
+        cap_portfolio = np.where(is_sparse, sparse_cap, full_cap)
+        max_sleeve_weight = np.minimum(1.0, cap_portfolio / float(sleeve_allocation))
+        out["target_weight"] = np.minimum(tw.to_numpy(dtype=float), max_sleeve_weight)
+        return out
+
+    # No top_n declared: still enforce explicit cap everywhere and default 1.5%
+    # cap whenever only a single stock fires in the sleeve.
+    max_sleeve_w_all = (
+        min(1.0, explicit_cap / float(sleeve_allocation))
+        if explicit_cap is not None else 1.0
+    )
+    sparse_cap = min(explicit_cap, default_cap) if explicit_cap is not None else default_cap
+    max_sleeve_w_single = min(1.0, sparse_cap / float(sleeve_allocation))
+    cap_sleeve = np.where(date_counts.eq(1).to_numpy(), max_sleeve_w_single, max_sleeve_w_all)
+    out["target_weight"] = np.minimum(tw.to_numpy(dtype=float), cap_sleeve)
+    return out
+
+
+def _reference_price_map(reference_prices: dict[str, float] | pd.DataFrame | None) -> dict[str, float]:
+    if reference_prices is None:
+        return {}
+    if isinstance(reference_prices, dict):
+        result: dict[str, float] = {}
+        for code, val in reference_prices.items():
+            try:
+                px = float(val)
+                if np.isfinite(px) and px > 0:
+                    result[str(code)] = px
+            except (TypeError, ValueError):
+                continue
+        return result
+    if reference_prices.empty or "stock_code" not in reference_prices.columns:
+        return {}
+    df = reference_prices.copy()
+    if "trade_date" in df.columns:
+        df = df.sort_values("trade_date")
+    price_col = next((c for c in ("close", "vwap", "open", "entry_price") if c in df.columns), None)
+    if price_col is None:
+        return {}
+    df["_px"] = pd.to_numeric(df[price_col], errors="coerce")
+    df = df.dropna(subset=["stock_code", "_px"])
+    df = df[df["_px"] > 0]
+    latest = df.groupby("stock_code", as_index=False)["_px"].last()
+    return dict(zip(latest["stock_code"].astype(str), latest["_px"].astype(float)))
+
+
+def plan_netted_delta_orders(
+    portfolio_targets: pd.DataFrame,
+    current_holdings: pd.DataFrame | None,
+    *,
+    capital_base_cny: float,
+    reference_prices: dict[str, float] | pd.DataFrame | None = None,
+    lot_size: int = 100,
+    signal_date: pd.Timestamp | str | None = None,
+    planned_entry_date: pd.Timestamp | str | None = None,
+) -> pd.DataFrame:
+    """Build a unified, wash-trade-free netted delta order book across all sleeves.
+
+    Aggregates desired target weights across all active sleeves into one unified
+    target weight per ``stock_code``, subtracts current live holdings weight, and
+    applies ``lot_size`` (100-share) board-lot rounding ONCE on the net account
+    position. Each stock appears at most once with a single net action in
+    ``{"BUY", "SELL", "HOLD", "LOT_TOO_SMALL"}``.
+    """
+    columns = [
+        "signal_date", "planned_entry_date", "stock_code", "industry",
+        "contributing_strategy_count", "current_weight", "target_weight", "delta_weight",
+        "current_notional", "target_notional", "delta_notional",
+        "reference_price", "current_shares", "target_shares", "delta_shares",
+        "order_shares", "order_notional", "action",
+    ]
+    target_map: dict[str, float] = {}
+    industry_map: dict[str, str] = {}
+    strat_count_map: dict[str, int] = {}
+    inferred_signal_date = pd.Timestamp(signal_date) if signal_date is not None else pd.NaT
+
+    if portfolio_targets is not None and not portfolio_targets.empty:
+        tdf = portfolio_targets.copy()
+        w_col = "feasible_weight" if "feasible_weight" in tdf.columns else (
+            "feasible_portfolio_weight" if "feasible_portfolio_weight" in tdf.columns else "target_weight"
+        )
+        tdf["_w"] = pd.to_numeric(tdf[w_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+        if pd.isna(inferred_signal_date) and "signal_date" in tdf.columns:
+            dates = pd.to_datetime(tdf["signal_date"], errors="coerce").dropna()
+            if not dates.empty:
+                inferred_signal_date = dates.max()
+        for code, grp in tdf.groupby("stock_code", sort=True):
+            c = str(code)
+            target_map[c] = float(grp["_w"].sum())
+            if "industry" in grp.columns:
+                vals = grp["industry"].dropna().astype(str)
+                industry_map[c] = vals.iloc[0] if not vals.empty else ""
+            if "contributing_strategy_count" in grp.columns:
+                strat_count_map[c] = int(pd.to_numeric(grp["contributing_strategy_count"], errors="coerce").fillna(0).max())
+            elif "strategy_id" in grp.columns:
+                strat_count_map[c] = int(grp["strategy_id"].nunique())
+            else:
+                strat_count_map[c] = 1
+
+    current_map: dict[str, float] = {}
+    current_shares_explicit: dict[str, float] = {}
+    if current_holdings is not None and not current_holdings.empty:
+        hdf = current_holdings.copy()
+        hw_col = "portfolio_weight" if "portfolio_weight" in hdf.columns else "weight"
+        if "stock_code" in hdf.columns and hw_col in hdf.columns:
+            hdf["_hw"] = pd.to_numeric(hdf[hw_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+            for code, grp in hdf.groupby("stock_code", sort=True):
+                c = str(code)
+                current_map[c] = float(grp["_hw"].sum())
+                if "industry" in grp.columns and c not in industry_map:
+                    vals = grp["industry"].dropna().astype(str)
+                    industry_map[c] = vals.iloc[0] if not vals.empty else ""
+                if "shares" in grp.columns:
+                    sh = pd.to_numeric(grp["shares"], errors="coerce").dropna()
+                    if not sh.empty:
+                        current_shares_explicit[c] = float(sh.sum())
+
+    all_codes = sorted(set(target_map) | set(current_map))
+    if not all_codes:
+        return pd.DataFrame(columns=columns)
+
+    px_map = _reference_price_map(reference_prices)
+    entry_ts = pd.Timestamp(planned_entry_date) if planned_entry_date is not None else pd.NaT
+    cap = float(capital_base_cny)
+    lot = max(int(lot_size), 1)
+
+    rows: list[dict[str, object]] = []
+    for code in all_codes:
+        tw = target_map.get(code, 0.0)
+        cw = current_map.get(code, 0.0)
+        dw = tw - cw
+        t_notional = tw * cap
+        c_notional = cw * cap
+        d_notional = dw * cap
+        px = px_map.get(code, np.nan)
+        if np.isfinite(px) and px > 0:
+            t_shares = float(np.floor(t_notional / px / lot) * lot)
+            if code in current_shares_explicit:
+                c_shares = float(current_shares_explicit[code])
+            else:
+                c_shares = float(np.floor(c_notional / px / lot) * lot)
+            if tw <= 1e-12 and c_shares > 0:
+                # Full liquidation: sell entire held balance (including any odd lot).
+                d_shares = -c_shares
+            else:
+                d_shares = t_shares - c_shares
+            if d_shares > 0:
+                action = "BUY"
+            elif d_shares < 0:
+                action = "SELL"
+            elif c_shares <= 0 and tw > 1e-12:
+                action = "LOT_TOO_SMALL"
+            else:
+                action = "HOLD"
+            order_shares = abs(d_shares)
+            order_notional = order_shares * px
+        else:
+            t_shares = np.nan
+            c_shares = np.nan
+            d_shares = np.nan
+            order_shares = np.nan
+            order_notional = abs(d_notional)
+            if dw > 1e-12:
+                action = "BUY"
+            elif dw < -1e-12:
+                action = "SELL"
+            else:
+                action = "HOLD"
+        rows.append({
+            "signal_date": inferred_signal_date,
+            "planned_entry_date": entry_ts,
+            "stock_code": code,
+            "industry": industry_map.get(code, ""),
+            "contributing_strategy_count": strat_count_map.get(code, 0),
+            "current_weight": cw,
+            "target_weight": tw,
+            "delta_weight": dw,
+            "current_notional": c_notional,
+            "target_notional": t_notional,
+            "delta_notional": d_notional,
+            "reference_price": px,
+            "current_shares": c_shares,
+            "target_shares": t_shares,
+            "delta_shares": d_shares,
+            "order_shares": order_shares,
+            "order_notional": order_notional,
+            "action": action,
+        })
+    return pd.DataFrame(rows)[columns]
+
+
+def settle_netted_delta_orders(
+    pending: pd.DataFrame,
+    prices: pd.DataFrame,
+    calendar: pd.DataFrame,
+    execution_config: ExecutionConfig,
+    *,
+    sleeve_weights: dict[str, float],
+    states: dict[str, str],
+    prior_open_holdings: pd.DataFrame | None,
+    total_capital_base_cny: float,
+    paper_slippage_bps: float,
+    settle_date: str,
+    apply_paper_fill_price_fn,
+) -> pd.DataFrame:
+    """Settle pending T+1 orders using unified account-level netted delta lot rounding.
+
+    1. Aggregates desired portfolio weights across all active sleeves per
+       ``(signal_date, stock_code)``.
+    2. Subtracts currently held open portfolio weight (``prior_open_holdings``)
+       so overlapping holdings across sleeves/days are netted before 100-share
+       board-lot rounding.
+    3. Executes one unified account-level order per stock through
+       ``apply_execution`` (preserving ST, suspension, limit-lock, gap, and ADV
+       participation checks) with ``hold_days=1`` for lot sizing because the
+       unified delta is already the account-level target delta.
+    4. Allocates filled shares/notionals back proportionally to contributing
+       sleeves while preserving each sleeve's ``capital_base_cny``, ``tranche_id``,
+       and ``hold_days`` for downstream PnL attribution and pending reconciliation.
+    """
+    if pending.empty:
+        return pd.DataFrame()
+
+    work = pending.copy()
+    work["signal_date"] = pd.to_datetime(work["signal_date"], errors="coerce")
+
+    # Resolve each pending order's approved sleeve capital weight and portfolio weight.
+    sleeve_cap_weights: list[float] = []
+    row_port_weights: list[float] = []
+    for _, row in work.iterrows():
+        sid = str(row.get("strategy_id", ""))
+        pw_raw = pd.to_numeric(pd.Series([row.get("portfolio_weight", np.nan)]), errors="coerce").iloc[0]
+        if pd.notna(pw_raw) and float(pw_raw) > 1e-12:
+            cap_w = float(pw_raw)
+        elif states.get(sid, "ACTIVE") == "ACTIVE":
+            cap_w = float(sleeve_weights.get(sid, 0.0))
+        elif states.get(sid) == "SHADOW":
+            cap_w = 1.0
+        else:
+            cap_w = 0.0
+        sleeve_cap_weights.append(cap_w)
+
+        fpw = pd.to_numeric(pd.Series([row.get("feasible_portfolio_weight", np.nan)]), errors="coerce").iloc[0]
+        if pd.notna(fpw) and float(fpw) >= 0.0:
+            row_port_weights.append(float(fpw))
+        else:
+            tw = pd.to_numeric(pd.Series([row.get("target_weight", 0.0)]), errors="coerce").iloc[0]
+            row_port_weights.append(float(tw) * cap_w if pd.notna(tw) else 0.0)
+
+    work["_sleeve_cap_weight"] = sleeve_cap_weights
+    work["_row_port_weight"] = row_port_weights
+    work = work[work["_sleeve_cap_weight"] > 1e-12].copy()
+    if work.empty:
+        return pd.DataFrame()
+
+    # Current open holdings weight per stock_code (active portfolio only).
+    held_map: dict[str, float] = {}
+    if prior_open_holdings is not None and not prior_open_holdings.empty:
+        hdf = prior_open_holdings.copy()
+        hw_col = "portfolio_weight" if "portfolio_weight" in hdf.columns else "weight"
+        if "stock_code" in hdf.columns and hw_col in hdf.columns:
+            hdf["_hw"] = pd.to_numeric(hdf[hw_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+            held_map = hdf.groupby("stock_code")["_hw"].sum().to_dict()
+
+    # Build unified per-(signal_date, stock_code) netted buy intents.
+    unified_rows: list[dict[str, object]] = []
+    group_key_totals: dict[tuple[pd.Timestamp, str], float] = {}
+    group_net_buy: dict[tuple[pd.Timestamp, str], float] = {}
+    for (sig_date, code), grp in work.groupby(["signal_date", "stock_code"], sort=True):
+        total_desired = float(grp["_row_port_weight"].sum())
+        held_w = float(held_map.get(str(code), 0.0))
+        net_buy_w = max(0.0, total_desired - held_w)
+        group_key_totals[(sig_date, str(code))] = total_desired
+        group_net_buy[(sig_date, str(code))] = net_buy_w
+        if net_buy_w <= 1e-12:
+            continue
+        first = grp.iloc[0]
+        rec: dict[str, object] = {
+            "strategy_id": "__netted_account__",
+            "strategy_version": "v1",
+            "signal_date": sig_date,
+            "stock_code": str(code),
+            "target_weight": net_buy_w,
+            # Netted account delta is already the full incremental target;
+            # hold_days=1 prevents apply_execution from re-slicing by 1/hold_days.
+            "hold_days": 1,
+            "side": str(first.get("side", "long")),
+            "entry_model": str(first.get("entry_model", execution_config.entry_model)),
+        }
+        for opt_col in ("max_open_gap_up", "tradeability", "gap_reject"):
+            if opt_col in grp.columns:
+                vals = grp[opt_col].dropna()
+                if not vals.empty:
+                    rec[opt_col] = vals.iloc[0]
+        unified_rows.append(rec)
+
+    unified_exec_map: dict[tuple[pd.Timestamp, str], pd.Series] = {}
+    if unified_rows:
+        unified_df = pd.DataFrame(unified_rows)
+        account_exec_cfg = ExecutionConfig(
+            one_way_cost=execution_config.one_way_cost,
+            capital_base_cny=float(total_capital_base_cny),
+            min_amount_cny=execution_config.min_amount_cny,
+            max_open_gap=execution_config.max_open_gap,
+            participation_rate=execution_config.participation_rate,
+            entry_model=execution_config.entry_model,
+            block_static_st=execution_config.block_static_st,
+            block_b_share=execution_config.block_b_share,
+            block_star_board=execution_config.block_star_board,
+            block_entry_suspended=execution_config.block_entry_suspended,
+            block_entry_limit_locked=execution_config.block_entry_limit_locked,
+            max_exit_delay=execution_config.max_exit_delay,
+            block_exit_limit_down=execution_config.block_exit_limit_down,
+            block_exit_suspended=execution_config.block_exit_suspended,
+            scenario_id=execution_config.scenario_id,
+            lot_size=execution_config.lot_size,
+            slippage_mode=execution_config.slippage_mode,
+            fixed_slippage_bps=execution_config.fixed_slippage_bps,
+            apply_slippage=execution_config.apply_slippage,
+            stop_loss_pct=execution_config.stop_loss_pct,
+            trailing_stop_pct=execution_config.trailing_stop_pct,
+        )
+        executed = apply_execution(unified_df, prices, account_exec_cfg, calendar=calendar)
+        executed = apply_paper_fill_price_fn(executed, paper_slippage_bps)
+        for _, erow in executed.iterrows():
+            unified_exec_map[(pd.Timestamp(erow["signal_date"]), str(erow["stock_code"]))] = erow
+
+    # Attribute unified account fills back to contributing sleeve rows.
+    out_rows: list[dict[str, object]] = []
+    copy_from_exec = (
+        "entry_date", "entry_open", "entry_vwap", "entry_close", "entry_amount_cny",
+        "entry_volume", "entry_up_limit", "entry_down_limit", "entry_is_st_static",
+        "signal_amount_cny", "signal_adv20_cny", "capacity_amount_cny", "open_gap",
+        "entry_is_suspended", "entry_limit_up_locked", "entry_limit_down_locked",
+        "adv_percentile", "slippage_bps", "adaptive_min_amount_cny",
+        "entry_price", "model_entry_price", "paper_fill_price",
+        "capacity_notional", "capacity_shares",
+        "can_enter", "reject_reason", "execution_status", "execution_config",
+        "scenario_id", "one_way_cost", "participation_rate", "lot_size",
+        "stop_loss_pct", "trailing_stop_pct",
+        "share_fill_ratio", "fill_ratio", "notional_fill_ratio",
+    )
+    for _, row in work.iterrows():
+        sig_date = pd.Timestamp(row["signal_date"])
+        code = str(row["stock_code"])
+        cap_w = float(row["_sleeve_cap_weight"])
+        sleeve_cap = float(total_capital_base_cny) * cap_w
+        total_desired = group_key_totals.get((sig_date, code), 0.0)
+        share = (float(row["_row_port_weight"]) / total_desired) if total_desired > 1e-12 else 0.0
+
+        rec = row.drop(labels=["_sleeve_cap_weight", "_row_port_weight"]).to_dict()
+        rec["capital_base_cny"] = sleeve_cap
+        rec["scheduled_entry_date"] = pd.Timestamp(settle_date)
+        rec["paper_slippage_bps"] = float(paper_slippage_bps)
+        rec["netted_rebalance_applied"] = True
+
+        erow = unified_exec_map.get((sig_date, code))
+        if erow is None:
+            # Net buy delta <= 0: already held at or above unified target (no wash trade).
+            rec["entry_date"] = pd.Timestamp(settle_date)
+            rec["requested_weight"] = 0.0
+            rec["requested_notional"] = 0.0
+            rec["requested_shares"] = 0.0
+            rec["filled_shares"] = 0.0
+            rec["account_netted_shares"] = 0.0
+            rec["filled_notional"] = 0.0
+            rec["filled_weight"] = 0.0
+            rec["entry_cost"] = 0.0
+            rec["exit_cost"] = 0.0
+            rec["fill_ratio"] = 1.0
+            rec["share_fill_ratio"] = 1.0
+            rec["notional_fill_ratio"] = 1.0
+            rec["can_enter"] = False
+            rec["reject_reason"] = "NETTED_HOLD_ALREADY_HELD"
+            rec["execution_status"] = "NETTED_HOLD"
+            rec["paper_status"] = "NETTED_HOLD"
+            rec["scenario_id"] = execution_config.scenario_id
+            rec["one_way_cost"] = execution_config.one_way_cost
+            rec["participation_rate"] = execution_config.participation_rate
+            rec["lot_size"] = execution_config.lot_size
+            rec["stop_loss_pct"] = execution_config.stop_loss_pct
+            rec["trailing_stop_pct"] = execution_config.trailing_stop_pct
+        else:
+            for col in copy_from_exec:
+                if col in erow.index:
+                    rec[col] = erow[col]
+            acct_req_notional = float(erow.get("requested_notional", 0.0) or 0.0)
+            acct_req_shares = float(erow.get("requested_shares", 0.0) or 0.0)
+            acct_fill_shares = float(erow.get("filled_shares", 0.0) or 0.0)
+            acct_fill_notional = float(erow.get("filled_notional", 0.0) or 0.0)
+            acct_fill_weight = float(erow.get("filled_weight", 0.0) or 0.0)
+            acct_entry_cost = float(erow.get("entry_cost", 0.0) or 0.0)
+            acct_exit_cost = float(erow.get("exit_cost", 0.0) or 0.0)
+
+            sleeve_req_notional = acct_req_notional * share
+            sleeve_fill_notional = acct_fill_notional * share
+            sleeve_fill_weight = (sleeve_fill_notional / sleeve_cap) if sleeve_cap > 0 else 0.0
+            weight_scale = (sleeve_fill_weight / acct_fill_weight) if acct_fill_weight > 1e-12 else 0.0
+
+            rec["requested_notional"] = sleeve_req_notional
+            rec["requested_weight"] = (sleeve_req_notional / sleeve_cap) if sleeve_cap > 0 else 0.0
+            rec["requested_shares"] = acct_req_shares * share
+            rec["filled_shares"] = acct_fill_shares * share
+            rec["account_netted_shares"] = acct_fill_shares
+            rec["filled_notional"] = sleeve_fill_notional
+            rec["filled_weight"] = sleeve_fill_weight
+            rec["entry_cost"] = acct_entry_cost * weight_scale
+            rec["exit_cost"] = acct_exit_cost * weight_scale
+            rec["paper_status"] = "SIMULATED" if bool(erow.get("can_enter", False)) else "REJECTED"
+        out_rows.append(rec)
+
+    return pd.DataFrame(out_rows)
+
+
+__all__ = [
+    "DEFAULT_SPARSE_SINGLE_STOCK_CAP",
+    "cap_sparse_sleeve_weights",
+    "card_top_n",
+    "plan_netted_delta_orders",
+    "settle_netted_delta_orders",
+]

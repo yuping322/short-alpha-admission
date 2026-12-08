@@ -206,17 +206,36 @@ class TestBuildPeadProfitGap:
         assert set(signals["stock_code"].unique()) == {"good_gap_high_growth"}
         assert list(pd.to_datetime(signals["signal_date"]).dt.strftime("%Y-%m-%d").unique()) == [GAP_DAY]
 
-    def test_weights_sum_to_one(self, project_root):
+    def test_sparse_single_stock_capped_at_one_over_top_n(self, project_root):
+        """When only n=1 stock qualifies (top_n=5), target_weight must be capped at 1/5=0.20."""
         panel = _make_panel()
         fina = _make_fina({"good_gap_high_growth": 25.0})
         industry = _make_industry({"good_gap_high_growth": "IND_A"})
         provider = _provider_for(panel, fina, industry)
         signals, _ = build_pead_profit_gap(
-            project_root, GAP_DAY, "2023-01-06", data_provider=provider,
+            project_root, GAP_DAY, "2023-01-06", top_n=5, data_provider=provider,
         )
-        if not signals.empty:
-            sums = signals.groupby("signal_date")["target_weight"].sum()
-            assert sums.between(0.99, 1.01).all()
+        assert len(signals) == 1
+        assert signals["target_weight"].iloc[0] == pytest.approx(0.20)
+        assert signals["target_weight"].iloc[0] * 0.06 <= 0.015
+
+    def test_weights_sum_to_one_when_full_basket(self, project_root):
+        rows = []
+        fina_growth: dict[str, float] = {}
+        industry_map: dict[str, str] = {}
+        for i in range(5):
+            code = f"gap_{i}"
+            rows += _stock_rows(code, gap=True)
+            fina_growth[code] = 25.0 + i
+            industry_map[code] = "IND_A"
+        panel = pd.DataFrame(rows).sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+        provider = _provider_for(panel, _make_fina(fina_growth), _make_industry(industry_map))
+        signals, _ = build_pead_profit_gap(
+            project_root, GAP_DAY, "2023-01-06", top_n=5, data_provider=provider,
+        )
+        assert len(signals) == 5
+        sums = signals.groupby("signal_date")["target_weight"].sum()
+        assert sums.between(0.99, 1.01).all()
 
     def test_empty_panel(self, project_root):
         class EmptyProvider(MarketDataProvider):

@@ -214,17 +214,98 @@ def industry_neutralize(
     return frame
 
 
-def attach_complete_industry(panel: pd.DataFrame, industry: pd.DataFrame) -> pd.DataFrame:
-    merged = merge_required_features(
-        panel, industry, ["industry_l2"], dataset_id="industry_pit",
+def attach_complete_industry(
+    panel: pd.DataFrame,
+    industry: pd.DataFrame,
+    *,
+    min_coverage: float = 0.95,
+) -> pd.DataFrame:
+    """Attach point-in-time SW2021 industry membership without lookahead.
+
+    Supports BOTH daily-expanded industry tables (exact ``(stock_code, trade_date)``
+    rows) AND compact change-event tables (where each row marks an effective
+    reclassification date) via backward ``merge_asof`` on ``trade_date`` by
+    ``stock_code``.
+
+    Fails closed when ``industry_pit`` is empty, missing required columns,
+    contains duplicate ``(stock_code, trade_date)`` keys, or covers less than
+    ``min_coverage`` (default 95%) of panel rows. Isolated unclassified symbols
+    (e.g. stocks whose first vendor record appears later) are tagged ``UNKNOWN``
+    so downstream industry buckets never leak future classifications.
+    """
+    if industry is None or industry.empty:
+        raise ValueError("industry_pit is required")
+    ind = industry.copy()
+    if "industry_l2" not in ind.columns:
+        fallback = pd.Series(pd.NA, index=ind.index, dtype="object")
+        if "l2_name" in ind.columns:
+            fallback = fallback.fillna(ind["l2_name"])
+        if "industry" in ind.columns:
+            fallback = fallback.fillna(ind["industry"])
+        if fallback.notna().any():
+            ind["industry_l2"] = fallback
+    keys = ["stock_code", "trade_date"]
+    required = {*keys, "industry_l2"}
+    missing_columns = sorted(required.difference(ind.columns))
+    if missing_columns:
+        raise ValueError(f"industry_pit is required; missing columns={missing_columns}")
+
+    ind = ind[["stock_code", "trade_date", "industry_l2"]].copy()
+    ind["trade_date"] = pd.to_datetime(ind["trade_date"], errors="coerce").astype("datetime64[ns]")
+    ind = ind.dropna(subset=["stock_code", "trade_date"])
+    duplicates = ind.duplicated(keys, keep=False)
+    if duplicates.any():
+        raise ValueError(f"industry_pit contains duplicate stock/date rows: {int(duplicates.sum())}")
+    # Treat blank strings as missing so they cannot pass coverage checks.
+    ind_str = ind["industry_l2"].astype("string").str.strip()
+    ind.loc[ind_str.isna() | ind_str.eq(""), "industry_l2"] = pd.NA
+
+    if panel.empty:
+        out = panel.copy()
+        out["industry_l2"] = pd.Series(dtype="object")
+        return out
+
+    left = panel.copy()
+    orig_order_col = "__attach_industry_orig_order__"
+    left[orig_order_col] = np.arange(len(left), dtype=np.int64)
+    left_trade_date_orig = left["trade_date"]
+    left["_asof_trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce").astype("datetime64[ns]")
+    if "industry_l2" in left.columns:
+        left = left.drop(columns=["industry_l2"])
+
+    valid_left_mask = left["stock_code"].notna() & left["_asof_trade_date"].notna()
+    left_valid = left.loc[valid_left_mask].sort_values(["_asof_trade_date", "stock_code"])
+    ind_sorted = ind.rename(columns={"trade_date": "_asof_trade_date"}).sort_values(
+        ["_asof_trade_date", "stock_code"]
     )
-    missing = merged["industry_l2"].astype(str).str.strip().eq("")
+    merged_valid = pd.merge_asof(
+        left_valid,
+        ind_sorted,
+        on="_asof_trade_date",
+        by="stock_code",
+        direction="backward",
+    )
+    if (~valid_left_mask).any():
+        left_invalid = left.loc[~valid_left_mask].copy()
+        left_invalid["industry_l2"] = pd.NA
+        merged = pd.concat([merged_valid, left_invalid], ignore_index=True)
+    else:
+        merged = merged_valid
+
+    merged = merged.sort_values(orig_order_col).drop(columns=[orig_order_col, "_asof_trade_date"])
+    merged.index = panel.index
+    merged["trade_date"] = left_trade_date_orig
+
+    missing = merged["industry_l2"].isna() | merged["industry_l2"].astype(str).str.strip().eq("")
     if missing.any():
-        sample = merged.loc[missing, ["stock_code", "trade_date"]].head(5).to_dict("records")
-        raise ValueError(
-            "industry_pit coverage is incomplete for the factor panel: "
-            f"missing={int(missing.sum())}, sample={sample}"
-        )
+        coverage = float((~missing).mean())
+        if coverage < min_coverage:
+            sample = merged.loc[missing, ["stock_code", "trade_date"]].head(5).to_dict("records")
+            raise ValueError(
+                "industry_pit coverage is incomplete for the factor panel: "
+                f"coverage={coverage:.1%}, missing={int(missing.sum())}, sample={sample}"
+            )
+        merged.loc[missing, "industry_l2"] = "UNKNOWN"
     return merged
 
 

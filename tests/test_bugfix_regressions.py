@@ -661,11 +661,17 @@ def test_audit_regressions_release_similarity_family_and_card_sources(tmp_path: 
     assert reg["structure_repair"].metadata["family"] == reg["structure_repair_d15"].metadata["family"] == "moneyflow_repair"
 
     # 5. regime_continuous_allocation_v1 card declares mandatory price/benchmark/daily_basic
-    # without turning its optional fina_indicator overlay into a mandatory paper preflight blocker
+    # and marks its optional fina_indicator overlay with optional: true so it never blocks preflight
     rc_card = load_card(reg["regime_continuous_allocation_v1"].card_path)
-    rc_sources = {str(src.get("logical_name")) for src in rc_card.data_sources}
-    assert {"stock_daily", "benchmark_csi1000", "daily_basic"}.issubset(rc_sources)
-    assert "fina_indicator" not in rc_sources
+    mandatory_sources = {
+        str(src.get("logical_name")) for src in rc_card.data_sources if not src.get("optional", False)
+    }
+    optional_sources = {
+        str(src.get("logical_name")) for src in rc_card.data_sources if src.get("optional", False)
+    }
+    assert {"stock_daily", "benchmark_csi1000", "daily_basic"}.issubset(mandatory_sources)
+    assert "fina_indicator" not in mandatory_sources
+    assert "fina_indicator" in optional_sources
 
 
 def test_regime_continuous_allocation_resets_held_across_zero_exposure_window(

@@ -79,6 +79,7 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
     for card in cards:
         for item in card.data_sources:
             logical = str(item.get("logical_name", ""))
+            is_optional = bool(item.get("optional", False))
             dataset_id = canonical_dataset_id(logical)
             if not dataset_id:
                 continue
@@ -157,6 +158,9 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                     reason = "current_trade_date_present" if status == "PASS" else "source_stale"
                     if status == "PASS" and (refresh_health := _raw_refresh_health(provider, dataset_id, date)):
                         status, reason = refresh_health
+                if is_optional and status == "BLOCK":
+                    status = "WARN"
+                    reason = f"optional_source_unavailable:{reason}"
                 rows.append({
                     "strategy_id": card.strategy_id, "dataset_id": dataset_id,
                     "logical_name": logical, "trade_date": date, "status": status,
@@ -165,10 +169,13 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
             except ModuleNotFoundError:
                 raise
             except Exception as exc:
+                err_reason = f"read_error:{type(exc).__name__}"
                 rows.append({
                     "strategy_id": card.strategy_id, "dataset_id": dataset_id,
-                    "logical_name": logical, "trade_date": date, "status": "BLOCK",
-                    "reason": f"read_error:{type(exc).__name__}", "row_count": 0,
+                    "logical_name": logical, "trade_date": date,
+                    "status": "WARN" if is_optional else "BLOCK",
+                    "reason": f"optional_source_unavailable:{err_reason}" if is_optional else err_reason,
+                    "row_count": 0,
                 })
     if universe_error:
         rows.append({

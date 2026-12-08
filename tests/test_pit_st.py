@@ -174,3 +174,45 @@ class TestBuildPitStFlags:
             start="2024-01-01", end="2024-01-31",
         )
         assert flags.empty
+
+    def test_consolidated_cache_created_reused_and_invalidated_on_source_change(self, mock_namechange_dir):
+        from short_alpha_admission_extensions.data_sources.pit_st import (
+            _cache_path,
+            clear_pit_st_cache,
+        )
+
+        clear_pit_st_cache()
+        cache_file = _cache_path(mock_namechange_dir)
+        assert not cache_file.exists()
+
+        first = build_pit_st_flags(
+            mock_namechange_dir,
+            ["sh.600519", "sz.300750"],
+            start="2024-06-28", end="2024-07-03",
+        )
+        assert cache_file.is_file()
+
+        # Clear in-process cache to exercise warm on-disk parquet cache
+        clear_pit_st_cache()
+        second = build_pit_st_flags(
+            mock_namechange_dir,
+            ["sh.600519", "sz.300750"],
+            start="2024-06-28", end="2024-07-03",
+        )
+        pd.testing.assert_frame_equal(first, second)
+
+        # Modify a source file -> cache signature must auto-invalidate immediately
+        updated = pd.DataFrame({
+            "name": ["ST宁德时代"],
+            "ann_date": ["2024-06-01"],
+            "start_date": ["2024-06-01"],
+            "end_date": [pd.NaT],
+        })
+        updated.to_parquet(mock_namechange_dir / "tushare" / "namechange" / "sz_300750.parquet", index=False)
+        third = build_pit_st_flags(
+            mock_namechange_dir,
+            ["sh.600519", "sz.300750"],
+            start="2024-06-28", end="2024-07-03",
+        )
+        assert third.loc[third["stock_code"].eq("sz.300750"), "is_st_pit"].all()
+        assert not first.loc[first["stock_code"].eq("sz.300750"), "is_st_pit"].any()

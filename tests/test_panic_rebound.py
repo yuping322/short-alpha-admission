@@ -120,6 +120,59 @@ class TestBuildPanicRebound:
             sums = signals.groupby("signal_date")["target_weight"].sum()
             assert sums.between(0.99, 1.01).all()
 
+    def test_sparse_single_stock_does_not_concentrate_full_sleeve(self, synthetic_panel, project_root):
+        """When only n=1 stock passes the drawdown filter on a panic day (top_n=5),
+        target_weight must be capped at 1/top_n = 0.20 (1.0% on a 5% sleeve),
+        never 1.0 (5.0% concentration), leaving 80% of the sleeve as CASH."""
+        panel = synthetic_panel.copy()
+        # Keep broad pool panic (close < open and close < prev_close) on crash days,
+        # but only allow stock_0000 to breach the -22% drawdown threshold.
+        dates = sorted(panel["trade_date"].unique())
+        crash_dates = set(dates[55:61])
+        mask_other = panel["trade_date"].isin(crash_dates) & (panel["stock_code"] != "stock_0000")
+        # Give non-stock_0000 names a small -1% daily drop (triggers panic ratio >= 0.85,
+        # but cumulative 6-day drawdown is ~-6%, well above -22%).
+        for code in panel.loc[mask_other, "stock_code"].unique():
+            sub_idx = panel.index[(panel["stock_code"] == code) & panel["trade_date"].isin(crash_dates)]
+            base = float(panel.loc[panel["stock_code"] == code, "close"].iloc[54])
+            for step, idx in enumerate(sub_idx, start=1):
+                c = base * (0.99 ** step)
+                panel.loc[idx, "open"] = c * 1.005
+                panel.loc[idx, "close"] = c
+                panel.loc[idx, "high"] = c * 1.01
+                panel.loc[idx, "low"] = c * 0.99
+                panel.loc[idx, "vwap"] = c
+
+        class SingleEligibleProvider(MarketDataProvider):
+            def universe(self, pool: str, as_of: str | None = None) -> list[str]:
+                return list(panel["stock_code"].unique())
+
+            def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
+                df = panel
+                if request.end is not None:
+                    df = df[df["trade_date"] <= pd.Timestamp(request.end)]
+                if dataset_id == "stock_daily":
+                    return df[["stock_code", "trade_date", "open", "high", "low", "close",
+                               "volume_shares", "amount_cny", "vwap"]].copy()
+                if dataset_id == "daily_basic":
+                    return df[["stock_code", "trade_date", "circ_mv_cny"]].copy()
+                return pd.DataFrame()
+
+            def known_at(self, dataset_ids: list[str], dates_s: pd.Series) -> pd.Series:
+                return pd.Series(
+                    pd.to_datetime(dates_s).map(lambda d: f"{d.date()}T18:00:00+08:00"),
+                    index=dates_s.index,
+                )
+
+        signals, _ = build_panic_rebound(
+            project_root, "2024-03-01", "2024-04-01", top_n=5, data_provider=SingleEligibleProvider(),
+        )
+        assert not signals.empty
+        assert set(signals["stock_code"].unique()) == {"stock_0000"}
+        # n=1 with top_n=5 -> 0.20 sleeve weight (1.0% on a 5% sleeve), NOT 1.0 (5.0%)
+        assert np.allclose(signals["target_weight"], 0.20)
+        assert (signals["target_weight"] * 0.05 <= 0.015).all()
+
     def test_no_selection_without_panic(self, mock_provider, project_root):
         """A quiet window well before the engineered crash should select nothing."""
         signals, daily = build_panic_rebound(

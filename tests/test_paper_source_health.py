@@ -182,3 +182,41 @@ def test_lhb_current_rows_require_and_accept_current_receipt():
     health = _source_health(provider, [_LhbCard()], "2026-07-17")
     row = health.iloc[0]
     assert (row.status, row.reason) == ("PASS", "event_source_current_receipt_and_rows")
+
+
+def test_optional_data_source_warns_instead_of_blocking_when_missing_or_error():
+    class _OptionalCard:
+        strategy_id = "regime_continuous_allocation_v1"
+        data_sources = [
+            {"logical_name": "stock_daily"},
+            {"logical_name": "fina_indicator", "optional": True},
+        ]
+
+    class _MissingOptionalProvider(_Provider):
+        def read(self, dataset_id, request):
+            if dataset_id == "stock_daily":
+                return pd.DataFrame({
+                    "stock_code": self.codes,
+                    "trade_date": pd.to_datetime(["2026-07-17"] * len(self.codes)),
+                    "close": [10.0] * len(self.codes),
+                })
+            if dataset_id == "fina_indicator":
+                return pd.DataFrame(columns=["stock_code", "pub_date", "stat_date", "roe_waa"])
+            raise AssertionError(dataset_id)
+
+    health = _source_health(_MissingOptionalProvider(), [_OptionalCard()], "2026-07-17")
+    by_ds = health.set_index("dataset_id")
+    assert by_ds.loc["stock_daily", "status"] == "PASS"
+    assert by_ds.loc["fina_indicator", "status"] == "WARN"
+    assert str(by_ds.loc["fina_indicator", "reason"]).startswith("optional_source_unavailable:")
+
+    class _ErrorOptionalProvider(_MissingOptionalProvider):
+        def read(self, dataset_id, request):
+            if dataset_id == "fina_indicator":
+                raise RuntimeError("boom")
+            return super().read(dataset_id, request)
+
+    health_err = _source_health(_ErrorOptionalProvider(), [_OptionalCard()], "2026-07-17")
+    by_ds_err = health_err.set_index("dataset_id")
+    assert by_ds_err.loc["fina_indicator", "status"] == "WARN"
+    assert by_ds_err.loc["fina_indicator", "reason"] == "optional_source_unavailable:read_error:RuntimeError"

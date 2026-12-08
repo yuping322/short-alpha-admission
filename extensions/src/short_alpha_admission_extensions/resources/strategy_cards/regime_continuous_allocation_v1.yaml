@@ -42,6 +42,9 @@ data:
     known_at: T_close
   - logical_name: daily_basic
     known_at: T_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+    optional: true
   point_in_time_risks: []
 evidence:
   experiment_family: regime_timing

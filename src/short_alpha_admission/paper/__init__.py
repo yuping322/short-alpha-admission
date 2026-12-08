@@ -16,5 +16,6 @@ from .main import (
     _zero_signal_diagnostic,
     _write_rollup,
 )
+from .rebalance import *
 from .reconcile import *
 from .report import *

@@ -187,8 +187,9 @@ def test_book_report_does_not_invent_session_rows_from_portfolio_pnl(tmp_path: P
 def test_rehearsal_report_flags_multi_strategy_diagnostic_book(tmp_path: Path) -> None:
     book = tmp_path / "rehearsal_book_2026-07-29"
     session = _base_session(book, signals=pd.DataFrame(), orders=pd.DataFrame())
-    status = pd.read_csv(session / "strategy_status.csv")
-    status.loc[len(status)] = {"strategy_id": "beta", "run_state": "SHADOW", "status": "READY", "reason": ""}
+    status = pd.read_csv(session / "strategy_status.csv", dtype={"reason": "string"})
+    extra = pd.DataFrame([{"strategy_id": "beta", "run_state": "SHADOW", "status": "READY", "reason": ""}])
+    status = pd.concat([status, extra], ignore_index=True)
     status.to_csv(session / "strategy_status.csv", index=False)
     (book / "manifest.json").write_text(json.dumps({
         "book_kind": "REHEARSAL", "strategies": [{"strategy_id": "alpha"}, {"strategy_id": "beta"}],

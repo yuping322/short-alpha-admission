@@ -12,7 +12,7 @@ from .registry import build_registry
 _PERIODS = {
     "research": ["2021-01-01", "2022-12-31"],
     "validation": ["2023-01-01", "2024-06-30"],
-    "lockbox": ["2024-07-01", "2026-07-10"],
+    "lockbox": ["2024-07-01", "2026-12-31"],
 }
 
 _EXECUTION = {

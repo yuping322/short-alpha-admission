@@ -142,7 +142,11 @@ def project_account_intents(
 
 
 def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFrame:
-    """Attach the industry known on each holding date without failing open."""
+    """Attach the industry known on each holding date without failing open.
+
+    Supports both daily-expanded and compact change-event ``industry_pit``
+    tables via backward ``merge_asof`` on ``trade_date`` by ``stock_code``.
+    """
     if holdings.empty:
         return holdings.copy()
     out = holdings.drop(columns=["industry", "industry_data_issue"], errors="ignore").copy()
@@ -157,20 +161,41 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
                 stock_codes=codes,
             ),
         )
-        required = {"stock_code", "trade_date", "industry_l2"}
-        if industry.empty or not required.issubset(industry.columns):
+        if industry is None or industry.empty:
             raise ValueError("industry_pit is empty or missing required columns")
-        industry = industry[["stock_code", "trade_date", "industry_l2"]].copy()
-        industry["trade_date"] = pd.to_datetime(industry["trade_date"], errors="coerce")
-        industry = industry.rename(columns={"industry_l2": "industry"})
-        out["trade_date"] = dates
-        out = out.merge(
-            industry,
-            on=["stock_code", "trade_date"],
-            how="left",
-            validate="many_to_one",
+        ind = industry.copy()
+        if "industry_l2" not in ind.columns:
+            fallback = pd.Series(pd.NA, index=ind.index, dtype="object")
+            if "l2_name" in ind.columns:
+                fallback = fallback.fillna(ind["l2_name"])
+            if "industry" in ind.columns:
+                fallback = fallback.fillna(ind["industry"])
+            if fallback.notna().any():
+                ind["industry_l2"] = fallback
+        required = {"stock_code", "trade_date", "industry_l2"}
+        if not required.issubset(ind.columns):
+            raise ValueError("industry_pit is empty or missing required columns")
+        ind = ind[["stock_code", "trade_date", "industry_l2"]].copy()
+        ind["trade_date"] = pd.to_datetime(ind["trade_date"], errors="coerce").astype("datetime64[ns]")
+        ind = ind.dropna(subset=["stock_code", "trade_date"]).drop_duplicates(
+            ["stock_code", "trade_date"], keep="last",
         )
-        out["industry_data_issue"] = ""
+        ind = ind.rename(columns={"industry_l2": "industry"})
+
+        out["trade_date"] = dates.astype("datetime64[ns]")
+        order_col = "__pit_ind_order__"
+        out[order_col] = range(len(out))
+        merged = pd.merge_asof(
+            out.sort_values(["trade_date", "stock_code"]),
+            ind.sort_values(["trade_date", "stock_code"]),
+            on="trade_date",
+            by="stock_code",
+            direction="backward",
+        )
+        merged = merged.sort_values(order_col).drop(columns=[order_col])
+        merged.index = holdings.index
+        merged["industry_data_issue"] = ""
+        out = merged
     except ModuleNotFoundError:
         raise
     except Exception as exc:

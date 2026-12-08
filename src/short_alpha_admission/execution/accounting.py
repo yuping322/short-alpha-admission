@@ -169,12 +169,20 @@ def daily_pnl(
     block_exit_limit_down: bool = True,
     block_exit_suspended: bool = True,
     calendar: pd.DataFrame | pd.Series | None = None,
+    *,
+    netted_rebalance: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build a no-leverage rolling-tranche ledger from actual filled orders.
 
     Stop-loss and trailing-stop are read from the executions DataFrame columns
     ``stop_loss_pct`` and ``trailing_stop_pct`` (both default to 0.0 = no stop).
     Values are interpreted as fractions (e.g. 0.05 = 5% drawdown from entry / peak).
+
+    When ``netted_rebalance=True``, same-day entry and exit flows on the same
+    ``stock_code`` within a ``(strategy_id, strategy_version, scenario_id)``
+    scope are netted before computing turnover and transaction costs, eliminating
+    artificial wash-trade friction while keeping default strict-tranche behavior
+    unchanged when ``False``.
     """
     if executions.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -517,7 +525,29 @@ def daily_pnl(
         )
     daily = pd.DataFrame(rows).sort_values(
         ["strategy_id", "strategy_version", "scenario_id", "trade_date"]
-    )
+    ).reset_index(drop=True)
+    if netted_rebalance:
+        netted = compute_netted_turnover(ledger)
+        if not netted.empty:
+            daily = daily.merge(
+                netted,
+                on=["strategy_id", "strategy_version", "scenario_id", "trade_date"],
+                how="left",
+            )
+            daily["filled_notional"] = daily["net_entry_notional"].fillna(daily["filled_notional"])
+            daily["exit_filled_notional"] = daily["net_exit_notional"].fillna(daily["exit_filled_notional"])
+            daily["entry_cost_return"] = daily["net_entry_cost"].fillna(daily["entry_cost_return"])
+            daily["exit_cost_return"] = daily["net_exit_cost"].fillna(daily["exit_cost_return"])
+            daily["wash_trade_eliminated_weight"] = daily["wash_overlap_weight"].fillna(0.0)
+            daily["net_return"] = (
+                daily["gross_return"] - daily["entry_cost_return"] - daily["exit_cost_return"]
+            )
+            daily = daily.drop(
+                columns=[
+                    "net_entry_notional", "net_exit_notional",
+                    "net_entry_cost", "net_exit_cost", "wash_overlap_weight",
+                ]
+            )
     capital = daily["capital_base_cny"].replace(0, np.nan)
     daily["entry_turnover"] = (daily["filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     daily["exit_turnover"] = (daily["exit_filled_notional"] / capital).replace([np.inf, -np.inf], np.nan).fillna(0.0)
@@ -529,6 +559,70 @@ def daily_pnl(
         ["strategy_id", "strategy_version", "scenario_id"]
     )["net_return"].transform(lambda x: (1 + x).cumprod())
     return daily, ledger
+
+
+def compute_netted_turnover(ledger: pd.DataFrame) -> pd.DataFrame:
+    """Compute per-day netted entry/exit notionals and costs from a tranche ledger.
+
+    When an existing tranche exits a ``stock_code`` on the same ``trade_date``
+    that a new tranche enters the same ``stock_code`` within the same
+    ``(strategy_id, strategy_version, scenario_id)`` scope, the overlapping
+    weight ``min(gross_entry_w, gross_exit_w)`` is netted away so backtests can
+    measure true netted turnover without wash-trade inflation.
+    """
+    columns = [
+        "strategy_id", "strategy_version", "scenario_id", "trade_date",
+        "net_entry_notional", "net_exit_notional",
+        "net_entry_cost", "net_exit_cost", "wash_overlap_weight",
+    ]
+    if ledger is None or ledger.empty:
+        return pd.DataFrame(columns=columns)
+    work = ledger.copy()
+    work["scenario_id"] = work["scenario_id"].astype(str)
+    is_entry = pd.to_numeric(work.get("day_index", -1), errors="coerce").eq(0)
+    is_exit = pd.to_numeric(work.get("exit_filled_notional", 0.0), errors="coerce").gt(0.0)
+    w_num = pd.to_numeric(work["weight"], errors="coerce").fillna(0.0)
+    work["_entry_w"] = np.where(is_entry, w_num, 0.0)
+    work["_exit_w"] = np.where(is_exit, w_num, 0.0)
+    work["_entry_notional"] = pd.to_numeric(work.get("entry_filled_notional", 0.0), errors="coerce").fillna(0.0)
+    work["_exit_notional"] = pd.to_numeric(work.get("exit_filled_notional", 0.0), errors="coerce").fillna(0.0)
+    work["_entry_cost"] = pd.to_numeric(work.get("entry_cost", 0.0), errors="coerce").fillna(0.0)
+    work["_exit_cost"] = pd.to_numeric(work.get("exit_cost", 0.0), errors="coerce").fillna(0.0)
+
+    by_stock = work.groupby(
+        ["strategy_id", "strategy_version", "scenario_id", "trade_date", "stock_code"],
+        as_index=False,
+    ).agg(
+        gross_entry_w=("_entry_w", "sum"),
+        gross_exit_w=("_exit_w", "sum"),
+        gross_entry_notional=("_entry_notional", "sum"),
+        gross_exit_notional=("_exit_notional", "sum"),
+        gross_entry_cost=("_entry_cost", "sum"),
+        gross_exit_cost=("_exit_cost", "sum"),
+    )
+    overlap = np.minimum(by_stock["gross_entry_w"], by_stock["gross_exit_w"])
+    net_entry_w = by_stock["gross_entry_w"] - overlap
+    net_exit_w = by_stock["gross_exit_w"] - overlap
+    entry_scale = np.where(by_stock["gross_entry_w"] > 1e-12, net_entry_w / by_stock["gross_entry_w"], 0.0)
+    exit_scale = np.where(by_stock["gross_exit_w"] > 1e-12, net_exit_w / by_stock["gross_exit_w"], 0.0)
+
+    by_stock["net_entry_notional"] = by_stock["gross_entry_notional"] * entry_scale
+    by_stock["net_exit_notional"] = by_stock["gross_exit_notional"] * exit_scale
+    by_stock["net_entry_cost"] = by_stock["gross_entry_cost"] * entry_scale
+    by_stock["net_exit_cost"] = by_stock["gross_exit_cost"] * exit_scale
+    by_stock["wash_overlap_weight"] = overlap
+
+    daily_net = by_stock.groupby(
+        ["strategy_id", "strategy_version", "scenario_id", "trade_date"],
+        as_index=False,
+    ).agg(
+        net_entry_notional=("net_entry_notional", "sum"),
+        net_exit_notional=("net_exit_notional", "sum"),
+        net_entry_cost=("net_entry_cost", "sum"),
+        net_exit_cost=("net_exit_cost", "sum"),
+        wash_overlap_weight=("wash_overlap_weight", "sum"),
+    )
+    return daily_net[columns]
 
 
 def calendarize_daily(

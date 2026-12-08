@@ -144,7 +144,8 @@ def build_panic_rebound(
         return pd.DataFrame(), pd.DataFrame()
 
     selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
-    selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
+    counts = selected.groupby("trade_date")["stock_code"].transform("count")
+    selected["target_weight"] = 1.0 / counts.clip(lower=max(int(top_n), 1))
 
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "daily_basic"], selected["trade_date"]
