@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from short_alpha_admission.research.pure_alpha_gate import GateSeries, evaluate_gate
+from short_alpha_admission_extensions.research.pure_alpha_gate import (
+    GateSeries,
+    evaluate_gate,
+    strip_accounting_columns,
+)
 
 
 def _indexed(path: Path | None) -> pd.DataFrame | None:
@@ -43,8 +47,6 @@ def main() -> None:
     trades = None
     if args.trades:
         trades = pd.read_csv(args.trades)["pnl"]
-    if engines is not None and "net_return" in engines.columns and engines.shape[1] == 2:
-        engines = engines[["net_return"]]
     verdict = evaluate_gate(GateSeries(
         strategy_id=args.strategy_id,
         asset_class=args.asset_class,
@@ -56,9 +58,9 @@ def main() -> None:
         stress_return=stress["net_return"],
         gross_turnover=returns["gross_turnover"],
         trade_pnl=trades,
-        engines=None if engines is None else engines.drop(columns=["net_return", "gross_turnover"], errors="ignore"),
-        benchmarks=None if benchmarks is None else benchmarks.drop(columns=["net_return", "gross_turnover"], errors="ignore"),
-        factors=None if factors is None else factors.drop(columns=["net_return", "gross_turnover"], errors="ignore"),
+        engines=strip_accounting_columns(engines),
+        benchmarks=strip_accounting_columns(benchmarks),
+        factors=strip_accounting_columns(factors),
     ))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(verdict, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")

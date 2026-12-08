@@ -21,8 +21,12 @@ from urllib.request import Request, urlopen
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.research.event_formulas import insider_clusters
-from short_alpha_admission.research.pure_alpha_gate import GateSeries, evaluate_gate, yearly_positive_share
+from short_alpha_admission_extensions.research.event_formulas import insider_clusters
+from short_alpha_admission_extensions.research.pure_alpha_gate import (
+    GateSeries,
+    evaluate_gate,
+    yearly_positive_share,
+)
 
 KEEP = ("董事", "监事", "总经理", "总裁", "财务总监", "董秘", "董事会秘书", "高管", "股东", "实控", "实际控制")
 COLUMNS = "SECURITY_CODE,CHANGE_DATE,PERSON_NAME,CHANGE_SHARES,AVERAGE_PRICE,CHANGE_AMOUNT,CHANGE_REASON,POSITION_NAME"

@@ -121,8 +121,15 @@ def factor_alpha(returns: pd.Series, factors: pd.DataFrame | None, lags: int = 5
         return {"pass": False, "reason": f"only {len(joined)} overlapping factor days"}
     design = np.column_stack([np.ones(len(joined)), joined[list(REQUIRED_FACTORS)].to_numpy(dtype=float)])
     fit = newey_west_ols(joined["y"].to_numpy(dtype=float), design, lags)
-    passed = bool(fit["r2"] < 0.35 or (fit["alpha_annual"] > 0 and fit["alpha_t"] > 1.8))
-    return {"pass": passed, "reason": "ok" if passed else "R² and alpha t both miss the line", **fit}
+    sample_gain = float((1.0 + joined["y"]).prod() - 1.0) > 0
+    # A near-zero R² is not enough: losing noise has to miss this line too.
+    passed = bool(
+        sample_gain
+        and fit["alpha_annual"] > 0
+        and (fit["r2"] < 0.35 or fit["alpha_t"] > 1.8)
+    )
+    reason = "ok" if passed else "net return, alpha, R², or alpha t missed the line"
+    return {"pass": passed, "reason": reason, "sample_gain": sample_gain, **fit}
 
 
 def _residuals(frame: pd.DataFrame) -> pd.DataFrame:
@@ -134,6 +141,17 @@ def _residuals(frame: pd.DataFrame) -> pd.DataFrame:
         beta = np.linalg.lstsq(design, y, rcond=None)[0]
         out[column] = y - design @ beta
     return out
+
+
+def strip_accounting_columns(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Drop bookkeeping columns only when a real series remains beside them."""
+    if frame is None:
+        return None
+    kept = frame.drop(columns=["gross_turnover"], errors="ignore")
+    others = [column for column in kept.columns if column != "net_return"]
+    if others and "net_return" in kept.columns:
+        return kept.drop(columns=["net_return"])
+    return kept
 
 
 def residual_dispersion(
@@ -193,8 +211,13 @@ def evaluate_gate(sample: GateSeries) -> dict:
     concentration = profit_concentration(stress, sample.trade_pnl)
     full_positive = bool(_compound(stress) > 0)
     if sample.style == "resident":
-        gate2_pass = bool(pd.notna(turnover) and turnover < 2.0)
-        gate2_reason = "ok" if gate2_pass else "average weekly two-sided turnover is at least 2x"
+        gate2_pass = bool(pd.notna(turnover) and turnover < 2.0 and full_positive)
+        if gate2_pass:
+            gate2_reason = "ok"
+        elif not full_positive:
+            gate2_reason = "stress-cost sample is not profitable"
+        else:
+            gate2_reason = "average weekly two-sided turnover is at least 2x"
     elif sample.style == "sniper":
         concentrated = pd.notna(concentration) and concentration > 0.50
         gate2_pass = bool(full_positive and pd.notna(year_share) and year_share >= 2 / 3 and not concentrated)

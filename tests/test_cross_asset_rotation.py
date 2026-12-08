@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.etf.defense import STRATEGIES
-from short_alpha_admission.research.cross_asset import (
+from short_alpha_admission_extensions.research.cross_asset import (
     CASH,
     CrossMarket,
     apply_buffer,
@@ -14,6 +14,7 @@ from short_alpha_admission.research.cross_asset import (
     build_macro_tsmom,
     simulate,
 )
+from short_alpha_admission_extensions.research.market import build_market_from_frames
 
 
 def _market(prices: dict[str, np.ndarray], amount: float = 80_000_000) -> CrossMarket:
@@ -115,3 +116,65 @@ def test_next_open_cost_matches_the_etf_defense_accounting() -> None:
     pnl = simulate(market, targets, days[0], days[-1], 10)
     assert pnl["nav"].iloc[1] == pytest.approx(0.90 / 1.001)
     assert pnl["nav"].iloc[2] == pytest.approx(0.81 / 1.001 * 0.999 / 1.001)
+
+
+def test_buffer_reapplies_the_overseas_cap() -> None:
+    previous = pd.Series({"513100.SH": 0.20, "513500.SH": 0.10, "511360.SH": 0.70})
+    proposed = pd.Series({"513100.SH": 0.20, "513500.SH": 0.09, "511360.SH": 0.71})
+    groups = {"513100.SH": "overseas", "513500.SH": "overseas", "511360.SH": "reserve"}
+    mixed = apply_buffer(
+        previous, proposed, 0.05, "511360.SH",
+        code_caps={"513100.SH": 0.25, "513500.SH": 0.25},
+        groups=groups, group_caps={"overseas": 0.25},
+    )
+    overseas = float(mixed.get("513100.SH", 0.0) + mixed.get("513500.SH", 0.0))
+    assert overseas == pytest.approx(0.25)
+    assert mixed.sum() == pytest.approx(1.0)
+
+
+def test_missing_open_falls_back_to_cash_instead_of_other_etfs() -> None:
+    days = pd.bdate_range("2026-04-06", periods=2)
+    opens = pd.DataFrame({"518880.SH": [np.nan, 100.0], "511010.SH": [100.0, 100.0]}, index=days)
+    closes = pd.DataFrame({"518880.SH": [100.0, 100.0], "511010.SH": [100.0, 100.0]}, index=days)
+    market = CrossMarket(opens, closes, opens * 0 + 1e8, opens * 0, opens.iloc[:, :1])
+    targets = pd.DataFrame(
+        [(days[0], days[0], "518880.SH", 0.5), (days[0], days[0], "511010.SH", 0.5)],
+        columns=["signal_date", "effective_date", "security_code", "target_weight"],
+    )
+    pnl = simulate(
+        market, targets, days[0], days[-1], 10,
+        {"518880.SH": "gold", "511010.SH": "bond"},
+    )
+    assert pnl["cash_weight"].iloc[0] > 0.4
+    assert pnl["weight_bond"].iloc[0] < 0.6
+    assert pnl["weight_gold"].iloc[0] == pytest.approx(0.0)
+
+
+def test_market_uses_raw_close_nav_and_tushare_amount() -> None:
+    days = pd.bdate_range("2026-04-06", periods=8)
+    code = "513100.SH"
+    daily = pd.DataFrame({
+        "ts_code": code,
+        "trade_date": days,
+        "open": 0.50,
+        "close": 0.50,
+        "amount": 30_000.0,
+    })
+    adjustment = pd.DataFrame({"ts_code": code, "trade_date": days, "adj_factor": 2.0})
+    nav = pd.DataFrame({
+        "ts_code": [code],
+        "nav_date": [days[0]],
+        "ann_date": [days[1]],
+        "unit_nav": [0.50],
+        "update_flag": ["0"],
+    })
+    index_daily = pd.DataFrame({"ts_code": "000300.SH", "trade_date": days, "close": 3000.0})
+    market, diagnostics = build_market_from_frames(daily, adjustment, nav, days, index_daily)
+    assert market.closes[code].iloc[0] == pytest.approx(1.0)
+    assert market.amount[code].iloc[0] == pytest.approx(30_000_000.0)
+    assert market.premium[code].iloc[2] == pytest.approx(0.0)
+    assert "median_abs_premium" in diagnostics[code]
+    broken = adjustment.copy()
+    broken["adj_factor"] = np.nan
+    with pytest.raises(ValueError):
+        build_market_from_frames(daily, broken, nav, days, index_daily)

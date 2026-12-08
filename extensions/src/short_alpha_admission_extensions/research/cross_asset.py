@@ -19,6 +19,7 @@ DURATION_BUCKETS = {
     "y5": ("511020.SH",),
 }
 DURATION_CAPS = {"y30": 0.35, "y10": 0.50, "y5": 1.0}
+DURATION_GROUPS = {code: bucket for bucket, members in DURATION_BUCKETS.items() for code in members}
 RESERVES = ("511360.SH", "511880.SH")
 MACRO_GROUPS = {
     "518880.SH": "gold",
@@ -62,9 +63,22 @@ def _dates(index: pd.DatetimeIndex, frequency: str) -> list[pd.Timestamp]:
     return list(pd.DatetimeIndex(chosen))
 
 
-def apply_buffer(previous: pd.Series, proposed: pd.Series, band: float, reserve: str) -> pd.Series:
-    """Keep a risky weight when the proposed change is inside the no-trade band."""
-    names = previous.index.union(proposed.index).union(pd.Index([reserve]))
+def apply_buffer(
+    previous: pd.Series,
+    proposed: pd.Series,
+    band: float,
+    reserve: str,
+    *,
+    code_caps: dict[str, float] | None = None,
+    groups: dict[str, str] | None = None,
+    group_caps: dict[str, float] | None = None,
+) -> pd.Series:
+    """Keep a risky weight inside the no-trade band, then enforce caps again.
+
+    Freed weight after a cap goes to ``reserve`` or cash. It is not handed to
+    another risky sleeve.
+    """
+    names = previous.index.union(proposed.index).union(pd.Index([reserve, CASH])).unique()
     prev = previous.reindex(names).fillna(0.0)
     proposed = proposed.reindex(names).fillna(0.0)
     if reserve != CASH:
@@ -75,11 +89,20 @@ def apply_buffer(previous: pd.Series, proposed: pd.Series, band: float, reserve:
         if abs(float(proposed[name]) - float(prev[name])) < band:
             mixed.loc[name] = prev[name]
     mixed = mixed.clip(lower=0.0)
-    risky_sum = float(mixed.loc[risky].sum())
+    mixed.loc[reserve] = 0.0
+    if reserve != CASH:
+        mixed.loc[CASH] = 0.0
+    if code_caps or group_caps:
+        capped = _cap_weights(mixed.reindex(risky).fillna(0.0), code_caps or {}, groups or {}, group_caps or {})
+        mixed = capped.reindex(names).fillna(0.0)
+    risky_sum = float(mixed.reindex(risky).fillna(0.0).sum())
     if risky_sum > 1.0:
-        mixed.loc[risky] *= 1.0 / risky_sum
-        risky_sum = 1.0
-    mixed.loc[reserve] = 1.0 - risky_sum
+        mixed.loc[risky] = mixed.reindex(risky).fillna(0.0) * (1.0 / risky_sum)
+        if code_caps or group_caps:
+            capped = _cap_weights(mixed.reindex(risky).fillna(0.0), code_caps or {}, groups or {}, group_caps or {})
+            mixed = capped.reindex(names).fillna(0.0)
+        risky_sum = float(mixed.reindex(risky).fillna(0.0).sum())
+    mixed.loc[reserve] = max(0.0, 1.0 - risky_sum)
     return mixed.loc[mixed.gt(1e-10)]
 
 
@@ -165,7 +188,10 @@ def build_duration_rotation(
             weights = _cap_weights(raw, {}, {code: bucket for bucket, code in chosen.items()}, DURATION_CAPS)
         else:
             weights = pd.Series(dtype=float)
-        weights = apply_buffer(previous, weights, buffer, reserve)
+        weights = apply_buffer(
+            previous, weights, buffer, reserve,
+            groups=DURATION_GROUPS, group_caps=DURATION_CAPS,
+        )
         previous = weights
         rows.extend(_rows(signal, effective, weights))
     return pd.DataFrame(rows, columns=["signal_date", "effective_date", "security_code", "target_weight"])
@@ -221,7 +247,10 @@ def build_macro_tsmom(
             weights = _cap_weights(raw, code_caps, MACRO_GROUPS, {"overseas": 0.25})
         else:
             weights = pd.Series(dtype=float)
-        weights = apply_buffer(previous, weights, buffer, reserve)
+        weights = apply_buffer(
+            previous, weights, buffer, reserve,
+            code_caps=code_caps, groups=MACRO_GROUPS, group_caps={"overseas": 0.25},
+        )
         previous = weights
         rows.extend(_rows(signal, effective, weights))
     return pd.DataFrame(rows, columns=["signal_date", "effective_date", "security_code", "target_weight"])
@@ -291,6 +320,30 @@ def build_discount_basis_sniper(
     return pd.DataFrame(rows, columns=["signal_date", "effective_date", "security_code", "target_weight"])
 
 
+def _blocked_weight_to_cash(
+    target: pd.Series,
+    value: pd.Series,
+    open_price: pd.Series,
+    nav_open: float,
+) -> pd.Series:
+    """A missing open cannot be bought or sold, and its target is not scaled onto other ETFs.
+
+    An existing holding with no open stays where it is. A new target for that
+    name is dropped. Any book that would then exceed 1 is reduced only on the
+    names that can still trade. The residual is cash.
+    """
+    blocked = open_price.isna() & ((target.gt(0)) | value.gt(0))
+    locked = pd.Series(0.0, index=target.index, dtype=float)
+    if nav_open > 0:
+        locked.loc[blocked] = value.loc[blocked].clip(lower=0.0) / float(nav_open)
+    requested = target.where(~blocked, 0.0).clip(lower=0.0)
+    room = max(0.0, 1.0 - float(locked.sum()))
+    requested_sum = float(requested.sum())
+    if requested_sum > room and requested_sum > 0:
+        requested = requested * (room / requested_sum)
+    return requested.add(locked, fill_value=0.0)
+
+
 def simulate(
     market: CrossMarket,
     targets: pd.DataFrame,
@@ -333,12 +386,7 @@ def simulate(
             target = allocation[day].reindex(codes, fill_value=0.0)
             tradable = target.gt(0) | value.gt(0)
             if (tradable & open_price.isna()).any():
-                blocked = target.index[tradable & open_price.isna()]
-                target.loc[blocked] = 0.0
-                if target.sum() <= 0:
-                    target = pd.Series(0.0, index=codes)
-                else:
-                    target = target / float(target.sum())
+                target = _blocked_weight_to_cash(target, value, open_price, nav_open)
             post_cost = brentq(
                 lambda principal: principal + rate * (target * principal - value).abs().sum() - nav_open,
                 nav_open * (1 - 2 * rate - 1e-12), nav_open,
