@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import time
 import pandas as pd
 
@@ -12,6 +12,8 @@ class TushareDailySource:
     source_id: str = "tushare_pro"
     max_retries: int = 3
     retry_delay_seconds: float = 1.0
+    _sw_members_cache: pd.DataFrame | None = field(default=None, init=False, repr=False)
+    _sse_opt_basic_cache: pd.DataFrame | None = field(default=None, init=False, repr=False)
 
     def _call_with_retry(self, fn):
         last_exc: Exception | None = None
@@ -25,30 +27,92 @@ class TushareDailySource:
                 time.sleep(self.retry_delay_seconds * (attempt + 1))
         raise last_exc  # pragma: no cover
 
+    def _load_sw_members(self) -> pd.DataFrame:
+        if self._sw_members_cache is not None:
+            return self._sw_members_cache
+        classes = self._call_with_retry(lambda: self.pro.index_classify(src="SW2021"))
+        if classes is None or classes.empty:
+            self._sw_members_cache = pd.DataFrame()
+            return self._sw_members_cache
+        frames = []
+        for row in classes.loc[classes["level"].eq("L1")].itertuples(index=False):
+            for is_new in ("Y", "N"):
+                members = self._call_with_retry(
+                    lambda l1=row.index_code, flag=is_new: self.pro.index_member_all(l1_code=l1, is_new=flag)
+                )
+                if members is not None and not members.empty:
+                    frames.append(members)
+        if not frames:
+            self._sw_members_cache = pd.DataFrame()
+            return self._sw_members_cache
+        combined = pd.concat(frames, ignore_index=True)
+        combined["_in_dt"] = pd.to_datetime(combined.get("in_date"), format="%Y%m%d", errors="coerce")
+        combined["_out_dt"] = pd.to_datetime(combined.get("out_date"), format="%Y%m%d", errors="coerce")
+        self._sw_members_cache = combined
+        return self._sw_members_cache
+
+    def _load_sse_opt_basic(self) -> pd.DataFrame:
+        if self._sse_opt_basic_cache is not None:
+            return self._sse_opt_basic_cache
+        basic = self._call_with_retry(
+            lambda: self.pro.opt_basic(exchange="SSE", fields="ts_code,call_put,name,opt_code")
+        )
+        if basic is None or basic.empty:
+            self._sse_opt_basic_cache = pd.DataFrame()
+            return self._sse_opt_basic_cache
+        out = basic[["ts_code", "call_put", "opt_code"]].copy()
+        out["option_symbol"] = (
+            out["opt_code"].astype(str).str.replace("OP", "", regex=False).str.split(".").str[0]
+        )
+        self._sse_opt_basic_cache = out.drop_duplicates("ts_code", keep="last")
+        return self._sse_opt_basic_cache
+
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame:
         target = pd.Timestamp(trade_date)
         date = target.strftime("%Y%m%d")
         if dataset_id == "industry_pit":
-            classes = self._call_with_retry(lambda: self.pro.index_classify(src="SW2021"))
-            if classes is None or classes.empty:
+            members = self._load_sw_members()
+            if members.empty:
                 return pd.DataFrame()
-            target = pd.Timestamp(trade_date)
-            frames = []
-            for row in classes.loc[classes["level"].eq("L1")].itertuples(index=False):
-                for is_new in ("Y", "N"):
-                    members = self._call_with_retry(
-                        lambda l1=row.index_code, flag=is_new: self.pro.index_member_all(l1_code=l1, is_new=flag)
-                    )
-                    if members is None or members.empty:
-                        continue
-                    begin = pd.to_datetime(members.get("in_date"), format="%Y%m%d", errors="coerce")
-                    finish = pd.to_datetime(members.get("out_date"), format="%Y%m%d", errors="coerce").fillna(target)
-                    frames.append(members.loc[(begin <= target) & (finish >= target)].copy())
-            if not frames:
+            finish = members["_out_dt"].fillna(target)
+            active = members.loc[(members["_in_dt"] <= target) & (finish >= target)].drop(
+                columns=["_in_dt", "_out_dt"], errors="ignore"
+            )
+            if active.empty:
                 return pd.DataFrame()
-            result = pd.concat(frames, ignore_index=True).drop_duplicates("ts_code", keep="last")
+            result = active.drop_duplicates("ts_code", keep="last").copy()
             result["trade_date"] = target
             return result
+        if dataset_id == "option_pcr":
+            basic = self._load_sse_opt_basic()
+            if basic.empty:
+                return pd.DataFrame()
+            daily = self._call_with_retry(
+                lambda: self.pro.opt_daily(exchange="SSE", trade_date=date, fields="ts_code,trade_date,vol")
+            )
+            if daily is None or daily.empty:
+                return pd.DataFrame()
+            merged = daily.merge(basic[["ts_code", "call_put", "option_symbol"]], on="ts_code", how="inner")
+            if merged.empty:
+                return pd.DataFrame()
+            merged["vol"] = pd.to_numeric(merged["vol"], errors="coerce").fillna(0.0)
+            rows = []
+            for sym, grp in merged.groupby("option_symbol", sort=True):
+                call_vol = float(grp.loc[grp["call_put"] == "C", "vol"].sum())
+                put_vol = float(grp.loc[grp["call_put"] == "P", "vol"].sum())
+                total_vol = call_vol + put_vol
+                if total_vol <= 0.0:
+                    continue
+                rows.append({
+                    "trade_date": target,
+                    "option_symbol": str(sym),
+                    "option_name": str(sym),
+                    "pcr_volume": (put_vol / call_vol) if call_vol > 0.0 else float("nan"),
+                    "call_volume": call_vol,
+                    "put_volume": put_vol,
+                    "total_volume": total_vol,
+                })
+            return pd.DataFrame(rows)
         calls = {
             "stock_daily": lambda: self.pro.daily(trade_date=date),
             "stk_limit": lambda: self.pro.stk_limit(trade_date=date),

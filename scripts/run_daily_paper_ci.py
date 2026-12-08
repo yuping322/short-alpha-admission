@@ -500,7 +500,20 @@ def main(argv: list[str] | None = None) -> int:
             app = replace(app, refresh=replace(app.refresh, backfill_start=backfill_start))
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
         refresh_status = str(refresh_res.get("status", "UNKNOWN"))
-        print(json.dumps({"stage": "data_refresh", "status": refresh_status, "trade_date": trade_date}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "stage": "data_refresh",
+                    "status": refresh_status,
+                    "trade_date": trade_date,
+                    "details": refresh_res.get("profiles", {}).get(args.profile)
+                    if refresh_status not in {"COMPLETE", "DATA_READY", "SKIPPED"}
+                    else None,
+                },
+                ensure_ascii=False,
+                default=str,
+            )
+        )
     else:
         cold_start = False
         backfill_start = ""
