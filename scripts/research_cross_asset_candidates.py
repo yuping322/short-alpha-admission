@@ -32,6 +32,7 @@ from short_alpha_admission_extensions.research.cross_asset import (
 )
 from short_alpha_admission_extensions.research.event_formulas import UNBACKTESTED
 from short_alpha_admission_extensions.research.market import SCHEMA, TABLES, load_snapshot
+from short_alpha_admission_extensions.research.panels import DEFAULT_PANEL_ROOT, load_panel_paths
 from short_alpha_admission_extensions.research.pure_alpha_gate import (
     GateSeries,
     evaluate_gate,
@@ -542,6 +543,7 @@ def main() -> None:
     parser.add_argument("--docs", type=Path, default=Path("docs/research/CROSS_ASSET_ROTATION_EXPANSION.md"))
     parser.add_argument("--engines", type=Path, default=None)
     parser.add_argument("--factors", type=Path, default=None)
+    parser.add_argument("--panels", type=Path, default=DEFAULT_PANEL_ROOT)
     parser.add_argument("--fetch-start", default="2017-01-01")
     parser.add_argument("--start", default="2019-01-01")
     parser.add_argument("--end", default="2026-12-08")
@@ -549,14 +551,19 @@ def main() -> None:
     args = parser.parse_args()
     if args.fetch or not (args.snapshot / "manifest.json").exists():
         acquire(args.snapshot, args.fetch_start, args.end)
+    engines_path, _bench_path, factors_path = load_panel_paths(args.panels)
+    if args.engines is not None:
+        engines_path = args.engines
+    if args.factors is not None:
+        factors_path = args.factors
     run(
         args.snapshot,
         args.output,
         args.docs,
         args.start,
         args.end,
-        engines_path=args.engines,
-        factors_path=args.factors,
+        engines_path=engines_path,
+        factors_path=factors_path,
     )
 
 
