@@ -31,13 +31,18 @@ def main() -> None:
         type=Path,
         help="Mounted SAA release root with stocks/ and tushare/daily_basic/",
     )
-    parser.add_argument("--scenario-id", default=None)
+    parser.add_argument("--scenario-id", default=None, help="Required when admission parquet has multiple scenarios")
     args = parser.parse_args()
+    project_root = Path(__file__).resolve().parents[1]
     token = os.environ.get("TUSHARE_TOKEN", "")
     benchmarks = fetch_benchmarks_tushare(token, args.start, args.end)
     engines = None
     if args.admission_pnl is not None:
-        engines = engines_from_standalone(args.admission_pnl, scenario_id=args.scenario_id)
+        engines = engines_from_standalone(
+            args.admission_pnl,
+            scenario_id=args.scenario_id,
+            project_root=project_root,
+        )
     factors = None
     if args.data_root is not None:
         factors = five_factors_from_local_data(

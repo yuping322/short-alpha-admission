@@ -132,15 +132,15 @@ def factor_alpha(returns: pd.Series, factors: pd.DataFrame | None, lags: int = 5
     return {"pass": passed, "reason": reason, "sample_gain": sample_gain, **fit}
 
 
-def _residuals(frame: pd.DataFrame) -> pd.DataFrame:
-    out = pd.DataFrame(index=frame.index)
-    benchmarks = [column for column in frame.columns if column != "strategy"]
-    design = np.column_stack([np.ones(len(frame)), frame[benchmarks].to_numpy(dtype=float)])
-    for column in frame.columns:
-        y = frame[column].to_numpy(dtype=float)
-        beta = np.linalg.lstsq(design, y, rcond=None)[0]
-        out[column] = y - design @ beta
-    return out
+def _benchmark_residual(series: pd.Series, benchmarks: pd.DataFrame) -> pd.Series:
+    """Residual of ``series`` after OLS on a constant and ``benchmarks`` only."""
+    aligned = pd.concat([series.rename("_y"), benchmarks], axis=1, join="inner").dropna()
+    if len(aligned) < 2:
+        return pd.Series(dtype=float)
+    y = aligned["_y"].to_numpy(dtype=float)
+    x = np.column_stack([np.ones(len(aligned)), aligned[list(benchmarks.columns)].to_numpy(dtype=float)])
+    beta = np.linalg.lstsq(x, y, rcond=None)[0]
+    return pd.Series(y - x @ beta, index=aligned.index)
 
 
 def strip_accounting_columns(frame: pd.DataFrame | None) -> pd.DataFrame | None:
@@ -171,12 +171,16 @@ def residual_dispersion(
         return {"pass": False, "reason": f"only {len(joined)} common engine days", "mean": np.nan, "max": np.nan}
     bench_cols = list(benchmarks.columns)
     corrs: dict[str, float] = {}
+    bench_frame = joined[bench_cols]
     for name in engines.columns:
-        pair = joined[["candidate", name, *bench_cols]].dropna()
+        if name not in joined.columns:
+            continue
+        cand_resid = _benchmark_residual(joined["candidate"], bench_frame)
+        engine_resid = _benchmark_residual(joined[name], bench_frame)
+        pair = pd.concat([cand_resid.rename("c"), engine_resid.rename("e")], axis=1, join="inner").dropna()
         if len(pair) < 60:
             continue
-        residual = _residuals(pair.rename(columns={"candidate": "strategy"}))
-        corrs[str(name)] = float(residual["strategy"].corr(residual[name]))
+        corrs[str(name)] = float(pair["c"].corr(pair["e"]))
     if not corrs:
         return {"pass": False, "reason": "no engine cleared the common-day minimum", "mean": np.nan, "max": np.nan}
     mean = float(np.mean(list(corrs.values())))
