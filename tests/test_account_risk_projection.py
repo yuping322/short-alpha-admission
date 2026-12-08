@@ -264,3 +264,61 @@ def test_runtime_config_style_bucket_limits_hash_compatibility(tmp_path) -> None
     )
     assert config_sha256(cfg_bucket) != config_sha256(cfg_none)
 
+
+def test_attach_pit_style_metrics_deduplicates_provider_rows_before_vol20() -> None:
+    import numpy as np
+    from short_alpha_admission.config.runtime import StyleBucketLimit
+    from short_alpha_admission.execution.risk import attach_pit_style_metrics
+
+    dates = pd.bdate_range("2026-07-01", periods=25)
+    close = 10.0 * np.exp(np.cumsum(np.linspace(0.005, -0.004, len(dates))))
+    clean_prices = pd.DataFrame({"stock_code": "000001.SZ", "trade_date": dates, "close": close})
+    # Duplicate every row to ensure deduplication happens BEFORE pct_change
+    dup_prices = pd.concat([clean_prices, clean_prices], ignore_index=True)
+    dup_basic = pd.DataFrame({
+        "stock_code": ["000001.SZ", "000001.SZ"],
+        "trade_date": [dates[-1], dates[-1]],
+        "circ_mv_cny": [1.0e9, 2.5e9],
+    })
+
+    class _Provider:
+        def __init__(self, px: pd.DataFrame) -> None:
+            self._px = px
+
+        def read(self, dataset_id: str, request: object) -> pd.DataFrame:
+            return dup_basic if dataset_id == "daily_basic" else self._px
+
+    holdings = pd.DataFrame({"stock_code": ["000001.SZ"], "trade_date": [dates[-1]]})
+    limits = (
+        StyleBucketLimit("micro_cap", "circ_mv_cny", "lte", 3.0e9, 0.25),
+        StyleBucketLimit("high_vol", "vol20", "gte", 0.10, 0.20),
+    )
+    clean_out = attach_pit_style_metrics(holdings, _Provider(clean_prices), limits)
+    dup_out = attach_pit_style_metrics(holdings, _Provider(dup_prices), limits)
+    assert dup_out["style_data_issue"].eq("").all()
+    assert dup_out.loc[0, "vol20"] == pytest.approx(clean_out.loc[0, "vol20"])
+    assert dup_out.loc[0, "circ_mv_cny"] == pytest.approx(2.5e9)
+
+
+def test_project_account_intents_validates_direct_style_bucket_limits() -> None:
+    from short_alpha_admission.config.runtime import StyleBucketLimit
+
+    signals = pd.DataFrame({
+        "strategy_id": ["a"], "stock_code": ["000001.SZ"],
+        "signal_date": ["2026-09-08"], "target_weight": [0.5], "circ_mv_cny": [2.0e9],
+    })
+    with pytest.raises(ValueError, match="unique non-empty bucket_id"):
+        project_account_intents(
+            signals, {"a": 0.5}, max_total_weight=1.0, max_single_name_weight=0.5,
+            style_bucket_limits=(
+                StyleBucketLimit("dup", "circ_mv_cny", "lte", 3.0e9, 0.2),
+                StyleBucketLimit("dup", "circ_mv_cny", "lte", 5.0e9, 0.3),
+            ),
+        )
+    with pytest.raises(ValueError, match="max_weight"):
+        project_account_intents(
+            signals, {"a": 0.5}, max_total_weight=1.0, max_single_name_weight=0.5,
+            style_bucket_limits=(StyleBucketLimit("bad", "circ_mv_cny", "lte", 3.0e9, 0.0),),
+        )
+
+

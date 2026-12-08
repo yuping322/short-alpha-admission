@@ -47,6 +47,25 @@ def project_account_intents(
     PIT style-bucket caps after industry caps and before total-weight caps.
     """
     active_style_limits = tuple(style_bucket_limits or ())
+    seen_style_buckets: set[str] = set()
+    for limit in active_style_limits:
+        bid = str(getattr(limit, "bucket_id", "")).strip()
+        if not bid or bid in seen_style_buckets:
+            raise ValueError(f"style_bucket_limits requires unique non-empty bucket_id: {bid!r}")
+        seen_style_buckets.add(bid)
+        op = str(getattr(limit, "operator", "")).strip()
+        if op not in {"lte", "lt", "gte", "gt"}:
+            raise ValueError(f"unsupported style bucket operator: {op!r}")
+        raw_thresh = getattr(limit, "threshold", None)
+        raw_max = getattr(limit, "max_weight", None)
+        if isinstance(raw_thresh, bool) or isinstance(raw_max, bool) or raw_thresh is None or raw_max is None:
+            raise ValueError(f"style bucket {bid!r} requires numeric threshold and max_weight")
+        thresh_val = float(raw_thresh)
+        max_w_val = float(raw_max)
+        if not math.isfinite(thresh_val):
+            raise ValueError(f"style bucket threshold must be finite for {bid!r}")
+        if not math.isfinite(max_w_val) or max_w_val <= 0.0 or max_w_val > 1.0:
+            raise ValueError(f"style bucket max_weight must be in (0, 1] for {bid!r}")
     if signals.empty:
         return signals.copy(), pd.DataFrame(columns=[
             "signal_date", "requested_weight", "feasible_weight", "cash_weight",
@@ -348,6 +367,7 @@ def attach_pit_style_metrics(
                 raise ValueError(f"daily_basic is empty or missing required columns: {sorted(required)}")
             basic = basic[["stock_code", "trade_date", *daily_basic_cols]].copy()
             basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce")
+            basic = basic.drop_duplicates(subset=["stock_code", "trade_date"], keep="last")
             out = out.merge(
                 basic,
                 on=["stock_code", "trade_date"],
@@ -378,15 +398,15 @@ def attach_pit_style_metrics(
             px = prices[["stock_code", "trade_date", "close"]].copy()
             px["trade_date"] = pd.to_datetime(px["trade_date"], errors="coerce")
             px["close"] = pd.to_numeric(px["close"], errors="coerce")
-            px = px.sort_values(["stock_code", "trade_date"])
+            px = px.sort_values(["stock_code", "trade_date"]).drop_duplicates(
+                subset=["stock_code", "trade_date"], keep="last"
+            )
             px["_ret"] = px.groupby("stock_code")["close"].pct_change()
             px["vol20"] = (
                 px.groupby("stock_code")["_ret"]
                 .transform(lambda s: s.rolling(20, min_periods=20).std(ddof=1) * math.sqrt(252.0))
             )
-            vol_frame = px[["stock_code", "trade_date", "vol20"]].drop_duplicates(
-                subset=["stock_code", "trade_date"], keep="last"
-            )
+            vol_frame = px[["stock_code", "trade_date", "vol20"]]
             out = out.merge(
                 vol_frame,
                 on=["stock_code", "trade_date"],

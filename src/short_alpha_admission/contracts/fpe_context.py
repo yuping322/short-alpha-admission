@@ -71,9 +71,14 @@ def export_strategy_runtime_context(
         raise ValueError("strategy_ids must contain at least one strategy_id")
 
     regime_raw = _load_regime_snapshot(regime_snapshot)
-    regime_id = regime_raw.get("regime_id") or regime_raw.get("status")
+    raw_regime_id = regime_raw.get("regime_id")
+    if raw_regime_id is None or not str(raw_regime_id).strip():
+        raw_regime_id = regime_raw.get("status")
+    regime_id = str(raw_regime_id).strip() if raw_regime_id is not None and str(raw_regime_id).strip() else None
     regime_conf = regime_raw.get("confidence")
     if regime_conf is not None:
+        if isinstance(regime_conf, bool):
+            raise ValueError(f"regime confidence must be numeric in [0, 1], got {regime_conf!r}")
         regime_conf = float(regime_conf)
         if not math.isfinite(regime_conf) or not (0.0 <= regime_conf <= 1.0):
             raise ValueError(f"regime confidence must be in [0, 1], got {regime_conf}")
@@ -88,15 +93,32 @@ def export_strategy_runtime_context(
             if not sid:
                 continue
             enabled_val = row.get("enabled", True)
-            enabled = (
-                enabled_val.strip().lower() not in {"false", "0", "no"}
-                if isinstance(enabled_val, str)
-                else bool(enabled_val)
-            )
+            if enabled_val is None or (isinstance(enabled_val, float) and math.isnan(enabled_val)):
+                raise ValueError(f"activation enabled flag for {sid} is missing/NaN")
+            if isinstance(enabled_val, bool):
+                enabled = enabled_val
+            elif isinstance(enabled_val, str):
+                norm_flag = enabled_val.strip().lower()
+                if norm_flag in {"true", "1", "yes"}:
+                    enabled = True
+                elif norm_flag in {"false", "0", "no"}:
+                    enabled = False
+                else:
+                    raise ValueError(f"unsupported activation enabled flag for {sid}: {enabled_val!r}")
+            elif isinstance(enabled_val, (int, float)) and enabled_val in (0, 1):
+                enabled = bool(enabled_val)
+            else:
+                raise ValueError(f"unsupported activation enabled flag for {sid}: {enabled_val!r}")
+
             raw_mult = row.get("weight_multiplier", 1.0)
-            mult = 0.0 if not enabled else float(raw_mult)
-            if not math.isfinite(mult) or mult < 0.0 or mult > 1.0:
-                raise ValueError(f"activation weight_multiplier for {sid} must be in [0, 1], got {mult}")
+            if not enabled:
+                mult = 0.0
+            else:
+                if isinstance(raw_mult, bool) or raw_mult is None:
+                    raise ValueError(f"activation weight_multiplier for {sid} must be numeric in [0, 1]")
+                mult = float(raw_mult)
+                if not math.isfinite(mult) or mult < 0.0 or mult > 1.0:
+                    raise ValueError(f"activation weight_multiplier for {sid} must be in [0, 1], got {mult}")
             reasons: list[str] = []
             raw_reason = row.get("reason_codes")
             if raw_reason is not None and not pd.isna(raw_reason):
@@ -108,12 +130,18 @@ def export_strategy_runtime_context(
             activation_map[sid] = (mult, reasons)
 
     deg_map = degradation_scores or {}
+    unknown_deg = sorted(set(str(k).strip() for k in deg_map) - set(ordered_ids))
+    if unknown_deg:
+        raise ValueError(f"degradation_scores contains unknown strategy_id(s): {unknown_deg}")
     extra_reasons = reason_codes_by_strategy or {}
 
     strategy_rows: list[dict[str, Any]] = []
     for sid in ordered_ids:
         regime_mult, reasons = activation_map.get(sid, (1.0, []))
-        deg_val = float(deg_map.get(sid, 0.0))
+        raw_deg = deg_map.get(sid, 0.0)
+        if isinstance(raw_deg, bool) or raw_deg is None:
+            raise ValueError(f"degradation_score for {sid} must be numeric in [0, 1], got {raw_deg!r}")
+        deg_val = float(raw_deg)
         if not math.isfinite(deg_val) or not (0.0 <= deg_val <= 1.0):
             raise ValueError(f"degradation_score for {sid} must be in [0, 1], got {deg_val}")
         combined_reasons = list(reasons)

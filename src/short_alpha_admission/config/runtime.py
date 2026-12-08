@@ -406,15 +406,22 @@ def _parse_style_bucket_limits(raw: Any) -> tuple[StyleBucketLimit, ...]:
         bucket_id = str(item.get("bucket_id", "")).strip()
         metric = str(item.get("metric", "")).strip()
         operator = str(item.get("operator", "")).strip()
-        if "threshold" not in item or "max_weight" not in item:
-            raise ValueError(f"style bucket {bucket_id!r} requires threshold and max_weight")
+        raw_threshold = item.get("threshold")
+        raw_max_weight = item.get("max_weight")
+        if (
+            raw_threshold is None
+            or raw_max_weight is None
+            or isinstance(raw_threshold, bool)
+            or isinstance(raw_max_weight, bool)
+        ):
+            raise ValueError(f"style bucket {bucket_id!r} requires numeric threshold and max_weight")
         limits.append(
             StyleBucketLimit(
                 bucket_id=bucket_id,
                 metric=metric,
                 operator=operator,
-                threshold=float(item["threshold"]),
-                max_weight=float(item["max_weight"]),
+                threshold=float(raw_threshold),
+                max_weight=float(raw_max_weight),
             )
         )
     return tuple(limits)

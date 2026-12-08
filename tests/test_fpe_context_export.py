@@ -67,6 +67,26 @@ def test_export_strategy_runtime_context_from_regime_and_activation(tmp_path: Pa
     assert by_id["core_c"]["regime_multiplier"] == pytest.approx(1.0)
 
 
+def test_export_strategy_runtime_context_fails_closed_on_bad_inputs() -> None:
+    with pytest.raises(ValueError, match="missing/NaN"):
+        export_strategy_runtime_context(
+            strategy_ids=["micro_a"],
+            as_of="2026-09-02T15:00:00+08:00",
+            known_at="2026-09-02T17:00:00+08:00",
+            activation_plan=pd.DataFrame([
+                {"strategy_id": "micro_a", "enabled": float("nan"), "weight_multiplier": 0.5}
+            ]),
+        )
+    with pytest.raises(ValueError, match="unknown strategy_id"):
+        export_strategy_runtime_context(
+            strategy_ids=["micro_a"],
+            as_of="2026-09-02T15:00:00+08:00",
+            known_at="2026-09-02T17:00:00+08:00",
+            degradation_scores={"typo_strategy": 1.0},
+        )
+
+
+
 def test_scheme_a_end_to_end_saa_to_fpe_to_saa_style_projection(tmp_path: Path) -> None:
     """Phase 3 cross-repo integration: SAA exports strategy_runtime_context ->
     FPE optimizes STRATEGY_BUDGET with regime/degradation/style-group caps and

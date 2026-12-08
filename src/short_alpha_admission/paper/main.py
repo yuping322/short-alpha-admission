@@ -1444,15 +1444,25 @@ def run_paper_daily(
     if signal_frames:
         merged_signals = pd.concat(signal_frames, ignore_index=True)
         if config.portfolio_risk.max_industry_weight is not None:
-            risk_input = merged_signals.rename(columns={"signal_date": "trade_date"})
+            saved_trade_date = merged_signals["trade_date"].copy() if "trade_date" in merged_signals.columns else None
+            risk_input = merged_signals.drop(columns=["trade_date"], errors="ignore").rename(
+                columns={"signal_date": "trade_date"}
+            )
             risk_input = attach_pit_industry(risk_input, provider)
             merged_signals = risk_input.rename(columns={"trade_date": "signal_date"})
+            if saved_trade_date is not None:
+                merged_signals["trade_date"] = saved_trade_date
         if config.portfolio_risk.style_bucket_limits:
-            style_input = merged_signals.rename(columns={"signal_date": "trade_date"})
+            saved_trade_date = merged_signals["trade_date"].copy() if "trade_date" in merged_signals.columns else None
+            style_input = merged_signals.drop(columns=["trade_date"], errors="ignore").rename(
+                columns={"signal_date": "trade_date"}
+            )
             style_input = attach_pit_style_metrics(
                 style_input, provider, config.portfolio_risk.style_bucket_limits
             )
             merged_signals = style_input.rename(columns={"trade_date": "signal_date"})
+            if saved_trade_date is not None:
+                merged_signals["trade_date"] = saved_trade_date
         # Holdings from sleeves that are NOT actively signaling today (e.g.
         # winding-down de-allocated sleeves) still occupy account risk budget.
         # Sleeves actively emitting today's target book are rebalanced via netted
