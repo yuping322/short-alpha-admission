@@ -2,8 +2,8 @@ name: Daily Paper Simulation (live_low_turnover_v1)
 
 on:
   schedule:
-    # UTC 08:30 Mon-Fri == Asia/Shanghai 16:30 Mon-Fri (after Tushare daily_basic & option_pcr land)
-    - cron: '30 8 * * 1-5'
+    # UTC 12:15 Mon-Fri == Asia/Shanghai 20:15 Mon-Fri (clears SAA's 20:00 T_AFTER_CLOSE_POLICY cutoff)
+    - cron: '15 12 * * 1-5'
   workflow_dispatch:
     inputs:
       trade_date:
@@ -25,6 +25,9 @@ on:
 concurrency:
   group: daily-paper-live-low-turnover
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   daily-paper:
@@ -81,6 +84,21 @@ jobs:
           key: saa-paper-state-v1-${{ github.run_id }}
           restore-keys: |
             saa-paper-state-v1-
+
+      - name: Cold-start seed restore from private release (if data cache is empty)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f data/source_publish_times.json ]; then
+            if gh release view data-seed-v1 -R "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "Restoring initial PIT market data snapshot from private release data-seed-v1..."
+              gh release download data-seed-v1 -R "${{ github.repository }}" -p "saa_data_seed.tar.gz" -D /tmp --clobber
+              tar -xzf /tmp/saa_data_seed.tar.gz -C .
+              rm -f /tmp/saa_data_seed.tar.gz
+            else
+              echo "No data-seed-v1 release found; proceeding with fresh Tushare bootstrap."
+            fi
+          fi
 
       - name: Run daily incremental refresh and live_low_turnover_v1 paper simulation
         env:

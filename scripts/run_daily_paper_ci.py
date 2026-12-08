@@ -84,6 +84,40 @@ def check_a_share_trading_day(
     return True, "工作日（未命中本地交易日历，按交易日继续）"
 
 
+def ensure_trade_calendar_bootstrapped(data_root: Path, *, end_year: int = 2027) -> Path:
+    """Ensure ``data/tushare/trade_cal/all.parquet`` exists before running ``run_refresh``."""
+    cal_path = data_root / "tushare" / "trade_cal" / "all.parquet"
+    if cal_path.is_file():
+        return cal_path
+    token = os.environ.get("TUSHARE_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError(f"trade calendar missing ({cal_path}) and TUSHARE_TOKEN is not set")
+    import tushare as ts_sdk
+
+    pro = ts_sdk.pro_api(token, timeout=60)
+    raw = pro.trade_cal(
+        exchange="SSE",
+        start_date="20180101",
+        end_date=f"{end_year}1231",
+        fields="exchange,cal_date,is_open,pretrade_date",
+    )
+    if raw is None or raw.empty:
+        raise RuntimeError("Tushare trade_cal returned empty response during cold-start bootstrap")
+    frame = pd.DataFrame({
+        "exchange": raw["exchange"].astype(str),
+        "trade_date": pd.to_datetime(raw["cal_date"], format="%Y%m%d", errors="coerce").dt.strftime("%Y-%m-%d"),
+        "is_open": pd.to_numeric(raw["is_open"], errors="coerce").fillna(0).astype("int64"),
+        "pretrade_date": pd.to_datetime(raw["pretrade_date"], format="%Y%m%d", errors="coerce").dt.strftime(
+            "%Y-%m-%d"
+        ),
+    }).dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
+    cal_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cal_path.with_suffix(".parquet.writing")
+    frame.to_parquet(tmp, index=False)
+    os.replace(tmp, cal_path)
+    return cal_path
+
+
 def is_first_trading_day_of_month(trade_date: str, data_root: Path) -> bool:
     cal_path = data_root / "tushare" / "trade_cal" / "all.parquet"
     ts = pd.Timestamp(trade_date)
@@ -356,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
             print(err_msg, file=sys.stderr)
             _write_step_summary(err_msg)
             return 2
+        ensure_trade_calendar_bootstrapped(app.paths.data_root)
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
         refresh_status = str(refresh_res.get("status", "UNKNOWN"))
         print(json.dumps({"stage": "data_refresh", "status": refresh_status, "trade_date": trade_date}, ensure_ascii=False))
