@@ -15,7 +15,7 @@ WARMUP = "20230901"
 POOLS = {"000300.SH": ("H00300.CSI", 300), "000905.SH": ("H00905.CSI", 500)}
 SMALL = "H00852.CSI"
 DIRECTIONS = ("dividend_fcf_lowvol", "earnings_quality", "sw1_pv_value")
-SECTOR_SCORE_MODES = {"sw1_pv_value", "sw1_value_lowvol"}
+SECTOR_SCORE_MODES = {"sw1_pv_value", "sw1_value_lowvol", "sw1_profitability_investment"}
 REVIEW_SESSIONS = 20
 MAX_HOLD_SESSIONS = 40
 ONE_WAY_COST = 0.002  # Includes brokerage, tax and a slippage allowance
@@ -159,9 +159,13 @@ def add_industry(root: Path, panel: pd.DataFrame) -> pd.DataFrame:
     return frame.merge(matches.loc[~overlaps], how="left", on=DAY, validate="one_to_one")
 
 
-def financial_vintages(root: Path, symbols: set[str]) -> dict[str, pd.DataFrame]:
+def financial_vintages(
+    root: Path,
+    symbols: set[str],
+    fields_by_table: dict[str, tuple[str, ...]] | None = None,
+) -> dict[str, pd.DataFrame]:
     result = {}
-    for table, fields in FIN_FIELDS.items():
+    for table, fields in (fields_by_table or FIN_FIELDS).items():
         raw = pd.concat([pd.read_parquet(p) for p in sorted((root / table).glob("*.parquet"))])
         raw = raw.loc[raw.ts_code.isin(symbols) & raw.report_type.eq("1")].copy()
         raw = raw.dropna(subset=["ann_date", "f_ann_date", "end_date"])
@@ -225,6 +229,34 @@ def fin_snapshot(vintages: dict[str, pd.DataFrame], day: str) -> pd.DataFrame:
     ])
 
 
+def profitability_snapshot(vintages: dict[str, pd.DataFrame], day: str) -> pd.DataFrame:
+    """Use latest as-announced, consolidated earnings and asset values."""
+    frames = {}
+    for table, frame in vintages.items():
+        cut = frame.loc[frame.known_date.lt(day)].drop_duplicates(["ts_code", "end_date"], keep="last").copy()
+        cut["quarter"] = pd.PeriodIndex(pd.to_datetime(cut.end_date, format="%Y%m%d"), freq="Q")
+        frames[table] = cut.set_index(["ts_code", "quarter"])
+    asset = frames["balancesheet_vip"].total_assets
+    earnings = frames["income_vip"].revenue - frames["income_vip"].oper_cost
+    joint = asset.dropna().to_frame().join(earnings.dropna().rename("profit"), how="inner")
+    freshest = joint.sort_index().groupby(level="ts_code").tail(1)
+    rows = []
+    for (symbol, quarter), current in freshest.iterrows():
+        if (pd.Timestamp(day) - quarter.end_time).days > 180 or current.total_assets <= 0:
+            continue
+        prior_assets = asset.get((symbol, quarter - 4), np.nan)
+        if not np.isfinite(prior_assets) or prior_assets <= 0:
+            continue
+        gross_profit = current.profit
+        if quarter.quarter != 4:
+            previous_q4 = quarter - quarter.quarter
+            gross_profit += earnings.get((symbol, previous_q4), np.nan)
+            gross_profit -= earnings.get((symbol, quarter - 4), np.nan)
+        if np.isfinite(gross_profit):
+            rows.append((symbol, gross_profit / current.total_assets, 1 - current.total_assets / prior_assets))
+    return pd.DataFrame(rows, columns=["ts_code", "gross_profitability", "negative_asset_growth"])
+
+
 def standardized(values: pd.Series) -> pd.Series:
     clipped = values.clip(values.quantile(0.02), values.quantile(0.98))
     scale = clipped.std(ddof=0)
@@ -245,15 +277,19 @@ def score_candidates(pool: pd.DataFrame, mode: str) -> pd.DataFrame:
         data = data.dropna(subset=factors)
         data["score"] = data[factors].rank(pct=True).mean(axis=1)
     else:
-        data["earnings_yield"] = 1 / data.pe_ttm.where(data.pe_ttm.gt(0))
-        data["book_yield"] = 1 / data.pb.where(data.pb.gt(0))
-        factors = ["earnings_yield", "book_yield"]
-        if mode == "sw1_pv_value":
-            data["calm_volume"] = -np.log(data.amount_ratio.where(data.amount_ratio.gt(0)))
-            factors = ["return_60_skip5", "calm_volume", *factors]
+        if mode == "sw1_profitability_investment":
+            data = data.loc[~data.l1_code.isin(EXCLUDED_FINANCIAL)].copy()
+            factors = ["gross_profitability", "negative_asset_growth"]
         else:
-            data["low_vol"] = -data.vol_60
-            factors.append("low_vol")
+            data["earnings_yield"] = 1 / data.pe_ttm.where(data.pe_ttm.gt(0))
+            data["book_yield"] = 1 / data.pb.where(data.pb.gt(0))
+            factors = ["earnings_yield", "book_yield"]
+            if mode == "sw1_pv_value":
+                data["calm_volume"] = -np.log(data.amount_ratio.where(data.amount_ratio.gt(0)))
+                factors = ["return_60_skip5", "calm_volume", *factors]
+            else:
+                data["low_vol"] = -data.vol_60
+                factors.append("low_vol")
         data = data.dropna(subset=factors)
         grouped = data.groupby("l1_code", observed=True)
         data = data.loc[grouped.ts_code.transform("size").ge(3)].copy()
@@ -262,7 +298,10 @@ def score_candidates(pool: pd.DataFrame, mode: str) -> pd.DataFrame:
     return data.dropna(subset=["score"]).sort_values(["score", "ts_code"], ascending=[False, True])
 
 
-def targets_at_review(scored: pd.DataFrame, index_rows: pd.DataFrame, held: pd.Series, mode: str) -> dict:
+def targets_at_review(
+    scored: pd.DataFrame, index_rows: pd.DataFrame, held: pd.Series, mode: str,
+    *, sector_selection_share: float = .20,
+) -> dict:
     def buffer(group: pd.DataFrame, count: int) -> list[str]:
         ranks = group.ts_code.to_list()
         keep = [symbol for symbol in ranks[:2 * count] if symbol in held.index][:count]
@@ -276,7 +315,7 @@ def targets_at_review(scored: pd.DataFrame, index_rows: pd.DataFrame, held: pd.S
     result = {}
     for code, group in scored.groupby("l1_code", sort=True):
         sector_count = counts[code]
-        count = int(np.ceil(0.20 * sector_count))
+        count = int(np.ceil(sector_selection_share * sector_count))
         # Industry budget uses PIT equal-member index weights, capped at 15%.
         # Unrepresented or capped weight stays in cash.
         weight = min(sector_count / len(index_rows), 0.15) / count
@@ -292,6 +331,7 @@ class PortfolioTarget:
     equity_weight: float
     rolling_turnover_limit: float
     max_hold_sessions: int = MAX_HOLD_SESSIONS
+    stagger_cohorts: bool = False
 
     def __post_init__(self) -> None:
         if not 0 < self.equity_weight <= 1 or self.rolling_turnover_limit <= 0:
@@ -300,6 +340,10 @@ class PortfolioTarget:
             raise ValueError("ETF requires a positive allocation")
         if self.max_hold_sessions < REVIEW_SESSIONS or self.max_hold_sessions % REVIEW_SESSIONS:
             raise ValueError("The holding limit must be a positive multiple of the review period")
+        if self.stagger_cohorts and (
+            self.max_hold_sessions != 2 * REVIEW_SESSIONS or self.reference_etf is not None
+        ):
+            raise ValueError("Staggered stock cohorts need a two-review holding period and no ETF target")
 
 
 def replay(
@@ -324,6 +368,7 @@ def replay(
     turnover_history: list[float] = []
     etf = portfolio.reference_etf if portfolio else None
     max_hold_sessions = portfolio.max_hold_sessions if portfolio else MAX_HOLD_SESSIONS
+    stagger_cohorts = bool(portfolio and portfolio.stagger_cohorts)
     entries: dict[str, int] = {}
     for i, day in enumerate(sessions):
         review_day = i - review_offset
@@ -341,9 +386,13 @@ def replay(
         trade = pd.Series(dtype=float)
         if review_day >= 0 and review_day % REVIEW_SESSIONS == 1:
             pending_exits |= {symbol for symbol, entry in entries.items() if symbol != etf and i - entry >= max_hold_sessions}
-            pending_exits |= set(held.index) - target.keys()
             desired = pd.Series(target, dtype=float) * mark
-            trade = desired.sub(held, fill_value=0)
+            if stagger_cohorts:
+                # A new cohort has no intentional intersection with live security inventory.
+                trade = desired.loc[~desired.index.isin(held.index)]
+            else:
+                pending_exits |= set(held.index) - target.keys()
+                trade = desired.sub(held, fill_value=0)
             trade.loc[~trade.index.isin(members | {etf}) & trade.gt(0)] = 0
         if pending_exits:
             forced = held.reindex(sorted(pending_exits)).dropna()
@@ -396,11 +445,15 @@ def replay(
             )
             scored = score_candidates(score_input, mode)
             expiring = {symbol for symbol, entry in entries.items() if i + 1 - entry >= max_hold_sessions}
-            scored = scored.loc[~scored.ts_code.isin(expiring | pending_exits)]
-            target = targets_at_review(scored, index_rows, held, mode)
+            unavailable = (set(held.index) if stagger_cohorts else expiring) | pending_exits
+            scored = scored.loc[~scored.ts_code.isin(unavailable)]
+            target = targets_at_review(
+                scored, index_rows, held, mode, sector_selection_share=.10 if stagger_cohorts else .20,
+            )
             daily_rows[-1] += (len(scored), len(target))
             if portfolio:
-                target = {symbol: weight * portfolio.equity_weight for symbol, weight in target.items()}
+                tranche_weight = portfolio.equity_weight / 2 if stagger_cohorts else portfolio.equity_weight
+                target = {symbol: weight * tranche_weight for symbol, weight in target.items()}
                 if etf:
                     target[etf] = 1 - portfolio.equity_weight
         else:

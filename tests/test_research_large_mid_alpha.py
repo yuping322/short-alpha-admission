@@ -146,3 +146,45 @@ def test_open_entry_captures_only_the_intraday_return_on_entry_day():
     }, index=pd.Index(dates, name="trade_date"))
     daily, _, _ = replay(pool, market, dates, DIRECTIONS[0], None, fee=0, entry_model="next_open")
     assert daily.net_return.to_list() == pytest.approx([0, .10, -.031])
+
+
+def test_staggered_positions_neither_rebuy_expiring_names_nor_trim_live_cohorts():
+    dates = pd.bdate_range("2024-03-01", periods=42).strftime("%Y%m%d").tolist()
+    symbols = ["600001.SH", "600002.SH", "600003.SH"]
+    keys = pd.MultiIndex.from_product([dates, symbols], names=["trade_date", "ts_code"])
+    market = pd.DataFrame({
+        "st": False, "can_sell": True, "can_buy": True, "price_factor": 1.0,
+        "amount": 2_000_000, "prev_amount_20": 2_000_000_000.0,
+    }, index=keys)
+    pool = pd.DataFrame({
+        "eligible": True, "amount_20": 1_000_000_000, "l1_code": "801010.SI",
+        "l1_name": "农林牧渔", "total_mv": 1_000_000,
+        "pe_ttm": [10, 15, 20] * len(dates), "pb": [1, 1.5, 2] * len(dates),
+        "amount_ratio": [.8, .9, 1] * len(dates), "return_60_skip5": [.2, .1, .0] * len(dates),
+    }, index=keys).reset_index().set_index("trade_date")
+    cfg = research.PortfolioTarget(None, .85, 6.0, stagger_cohorts=True)
+    _, trades, positions = replay(pool, market, dates, DIRECTIONS[2], None, .002, cfg)
+    assert positions.loc[positions.trade_date.eq(dates[1]), "ts_code"].tolist() == [symbols[0]]
+    assert set(positions.loc[positions.trade_date.eq(dates[21]), "ts_code"]) == set(symbols[:2])
+    fills = trades.loc[trades.trade_date.eq(dates[41])].set_index("ts_code")
+    assert fills.sold.loc[symbols[0]] > 0
+    assert fills.bought.loc[symbols[2]] > 0
+    assert symbols[1] not in fills.index
+
+
+def test_ttm_profitability_uses_disclosed_same_quarter_comparator():
+    symbol = "600001.SH"
+    income = pd.DataFrame({
+        "ts_code": symbol, "end_date": ["20230331", "20231231", "20240331", "20240331"],
+        "known_date": ["20230425", "20240401", "20240425", "20240426"],
+        "revenue": [80, 420, 100, 200], "oper_cost": [50, 290, 60, 60],
+    })
+    assets = pd.DataFrame({
+        "ts_code": symbol, "end_date": ["20230331", "20240331"],
+        "known_date": ["20230425", "20240425"], "total_assets": [200, 250],
+    })
+    before = research.profitability_snapshot({"income_vip": income, "balancesheet_vip": assets}, "20240426")
+    assert before.gross_profitability.iloc[0] == pytest.approx((40 + 130 - 30) / 250)
+    assert before.negative_asset_growth.iloc[0] == pytest.approx(-.25)
+    after = research.profitability_snapshot({"income_vip": income, "balancesheet_vip": assets}, "20240429")
+    assert after.gross_profitability.iloc[0] == pytest.approx((140 + 130 - 30) / 250)
