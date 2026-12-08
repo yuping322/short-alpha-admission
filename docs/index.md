@@ -68,6 +68,7 @@
 - [研究完成矩阵](research/RESEARCH_COMPLETION_MATRIX.md)
 - [研究证据备忘录](research/RESEARCH_EVIDENCE_MEMO_20260718.md)
 - [A 股事件狙击与底仓分钟执行复核](research/EVENT_SNIPERS_AND_INTRADAY_EXECUTION_20261208.md)
+- [SAA 候选策略复核](research/SAA_CANDIDATE_REVIEW_20261208.md)
 - [A 股低频事件策略扩展](research/EVENT_EXPANSION_20261208.md)
 
 ### 计划与历史
