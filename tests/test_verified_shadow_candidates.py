@@ -61,11 +61,14 @@ def test_verified_shadow_strategies_registered_and_card_valid() -> None:
     ]
     cfg = run_config("live_low_turnover_v1", project_root=PROJECT_ROOT)
     by_id = {a.strategy_id: a for a in cfg.allocations}
-    for sid in ("sniper_panic_pcr_breadth_v1", "csi500_ind_pv_val_20d_v1"):
+    expected_weights = {
+        "sniper_panic_pcr_breadth_v1": 0.07,
+        "csi500_ind_pv_val_20d_v1": 0.05,
+    }
+    for sid, expected_w in expected_weights.items():
         assert sid in by_id
-        assert by_id[sid].allocation == pytest.approx(0.0)
+        assert by_id[sid].allocation == pytest.approx(expected_w)
         assert by_id[sid].enabled is True
-        assert by_id[sid].observe_when_zero is True
 
 
 def test_sniper_panic_pcr_breadth_sparse_safe_weighting_and_lagged_pcr() -> None:

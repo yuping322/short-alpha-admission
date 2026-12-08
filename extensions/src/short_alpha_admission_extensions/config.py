@@ -107,75 +107,76 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return deepcopy(_FORMAL_STRATEGIES)
     if profile_id == "live_low_turnover_v1":
         return [
-            # Active 10-engine diversified core (total 70% + 30% cash):
-            # - Every single sleeve capped at <=10% (5%-10%) so no single strategy
+            # Active 12-engine diversified core (total 70% + 30% cash):
+            # - Every single sleeve capped at <=9% (4%-9%) so no single strategy
             #   failure can trigger a large portfolio drawdown.
             # - Strictly respects every strategy card's max_portfolio_weight cap.
-            # - Spans 9 distinct economic families across price, valuation, earnings
+            # - Spans 11 distinct economic families across price, valuation, earnings
             #   surprise (SUE/PEAD), macro timing, industry rotation, moneyflow,
-            #   behavioral disposition (CGO), and panic events (mean alpha corr +0.28).
+            #   behavioral disposition (CGO), panic events, PCR/breadth sniper,
+            #   and CSI500 industry-neutral PV/value.
             {
                 "strategy_id": "val_lowvol_liquid_20d_v1",
                 "version": "v1",
-                "allocation": 0.10,
+                "allocation": 0.09,
                 "enabled": True,
                 "family_id": "low_turnover_value_lowvol",
             },
             {
+                "strategy_id": "sniper_panic_pcr_breadth_v1",
+                "version": "v1",
+                "allocation": 0.07,
+                "enabled": True,
+                "family_id": "sniper_panic_event",
+            },
+            {
                 "strategy_id": "sue_pead_v1",
                 "version": "v1",
-                "allocation": 0.09,
+                "allocation": 0.07,
                 "enabled": True,
                 "family_id": "earnings_surprise",
             },
             {
                 "strategy_id": "regime_continuous_allocation_v1",
                 "version": "v1",
-                "allocation": 0.09,
+                "allocation": 0.07,
                 "enabled": True,
                 "family_id": "regime_timing",
             },
             {
                 "strategy_id": "industry_composite_rotation_v1",
                 "version": "v1",
-                "allocation": 0.08,
+                "allocation": 0.06,
                 "enabled": True,
                 "family_id": "industry_rotation",
             },
             {
                 "strategy_id": "small_val_lowvol_rev_20d_v1",
                 "version": "v1",
-                "allocation": 0.07,
+                "allocation": 0.06,
                 "enabled": True,
                 "family_id": "small_cap_low_turnover",
             },
             {
+                "strategy_id": "csi500_ind_pv_val_20d_v1",
+                "version": "v1",
+                "allocation": 0.05,
+                "enabled": True,
+                "family_id": "csi500_industry_neutral_pv_value",
+            },
+            {
                 "strategy_id": "pead_profit_gap_v1",
                 "version": "v1",
-                "allocation": 0.06,
+                "allocation": 0.05,
                 "enabled": True,
                 "family_id": "pead_event",
             },
             {
                 "strategy_id": "structure_repair_d15",
                 "version": "v1",
-                "allocation": 0.06,
+                "allocation": 0.05,
                 "enabled": True,
                 "family_id": "moneyflow_repair",
-            },
-            {
-                "strategy_id": "regime_timing_sleeve_v1",
-                "version": "v1",
-                "allocation": 0.05,
-                "enabled": True,
-                "family_id": "regime_timing",
-            },
-            {
-                "strategy_id": "cgo_disposition_v1_d15",
-                "version": "v1",
-                "allocation": 0.05,
-                "enabled": True,
-                "family_id": "cgo_disposition",
             },
             {
                 "strategy_id": "panic_rebound_v1",
@@ -183,6 +184,20 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "allocation": 0.05,
                 "enabled": True,
                 "family_id": "panic_rebound",
+            },
+            {
+                "strategy_id": "regime_timing_sleeve_v1",
+                "version": "v1",
+                "allocation": 0.04,
+                "enabled": True,
+                "family_id": "regime_timing",
+            },
+            {
+                "strategy_id": "cgo_disposition_v1_d15",
+                "version": "v1",
+                "allocation": 0.04,
+                "enabled": True,
+                "family_id": "cgo_disposition",
             },
             # Long-term valuable shadow reserve (observe_when_zero=True):
             # Preserved and tracked daily for rotation/promotion across regimes.
@@ -209,22 +224,6 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "enabled": True,
                 "observe_when_zero": True,
                 "family_id": "industry_reversal",
-            },
-            {
-                "strategy_id": "sniper_panic_pcr_breadth_v1",
-                "version": "v1",
-                "allocation": 0.0,
-                "enabled": True,
-                "observe_when_zero": True,
-                "family_id": "sniper_panic_event",
-            },
-            {
-                "strategy_id": "csi500_ind_pv_val_20d_v1",
-                "version": "v1",
-                "allocation": 0.0,
-                "enabled": True,
-                "observe_when_zero": True,
-                "family_id": "csi500_industry_neutral_pv_value",
             },
         ]
     if profile_id != "unified_portfolio_v1":

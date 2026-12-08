@@ -2,7 +2,7 @@ schema_version: strategy_card/1.1
 strategy_id: sniper_panic_pcr_breadth_v1
 version: v1
 display_name: 恐慌PCR宽度狙击（低频5日）
-status: research
+status: candidate
 hypothesis:
   economic_logic: 全市场出现恐慌性洗盘（50ETF期权PCR突破严格滞后60日极值伴随大盘转弱，或全市场20日均线宽度跌破18%且中证1000五日跌幅>=4%）时，流动性充裕且基本面盈利（EP>0、PIT ROE>0）的超跌低波股遭遇无差别错杀，随后5个交易日呈现高胜率均值回复。平时约76%交易日空仓不交摩擦学费，只在极端恐慌日出手。
   expected_edge: 2024-03至2026-12严格逐笔A股回放（100股、最低5元佣金、历史印花税、涨跌停停牌拦截、滞后PCR窗口、单票<=1.5%）净收益+44.5%（夏普+1.21，回撤-7.6%，2024/2025/2026三年全正，胜率60%）；25bp压力滑点+35.0%（夏普+1.00）；严格SAA apply_execution+daily_pnl(netted) 20bp/35bp下净收益+35.0%/+26.1%，与现有10引擎最大残差相关仅+0.34。
