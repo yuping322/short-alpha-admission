@@ -1,6 +1,6 @@
 """CSI 500 Industry-Neutral Low-Turnover Price-Volume + Value strategy (v1).
 
-Promoted from ``docs/research/LARGE_MID_LOW_TURNOVER_ALPHA_20261208.md``
+Promoted from ``docs/archive/research/LARGE_MID_LOW_TURNOVER_ALPHA_20261208.md``
 (commit ``53634d6``) after resolving the single turnover blocker identified
 in that study: removing the forced 40-day liquidation rule and allowing
 rank-buffered continuation (``exit_mult = 2.5``) on 20-session reviews.

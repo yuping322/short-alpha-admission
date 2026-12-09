@@ -2,9 +2,7 @@
 
 ## 当前边界
 
-系统只有一个可写组合盘：Python preset 与 Book ID 均为 `unified_portfolio_v1`。FPE 负责输出策略预算层的 `portfolio_release/1.0`，外部人工审批流程输出与其文件 hash 绑定的 `portfolio_release_approval/1.0`。SAA 只消费已批准合同，不生成审批、不改变 release 权重，也不路由真实券商订单。
-
-旧 Formal/Candidate Python Book 和 standalone Book 在 cutover 时关闭，未成交订单记为取消；旧持仓、NAV 和 pending order 不迁入新 Book。历史 Session 与 Review 只读保留，复核页必须显示 cutover 边界，禁止把新旧净值拼接成连续曲线。
+可写 Book、release 合同和 cutover 规则见 [当前状态](CURRENT_STATE.md)。下面只写调用方式。
 
 ## 唯一日常入口
 

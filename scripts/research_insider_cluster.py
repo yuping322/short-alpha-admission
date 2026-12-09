@@ -222,7 +222,7 @@ def _stats(returns: pd.Series) -> dict[str, float]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path("var/insider"))
-    parser.add_argument("--docs", type=Path, default=Path("docs/research/INSIDER_CLUSTER_VALUE.md"))
+    parser.add_argument("--docs", type=Path, default=Path("docs/archive/research/INSIDER_CLUSTER_VALUE.md"))
     parser.add_argument("--start", default="2019-01-01")
     parser.add_argument("--end", default="2026-12-08")
     args = parser.parse_args()

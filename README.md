@@ -2,7 +2,7 @@
 
 本项目负责把外部已经冻结的研究策略转换成可审计、可执行的系统输入：统一 Strategy Card、PIT 数据约束、信号契约、可成交模拟、账户证据和 forward paper 生命周期。这里的“准入”首先表示策略在技术上能够接入系统，不表示系统重新证明策略优秀，也不等于它已经被正式组合选中。
 
-组合 allocation 由独立的 Factor Portfolio Engine 发布，SAA 消费经批准的 Portfolio Release，把各策略目标缩放后按股票合并，并在下单前执行账户级单票、行业和总仓位风险投影。正式盘与候选盘的新运行入口已统一；设计和切换步骤见 [统一组合盘技术改造方案](docs/plans/UNIFIED_PORTFOLIO_TECHNICAL_PLAN.md)。
+组合 allocation 由独立的 Factor Portfolio Engine 发布。SAA 消费经批准的 Portfolio Release，把各策略目标缩放后按股票合并，并在下单前执行账户级单票、行业和总仓位风险投影。现行边界见 [当前状态](docs/operations/CURRENT_STATE.md)，优化器归属见 [组合决策边界](docs/decisions/PORTFOLIO_DECISION_BOUNDARY.md)。
 
 它不是因子挖掘器、通用回测框架或实盘交易系统。项目没有 broker routing；所有订单和成交均为模拟。
 
@@ -55,7 +55,7 @@ export SAA_STATE_ROOT="$PWD/var"
 
 根目录不保留 `run_*.py` 兼容脚本。CLI 直接分发到核心包和扩展包的 `commands/` 模块。
 
-ETF 目标权重子组合的回测、数据与接入方式见 [场内 ETF 跨资产轮动与危机防御](docs/guides/ETF_DEFENSE_RESEARCH.md)。
+ETF 研究命令的参数见 [命令参考](docs/operations/COMMAND_REFERENCE.md)。2026-12-07 的研究数字在归档备忘 [ETF 防御研究](docs/archive/guides/ETF_DEFENSE_RESEARCH.md)。
 
 ## 日常 Forward Paper
 
@@ -96,23 +96,32 @@ GDHS PIT 面板的操作入口为：
 
 ```text
 src/short_alpha_admission/
-  commands/        核心 CLI 命令
-  contracts/       稳定契约
-  config/          配置解析
+  artifacts/        hash、manifest、发布
+  commands/         核心 CLI 命令
+  config/           AppConfig 与运行配置
+  contracts/        状态、策略、信号、portfolio release
+  control/          sleeve allocation
   data/             数据健康与 release
-  execution/        可成交模拟、会计、风险
-  review/           终审与纵向证据
-  paper/            paper book/session
-  plugins/          扩展发现
-  workflows/        admission/preflight 编排
+  etf/              ETF 研究
+  execution/        可成交模拟、会计、风险投影
+  infrastructure/   路径与文件
+  market_data/      provider 协议
+  paper/            paper book、session、账户净额
+  plugins/          扩展发现与命令注册
+  refresh/          刷新编排
+  reporting/        只读报告
+  review/           复核与 decision
+  workflows/        admission、daily、paper、refresh、review
+  cli.py
+  runtime.py
 
 extensions/src/short_alpha_admission_extensions/
-  commands/         扩展拥有的 CLI 命令
   strategies/       策略实现
   data_sources/     具体数据源与刷新实现
-  policies/         regime/activation/rotation policy
+  policies/         regime 与 activation
   integrations/     可选外部集成
-  resources/        唯一的配置、profile、策略卡和迁入证据来源
+  resources/        策略卡与研究资源
+  config.py         Python preset
 ```
 
 核心包不直接拥有具体策略或供应商数据源。新增策略应进入扩展包，并通过 entry point catalog 接入。
@@ -157,21 +166,17 @@ var/short_alpha_review/
 
 | 文档 | 用途 |
 |---|---|
-| [文档索引](docs/index.md) | 文档分类、权威顺序和状态 |
-| [当前状态](docs/operations/CURRENT_STATE.md) | 当前真实能力、可信边界和已知问题 |
-| [Forward Paper 操作](docs/operations/FORWARD_PAPER_TRADING.md) | 正式 paper 日常运行规则 |
-| [项目结构](docs/architecture/PROJECT_STRUCTURE.md) | 目录和产物职责 |
-| [三阶段架构](docs/architecture/THREE_STAGE_ARCHITECTURE.md) | 核心/扩展边界与运行阶段 |
-| [组合决策边界](docs/decisions/PORTFOLIO_DECISION_BOUNDARY.md) | FPE 唯一优化器所有权、SAA 可行性投影与禁止行为 |
-| [策略接入与相似性治理](docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md) | Card 定位、重复策略处理、统一 Alpha 目标架构和26项工作盘点 |
-| [Python 分层](docs/architecture/PYTHON_LAYERING.md) | 依赖方向和模块规则 |
-| [术语表](docs/architecture/GLOSSARY.md) | 项目术语与禁止混用概念 |
-| [策略迁入指南](docs/guides/STRATEGY_IMPORT_GUIDE.md) | 外部候选进入扩展项目的标准流程 |
-| [本地数据契约](docs/guides/LOCAL_TUSHARE_PROVIDER.md) | PIT、单位、主键和数据源规则 |
-| [Schema](schema/) | Strategy Card、signal、PnL、review 和 import package 契约 |
-| [历史文档](docs/archive/) | 已结束的迁移、批次计划和审计记录 |
+| [文档索引](docs/index.md) | 权威顺序 |
+| [当前状态](docs/operations/CURRENT_STATE.md) | 现在能跑什么 |
+| [架构](docs/ARCHITECTURE.md) | 包、运行链、明确没有的能力 |
+| [命令参考](docs/operations/COMMAND_REFERENCE.md) | 参数与默认值 |
+| [Forward Paper](docs/operations/FORWARD_PAPER_TRADING.md) | 日流程与切版 |
+| [组合决策边界](docs/decisions/PORTFOLIO_DECISION_BOUNDARY.md) | FPE 拥有优化器 |
+| [策略迁入](docs/guides/STRATEGY_IMPORT_GUIDE.md) | 外部候选进入扩展包 |
+| [Schema](schema/) | 字段合同 |
+| [历史文档](docs/archive/) | 已归档原文，不作为现行规范 |
 
-权威顺序：当前能力看 `CURRENT_STATE.md`，跨项目组合决策权看 `PORTFOLIO_DECISION_BOUNDARY.md`，字段语义看 `schema/`，运行阶段看 `THREE_STAGE_ARCHITECTURE.md`，策略接入与相似性看 `STRATEGY_ADMISSION_AND_SIMILARITY.md`。旧文档中的 SAA 本地组合优化器方案不得覆盖组合决策边界；`docs/archive/` 只作历史证据，不可作为现行命令或目录规范。
+权威顺序：当前能力看 `CURRENT_STATE.md`，优化器归属看 `PORTFOLIO_DECISION_BOUNDARY.md`，字段看 `schema/`，包和运行链看 `ARCHITECTURE.md`。`docs/archive/` 不覆盖这四项。
 
 ## 开发验证
 

@@ -1,6 +1,6 @@
 # 命令与参数参考
 
-系统只公开五个无二级命令的入口：
+公开命令以 `plugins/commands.py` 为准。五个生产命令没有子命令：
 
 ```text
 short-alpha-admission daily
@@ -10,7 +10,7 @@ short-alpha-admission paper
 short-alpha-admission review
 ```
 
-`run`、旧二级命令以及 `ops/tools` 脚本均不是公开接口。全局只接受 `--help` 和 `--version`；项目、数据与状态目录分别由安装位置、`SAA_PROJECT_ROOT`、`SAA_DATA_ROOT`、`SAA_STATE_ROOT` 解析。
+`etf` 是研究命令，不进入生产调度。子命令是 `fetch`、`backtest`、`import-runs`。`run` 与 `ops/tools` 不是公开接口。全局只接受 `--help` 和 `--version`。项目、数据与状态目录由安装位置和 `SAA_PROJECT_ROOT`、`SAA_DATA_ROOT`、`SAA_STATE_ROOT` 解析。
 
 ## 命令矩阵
 
@@ -21,6 +21,7 @@ short-alpha-admission review
 | `data-refresh` | 按组合依赖补漏，刷新慢速 PIT，发布并验证不可变 release | `--date`、`--profile`、`--set`、`--plan` | `unified_portfolio_v1`；resume、skip、publish、verify 开启 | 单独验证/重建数据，或为指定 preset 预热 |
 | `paper` | 初始化、切版、校验冻结 Book，或补齐应运行 Session | `--date`、`--book`、`--portfolio-release`、`--portfolio-approval`、`--set`、`--plan` | Book/profile 均为 `unified_portfolio_v1`；action=`run_due` | 新 Book 切版、只做检查、或补跑指定日 |
 | `review` | 生成统一的只读复核入口 | `--run-id`、`--book`、`--open`、`--set`、`--plan` | 最近 Daily Manifest 与统一组合 Book；action=`daily` | 指定准入 Run/Book，或生成 packet/baseline 对比 |
+| `etf` | 冻结 ETF 行情、跑防御研究回测，或导入既有 ETF run | `fetch --start --end --output`；`backtest --source --end --output`；`import-runs <runs...> --output` | `backtest` 的 `--start` 默认为 `2020-01-01` | 只用于研究；生产调度不调用 |
 
 `--plan` 只输出 resolved config、配置来源、目标产物与阶段列表，不创建状态目录或写业务数据。`--set path=value` 使用 JSON 标量解析并按强类型校验；未知字段、错误类型和非法 action 会在运行前失败。
 
@@ -30,12 +31,13 @@ short-alpha-admission review
 
 | 配置路径 | 默认值 | 含义与业务价值 | 建议是否覆盖 |
 |---|---:|---|---|
+| `daily.action` | `run` | 唯一合法值就是 `run` | 否 |
 | `daily.portfolio_profile` | `unified_portfolio_v1` | FPE release 对应的唯一运行配置 | 否；切换需新 Book 和审批 |
 | `daily.portfolio_book` | `unified_portfolio_v1` | 统一组合账本 ID | 否；仅 cutover 时改 |
 | `daily.activation_policy` | `forward_holdout_v1` | 冻结的 regime/activation 规则 | 否；需新 Book |
 | `daily.catch_up` | `true` | 补齐遗漏开市日 | 通常不改 |
 | `daily.generate_review` | `true` | Daily 后生成纵向复核 | 可临时关闭；会减少展示产物 |
-| `daily.generate_index` | `true` | 生成每日统一入口页 | 可临时关闭；不改变交易结果 |
+| `daily.generate_index` | `true` | 字段存在；`workflows/daily.py` 不读取它 | 改它不改变日流程 |
 | `admission.profile` | `paper_roster_v1` | 默认准入策略集合 | 可用 `--profile` 选择已登记 preset |
 | `admission.all_scenarios` | `false` | 是否运行全部执行敏感性场景 | 研究复核时可开，日常关闭 |
 | `refresh.action` | `sync` | `sync/verify/publish/rebuild_gdhs/rebuild_fundamentals` | 低频维护时覆盖 |
@@ -49,6 +51,7 @@ short-alpha-admission review
 | `refresh.max_stocks` | `null` | 调试用股票数量上限 | 生产禁止设置 |
 | `refresh.min_free_gib` | `2.0` | 重建前磁盘门禁 | 按部署容量谨慎调整 |
 | `paper.action` | `run_due` | `run_due/init/replay/check/cutover` | 低频 Book 操作时覆盖 |
+| `paper.generate_html` | `false` | 字段存在；paper 工作流不读取它 | 改它不生成报告 |
 | `paper.book_kind` | `FORWARD` | 证据分类与 fail-closed 语义 | 正式统一盘不改 |
 | `paper.history_days` | `800` | 信号计算回看天数 | 策略合同变更才调整 |
 | `paper.paper_slippage_bps` | `5.0` | Paper 成交价额外滑点 | 冻结后禁止覆盖 |
@@ -95,4 +98,12 @@ short-alpha-admission paper --date 2026-09-08 --set paper.action=cutover \
 short-alpha-admission review --open
 ```
 
-状态只允许 `COMPLETE/SKIPPED/DEGRADED/BLOCKED/FAILED`；退出码分别为 `0/0/3/2/1`。
+`baseline_register` 登记准入 run 的身份，`baseline_compare` 与已登记身份比较。`UNCHANGED` 只表示已登记身份未变；`CHANGED` 还要区分策略、代码、配置、数据或执行合同，不能直接称为策略改进。
+
+```bash
+short-alpha-admission review --run-id <run_id> \
+  --set review.action=baseline_register \
+  --set review.baseline_name=<name>
+```
+
+Daily manifest 状态只允许 `COMPLETE/SKIPPED/DEGRADED/BLOCKED/FAILED`，退出码分别为 `0/0/3/2/1`。Admission 使用三阶段状态：`BLOCKED` 退出 2，`FAILED` 退出 3，`NO_DECISION` 退出 4。`data-refresh` 在 `COMPLETE` 或 `SKIPPED` 时退出 0，否则退出 2。

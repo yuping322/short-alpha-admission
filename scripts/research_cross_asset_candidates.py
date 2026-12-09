@@ -539,7 +539,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--snapshot", type=Path, default=Path("var/cross_asset/snapshot"))
     parser.add_argument("--output", type=Path, default=Path("var/cross_asset/run"))
-    parser.add_argument("--docs", type=Path, default=Path("docs/research/CROSS_ASSET_ROTATION_EXPANSION.md"))
+    parser.add_argument("--docs", type=Path, default=Path("docs/archive/research/CROSS_ASSET_ROTATION_EXPANSION.md"))
     parser.add_argument("--engines", type=Path, default=None)
     parser.add_argument("--factors", type=Path, default=None)
     parser.add_argument("--fetch-start", default="2017-01-01")

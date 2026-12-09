@@ -1,6 +1,6 @@
 # 当前运行状态
 
-> 更新于 2026-12-07。本文只描述现行可执行边界；历史方案位于 `docs/archive/`。
+> 更新于 2026-12-09。本文只描述现行可执行边界；历史方案位于 `docs/archive/`。
 
 ## 入口
 
@@ -15,19 +15,19 @@ review
 etf
 ```
 
-生产调度只调用 `short-alpha-admission daily`。仓库不再提供 `ops/tools` 可执行入口、Formal/Candidate cron、二级命令或 `run` 别名。目录通过安装位置和 `SAA_PROJECT_ROOT/SAA_DATA_ROOT/SAA_STATE_ROOT` 解析，不作为普通业务参数。
+生产调度只调用 `short-alpha-admission daily`。仓库不再提供 `ops/tools` 可执行入口、二级命令或 `run` 别名。`.github/workflows/daily_paper.yml` 与 `daily_paper_candidate.yml` 是独立模拟调度，不是这个生产入口。目录通过安装位置和 `SAA_PROJECT_ROOT/SAA_DATA_ROOT/SAA_STATE_ROOT` 解析，不作为普通业务参数。
 
-ETF 子命令提供行情快照、目标权重回测和既有 ETF 证据导入。回测工件用于研究和 FPE 证据读取。详见 [ETF 防御研究](../guides/ETF_DEFENSE_RESEARCH.md)。
+ETF 子命令是 `fetch`、`backtest`、`import-runs`，不进入生产调度。参数见 [命令参考](COMMAND_REFERENCE.md)。2026-12-07 的研究数字在 [归档备忘](../archive/guides/ETF_DEFENSE_RESEARCH.md)。
 
 ## 配置
 
-运行参数的唯一来源是强类型 `AppConfig` 和扩展包 Python presets。当前 catalog 提供：
+运行参数的唯一来源是强类型 `AppConfig` 和扩展包 `ConfigCatalog`。日常入口使用：
 
-- `paper_roster_v1`：准入默认集合；
-- `unified_portfolio_v1`：唯一组合盘运行集合（原候选盘策略已全部并入，不再单独维护候选盘）；
-- `forward_paper_daily_v9`：历史正式盘只读映射；
-- `forward_holdout_v1`、`research_four_strategy_v1`：Python policy；
-- `formal_promotion_v1`：历史审批解释 preset。
+- `paper_roster_v1`：`admission` 默认 preset；
+- `unified_portfolio_v1`：唯一可写组合盘 preset 与 Book ID；
+- `forward_holdout_v1`：`daily` 默认 activation policy。
+
+`ConfigCatalog.profile_ids()` 还包含 `forward_paper_daily_v9`、`live_low_turnover_v1`、`v3_plus_csi300_research` 以及研究 preset。`research_four_strategy_v1` 是另一条 activation policy。`formal_promotion_v1` 是历史审批解释，不是可写 Book。完整 ID 以 `extensions/src/short_alpha_admission_extensions/config.py` 的 `ConfigCatalog` 为准。
 
 运行 Profile、roster、activation policy 和 promotion decision YAML 已删除。Strategy Card、研究证据、import package 和模型 artifact 仍保留原格式。
 
@@ -51,7 +51,7 @@ trade_date=<date>/config=<config_sha256>/
 
 ## Daily 状态
 
-Daily 顺序：交易日/补漏 → portfolio release/approval → 数据 → regime → 单组合 Paper → 账户风险/成交检查 → Review/Index/告警。
+Daily 顺序：交易日/补漏 → portfolio release/approval → 数据 → regime → 单组合 Paper（含账户风险投影与成交检查）→ Review（`reviews/daily/trade_date=<date>/index.html`）→ 告警。`daily.generate_index` 不参与这个顺序。
 
 | 状态 | 退出码 | 含义 |
 |---|---:|---|

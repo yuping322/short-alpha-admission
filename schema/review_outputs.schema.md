@@ -1,6 +1,6 @@
 # Review Outputs Schema 1.1
 
-> 口径说明：本版本记录现有固定 sleeve admission/review 产物，供兼容代码和历史 Run 审计使用。`combo_marginal_board` 是固定权重 base 上的 leave-one-out/add-one 诊断，不是统一 alpha 优化器；`Promote/Watch/Reject` 是历史复核标签，不应再代表策略能否技术接入。目标分层见 [策略接入、相似性治理与统一 Alpha 工作盘点](../docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。
+> 口径说明：本版本记录现有固定 sleeve admission/review 产物，供兼容代码和历史 Run 审计使用。`combo_marginal_board` 是固定权重 base 上的 leave-one-out/add-one 诊断，不是统一 alpha 优化器；`Promote/Watch/Reject` 是历史复核标签，不应再代表策略能否技术接入。组合优化不在本仓库，见 [组合决策边界](../docs/decisions/PORTFOLIO_DECISION_BOUNDARY.md)。
 
 ## 1. 必需终审表
 
