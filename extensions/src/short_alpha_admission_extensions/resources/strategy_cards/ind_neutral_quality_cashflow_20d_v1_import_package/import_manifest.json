@@ -1,0 +1,36 @@
+{
+  "schema_version": "import_manifest/1.0",
+  "strategy_id": "ind_neutral_quality_cashflow_20d_v1",
+  "version": "v1",
+  "import_date": "2026-12-09",
+  "source_repo": "short-alpha-admission (in-repo development)",
+  "source_path": "extensions/src/short_alpha_admission_extensions/strategies/ind_neutral_quality_cashflow_20d.py",
+  "author": "short_alpha_research",
+  "review_status": "pending",
+  "registry_status": "registered",
+  "card_status": "created",
+  "builder_status": "implemented",
+  "import_package_status": "awaiting_tushare_admission_run",
+  "trial_census_status": "summary_only",
+  "files": {
+    "strategy_builder": "strategies/ind_neutral_quality_cashflow_20d.py::build_ind_neutral_quality_cashflow_20d",
+    "strategy_card": "strategy_cards/ind_neutral_quality_cashflow_20d_v1.yaml",
+    "registry_entry": "registry.py (ind_neutral_quality_cashflow_20d_v1)",
+    "evidence_summary": "strategy_cards/ind_neutral_quality_cashflow_20d_v1_import_package/evidence_summary.md",
+    "trial_census": "strategy_cards/ind_neutral_quality_cashflow_20d_v1_import_package/trial_census.json",
+    "gate3_overlap_report": "strategy_cards/ind_neutral_quality_cashflow_20d_v1_import_package/GATE3_OVERLAP_REPORT.md",
+    "reference_metrics": "strategy_cards/ind_neutral_quality_cashflow_20d_v1_import_package/reference_metrics.json",
+    "import_manifest": "strategy_cards/ind_neutral_quality_cashflow_20d_v1_import_package/import_manifest.json",
+    "admission_profile": "ind_neutral_quality_cashflow_admission",
+    "evidence_script": "scripts/run_ind_neutral_quality_cashflow_evidence.py"
+  },
+  "next_steps": [
+    "Run scripts/run_ind_neutral_quality_cashflow_evidence.py with Tushare data through 2026-12-07",
+    "Review GATE3_OVERLAP_REPORT.md: Gate 3 mean<0.25 and max<0.45 vs 12 ACTIVE engines",
+    "If lockbox net return and turnover pass, keep live_low_turnover_v1 SHADOW and revisit ACTIVE allocation"
+  ],
+  "known_issues": [
+    "Gate 4 requires optional five-factor daily CSV; without it pure-alpha gate fails closed on factor_alpha.",
+    "fina_indicator forward-fill inherits quarterly publication lag PIT risks documented on the card."
+  ]
+}

@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from short_alpha_admission_extensions.research.candidate_admission_evidence import (
+    IND_NEUTRAL_QCF_ADMISSION_PROFILE,
+    IND_NEUTRAL_QCF_CANDIDATE_ID,
+    analyze_admission_run,
+    render_evidence_markdown,
+    write_evidence_bundle,
+)
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _synthetic_standalone_daily(
+    *,
+    candidate_id: str,
+    engine_ids: list[str],
+    n_days: int = 120,
+) -> pd.DataFrame:
+    rng = np.random.default_rng(11)
+    dates = pd.bdate_range("2025-01-02", periods=n_days)
+    rows: list[dict] = []
+    bench = rng.normal(0.0002, 0.01, size=n_days)
+    for sid in [candidate_id, *engine_ids]:
+        noise = rng.normal(0.0003, 0.008, size=n_days)
+        blend = 0.15 if sid == candidate_id else 0.0
+        base_engine = engine_ids[0]
+        if sid not in {candidate_id, base_engine}:
+            noise += 0.05 * rng.normal(0.0003, 0.008, size=n_days)
+        returns = bench * blend + noise + (0.0004 if sid == candidate_id else 0.0002)
+        active = rng.uniform(0.0, 1.0, size=n_days) > 0.2
+        for i, dt in enumerate(dates):
+            for scenario, cost_tag in (("next_vwap_20bp_2pct", 0.0), ("next_vwap_25bp_2pct", -0.0001)):
+                rows.append({
+                    "trade_date": dt,
+                    "strategy_id": sid,
+                    "strategy_version": "v1",
+                    "scenario_id": scenario,
+                    "net_return": float(returns[i] + (cost_tag if scenario.endswith("25bp_2pct") else 0.0)),
+                    "gross_turnover": 0.01 if active[i] else 0.0,
+                    "one_way_turnover": 0.005 if active[i] else 0.0,
+                    "active_positions": 25.0 if active[i] else 0.0,
+                    "benchmark_return": float(bench[i]),
+                })
+    return pd.DataFrame(rows)
+
+
+def test_admission_profile_registered() -> None:
+    from short_alpha_admission.plugins.configs import run_config
+
+    cfg = run_config(IND_NEUTRAL_QCF_ADMISSION_PROFILE, project_root=PROJECT_ROOT)
+    ids = [a.strategy_id for a in cfg.allocations]
+    assert IND_NEUTRAL_QCF_CANDIDATE_ID in ids
+    assert "val_lowvol_liquid_20d_v1" in ids
+    assert sum(1 for a in cfg.allocations if a.allocation == 0) == len(ids)
+
+
+def test_analyze_admission_run_gate3_and_overlap(tmp_path: Path) -> None:
+    engines = (
+        "val_lowvol_liquid_20d_v1",
+        "sue_pead_v1",
+        "regime_continuous_allocation_v1",
+    )
+    daily = _synthetic_standalone_daily(candidate_id=IND_NEUTRAL_QCF_CANDIDATE_ID, engine_ids=list(engines))
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    daily.to_parquet(run_dir / "standalone_strategy_daily_pnl.parquet", index=False)
+
+    report = analyze_admission_run(
+        run_dir,
+        candidate_id=IND_NEUTRAL_QCF_CANDIDATE_ID,
+        engine_ids=engines,
+    )
+    assert report["gate3_residual_dispersion"]["by_engine"]
+    assert report["overlap_pair_count"] == len(engines)
+    md = render_evidence_markdown(report)
+    assert "Gate 3" in md
+    assert IND_NEUTRAL_QCF_CANDIDATE_ID in md
+
+    out_dir = tmp_path / "out"
+    pkg = tmp_path / "pkg"
+    write_evidence_bundle(report, output_dir=out_dir, import_package_dir=pkg)
+    assert (out_dir / "admission_analysis.json").is_file()
+    assert (pkg / "reference_metrics.json").is_file()
+    assert (pkg / "GATE3_OVERLAP_REPORT.md").is_file()

@@ -1,0 +1,5 @@
+{
+  "candidate_id": "ind_neutral_quality_cashflow_20d_v1",
+  "status": "pending_admission_run",
+  "note": "Run scripts/run_ind_neutral_quality_cashflow_evidence.py to overwrite with lockbox metrics and Gate 3 statistics."
+}

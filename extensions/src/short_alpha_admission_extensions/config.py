@@ -10,6 +10,10 @@ from .registry import build_registry
 from .strategies import rfscore7_pb10
 from .strategies.rfscore7_overlays import OVERLAY_IDS
 from .strategies.v3_plus_csi300 import STRATEGY_ID as V3_PLUS_ID, VERSION as V3_PLUS_VERSION
+from .research.candidate_admission_evidence import (
+    IND_NEUTRAL_QCF_ADMISSION_PROFILE,
+    IND_NEUTRAL_QCF_CANDIDATE_ID,
+)
 
 
 _PERIODS = {
@@ -100,6 +104,27 @@ _UNIFIED_DISABLED = {
 
 
 def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
+    if profile_id == IND_NEUTRAL_QCF_ADMISSION_PROFILE:
+        live_rows = _strategy_rows("live_low_turnover_v1", project_root)
+        active = [
+            {
+                **row,
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+            }
+            for row in live_rows
+            if float(row.get("allocation", 0.0)) > 0
+        ]
+        candidate = {
+            "strategy_id": IND_NEUTRAL_QCF_CANDIDATE_ID,
+            "version": "v1",
+            "allocation": 0.0,
+            "enabled": True,
+            "observe_when_zero": True,
+            "family_id": "ind_neutral_quality_cashflow",
+        }
+        return [candidate, *active]
     if profile_id == "v3_plus_csi300_research":
         return [{
             "strategy_id": V3_PLUS_ID, "version": V3_PLUS_VERSION, "allocation": 0.0,
@@ -287,8 +312,9 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
 
 
 def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
+    qcf_admission = profile_id == IND_NEUTRAL_QCF_ADMISSION_PROFILE
     research = profile_id == "v3_plus_csi300_research"
-    replay = research or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
+    replay = qcf_admission or research or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
     mode = "paper_replay" if replay else "paper_daily"
     run = {
         "run_id": profile_id,
@@ -302,6 +328,16 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution.update(
             default_entry="next_open", scenarios=["next_open"],
             one_way_costs=[0.002, 0.004], primary_scenario="next_open_20bp_2pct",
+        )
+    if qcf_admission:
+        run.update(start="2024-03-01", end="2026-12-07")
+        execution.update(
+            default_entry="next_vwap",
+            scenarios=["next_vwap"],
+            one_way_costs=[0.002, 0.0025],
+            primary_scenario="next_vwap_20bp_2pct",
+            stop_loss_pct=0.12,
+            trailing_stop_pct=0.15,
         )
     if profile_id == "live_low_turnover_v1":
         execution["stop_loss_pct"] = 0.12
@@ -450,6 +486,7 @@ class ConfigCatalog:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
             "forward_paper_daily_v9", "live_low_turnover_v1", "v3_plus_csi300_research",
+            IND_NEUTRAL_QCF_ADMISSION_PROFILE,
             *_RFSCORE_PROFILES,
         )
 

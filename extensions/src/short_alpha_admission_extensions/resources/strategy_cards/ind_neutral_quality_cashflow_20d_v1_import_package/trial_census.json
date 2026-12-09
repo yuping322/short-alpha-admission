@@ -1,0 +1,33 @@
+{
+  "schema_version": "trial_census/1.0",
+  "external_project": "short-alpha-admission",
+  "experiment_family": "ind_neutral_quality_cashflow",
+  "census_as_of": "2026-12-09",
+  "research_window": {
+    "start": "2024-03-01",
+    "end": "2026-12-07"
+  },
+  "search_started_at": "2026-12-08",
+  "search_ended_at": "2026-12-09",
+  "trial_count_total": 2,
+  "trial_count_evaluated": 1,
+  "trial_count_discarded": 1,
+  "trial_count_selected": 1,
+  "parameter_dimensions": [
+    "cross_section_scope: full-market industry-neutral vs existing quality_cashflow_lowvol_v1 (CSI1000 only)",
+    "factor_mix: frozen 30/30/20/20 profitability/cashflow/safety/lowvol with industry z-score"
+  ],
+  "selection_procedure": "Discard CSI1000-only duplicate; keep liquid profitable A-share sleeve aligned with ind_neutral_val_lowvol industry cap pattern.",
+  "final_experiment_ids": [
+    "ind_neutral_quality_cashflow_20d_v1"
+  ],
+  "evidence_source": "in_repo_builder_and_admission_replay",
+  "completeness": "partial",
+  "known_omissions": [
+    "No external notebook lineage; only two in-family design alternatives were compared at specification time.",
+    "DSR/PBO/FDR not claimed until trial_metrics.parquet exists."
+  ],
+  "prepared_by": "short_alpha_research",
+  "created_at": "2026-12-09T00:00:00+08:00",
+  "overfitting_evidence_status": "summary_only"
+}
