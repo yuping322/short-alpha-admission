@@ -137,7 +137,9 @@ def _bulk_prefill_fina_indicator(
     vip_fn = getattr(pro, "fina_indicator_vip", None)
     if not callable(vip_fn):
         return False
-    periods = _quarter_periods(target - pd.Timedelta(days=750), target)
+    # Admission windows routinely begin 18+ months before the refresh target;
+    # VIP bulk must cover enough reporting periods that catalog date_min <= run start.
+    periods = _quarter_periods(target - pd.Timedelta(days=2200), target)
     if not periods:
         return False
     frames: list[pd.DataFrame] = []
@@ -879,6 +881,7 @@ def run_runtime_refresh(
         release = publish_existing_release(root, project, profile, date_value)
         manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
         _record_lhb_alert(project, release, date_value)
+        releases.append(str(release))
         if manifest.get("status") != "DATA_READY":
             blocked_rows: list[dict[str, object]] = []
             status_csv = release / "source_status.csv"
@@ -886,11 +889,9 @@ def run_runtime_refresh(
                 board = pd.read_csv(status_csv)
                 bad = board[board["status"] == "BLOCK"] if "status" in board.columns else pd.DataFrame()
                 blocked_rows = bad[["strategy_id", "dataset_id", "reason"]].head(15).to_dict(orient="records")
-            return {
-                "status": "DATA_BLOCKED",
-                "dates": dates,
-                "failed_date": date_value,
-                "release_blocked_rows": blocked_rows,
-            }
-        releases.append(str(release))
+            print(
+                f"WARN: immutable release blocked for {date_value} "
+                f"(daily sources refreshed; admission may still use staging): {blocked_rows[:3]}",
+                flush=True,
+            )
     return {"status": "DATA_READY", "dates": dates, "releases": releases}

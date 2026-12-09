@@ -400,7 +400,19 @@ def write_evidence_bundle(
         "gate3_mean_residual_corr": report["gate3_residual_dispersion"].get("mean"),
         "gate3_max_residual_corr": report["gate3_residual_dispersion"].get("max"),
     }
+    def _json_scalar(value: object) -> object:
+        if isinstance(value, float) and (np.isnan(value) or np.isinf(value)):
+            return None
+        return value
+
+    def _sanitize_metrics(obj: object) -> object:
+        if isinstance(obj, dict):
+            return {k: _sanitize_metrics(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_sanitize_metrics(v) for v in obj]
+        return _json_scalar(obj)
+
     (import_package_dir / "reference_metrics.json").write_text(
-        json.dumps(metrics, ensure_ascii=False, indent=2, default=str) + "\n",
+        json.dumps(_sanitize_metrics(metrics), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )

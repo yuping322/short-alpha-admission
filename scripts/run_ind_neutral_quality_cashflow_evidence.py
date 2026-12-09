@@ -83,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
             output_root=canonical_output_root(project) / "runs",
             run_id=run_id,
             config=runtime,
-            all_scenarios=app.admission.all_scenarios,
+            # Gate 3 / stress-cost evidence needs both VWAP cost scenarios from the profile.
+            all_scenarios=True,
         )
         print(json.dumps(result, ensure_ascii=False, default=str))
         code = exit_code_for_run(result)

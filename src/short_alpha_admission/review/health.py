@@ -97,7 +97,12 @@ def health_check_board(
                 if regime_history is not None and not regime_history.empty and "status" in regime_history:
                     regime = regime_history[["trade_date", "status"]].copy()
                     regime["trade_date"] = pd.to_datetime(regime["trade_date"])
-                    labelled = orders.merge(regime, left_on="_health_date", right_on="trade_date", how="left")
+                    # Executions may already carry ``trade_date``; drop it so the
+                    # regime join does not create illegal duplicate suffix columns.
+                    merge_base = orders.drop(columns=["trade_date"], errors="ignore")
+                    labelled = merge_base.merge(
+                        regime, left_on="_health_date", right_on="trade_date", how="left",
+                    )
                     for status, part in labelled.groupby("status", dropna=False):
                         if pd.isna(status):
                             continue

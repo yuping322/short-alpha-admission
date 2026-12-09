@@ -10,7 +10,7 @@
   "registry_status": "registered",
   "card_status": "created",
   "builder_status": "implemented",
-  "import_package_status": "awaiting_tushare_admission_run",
+  "import_package_status": "admission_replay_complete",
   "trial_census_status": "summary_only",
   "files": {
     "strategy_builder": "strategies/ind_neutral_quality_cashflow_20d.py::build_ind_neutral_quality_cashflow_20d",
@@ -25,7 +25,7 @@
     "evidence_script": "scripts/run_ind_neutral_quality_cashflow_evidence.py"
   },
   "next_steps": [
-    "Run scripts/run_ind_neutral_quality_cashflow_evidence.py with Tushare data through 2026-12-07",
+    "Refresh daily data through 2026-12-07 (run stalled at 2026-10-20 API block) and re-run evidence if lockbox end must match card",
     "Review GATE3_OVERLAP_REPORT.md: Gate 3 mean<0.25 and max<0.45 vs 12 ACTIVE engines",
     "If lockbox net return and turnover pass, keep live_low_turnover_v1 SHADOW and revisit ACTIVE allocation"
   ],

@@ -1,5 +1,42 @@
 {
   "candidate_id": "ind_neutral_quality_cashflow_20d_v1",
-  "status": "pending_admission_run",
-  "note": "Run scripts/run_ind_neutral_quality_cashflow_evidence.py to overwrite with lockbox metrics and Gate 3 statistics."
+  "generated_from_run": "/agent/repos/short-alpha-admission/var/short_alpha_review/runs/ind_neutral_qcf_evidence_tushare",
+  "period_metrics": {
+    "research": {
+      "trading_days": 0,
+      "invested_days": 0,
+      "utilization": 0.0,
+      "net_return_compound": null,
+      "weekly_turnover": null,
+      "max_drawdown": null
+    },
+    "validation": {
+      "trading_days": 80,
+      "invested_days": 20,
+      "utilization": 0.25,
+      "net_return_compound": -0.028805246678297203,
+      "weekly_turnover": 1.0001471222473275,
+      "max_drawdown": -0.037265544202352174
+    },
+    "lockbox": {
+      "trading_days": 557,
+      "invested_days": 557,
+      "utilization": 1.0,
+      "net_return_compound": -0.031260398377946697,
+      "weekly_turnover": 51.48326346308966,
+      "max_drawdown": -0.20143805564905692
+    },
+    "admission_window": {
+      "trading_days": 637,
+      "invested_days": 577,
+      "utilization": 0.9058084772370487,
+      "net_return_compound": -0.059165181569707626,
+      "weekly_turnover": 52.483410585337,
+      "max_drawdown": -0.20143805564905648
+    }
+  },
+  "pure_alpha_verdict": "FAIL",
+  "gate3_pass": false,
+  "gate3_mean_residual_corr": 0.3930735299652676,
+  "gate3_max_residual_corr": 0.8054654720176487
 }
