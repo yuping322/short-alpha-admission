@@ -9,7 +9,7 @@ Strategy Card 是迁入后正式策略定义的**接入说明书和版本合同*
 `SUCCEEDED/FAILED`、事后 `OK/REJECT/NO_DECISION`。外部研究完成前不进入本项目运行，
 也不会产生 `RESEARCH` 或 `LIVE` 阶段。
 
-策略级技术结论与运行状态分离：技术合同完整时可以记为 `INTEGRATION_READY`；具备统一 alpha、风险、容量和成本输入时可以记为 `OPTIMIZER_ELIGIBLE`；是否 `SELECTED/ACTIVE` 由 profile 或未来优化器决定。完整定义见 [策略接入与相似性治理](../docs/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md)。
+技术接入看一次运行的三阶段状态。策略是否获得预算由 FPE 的 Portfolio Release 决定。见 [架构](../docs/ARCHITECTURE.md) 与 [组合决策边界](../docs/decisions/PORTFOLIO_DECISION_BOUNDARY.md)。
 
 主键：`strategy_id + version`。进入 `import_validation` 后该版本不可修改，只能派生新版本。
 

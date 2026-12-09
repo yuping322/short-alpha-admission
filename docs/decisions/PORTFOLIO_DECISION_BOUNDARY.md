@@ -41,4 +41,8 @@ actual    账户真实持仓
 
 ## 被取代的设计
 
-`STRATEGY_ADMISSION_AND_SIMILARITY.md` 中要求在 SAA 新建 `portfolio/optimizer.py` 的 P0-08/P0-09/P0-10 组合优化方案已经被本决策取代。该文档关于 Strategy Card、接入、相似性证据和账户净额化的非优化内容仍可作为目标设计参考。
+`docs/archive/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md` 中要求在 SAA 新建 `portfolio/optimizer.py` 的 P0-08/P0-09/P0-10 组合优化方案已经被本决策取代。该文已归档，不作为现行设计。
+
+## 实现注记
+
+2026-12-09：`load_portfolio_release` 只接受 `STRATEGY_BUDGET`。`STOCK_TARGET` 仍是本决策允许的未来合同，当前加载会失败。上表不因这条注记改变。

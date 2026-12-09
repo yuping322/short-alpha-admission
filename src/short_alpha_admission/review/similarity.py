@@ -1,7 +1,7 @@
 """Cross-strategy alpha similarity and redundancy audit gate.
 
 Implements the pre-optimizer similarity diagnostic layer specified in
-``STRATEGY_ADMISSION_AND_SIMILARITY.md`` §3.2 without depending on private
+``docs/archive/architecture/STRATEGY_ADMISSION_AND_SIMILARITY.md`` §3.2 without depending on private
 packages:
   - Top-N daily selection Jaccard overlap;
   - Cross-sectional score rank correlation (Spearman);
