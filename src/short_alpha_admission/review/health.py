@@ -97,8 +97,9 @@ def health_check_board(
                 if regime_history is not None and not regime_history.empty and "status" in regime_history:
                     regime = regime_history[["trade_date", "status"]].copy()
                     regime["trade_date"] = pd.to_datetime(regime["trade_date"])
-                    labelled = orders.merge(regime, left_on="_health_date", right_on="trade_date", how="left")
-                    for status, part in labelled.groupby("status", dropna=False):
+                    regime = regime.rename(columns={"trade_date": "_health_date", "status": "_health_regime"})
+                    labelled = orders.merge(regime, on="_health_date", how="left")
+                    for status, part in labelled.groupby("_health_regime", dropna=False):
                         if pd.isna(status):
                             continue
                         append_order_rows(part, "regime", str(status))

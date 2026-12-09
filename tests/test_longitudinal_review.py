@@ -99,6 +99,9 @@ def test_health_execution_metrics_are_segment_specific():
     executions = pd.DataFrame({
         "strategy_id": ["s", "s", "s"],
         "entry_date": dates,
+        "trade_date": dates - pd.Timedelta(days=1),
+        "trade_date_x": dates - pd.Timedelta(days=2),
+        "status": ["FILLED", "BLOCKED", "FILLED"],
         "can_enter": [True, False, True],
         "fill_ratio": [1.0, 0.0, 0.5],
         "open_gap": [0.01, 0.02, 0.03],
@@ -116,6 +119,9 @@ def test_health_execution_metrics_are_segment_specific():
     assert year_2026.signal_count == 1
     assert year_2025.tradable_signal_rate == 0.5
     assert year_2026.tradable_signal_rate == 1.0
+    risk_on = board[(board.segment_type == "regime") & (board.segment_value == "RISK_ON")].iloc[0]
+    assert risk_on.signal_count == 2
+    assert risk_on.tradable_signal_rate == 0.5
 
 
 def test_activation_gate_reports_same_day_counterfactual():

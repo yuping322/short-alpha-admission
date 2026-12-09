@@ -165,7 +165,10 @@ class LocalTushareProvider:
             return ["pit_coverage_universe_not_declared"]
         lookback_days = int(spec.get("coverage_lookback_calendar_days", 0))
         coverage_start = str((pd.Timestamp(start) - pd.Timedelta(days=lookback_days)).date())
-        history = self.universe_history(universe, coverage_start, end)
+        if universe == "stock_daily":
+            history = self.read("stock_daily", DataRequest.build(coverage_start, end))
+        else:
+            history = self.universe_history(universe, coverage_start, end)
         if history.empty or "stock_code" not in history.columns:
             return [f"pit_coverage_universe_empty:{universe}"]
 

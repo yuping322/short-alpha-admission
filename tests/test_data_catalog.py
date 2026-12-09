@@ -62,7 +62,7 @@ class TestFreshnessRules:
             card = load_card(path)
             for source in card.data_sources:
                 if source.get("logical_name") == "st_flags_pit":
-                    assert source.get("coverage_universe") == "csi1000", path.name
+                    assert source.get("coverage_universe") in {"csi1000", "stock_daily"}, path.name
 
     def test_industry_pit_canonical_alias_is_discoverable(self, tmp_path):
         path = tmp_path / "data" / "industry_pit" / "sw2021_membership_daily.parquet"

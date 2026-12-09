@@ -8,6 +8,13 @@ from short_alpha_admission.config import RunConfig, config_from_mapping
 
 from .registry import build_registry
 from .strategies import rfscore7_pb10
+from .strategies.ind_neutral_quality_cashflow_20d import (
+    ADMISSION_PROFILE as QCF_ADMISSION_PROFILE,
+    FAMILY as QCF_FAMILY,
+    OVERLAP_SHADOW_IDS as QCF_OVERLAP_SHADOW_IDS,
+    STRATEGY_ID as QCF_ID,
+    STRATEGY_VERSION as QCF_VERSION,
+)
 from .strategies.independent_research import STRATEGIES as INDEPENDENT_STRATEGIES
 from .strategies.rfscore7_overlays import OVERLAY_IDS
 from .strategies.v3_plus_csi300 import STRATEGY_ID as V3_PLUS_ID, VERSION as V3_PLUS_VERSION
@@ -105,6 +112,15 @@ _UNIFIED_DISABLED = {
 
 
 def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
+    if profile_id == QCF_ADMISSION_PROFILE:
+        live = _strategy_rows("live_low_turnover_v1", project_root)
+        return [
+            {**row, "allocation": 0.0, "observe_when_zero": True}
+            for row in live
+            if row["enabled"] and (
+                row["allocation"] > 0 or row["strategy_id"] in (QCF_ID, *QCF_OVERLAP_SHADOW_IDS)
+            )
+        ]
     if profile_id == "v3_plus_csi300_research":
         return [{
             "strategy_id": V3_PLUS_ID, "version": V3_PLUS_VERSION, "allocation": 0.0,
@@ -267,11 +283,22 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "observe_when_zero": True,
                 "family_id": "trend_momentum",
             },
+            {
+                "strategy_id": QCF_ID,
+                "version": QCF_VERSION,
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": QCF_FAMILY,
+            },
         ]
     if profile_id != "unified_portfolio_v1":
         raise KeyError(f"unknown Python config preset: {profile_id}")
     rows = []
     for strategy_id, spec in build_registry(project_root).items():
+        if strategy_id == QCF_ID:
+            # Candidate paper only. Keep it out of the frozen FPE roster.
+            continue
         disabled_reason = _UNIFIED_DISABLED.get(strategy_id)
         if disabled_reason is None and spec.metadata.get("evaluation_mode") == "factor_research":
             disabled_reason = "research_only"
@@ -292,7 +319,8 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
 def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     research = profile_id == "v3_plus_csi300_research"
     independent = profile_id in _INDEPENDENT_PROFILES
-    replay = research or independent or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
+    qcf_admission = profile_id == QCF_ADMISSION_PROFILE
+    replay = research or independent or qcf_admission or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
     mode = "paper_replay" if replay else "paper_daily"
     run = {
         "run_id": profile_id,
@@ -314,10 +342,13 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             one_way_costs=[0.0015, 0.003], primary_scenario="next_open_15bp_2pct",
             stop_loss_pct=0.0, trailing_stop_pct=0.0,
         )
-    if profile_id == "live_low_turnover_v1":
+    if profile_id == "live_low_turnover_v1" or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.12
         execution["trailing_stop_pct"] = 0.15
+    if qcf_admission:
+        run.update(start="2024-03-01", end="2026-12-07")
+        execution.update(one_way_costs=[0.002, 0.0025], primary_scenario="next_vwap_20bp_2pct")
     return {
         "schema_version": "runtime_config/2.0",
         "mode": mode,
@@ -462,6 +493,7 @@ class ConfigCatalog:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
             "forward_paper_daily_v9", "live_low_turnover_v1", "v3_plus_csi300_research",
+            QCF_ADMISSION_PROFILE,
             *_RFSCORE_PROFILES,
             *_INDEPENDENT_PROFILES,
         )

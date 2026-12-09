@@ -96,6 +96,13 @@ from .strategies import (
    build_sniper_panic_pcr_breadth,
    build_csi500_ind_pv_val_20d,
 )
+from .strategies.ind_neutral_quality_cashflow_20d import (
+    DEFAULT_HOLD_DAYS as QCF_HOLD_DAYS,
+    FAMILY as QCF_FAMILY,
+    STRATEGY_ID as QCF_ID,
+    STRATEGY_VERSION as QCF_VERSION,
+    build_ind_neutral_quality_cashflow_20d,
+)
 from .strategies.v3_plus_csi300 import (
     HORIZON as V3_PLUS_HORIZON,
     STRATEGY_ID as V3_PLUS_ID,
@@ -1019,6 +1026,22 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "evaluation_mode": "factor_research",
             "known_at_policy": "T_after_close",
         },
+    )
+    registry[QCF_ID] = StrategySpec(
+        strategy_id=QCF_ID,
+        version=QCF_VERSION,
+        builder=build_ind_neutral_quality_cashflow_20d,
+        card_path=cards / f"{QCF_ID}.yaml",
+        role="Core",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=QCF_HOLD_DAYS,
+        metadata={
+            "source_quality": "local_contract_v1",
+            "family": QCF_FAMILY,
+            "known_at_policy": "T_after_close",
+        },
+        uses_market_data_provider=True,
     )
     for strategy_id, use_str, overlay in [
         (rfscore7_pb10.BASE_ID, False, None), (rfscore7_pb10.STR_ID, True, None),

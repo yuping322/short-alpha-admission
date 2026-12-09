@@ -9,7 +9,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 def test_registry_strategy_ids_are_unique() -> None:
     registry = build_registry(PROJECT_ROOT)
-    assert len(registry) == 124
+    assert len(registry) == 125
     assert len({spec.strategy_id for spec in registry.values()}) == len(registry)
     resolve_registry(PROJECT_ROOT, list(registry))
 
