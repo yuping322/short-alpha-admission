@@ -1,0 +1,75 @@
+schema_version: strategy_card/1.1
+strategy_id: ind_neutral_quality_cashflow_20d_v1
+version: v1
+display_name: 行业中性质量现金流低波20日核心
+status: candidate
+hypothesis:
+  economic_logic: 在每个申万行业内对盈利质量(ROE/ROA)、现金流收益率与含金量(OCFPS/Close、OCF/Profit)、估值安全(1/PB、低负债)及60日低波做横截面标准化，合成得分后按行业上限分散选股；20日均成交额>=1亿、要求ROE>0且经营现金流/净利润>0，与全市场价值低波底仓形成成长轮动期的行业均衡质量暴露。
+  expected_edge: 与 liquidity 价值低波、CSI500 行业内 PV/价值正交；补强质量+现金流在行业层面的配置，避免质量因子集中在少数防御行业。
+  falsification: 统一口径下净收益不为正；年化单边换手>3x；与 val_lowvol_liquid_20d_v1 Top-N Jaccard>0.55 且同亏日高度相关。
+signal_definition:
+  beta: ind_neutral_quality_cashflow
+  alpha: ind_z(0.30*profitability + 0.30*cashflow_yield_quality + 0.20*value_safety + 0.20*lowvol_60d)
+  selection: top 30 liquid profitable A-shares with <=5 per SW2021 industry (cap ~17% budget)
+  side: long
+  hold_days: 20
+  rebalance: daily_staggered_20d
+  overlay_semantics: none
+parameters:
+  top_n: 30
+  min_amount_20d: 100000000
+  max_per_industry: 5
+  hold_days: 20
+regime:
+  expected:
+  - risk_on_diffusion
+  - neutral_rotation
+  - repair_window
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+  stop_loss_pct: 0.12
+  trailing_stop_pct: 0.15
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_close
+  point_in_time_risks:
+  - quarterly_fina_forward_fill
+evidence:
+  external_project: short_alpha_admission
+  external_evidence_id: ind_neutral_quality_cashflow_20d_v1::branch_development
+  experiment_family: ind_neutral_quality_cashflow
+  trial_census_status: pending
+  research_period: []
+  validation_period: []
+  lockbox_period: []
+expected_defects:
+- long_only_equity_beta
+- quarterly_report_lag
+risk_budget:
+  max_portfolio_weight: 0.30
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-09 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/ind_neutral_quality_cashflow_20d.py::build_ind_neutral_quality_cashflow_20d
+  notes: SHADOW candidate on live_low_turnover_v1; admission replay pending Tushare evidence.

@@ -95,6 +95,7 @@ from .strategies import (
    build_small_val_lowvol_rev_20d,
    build_sniper_panic_pcr_breadth,
    build_csi500_ind_pv_val_20d,
+   build_ind_neutral_quality_cashflow_20d,
 )
 from .strategies.v3_plus_csi300 import (
     HORIZON as V3_PLUS_HORIZON,
@@ -999,6 +1000,22 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         metadata={
             "source_quality": "local_contract_v1",
             "family": "csi500_industry_neutral_pv_value",
+            "known_at_policy": "T_after_close",
+        },
+        uses_market_data_provider=True,
+    )
+    registry["ind_neutral_quality_cashflow_20d_v1"] = StrategySpec(
+        strategy_id="ind_neutral_quality_cashflow_20d_v1",
+        version="v1",
+        builder=build_ind_neutral_quality_cashflow_20d,
+        card_path=cards / "ind_neutral_quality_cashflow_20d_v1.yaml",
+        role="Core",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=20,
+        metadata={
+            "source_quality": "local_contract_v1",
+            "family": "ind_neutral_quality_cashflow",
             "known_at_policy": "T_after_close",
         },
         uses_market_data_provider=True,

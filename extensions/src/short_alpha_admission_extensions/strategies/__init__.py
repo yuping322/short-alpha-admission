@@ -51,3 +51,4 @@ from .low_turnover_core import (
 )
 from .sniper_panic_pcr_breadth import build_sniper_panic_pcr_breadth
 from .csi500_ind_pv_val import build_csi500_ind_pv_val_20d
+from .ind_neutral_quality_cashflow_20d import build_ind_neutral_quality_cashflow_20d

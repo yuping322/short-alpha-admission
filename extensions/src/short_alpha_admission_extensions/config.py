@@ -256,6 +256,14 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "observe_when_zero": True,
                 "family_id": "trend_momentum",
             },
+            {
+                "strategy_id": "ind_neutral_quality_cashflow_20d_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "ind_neutral_quality_cashflow",
+            },
         ]
     if profile_id != "unified_portfolio_v1":
         raise KeyError(f"unknown Python config preset: {profile_id}")
