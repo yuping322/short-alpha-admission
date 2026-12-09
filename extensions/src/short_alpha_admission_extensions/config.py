@@ -245,6 +245,17 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "observe_when_zero": True,
                 "family_id": "industry_reversal",
             },
+            {
+                # Right-side 120d linear trend momentum (sole registered stock candidate
+                # passing fixed Gate 3 residual dispersion vs 12 active engines:
+                # g3_mean=-0.021, g3_max=+0.140, weekly turnover=0.16x).
+                "strategy_id": "linear_trend_momentum_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "trend_momentum",
+            },
         ]
     if profile_id != "unified_portfolio_v1":
         raise KeyError(f"unknown Python config preset: {profile_id}")

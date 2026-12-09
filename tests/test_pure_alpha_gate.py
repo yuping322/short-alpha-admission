@@ -19,6 +19,7 @@ from short_alpha_admission_extensions.research.pure_alpha_gate import (
     factor_alpha,
     newey_west_ols,
     profit_concentration,
+    residual_dispersion,
     strip_accounting_columns,
     weekly_turnover,
 )
@@ -42,6 +43,22 @@ def test_newey_west_recovers_a_noiseless_daily_alpha() -> None:
 def pytest_approx(value: float):
     import pytest
     return pytest.approx(value)
+
+
+def test_gate3_rejects_near_clone_of_a_live_engine() -> None:
+    index = _day_index(120)
+    rng = np.random.default_rng(0)
+    bench = pd.DataFrame({
+        "000300.SH": rng.normal(0, 0.01, len(index)),
+        "000905.SH": rng.normal(0, 0.01, len(index)),
+        "000852.SH": rng.normal(0, 0.01, len(index)),
+    }, index=index)
+    engine = pd.Series(rng.normal(0.001, 0.005, len(index)), index=index)
+    clone = engine + rng.normal(0, 1e-6, len(index))
+    engines = pd.DataFrame({"panic_rebound_v1": engine})
+    fit = residual_dispersion(clone, engines, bench)
+    assert fit["mean"] == pytest_approx(1.0)
+    assert not fit["pass"]
 
 
 def test_resident_gate_fails_closed_without_engine_or_factor_panels() -> None:

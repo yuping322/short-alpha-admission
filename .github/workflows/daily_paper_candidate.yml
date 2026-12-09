@@ -115,7 +115,6 @@ jobs:
           path: |
             ${{ env.SAA_STATE_ROOT }}/daily_reports/*${{ steps.day.outputs.date }}.*
             ${{ env.SAA_STATE_ROOT }}/short_alpha_review/paper/live_low_turnover_v1_candidate/sessions/trade_date=${{ steps.day.outputs.date }}/
-            ${{ env.SAA_STATE_ROOT }}/etf_defense/latest/etf_targets.parquet
 
       - name: Save candidate ledger checkpoint
         if: always() && steps.checkpoint.outcome == 'success' && steps.checkpoint.outputs.skip != 'true'
@@ -135,6 +134,7 @@ jobs:
               session="short_alpha_review/paper/live_low_turnover_v1_candidate/sessions/trade_date=$TRADE_DATE"
               if [ -d "$session" ]; then
                 files+=("daily_reports/holdings_$TRADE_DATE.csv" "daily_reports/netted_orders_$TRADE_DATE.csv"
+                  "daily_reports/etf_targets_$TRADE_DATE.parquet" "daily_reports/etf_shadow_pnl_$TRADE_DATE.parquet"
                   "$session/manifest.json" "$session/paper_report.html")
               fi
               sha256sum "${files[@]}" > "$receipt.tmp"

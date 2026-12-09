@@ -13,9 +13,11 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+from shutil import copyfile
 import sys
 from tempfile import TemporaryDirectory
 from typing import Any
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -27,6 +29,7 @@ from short_alpha_admission.commands._common import (
 )
 from short_alpha_admission.contracts.fpe_context import export_strategy_runtime_context
 from short_alpha_admission.config.runtime import config_sha256
+from short_alpha_admission.etf.evidence import PNL as ETF_PNL_FILE
 from short_alpha_admission.etf.research import run_research as run_etf_research
 from short_alpha_admission.etf.sources import acquire as acquire_etf_sources
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
@@ -61,6 +64,7 @@ STRATEGY_LABELS: dict[str, str] = {
     "ind_neutral_val_lowvol_20d_v1": "影子:行业中性价值低波",
     "quality_cashflow_lowvol_v1": "影子:质量现金流低波",
     "industry_reversal_v1": "影子:行业超跌反转",
+    "linear_trend_momentum_v1": "影子:120日线性趋势动量",
 }
 
 ETF_LABELS: dict[str, str] = {
@@ -312,18 +316,30 @@ def _load_latest_etf_targets(etf_out_dir: Path, trade_date: str) -> pd.DataFrame
 
 def refresh_etf_snapshot(
     *, root: Path, trade_date: str, token: str, refresh: bool,
-) -> tuple[pd.DataFrame, str]:
-    """Publish the validated target file in a single replacement."""
-    latest = root / "latest"
+) -> tuple[pd.DataFrame, str, Path | None]:
+    """Publish targets and shadow PnL together by changing one snapshot pointer."""
+    pointer = root / "latest.json"
+    cached_dir = None
+    cached = pd.DataFrame()
+    cached_through = None
     try:
-        cached = _load_latest_etf_targets(latest, trade_date)
-    except (OSError, ValueError) as exc:
+        if pointer.is_file():
+            receipt = json.loads(pointer.read_text(encoding="utf-8"))
+            snapshot = root / "snapshots" / UUID(receipt["snapshot"]).hex
+            cached = _load_latest_etf_targets(snapshot, trade_date)
+            if not cached.empty and len(_load_etf_shadow_ledger(snapshot, trade_date)) == 2:
+                cached_dir = snapshot
+                cached_through = receipt["research_through"]
+            else:
+                raise ValueError("ETF snapshot is missing targets or shadow returns")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         cached = pd.DataFrame()
+        cached_dir = None
         cache_status = f"WARN:ETF_CACHE:{type(exc).__name__}"
     else:
         cache_status = "WARN:ETF_CACHE_MISSING" if cached.empty else "CACHED"
-    if not cached.empty and "research_through" in cached and cached["research_through"].eq(trade_date).all():
-        return cached, "COMPLETE"
+    if cached_dir is not None and cached_through == trade_date:
+        return cached, "COMPLETE", cached_dir
     if refresh:
         root.mkdir(parents=True, exist_ok=True)
         try:
@@ -333,22 +349,80 @@ def refresh_etf_snapshot(
                 acquire_etf_sources(token, "2019-01-01", trade_date, source)
                 run_etf_research(source, output, "2020-01-01", trade_date, None)
                 targets = _load_latest_etf_targets(output, trade_date)
-                if targets.empty:
-                    raise ValueError("ETF run produced no usable non-equity targets")
-                latest.mkdir(parents=True, exist_ok=True)
-                source_targets = output / "etf_targets.parquet"
-                published = output / "published_targets.parquet"
-                pd.read_parquet(source_targets).assign(research_through=trade_date).to_parquet(published, index=False)
-                published.replace(latest / "etf_targets.parquet")
-                return targets, "COMPLETE"
+                shadow = _load_etf_shadow_ledger(output, trade_date)
+                if targets.empty or len(shadow) != 2 or any(row["last_date"] != trade_date for row in shadow):
+                    raise ValueError("ETF run produced incomplete non-equity targets or shadow returns")
+                snapshot_id = uuid4().hex
+                snapshot = root / "snapshots" / snapshot_id
+                snapshot.parent.mkdir(parents=True, exist_ok=True)
+                output.rename(snapshot)
+                receipt_file = Path(work) / "latest.json"
+                receipt_file.write_text(json.dumps({
+                    "snapshot": snapshot_id, "research_through": trade_date,
+                }), encoding="utf-8")
+                receipt_file.replace(pointer)
+                return targets, "COMPLETE", snapshot
         except Exception as exc:
             detail = " ".join(str(exc).split())
             if token:
                 detail = detail.replace(token, "[redacted]")
             print(f"ETF refresh failed: {type(exc).__name__}: {detail[:500]}", file=sys.stderr)
             status = f"WARN:{type(exc).__name__}"
-            return cached, status
-    return cached, cache_status
+            return cached, status, cached_dir
+    return cached, cache_status, cached_dir
+
+
+def _load_etf_shadow_ledger(etf_out_dir: Path | None, trade_date: str) -> list[dict[str, Any]]:
+    """Load daily, 20d, and YTD performance for the two Gate 3/4-verified no-equity ETF shadow sleeves."""
+    if etf_out_dir is None:
+        return []
+    path = etf_out_dir / ETF_PNL_FILE
+    if not path.is_file():
+        return []
+    try:
+        df = pd.read_parquet(path)
+    except Exception:
+        return []
+    if df.empty or not {"strategy_id", "trade_date", "net_return"}.issubset(df.columns):
+        return []
+    df = df.copy()
+    if "scenario_id" in df.columns:
+        scens = sorted(df["scenario_id"].dropna().astype(str).unique().tolist())
+        fallback = "next_open_monthly_10bp" if "next_open_monthly_10bp" in scens else (scens[0] if scens else None)
+        chosen = next((s for s in scens if "20bp" in s), fallback)
+        if chosen:
+            df = df[df["scenario_id"].astype(str) == chosen]
+    df["dt"] = pd.to_datetime(df["trade_date"], errors="coerce").dt.normalize()
+    target = pd.Timestamp(trade_date)
+    df = df[df["dt"].notna() & (df["dt"] <= target)].sort_values("dt")
+    rows: list[dict[str, Any]] = []
+    for sid, label in (
+        ("etf_defense_momentum_no_equity", "跨资产无权益ETF动量"),
+        ("etf_defense_risk_parity_no_equity", "跨资产无权益ETF风险平价"),
+    ):
+        sub = df[df["strategy_id"] == sid].copy()
+        if sub.empty:
+            continue
+        r = pd.to_numeric(sub.set_index("dt")["net_return"], errors="coerce").dropna()
+        if r.empty or not r.index.is_unique:
+            continue
+        last_dt = r.index[-1].date().isoformat()
+        ret1 = float(r.iloc[-1])
+        ret20 = float((1.0 + r.tail(20)).prod() - 1.0)
+        ytd_r = r[r.index.year == target.year]
+        ytd_nav = (1.0 + ytd_r).cumprod()
+        ytd_ret = float(ytd_nav.iloc[-1] - 1.0) if not ytd_nav.empty else float("nan")
+        ytd_mdd = float((ytd_nav / ytd_nav.cummax().clip(lower=1.0) - 1.0).min()) if not ytd_nav.empty else float("nan")
+        rows.append({
+            "strategy_id": sid,
+            "label": label,
+            "last_date": last_dt,
+            "ret1": ret1,
+            "ret20": ret20,
+            "ytd_ret": ytd_ret,
+            "ytd_mdd": ytd_mdd,
+        })
+    return rows
 
 
 def _load_stock_name_map(data_root: Path | None) -> dict[str, str]:
@@ -468,26 +542,26 @@ def _load_book_nav_history(session_dir: Path, data_root: Path | None) -> pd.Data
 
 
 def _strategy_stock_map(session_dir: Path) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    """Return `(stock_to_strategies, strategy_to_top_stocks)` from `planned_orders.parquet`."""
+    """Map submitted orders and observation-only signals for the daily report."""
     stock_to_strats: dict[str, list[str]] = {}
     strat_to_stocks: dict[str, list[str]] = {}
-    po_path = session_dir / "planned_orders.parquet"
-    if not po_path.is_file():
-        return stock_to_strats, strat_to_stocks
-    try:
-        po = pd.read_parquet(po_path)
-        if po.empty or not {"strategy_id", "stock_code"}.issubset(po.columns):
-            return stock_to_strats, strat_to_stocks
-        sort_col = "feasible_portfolio_weight" if "feasible_portfolio_weight" in po.columns else "target_weight"
-        if sort_col in po.columns:
-            po = po.sort_values(sort_col, ascending=False)
-        for sid, grp in po.groupby("strategy_id", sort=False):
+    for filename, submitted in (("planned_orders.parquet", True), ("research_signals.parquet", False)):
+        path = session_dir / filename
+        if not path.is_file():
+            continue
+        frame = pd.read_parquet(path)
+        if not {"strategy_id", "stock_code"}.issubset(frame.columns):
+            continue
+        for sort_col in ("feasible_portfolio_weight", "target_weight", "score"):
+            if sort_col in frame.columns:
+                frame = frame.sort_values(sort_col, ascending=False, kind="stable")
+                break
+        for sid, grp in frame.groupby("strategy_id", sort=False):
             codes = list(dict.fromkeys(grp["stock_code"].astype(str).tolist()))
-            strat_to_stocks[str(sid)] = codes
-            for code in codes:
-                stock_to_strats.setdefault(code, []).append(str(sid))
-    except Exception:
-        pass
+            strat_to_stocks.setdefault(str(sid), codes)
+            if submitted:
+                for code in codes:
+                    stock_to_strats.setdefault(code, []).append(str(sid))
     return stock_to_strats, strat_to_stocks
 
 
@@ -509,6 +583,7 @@ def render_daily_report_markdown(
     data_root: Path | None = None,
     etf_targets: pd.DataFrame | None = None,
     etf_status: str = "SKIPPED",
+    etf_dir: Path | None = None,
     monthly_rebalance_due: bool = False,
     runtime_context_path: Path | None = None,
 ) -> str:
@@ -698,16 +773,38 @@ def render_daily_report_markdown(
 
         if not shadow_df.empty:
             shadow_lines.extend([
-                "### 影子观察池（不占资金，每日记账）",
-                "| 影子策略 | 观察状态 | 今日信号股数 | 说明 |",
-                "| :--- | :---: | :---: | :--- |",
+                "### A 股股票影子观察池（不占资金，每日记账）",
+                "| 影子策略 | 观察状态 | 当日净收益 | 今日信号股数 | 今日前 3 只代表选股 | 说明 |",
+                "| :--- | :---: | :---: | :---: | :--- | :--- |",
             ])
             for _, row in shadow_df.iterrows():
                 sid = str(row.get("strategy_id", ""))
                 st = str(row.get("status", ""))
                 sig_n = int(pd.to_numeric(row.get("current_signal_count", 0), errors="coerce") or 0)
+                pnl_info = dp_map.get(sid)
+                ret_txt = f"**{pnl_info['net_return'] * 100:+.2f}%**" if pnl_info is not None else "-"
+                top3 = strat_to_stocks.get(sid, [])[:3]
+                top3_txt = "、".join(_stock_label(c) for c in top3) if top3 else "-"
                 reason = "" if pd.isna(row.get("reason")) else str(row.get("reason"))
-                shadow_lines.append(f"| {_short_strat(sid)} (`{sid}`) | `{st}` | {sig_n} | {reason or '-'} |")
+                shadow_lines.append(
+                    f"| {_short_strat(sid)} (`{sid}`) | `{st}` | {ret_txt} | {sig_n} | {top3_txt} | {reason or '-'} |"
+                )
+
+        etf_shadow_rows = _load_etf_shadow_ledger(etf_dir, trade_date)
+        if etf_shadow_rows:
+            shadow_lines.extend([
+                "",
+                "### 跨资产无权益 ETF 影子账本（0% A股权益，已过修后 Gate 3 & Gate 4）",
+                "| ETF 影子策略 | 统计日 | 当日净收益 | 近 20 日收益 | 今年累计收益 | 今年最大回撤 |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: |",
+            ])
+            for er in etf_shadow_rows:
+                ytd_r = f"**{er['ytd_ret'] * 100:+.2f}%**" if pd.notna(er["ytd_ret"]) else "-"
+                ytd_m = f"`{er['ytd_mdd'] * 100:.2f}%`" if pd.notna(er["ytd_mdd"]) else "-"
+                shadow_lines.append(
+                    f"| {er['label']} (`{er['strategy_id']}`) | `{er['last_date']}` | "
+                    f"**{er['ret1'] * 100:+.2f}%** | {er['ret20'] * 100:+.2f}% | {ytd_r} | {ytd_m} |"
+                )
     else:
         lines.append("- 未找到 `strategy_status.csv`。")
     lines.append("")
@@ -1073,9 +1170,10 @@ def main(argv: list[str] | None = None) -> int:
     etf_status = "SKIPPED"
     etf_base_dir = state_root / "etf_defense"
     etf_targets = pd.DataFrame()
+    etf_out_dir = None
     if not args.skip_etf:
         token = os.environ.get("TUSHARE_TOKEN", "").strip()
-        etf_targets, etf_status = refresh_etf_snapshot(
+        etf_targets, etf_status, etf_out_dir = refresh_etf_snapshot(
             root=etf_base_dir, trade_date=trade_date, token=token, refresh=not args.skip_refresh,
         )
     if committed_session.is_dir():
@@ -1142,10 +1240,14 @@ def main(argv: list[str] | None = None) -> int:
         data_root=app.paths.data_root,
         etf_targets=etf_targets,
         etf_status=etf_status,
+        etf_dir=etf_out_dir,
         monthly_rebalance_due=monthly_due,
         runtime_context_path=rt_ctx_path,
     )
     (reports_dir / f"daily_report_{trade_date}.md").write_text(report_md, encoding="utf-8")
+    if etf_out_dir is not None:
+        copyfile(etf_out_dir / "etf_targets.parquet", reports_dir / f"etf_targets_{trade_date}.parquet")
+        copyfile(etf_out_dir / ETF_PNL_FILE, reports_dir / f"etf_shadow_pnl_{trade_date}.parquet")
 
     # Export Excel-friendly UTF-8-BOM CSV copies enriched with Chinese stock names & contributing strategies
     name_map = _load_stock_name_map(app.paths.data_root)
