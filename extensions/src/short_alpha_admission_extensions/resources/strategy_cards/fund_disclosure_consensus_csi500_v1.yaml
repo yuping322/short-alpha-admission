@@ -1,0 +1,56 @@
+schema_version: strategy_card/1.1
+strategy_id: fund_disclosure_consensus_csi500_v1
+version: v1
+display_name: 主动基金共同增持
+status: research
+hypothesis:
+  economic_logic: 按近20交易日已披露的净增持基金家数排序，至少3家增持。前30只，二级行业最多6只，空席留现金。
+  expected_edge: 在共同执行约束下检验独立候选净超额。
+  falsification: 压力成本后样本外净超额无法维持。
+signal_definition:
+  beta: csi500_equity
+  alpha: fund_disclosure
+  selection: 按近20交易日已披露的净增持基金家数排序，至少3家增持。前30只，二级行业最多6只，空席留现金。
+  side: long
+  hold_days: 20
+  rebalance: daily_staggered
+  overlay_semantics: none
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_preopen
+  - logical_name: universe_csi500_pit
+    known_at: previous_date
+  - logical_name: fund_position_disclosures
+    known_at: previous_date
+  - logical_name: industry_pit
+    known_at: T_close
+  point_in_time_risks:
+  - 只比较同一基金两期同时在榜的3月与9月报告，基金份额分类及重复份额须在上游核验。
+evidence:
+  external_project: testlixingren fund_overweight
+  experiment_family: fund_disclosure
+  final_experiment_id: fund_disclosure_consensus_csi500_v1
+  trial_census_status: pending
+expected_defects:
+- long_only_equity_beta
+- independent_admission_evidence_pending
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Core
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-09 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/independent_research.py::build_research_candidate

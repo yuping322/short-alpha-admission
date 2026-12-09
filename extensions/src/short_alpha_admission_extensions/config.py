@@ -8,6 +8,7 @@ from short_alpha_admission.config import RunConfig, config_from_mapping
 
 from .registry import build_registry
 from .strategies import rfscore7_pb10
+from .strategies.independent_research import STRATEGIES as INDEPENDENT_STRATEGIES
 from .strategies.rfscore7_overlays import OVERLAY_IDS
 from .strategies.v3_plus_csi300 import STRATEGY_ID as V3_PLUS_ID, VERSION as V3_PLUS_VERSION
 
@@ -22,6 +23,10 @@ _RFSCORE_PROFILES = {
     _RFSCORE_PROFILE: (rfscore7_pb10.BASE_ID, rfscore7_pb10.STR_ID),
     "rfscore7_pb10_all_research": (rfscore7_pb10.BASE_ID, rfscore7_pb10.STR_ID, *OVERLAY_IDS.values()),
     **{f"rfscore7_pb10_{overlay}_research": (rfscore7_pb10.BASE_ID, sid) for overlay, sid in OVERLAY_IDS.items()},
+}
+_INDEPENDENT_PROFILES = {
+    "independent_alpha_research": tuple(INDEPENDENT_STRATEGIES),
+    **{f"{kind}_research": (kind,) for kind in INDEPENDENT_STRATEGIES},
 }
 
 _EXECUTION = {
@@ -110,6 +115,12 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             {"strategy_id": sid, "version": rfscore7_pb10.VERSION, "allocation": 0.0,
              "enabled": True, "observe_when_zero": True, "family_id": rfscore7_pb10.FAMILY}
             for sid in _RFSCORE_PROFILES[profile_id]
+        ]
+    if profile_id in _INDEPENDENT_PROFILES:
+        return [
+            {"strategy_id": INDEPENDENT_STRATEGIES[kind][0], "version": "v1", "allocation": 0.0,
+             "enabled": True, "observe_when_zero": True, "family_id": kind}
+            for kind in _INDEPENDENT_PROFILES[profile_id]
         ]
     if profile_id == "paper_roster_v1":
         allocated = [
@@ -280,7 +291,8 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
 
 def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     research = profile_id == "v3_plus_csi300_research"
-    replay = research or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
+    independent = profile_id in _INDEPENDENT_PROFILES
+    replay = research or independent or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
     mode = "paper_replay" if replay else "paper_daily"
     run = {
         "run_id": profile_id,
@@ -294,6 +306,13 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution.update(
             default_entry="next_open", scenarios=["next_open"],
             one_way_costs=[0.002, 0.004], primary_scenario="next_open_20bp_2pct",
+        )
+    if independent:
+        run.update(start="2024-08-01")
+        execution.update(
+            default_entry="next_open", scenarios=["next_open"],
+            one_way_costs=[0.0015, 0.003], primary_scenario="next_open_15bp_2pct",
+            stop_loss_pct=0.0, trailing_stop_pct=0.0,
         )
     if profile_id == "live_low_turnover_v1":
         execution["block_star_board"] = False
@@ -444,6 +463,7 @@ class ConfigCatalog:
             "paper_roster_v1", "unified_portfolio_v1",
             "forward_paper_daily_v9", "live_low_turnover_v1", "v3_plus_csi300_research",
             *_RFSCORE_PROFILES,
+            *_INDEPENDENT_PROFILES,
         )
 
     @staticmethod

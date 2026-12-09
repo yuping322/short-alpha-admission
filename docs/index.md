@@ -52,6 +52,7 @@
 - [策略迁入规范](guides/STRATEGY_IMPORT_GUIDE.md)
 - [本地 Tushare Provider](guides/LOCAL_TUSHARE_PROVIDER.md)
 - [testlixingren 策略研究](guides/TESTLIXINGREN_RESEARCH.md)
+- [独立基金、STR 与错杀承接研究](guides/INDEPENDENT_ALPHA_RESEARCH.md)
 
 ### 运维
 

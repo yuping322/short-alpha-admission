@@ -39,6 +39,7 @@ class LocalTushareProvider:
         "universe_csi500_pit", "universe.csi500_pit", "st_flags_pit",
         "universe_csi300_pit", "rfscore7_financials",
         "rfscore7_pmi",
+        "fund_position_disclosures",
         "fina_indicator", "fina.indicator", "lhb_detail_summary",
     }
 
@@ -68,6 +69,7 @@ class LocalTushareProvider:
         "rfscore7_csi300": ("research/rfscore7_csi300.parquet",),
         "rfscore7_pmi": ("research/rfscore7_pmi.parquet",),
         "rfscore7_minute_bars": ("research/rfscore7_minute_bars",),
+        "fund_position_disclosures": ("research/fund_position_disclosures.parquet",),
     }
 
     _SOURCE_COLUMNS = {
@@ -94,6 +96,7 @@ class LocalTushareProvider:
         "rfscore7_csi300": {"trade_date"},
         "rfscore7_pmi": {"pub_date", "pmi"},
         "rfscore7_minute_bars": {"bar_end", "high", "low", "close", "amount_cny", "volume_shares"},
+        "fund_position_disclosures": set(contract_for("fund_position_disclosures").required_columns),
     }
 
     _POLICY_HOURS = {
@@ -287,6 +290,7 @@ class LocalTushareProvider:
            "rfscore7_financials": self._rfscore7_financials,
            "rfscore7_csi300": lambda req: self._research_market("rfscore7_csi300", "trade_date", req),
            "rfscore7_pmi": lambda req: self._research_market("rfscore7_pmi", "pub_date", req),
+           "fund_position_disclosures": self._fund_disclosures,
        }
         if canonical not in dispatch:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
@@ -429,6 +433,14 @@ class LocalTushareProvider:
             frame = frame.loc[frame[date_key].le(pd.Timestamp(request.end))]
         return frame, paths, [] if not frame.empty else ["no_rows"]
 
+    def _fund_disclosures(self, request: DataRequest):
+        frame, paths, issues = self._research_market("fund_position_disclosures", "pub_date", request)
+        frame["stock_code"] = frame.stock_code.map(normalize_stock_code)
+        frame["report_date"] = pd.to_datetime(frame.report_date, errors="raise").dt.normalize()
+        if request.stock_codes:
+            frame = frame.loc[frame.stock_code.isin(request.stock_codes)]
+        return frame, paths, issues
+
     def known_at(self, dataset_ids: list[str], dates: pd.Series) -> pd.Series:
         policies = [contract_for(dataset_id).known_at_policy for dataset_id in dataset_ids]
         hour = max(self._POLICY_HOURS[policy] for policy in policies)
@@ -517,7 +529,7 @@ class LocalTushareProvider:
             frame["vwap"] = derived_vwap
             mismatch = pd.Series(dtype=float)
         frame = frame.dropna(subset=["trade_date", "stock_code"])
-        keep = ["stock_code", "trade_date", "open", "high", "low", "close", "volume_shares", "amount_cny", "vwap", "pct_change"]
+        keep = ["stock_code", "trade_date", "open", "high", "low", "close", "volume_shares", "amount_cny", "vwap", "pct_change", "pre_close"]
         return frame[[column for column in keep if column in frame.columns]], paths, self._price_issues(frame, mismatch) + self._missing_issue("stock_daily")
 
     def _daily_basic(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:

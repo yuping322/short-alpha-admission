@@ -49,7 +49,7 @@ def _stock_day(frame: pd.DataFrame, dataset_id: str) -> pd.DataFrame:
         amount = pd.to_numeric(out.get("amount"), errors="coerce")
         if "vwap" not in out:
             out["vwap"] = amount / volume.replace(0, np.nan)
-        cols = ["stock_code", "trade_date", "open", "high", "low", "close", "volume", "amount", "pct_change", "vwap"]
+        cols = ["stock_code", "trade_date", "open", "high", "low", "close", "volume", "amount", "pct_change", "vwap", "pre_close"]
     elif dataset_id == "stk_limit":
         cols = ["stock_code", "trade_date", "pre_close", "up_limit", "down_limit"]
     elif dataset_id == "daily_basic":

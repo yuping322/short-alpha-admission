@@ -9,6 +9,8 @@ import pandas as pd
 
 from replay_event_snipers import BASELINES, replay, security, stats
 
+from short_alpha_admission_extensions.research.open_flush import open_flush_mask
+
 WARMUP = "2022-12-01"
 START = pd.Timestamp("2023-04-03")
 END = pd.Timestamp("2026-12-07")
@@ -134,8 +136,8 @@ def price_events(m: RawMarket) -> dict[str, pd.DataFrame]:
     stable_code = pd.DataFrame(m.fresh).shift().rolling(6).sum().to_numpy() == 1
     clear_floor = m.eligible & (m.close > m.down + .01)
     downlimit = clear_floor & (m.low <= m.down + .005) & (m.ret >= -.055) & (close_rank >= .75) & (volume_surge >= 1.5)
-    flush = (clear_floor & (gap <= -.04) & (rel_recovery >= .035) & (close_rank >= .8)
-             & (np.roll(m.r5, 1, axis=0) <= -.06) & (volume_surge >= 1.5) & (breadth[:, None] >= .30))
+    prior_return = np.vstack([np.full_like(m.r5[:1], np.nan), m.r5[:-1]])
+    flush = open_flush_mask(clear_floor, gap, rel_recovery, close_rank, prior_return, volume_surge, breadth)
     breakout = (m.eligible & (m.ret >= .058) & (m.close < m.up - .01) & (close_rank >= .85)
                 & (m.close * m.scale > m.prior_high) & (m.compression <= .65)
                 & (volume_surge >= 2.5) & (breadth[:, None] <= .65))

@@ -103,6 +103,7 @@ from .strategies.v3_plus_csi300 import (
     build_v3_plus_csi300,
 )
 from .strategies import rfscore7_pb10
+from .strategies.independent_research import STRATEGIES as INDEPENDENT_STRATEGIES, build_research_candidate
 from .strategies.rfscore7_overlays import OVERLAY_IDS, entry_quotes
 from .strategies.moneyflow import (
     STRATEGY_VERSION as MONEYFLOW_VERSION,
@@ -1032,6 +1033,14 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
                       "evaluation_mode": "factor_research", "known_at_policy": "T_after_close"},
             uses_market_data_provider=True,
             research_entry_quotes=entry_quotes if overlay == "entry" else None,
+        )
+    for kind, (strategy_id, hold, _pool, _seats, _sector_seats, role) in INDEPENDENT_STRATEGIES.items():
+        registry[strategy_id] = StrategySpec(
+            strategy_id=strategy_id, version="v1", builder=_adapt(build_research_candidate, kind=kind),
+            card_path=cards / f"{strategy_id}.yaml", role=role, default_weight=0.0,
+            entry_model="next_open", hold_days=hold, uses_market_data_provider=True,
+            metadata={"family": kind, "source_quality": "local_contract_v1",
+                      "evaluation_mode": "factor_research", "known_at_policy": "T_after_close"},
         )
     fingerprint = _source_hash(Path(project_root))
     # The catalog is the single place that stamps concrete strategy entries;
