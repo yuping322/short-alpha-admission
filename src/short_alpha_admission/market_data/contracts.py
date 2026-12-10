@@ -190,6 +190,12 @@ CONTRACTS: dict[str, DatasetContract] = {
         "pub_date=datetime when report became available; stat_date=quarterly-end date",
         "WARN",
     ),
+    "ah_share_comparison": DatasetContract(
+        "ah_share_comparison", "market_data/1.0", ("stock_code", "trade_date"),
+        ("stock_code", "hk_code", "trade_date", "a_close", "h_close", "ah_ratio"),
+        "T_AFTER_CLOSE_POLICY", "ah_ratio=A price divided by converted H price",
+        "PASS",
+    ),
    "st_flags_pit": DatasetContract(
         "st_flags_pit", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "is_st_pit"),

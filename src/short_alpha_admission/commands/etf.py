@@ -8,9 +8,12 @@ import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from short_alpha_admission.commands._common import project_root
+from short_alpha_admission.etf.book_comparison import BOOK_ID, run_book_comparison
 from short_alpha_admission.etf.evidence import import_etf_runs
 from short_alpha_admission.etf.research import run_research
 from short_alpha_admission.etf.sources import acquire
+from short_alpha_admission.infrastructure.paths import paper_root
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,6 +29,13 @@ def main(argv: list[str] | None = None) -> int:
     research.add_argument("--end", required=True)
     research.add_argument("--stock-returns", type=Path)
     research.add_argument("--output", type=Path, required=True)
+    compare = sub.add_parser("compare-book", help="compare ETF cash sleeves on the immutable unified paper book")
+    compare.add_argument("--book", type=Path, help="path to a copy of the unified book")
+    compare.add_argument("--source", type=Path, required=True)
+    compare.add_argument("--start", required=True)
+    compare.add_argument("--end", required=True)
+    compare.add_argument("--reserve-weight", type=float, default=.10)
+    compare.add_argument("--output", type=Path, required=True)
     imported = sub.add_parser("import-runs", help="ingest immutable ETF admission research runs")
     imported.add_argument("runs", type=Path, nargs="+")
     imported.add_argument("--output", type=Path, required=True)
@@ -35,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
             acquire(os.environ.get("TUSHARE_TOKEN", ""), args.start, args.end, args.output)
         elif args.operation == "backtest":
             run_research(args.source, args.output, args.start, args.end, args.stock_returns)
+        elif args.operation == "compare-book":
+            book = args.book or paper_root(project_root()) / BOOK_ID
+            run_book_comparison(book, args.source, args.output, args.start, args.end, args.reserve_weight)
         else:
             now = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
             import_etf_runs(args.runs, args.output, now)

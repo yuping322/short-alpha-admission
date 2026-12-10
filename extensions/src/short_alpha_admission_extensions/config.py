@@ -16,6 +16,8 @@ from .strategies.ind_neutral_quality_cashflow_20d import (
     STRATEGY_VERSION as QCF_VERSION,
 )
 from .strategies.independent_research import STRATEGIES as INDEPENDENT_STRATEGIES
+from .strategies.joinquant_research import AH_ID, AH_PROFILE, BREADTH_ID, CANDIDATES as JOINQUANT_CANDIDATES
+from .strategies.joinquant_research import PROFILE as JOINQUANT_PROFILE, TURNOVER_ID
 from .strategies.rfscore7_overlays import OVERLAY_IDS
 from .strategies.v3_plus_csi300 import STRATEGY_ID as V3_PLUS_ID, VERSION as V3_PLUS_VERSION
 
@@ -43,6 +45,10 @@ _JQ_COMPLEMENT_ROWS = (
     ("hs300_temperature_switch_v1", "hs300_temperature"),
     ("size_style_switch_v1", "size_style_switch"),
 )
+_JOINQUANT_PROFILES = {
+    JOINQUANT_PROFILE: ("industry_reversal_v1", BREADTH_ID, "csi500_ind_pv_val_20d_v1", TURNOVER_ID),
+    AH_PROFILE: (AH_ID,),
+}
 
 _EXECUTION = {
     "default_entry": "next_vwap",
@@ -120,6 +126,13 @@ _UNIFIED_DISABLED = {
 
 
 def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
+    if profile_id in _JOINQUANT_PROFILES:
+        registry = build_registry(project_root)
+        return [
+            {"strategy_id": sid, "version": registry[sid].version, "allocation": 0.0,
+             "enabled": True, "observe_when_zero": True, "family_id": registry[sid].metadata["family"]}
+            for sid in _JOINQUANT_PROFILES[profile_id]
+        ]
     if profile_id == QCF_ADMISSION_PROFILE:
         live = _strategy_rows("live_low_turnover_v1", project_root)
         return [
@@ -316,7 +329,7 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         raise KeyError(f"unknown Python config preset: {profile_id}")
     rows = []
     for strategy_id, spec in build_registry(project_root).items():
-        if strategy_id == QCF_ID:
+        if strategy_id == QCF_ID or strategy_id in JOINQUANT_CANDIDATES:
             # Candidate paper only. Keep it out of the frozen FPE roster.
             continue
         disabled_reason = _UNIFIED_DISABLED.get(strategy_id)
@@ -341,7 +354,11 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     independent = profile_id in _INDEPENDENT_PROFILES
     qcf_admission = profile_id == QCF_ADMISSION_PROFILE
     jq_complement = profile_id == _JQ_COMPLEMENT_PROFILE
-    replay = research or independent or qcf_admission or jq_complement or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
+    joinquant = profile_id in _JOINQUANT_PROFILES
+    replay = (
+        research or independent or qcf_admission or jq_complement or joinquant
+        or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
+    )
     mode = "paper_replay" if replay else "paper_daily"
     run = {
         "run_id": profile_id,
@@ -376,6 +393,12 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     if qcf_admission:
         run.update(start="2024-03-01", end="2026-12-07")
         execution.update(one_way_costs=[0.002, 0.0025], primary_scenario="next_vwap_20bp_2pct")
+    if joinquant:
+        run.update(start="2026-01-05")
+        execution.update(
+            one_way_costs=[0.002, 0.0025], primary_scenario="next_vwap_20bp_2pct",
+            stop_loss_pct=0.0, trailing_stop_pct=0.0,
+        )
     return {
         "schema_version": "runtime_config/2.0",
         "mode": mode,
@@ -524,6 +547,7 @@ class ConfigCatalog:
             QCF_ADMISSION_PROFILE,
             *_RFSCORE_PROFILES,
             *_INDEPENDENT_PROFILES,
+            *_JOINQUANT_PROFILES,
         )
 
     @staticmethod
