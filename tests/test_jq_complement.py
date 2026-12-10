@@ -14,6 +14,14 @@ from short_alpha_admission.plugins.configs import run_config
 from short_alpha_admission.plugins.registry import build_registry
 
 from short_alpha_admission_extensions.strategies.csi300_low_turnover import build_csi300_low_turnover
+from short_alpha_admission_extensions.strategies.jq_more import (
+    build_csi300_cash_earnings_yield,
+    build_csi300_low_beta,
+    build_csi300_low_ivol,
+    build_csi300_low_skew,
+    build_csi300_mega10,
+    build_industry_relative_pb,
+)
 from short_alpha_admission_extensions.strategies.gross_profitability import build_gross_profitability
 from short_alpha_admission_extensions.strategies.hs300_temperature_switch import build_hs300_temperature_switch
 from short_alpha_admission_extensions.strategies.industry_session_split import build_industry_session_split
@@ -406,6 +414,171 @@ def _size_signals(large_slope: float, small_slope: float) -> pd.DataFrame:
     return signals
 
 
+def _daily_rows(codes: list[str], dates, close_of) -> tuple[pd.DataFrame, pd.DataFrame]:
+    prices, basics = [], []
+    for code in codes:
+        for step, date in enumerate(dates):
+            close = float(close_of(code, step))
+            prices.append({
+                "stock_code": code, "trade_date": date, "open": close, "high": close, "low": close,
+                "close": close, "volume_shares": 1_000_000, "amount_cny": 2e8, "vwap": close,
+            })
+            basics.append({
+                "stock_code": code, "trade_date": date, "circ_mv_cny": 1e11,
+                "pb": 1.5, "pe_ttm": 10.0, "turnover_rate_f_pct": 1.0,
+            })
+    return _prices(prices), _prices(basics)
+
+
+def test_low_beta_prefers_the_flat_non_st_name() -> None:
+    dates = pd.bdate_range("2023-08-01", "2024-01-31")
+    codes = ["sh.600001", "sh.600002", "sh.600003"]
+
+    def close_of(code, step):
+        if code == "sh.600002":
+            return 10.0 * np.exp(0.002 * step)
+        return 10.0
+
+    prices, basics = _daily_rows(codes, dates, close_of)
+    provider = FrameProvider(
+        {
+            "stock_daily": prices,
+            "daily_basic": basics,
+            "stock_basic": pd.DataFrame({
+                "stock_code": codes,
+                "is_st_static": [False, False, True],
+            }),
+        },
+        universes={"csi300": codes},
+    )
+    signals, _daily = build_csi300_low_beta(
+        PROJECT, "2024-01-02", "2024-01-31", data_provider=provider, top_n=1, min_names=1,
+    )
+    assert set(signals["stock_code"]) == {"sh.600001"}
+    assert validate_known_at(signals).empty
+
+
+def test_low_ivol_prefers_the_smoother_name() -> None:
+    dates = pd.bdate_range("2023-08-01", "2024-01-31")
+    codes = ["sh.600001", "sh.600002"]
+
+    def close_of(code, step):
+        trend = 10.0 * np.exp(0.001 * step)
+        if code == "sh.600002" and step % 2 == 0:
+            return trend * 1.08
+        if code == "sh.600002":
+            return trend * 0.92
+        return trend
+
+    prices, basics = _daily_rows(codes, dates, close_of)
+    provider = FrameProvider(
+        {"stock_daily": prices, "daily_basic": basics},
+        universes={"csi300": codes},
+    )
+    signals, _daily = build_csi300_low_ivol(
+        PROJECT, "2024-01-02", "2024-01-31", data_provider=provider, top_n=1, min_names=1,
+    )
+    assert set(signals["stock_code"]) == {"sh.600001"}
+
+
+def test_low_skew_prefers_the_left_tail() -> None:
+    dates = pd.bdate_range("2023-08-01", "2024-01-31")
+    codes = ["sh.600001", "sh.600002"]
+
+    signal_step = int(np.argmax(dates >= pd.Timestamp("2024-01-02")))
+
+    def close_of(code, step):
+        if code == "sh.600001" and step >= signal_step - 10:
+            return 8.0
+        if code == "sh.600002" and step >= signal_step - 10:
+            return 15.0
+        return 10.0
+
+    prices, basics = _daily_rows(codes, dates, close_of)
+    provider = FrameProvider(
+        {"stock_daily": prices, "daily_basic": basics},
+        universes={"csi300": codes},
+    )
+    signals, _daily = build_csi300_low_skew(
+        PROJECT, "2024-01-02", "2024-01-31", data_provider=provider, top_n=1, min_names=1,
+    )
+    assert set(signals["stock_code"]) == {"sh.600001"}
+
+
+def test_mega10_buys_the_largest_index_weight() -> None:
+    dates = pd.bdate_range("2024-01-02", "2024-01-08")
+    prices, basics = _daily_rows(["sh.600001", "sh.600002"], dates, lambda _code, _step: 10.0)
+    weights = pd.DataFrame({
+        "snapshot_date": pd.to_datetime(["2023-12-29", "2023-12-29"]),
+        "stock_code": ["sh.600001", "sh.600002"],
+        "weight": [1.0, 9.0],
+    })
+    provider = FrameProvider(
+        {"stock_daily": prices, "daily_basic": basics, "universe_csi300_pit": weights},
+        universes={"csi300": ["sh.600001", "sh.600002"]},
+    )
+    signals, _daily = build_csi300_mega10(
+        PROJECT, "2024-01-02", "2024-01-08", data_provider=provider, top_n=1, min_names=1,
+    )
+    assert set(signals["stock_code"]) == {"sh.600002"}
+
+
+def test_relative_pb_buys_the_cheap_name_inside_its_industry() -> None:
+    dates = pd.bdate_range("2024-02-01", "2024-02-05")
+    specs = {
+        "sh.600001": (1.0, "银行"),
+        "sh.600002": (3.0, "银行"),
+        "sh.600003": (2.0, "食品"),
+        "sh.600004": (2.0, "食品"),
+    }
+    prices, basics = [], []
+    for code, (pb, _name) in specs.items():
+        for date in dates:
+            prices.append({
+                "stock_code": code, "trade_date": date, "open": 10, "high": 10, "low": 10,
+                "close": 10, "volume_shares": 1e6, "amount_cny": 2e8, "vwap": 10,
+            })
+            basics.append({
+                "stock_code": code, "trade_date": date, "circ_mv_cny": 1e11,
+                "pb": pb, "pe_ttm": 10.0, "turnover_rate_f_pct": 1.0,
+            })
+    price_frame = _prices(prices)
+    industry = _industry(price_frame, {code: spec[1] for code, spec in specs.items()})
+    provider = FrameProvider({
+        "stock_daily": price_frame,
+        "daily_basic": _prices(basics),
+        "industry_pit": industry,
+    })
+    signals, _daily = build_industry_relative_pb(
+        PROJECT, "2024-02-01", "2024-02-05", data_provider=provider,
+        top_n=1, min_names=1, per_industry=1,
+    )
+    assert set(signals["stock_code"]) == {"sh.600001"}
+
+
+def test_cash_yield_buys_the_higher_cash_ratio() -> None:
+    dates = pd.bdate_range("2024-03-01", "2024-03-05")
+    prices, basics = _daily_rows(
+        ["sh.600001", "sh.600002"], dates, lambda _code, _step: 10.0,
+    )
+    basics.loc[basics["stock_code"].eq("sh.600001"), "pe_ttm"] = 8.0
+    basics.loc[basics["stock_code"].eq("sh.600002"), "pe_ttm"] = 20.0
+    fina = _fina([
+        {"stock_code": "sh.600001", "pub_date": "2024-01-31", "stat_date": "2023-12-31",
+         "roe_waa": 12.0, "ocf_to_profit": 1.2, "netprofit_yoy": 8.0},
+        {"stock_code": "sh.600002", "pub_date": "2024-01-31", "stat_date": "2023-12-31",
+         "roe_waa": 12.0, "ocf_to_profit": 0.2, "netprofit_yoy": 8.0},
+    ])
+    provider = FrameProvider(
+        {"stock_daily": prices, "daily_basic": basics, "fina_indicator": fina},
+        universes={"csi300": ["sh.600001", "sh.600002"]},
+    )
+    signals, _daily = build_csi300_cash_earnings_yield(
+        PROJECT, "2024-03-01", "2024-03-05", data_provider=provider, top_n=1, min_names=1,
+    )
+    assert set(signals["stock_code"]) == {"sh.600001"}
+
+
 def test_low_turnover_keeps_the_quiet_liquid_name() -> None:
     dates = pd.bdate_range("2024-01-02", "2024-02-02")
     specs = {
@@ -473,6 +646,16 @@ def test_complement_preset_is_zero_weight_and_live_book_is_unchanged() -> None:
         "hs300_temperature_switch_v1": 20,
         "size_style_switch_v1": 5,
         "csi300_low_turnover_v1": 20,
+        "csi300_low_beta_v1": 20,
+        "csi300_low_ivol_v1": 20,
+        "csi300_industry_relative_reversal_20d_v1": 20,
+        "csi300_industry_relative_reversal_60d_v1": 20,
+        "csi300_mega10_v1": 20,
+        "csi300_cash_earnings_yield_v1": 20,
+        "cash_earnings_yield_v1": 20,
+        "csi300_low_skew_v1": 20,
+        "industry_relative_pb_v1": 20,
+        "piotroski_like_v1": 20,
     }
     for strategy_id, hold_days in expected.items():
         spec = registry[strategy_id]

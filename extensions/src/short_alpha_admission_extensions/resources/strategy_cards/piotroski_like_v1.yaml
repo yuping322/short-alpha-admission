@@ -1,0 +1,78 @@
+schema_version: strategy_card/1.1
+strategy_id: piotroski_like_v1
+version: v1
+display_name: 简化F分数
+status: research
+hypothesis:
+  economic_logic: 在同样的非微盘股票池里，五项各记1分：ROE大于0、净利润同比大于0、经营现金对利润大于0、ROE高于四个季度前、市净率大于0且低于当日中位数。得分至少4分的股票里，按市净率从低到高取30只。每月换仓，持有20个交易日。
+  expected_edge: 这不是九项完整F分数，缺的科目没有用别的字段填上。
+  falsification: 入选股票不满足卡片里的排序或过滤条件。
+signal_definition:
+  beta: piotroski_like
+  alpha: piotroski_like
+  selection: 简化F分数
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  hold_days: 20
+regime:
+  expected:
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: joinquant_public_corpus
+  external_evidence_id: piotroski_like_v1
+  experiment_family: jq_complement_v1
+  final_experiment_id: piotroski_like_v1
+  trial_census_status: missing
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- five_point_not_nine
+- static_st
+- external_unverified
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - missing_trial_census
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-10 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/jq_more.py::build_piotroski_like
+  notes: 本地没有资产负债率变化、流动比率、摊薄和应计项目，所以只做这五项。权重为0。

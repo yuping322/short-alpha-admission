@@ -108,6 +108,7 @@ from .strategies import (
     gross_profitability,
     hs300_temperature_switch,
     industry_session_split,
+    jq_more,
     size_style_switch,
 )
 from .strategies.ind_neutral_quality_cashflow_20d import (
@@ -1087,6 +1088,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         (hs300_temperature_switch.STRATEGY_ID, build_hs300_temperature_switch, hs300_temperature_switch.HOLD_DAYS, "hs300_temperature"),
         (size_style_switch.STRATEGY_ID, build_size_style_switch, size_style_switch.HOLD_DAYS, "size_style_switch"),
         (csi300_low_turnover.STRATEGY_ID, build_csi300_low_turnover, csi300_low_turnover.HOLD_DAYS, "csi300_low_turnover"),
+        *((strategy_id, builder, jq_more.HOLD_DAYS, family) for strategy_id, builder, family in jq_more.SPECS),
     ):
         registry[strategy_id] = StrategySpec(
             strategy_id=strategy_id,

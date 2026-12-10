@@ -65,3 +65,15 @@ from .gross_profitability import build_gross_profitability
 from .hs300_temperature_switch import build_hs300_temperature_switch
 from .size_style_switch import build_size_style_switch
 from .csi300_low_turnover import build_csi300_low_turnover
+from .jq_more import (
+    build_cash_earnings_yield,
+    build_csi300_cash_earnings_yield,
+    build_csi300_low_beta,
+    build_csi300_low_ivol,
+    build_csi300_low_skew,
+    build_csi300_mega10,
+    build_csi300_rel_reversal_20d,
+    build_csi300_rel_reversal_60d,
+    build_industry_relative_pb,
+    build_piotroski_like,
+)

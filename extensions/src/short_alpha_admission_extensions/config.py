@@ -45,6 +45,16 @@ _JQ_COMPLEMENT_ROWS = (
     ("hs300_temperature_switch_v1", "hs300_temperature"),
     ("size_style_switch_v1", "size_style_switch"),
     ("csi300_low_turnover_v1", "csi300_low_turnover"),
+    ("csi300_low_beta_v1", "csi300_low_beta"),
+    ("csi300_low_ivol_v1", "csi300_low_ivol"),
+    ("csi300_industry_relative_reversal_20d_v1", "csi300_rel_reversal_20d"),
+    ("csi300_industry_relative_reversal_60d_v1", "csi300_rel_reversal_60d"),
+    ("csi300_mega10_v1", "csi300_mega10"),
+    ("csi300_cash_earnings_yield_v1", "csi300_cash_yield"),
+    ("cash_earnings_yield_v1", "broad_cash_yield"),
+    ("csi300_low_skew_v1", "csi300_low_skew"),
+    ("industry_relative_pb_v1", "industry_relative_pb"),
+    ("piotroski_like_v1", "piotroski_like"),
 )
 _JOINQUANT_PROFILES = {
     JOINQUANT_PROFILE: ("industry_reversal_v1", BREADTH_ID, "csi500_ind_pv_val_20d_v1", TURNOVER_ID),

@@ -1,0 +1,79 @@
+schema_version: strategy_card/1.1
+strategy_id: cash_earnings_yield_v1
+version: v1
+display_name: 全市场现金盈利收益率
+status: research
+hypothesis:
+  economic_logic: 去掉科创、北交、当前名称含ST，以及流通市值最低的20%之后，用和沪深300现金盈利收益率相同的排序。每个申万二级行业最多6只，一共30只。每月换仓，持有20个交易日。
+  expected_edge: 股票池在沪深300之外，行业有上限。
+  falsification: 入选股票不满足卡片里的排序或过滤条件。
+signal_definition:
+  beta: broad_cash_yield
+  alpha: cash_earnings_yield
+  selection: 全市场现金盈利收益率
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  hold_days: 20
+regime:
+  expected:
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: joinquant_public_corpus
+  external_evidence_id: cash_earnings_yield_v1
+  experiment_family: jq_complement_v1
+  final_experiment_id: cash_earnings_yield_v1
+  trial_census_status: missing
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- static_st
+- external_unverified
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - missing_trial_census
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-10 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/jq_more.py::build_cash_earnings_yield
+  notes: 和沪深300那条是同一个比率、两个股票池。权重为0。
