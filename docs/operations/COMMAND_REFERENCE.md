@@ -10,7 +10,7 @@ short-alpha-admission paper
 short-alpha-admission review
 ```
 
-`etf` 是研究命令，不进入生产调度。子命令是 `fetch`、`backtest`、`import-runs`。`run` 与 `ops/tools` 不是公开接口。全局只接受 `--help` 和 `--version`。项目、数据与状态目录由安装位置和 `SAA_PROJECT_ROOT`、`SAA_DATA_ROOT`、`SAA_STATE_ROOT` 解析。
+`etf` 是研究命令，不进入生产调度。子命令是 `fetch`、`backtest`、`import-runs`、`compare-book`。`run` 与 `ops/tools` 不是公开接口。全局只接受 `--help` 和 `--version`。项目、数据与状态目录由安装位置和 `SAA_PROJECT_ROOT`、`SAA_DATA_ROOT`、`SAA_STATE_ROOT` 解析。
 
 ## 命令矩阵
 
@@ -21,7 +21,7 @@ short-alpha-admission review
 | `data-refresh` | 按组合依赖补漏，刷新慢速 PIT，发布并验证不可变 release | `--date`、`--profile`、`--set`、`--plan` | `unified_portfolio_v1`；resume、skip、publish、verify 开启 | 单独验证/重建数据，或为指定 preset 预热 |
 | `paper` | 初始化、切版、校验冻结 Book，或补齐应运行 Session | `--date`、`--book`、`--portfolio-release`、`--portfolio-approval`、`--set`、`--plan` | Book/profile 均为 `unified_portfolio_v1`；action=`run_due` | 新 Book 切版、只做检查、或补跑指定日 |
 | `review` | 生成统一的只读复核入口 | `--run-id`、`--book`、`--open`、`--set`、`--plan` | 最近 Daily Manifest 与统一组合 Book；action=`daily` | 指定准入 Run/Book，或生成 packet/baseline 对比 |
-| `etf` | 冻结 ETF 行情、跑防御研究回测，或导入既有 ETF run | `fetch --start --end --output`；`backtest --source --end --output`；`import-runs <runs...> --output` | `backtest` 的 `--start` 默认为 `2020-01-01` | 只用于研究；生产调度不调用 |
+| `etf` | 冻结 ETF 行情、跑防御研究回测、导入既有 ETF run、用统一盘账本对照现金腿 | `fetch --start --end --output`；`backtest --source --end --output`；`import-runs <runs...> --output`；`compare-book --source --start --end --output` | `backtest` 的 `--start` 默认为 `2020-01-01`，`compare-book` 的 `--reserve-weight` 默认为 `0.10` | 研究与只读验证 |
 
 `--plan` 只输出 resolved config、配置来源、目标产物与阶段列表，不创建状态目录或写业务数据。`--set path=value` 使用 JSON 标量解析并按强类型校验；未知字段、错误类型和非法 action 会在运行前失败。
 

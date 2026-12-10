@@ -70,6 +70,21 @@ short-alpha-admission review --book unified_portfolio_v1 --open
 
 状态只允许 `COMPLETE`、`SKIPPED`、`DEGRADED`、`BLOCKED`、`FAILED`；退出码分别为 `0`、`0`、`3`、`2`、`1`。
 
+## 统一盘 ETF 对照回放
+
+```bash
+short-alpha-admission etf compare-book \
+  --source var/etf_book_comparison_20261210/frozen_adjusted \
+  --start <首个评估交易日> --end <末个评估交易日> \
+  --reserve-weight 0.10 --output var/etf_comparison_run
+```
+
+默认读取 `SAA_STATE_ROOT/short_alpha_review/paper/unified_portfolio_v1`。账本副本可用 `--book` 指定。回放要求区间及上一交易日的完整 `FORWARD` Session，校验已批准释放记录、工件哈希、账本资金连续性及可用资金。输出独立的逐日账本、目标、汇总和输入哈希。研究工件写在源 Book 外。
+
+四组共用股票持仓、成交和费用。对照期初从现金圈定 10% 净资产，分别留现金或用于固定无权益、月度无权益动量、月度无权益风险平价。固定组每月复位为黄金 25%、10 年国债 25%、30 年国债 15%、货币 ETF 35%。ETF 子账户按次日开盘近似计价，向实际买卖金额计提单边 10／20 bp，包含首次建仓及每月再平衡，按前 20 日均额的 2% 限制成交。受限卖单保持持仓，受限买单保留现金。股票与 ETF 子账户之间期中没有资金划转，股票绝对数量和市值路径可逐日核对。
+
+行情可使用 `etf fetch` 冻结的快照，或 `saa_etf_adjusted_prices/1.0` 清单加 `adjusted_bars.parquet` 和 `trade_calendar.parquet`。调整后行情列为 `ts_code,trade_date,open_adj,close_adj,amount_cny`，交易日历列为 `trade_date`，两个文件均需在清单中提供 SHA-256。连续份额和日线开盘近似适用于研究，正式执行仍需按手数、实际费用、限价和成交时段验证。[首轮历史检查](../archive/research/UNIFIED_ETF_BOOK_COMPARISON_20261210.md)
+
 ## GitHub 候选模拟盘
 
 `Daily Paper Candidate` 在 `main` 使用独立的 `live_low_turnover_v1_candidate` 账本、行情缓存和产物。现行 `daily_paper.yml` 和 `v0.1.38.1` 继续运行稳定账本。

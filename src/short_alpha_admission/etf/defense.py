@@ -215,9 +215,12 @@ def build_targets(
 
 def backtest(
     market: Market, targets: pd.DataFrame, first: pd.Timestamp, last: pd.Timestamp, cost_bps: int,
+    *, require_lagged_adv: bool = False, trade_limit_from_adv: float | None = None,
 ) -> pd.DataFrame:
     if not 0 <= cost_bps <= 100:
         raise ValueError("cost_bps outside supported range")
+    if trade_limit_from_adv is not None and not (np.isfinite(trade_limit_from_adv) and trade_limit_from_adv > 0):
+        raise ValueError("trade limit per yuan of lagged ADV must be positive and finite")
     sessions = market.closes.loc[first:last].index
     if sessions.empty:
         raise ValueError("no sessions in the backtest interval")
@@ -255,12 +258,32 @@ def backtest(
                 nav_open * (1 - 2 * rate - 1e-12), nav_open,
                 xtol=1e-14,
             )
-            traded = (target * post_cost - value).abs()
+            delta = target * post_cost - value
+            liquidity = adv.loc[day]
+            if ((require_lagged_adv or trade_limit_from_adv is not None)
+                    and (delta.abs().gt(1e-12) & ~liquidity.gt(0)).any()):
+                raise ValueError(f"cannot verify ETF participation without lagged ADV on {day.date()}")
+            if trade_limit_from_adv is None:
+                traded = delta.abs()
+                fee = nav_open - post_cost
+                value = target * post_cost
+                cash = post_cost - value.sum()
+            else:
+                # The sleeve holds the residual securities or cash when capacity
+                # prevents execution. Settlement never reuses unfilled sell proceeds.
+                limit = liquidity.fillna(0.) * trade_limit_from_adv
+                sell = (-delta).clip(lower=0.).clip(upper=limit)
+                buy = delta.clip(lower=0.).clip(upper=limit)
+                buy_notional = buy.sum()
+                cash += sell.sum() * (1 - rate)
+                if buy_notional > 0:
+                    buy *= min(1., max(0., cash) / (buy_notional * (1 + rate)))
+                cash -= buy.sum() * (1 + rate)
+                value = value - sell + buy
+                traded = sell + buy
+                fee = traded.sum() * rate
             turnover = traded.sum() / nav_open
-            max_adv_per_million = (traded.div(adv.loc[day]) * 1_000_000).max()
-            fee = nav_open - post_cost
-            value = target * post_cost
-            cash = post_cost - value.sum()
+            max_adv_per_million = (traded.div(liquidity) * 1_000_000).fillna(0.).max()
         holdings = value * marks.loc[day].div(open_price).fillna(1)
         nav_close = cash + holdings.sum()
         rows.append((
