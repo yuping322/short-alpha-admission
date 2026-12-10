@@ -1,9 +1,10 @@
-"""Run the five complement sleeves on a real daily-bar release.
+"""Run the five complement sleeves on a Sina daily-bar sample.
 
-Tushare is the preferred source. Set TUSHARE_TOKEN and pass ``--source tushare``.
-Without a token the script can build the same local release from Sina daily
-bars, published financial summaries and current Shenwan level-2 membership
-(``--source sina``). That path is real market data, not a Tushare download:
+The full-market Tushare run is ``scripts/run_tushare_complement.py``.
+This script's ``--source tushare`` flag no longer downloads a 60-name sample.
+``--source sina`` still builds a small release from Sina daily bars, published
+financial summaries and current Shenwan level-2 membership. That path is real
+market data, not a Tushare download:
 
 - prices are unadjusted daily bars
 - circulating cap is today's float shares times each historical close
@@ -20,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -525,10 +525,10 @@ def main() -> None:
     args = parser.parse_args()
     root = Path(args.root)
     if args.source == "tushare":
-        token = os.environ.get("TUSHARE_TOKEN", "").strip()
-        if not token:
-            raise SystemExit("TUSHARE_TOKEN is not set. The Tushare API rejects an empty token. Re-run with --source sina for exchange daily bars.")
-        coverage = download_tushare(root, token, large_n=args.large, small_n=args.small, history_end=args.end)
+        raise SystemExit(
+            "This script no longer downloads a Tushare sample. "
+            "Run scripts/run_tushare_complement.py with TUSHARE_TOKEN set."
+        )
     else:
         coverage = download_sina(root, large_n=args.large, small_n=args.small, history_end=args.end, datalen=args.datalen)
     results = run_builders(root, args.start, args.end)

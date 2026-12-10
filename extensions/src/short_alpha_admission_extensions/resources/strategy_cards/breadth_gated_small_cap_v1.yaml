@@ -49,6 +49,7 @@ data:
   - sw_l2_not_the_source_l1_breadth
   - no_local_399101_universe
   - roa_pinned_to_percentage_points
+  - names_with_no_sw_membership_are_dropped_before_the_coverage_gate
 evidence:
   external_project: joinquant_public_corpus
   external_evidence_id: breadth_gated_small_cap_v1
@@ -69,6 +70,7 @@ expected_defects:
 - no_sme_index
 - roe_pct_15
 - roa_pct_10
+- unclassified_sw_dropped
 - external_unverified
 risk_budget:
   max_portfolio_weight: 0.0

@@ -103,7 +103,7 @@ def build_industry_session_split(
         hold_days=HOLD_DAYS,
         signal_type="window",
         source_artifact="local_tushare:industry_session_split",
-        defect_tags="sw_l2_not_l1;equal_weight_industry;session_split_not_composite;external_unverified",
+        defect_tags="sw_l2_not_l1;equal_weight_industry;session_split_not_composite;unclassified_sw_dropped;external_unverified",
         beta_tag="industry_session_split",
         alpha_tag="intraday_momentum_overnight_reversal",
         provider=data_provider,

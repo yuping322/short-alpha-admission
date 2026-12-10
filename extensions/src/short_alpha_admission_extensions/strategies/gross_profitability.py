@@ -129,7 +129,7 @@ def build_gross_profitability(
         hold_days=HOLD_DAYS,
         signal_type="window",
         source_artifact="local_tushare:gross_profitability",
-        defect_tags="ps_filter_omitted;gp_over_assets;non_micro;external_unverified",
+        defect_tags="ps_filter_omitted;gp_over_assets;non_micro;unclassified_sw_dropped;external_unverified",
         beta_tag="gross_profitability",
         alpha_tag="gp_to_assets",
         provider=data_provider,

@@ -47,6 +47,7 @@ data:
   - sw_l2_membership_only_no_l1
   - equal_weight_member_return_not_an_industry_index
   - score_uses_the_signal_day_close
+  - names_with_no_sw_membership_are_dropped_before_the_coverage_gate
 evidence:
   external_project: joinquant_public_corpus
   external_evidence_id: industry_session_split_v1
@@ -66,6 +67,7 @@ expected_defects:
 - sw_l2_not_l1
 - equal_weight_industry
 - session_split_not_composite
+- unclassified_sw_dropped
 - external_unverified
 risk_budget:
   max_portfolio_weight: 0.0

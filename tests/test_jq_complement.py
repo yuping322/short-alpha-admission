@@ -21,6 +21,7 @@ from short_alpha_admission_extensions.strategies.jq_complement_common import (
     classify_temperature,
     percent_cutoff,
     trend_score,
+    with_industry,
 )
 from short_alpha_admission_extensions.strategies.size_style_switch import build_size_style_switch
 
@@ -402,6 +403,22 @@ def _size_signals(large_slope: float, small_slope: float) -> pd.DataFrame:
         trend_window=20, min_listed_sessions=5,
     )
     return signals
+
+
+def test_with_industry_drops_names_shenwan_never_classified() -> None:
+    prices = _prices([
+        {"trade_date": "2024-01-02", "stock_code": "sh.600000", "close": 10.0},
+        {"trade_date": "2024-01-02", "stock_code": "bj.920000", "close": 4.0},
+    ])
+    industry = pd.DataFrame({
+        "stock_code": ["sh.600000"],
+        "trade_date": pd.to_datetime(["2024-01-02"]),
+        "industry_l2": ["银行"],
+    })
+    provider = FrameProvider({"industry_pit": industry})
+    attached = with_industry(prices, provider, DataRequest.build(start="2024-01-02", end="2024-01-02"))
+    assert list(attached["stock_code"]) == ["sh.600000"]
+    assert attached["industry_l2"].iloc[0] == "银行"
 
 
 def test_complement_preset_is_zero_weight_and_live_book_is_unchanged() -> None:

@@ -115,7 +115,7 @@ def build_breadth_gated_small_cap(
         hold_days=HOLD_DAYS,
         signal_type="window",
         source_artifact="local_tushare:breadth_gated_small_cap",
-        defect_tags="sw_l2_not_l1;no_sme_index;roe_pct_15;roa_pct_10;external_unverified",
+        defect_tags="sw_l2_not_l1;no_sme_index;roe_pct_15;roa_pct_10;unclassified_sw_dropped;external_unverified",
         beta_tag="breadth_gate",
         alpha_tag="smallest_profitable_cap",
         provider=data_provider,

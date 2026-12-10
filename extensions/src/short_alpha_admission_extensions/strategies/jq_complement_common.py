@@ -288,7 +288,31 @@ def apply_pool(panel: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
 
 
 def with_industry(panel: pd.DataFrame, provider: object, request: DataRequest) -> pd.DataFrame:
-    return attach_industry(panel, provider, request)
+    """Attach SW L2 membership.
+
+    Names Shenwan never classifies (most Beijing listings) are removed before
+    the coverage check. They would otherwise fail the 95% gate and then be
+    dropped as UNKNOWN anyway. A name whose first membership date is after
+    some of its sessions stays in the panel and is UNKNOWN on those sessions.
+    """
+    if panel.empty:
+        return attach_industry(panel, provider, request)
+    events = read_dataset(provider, "industry_pit", DataRequest.build())
+    scoped = panel
+    if not events.empty and "stock_code" in events.columns:
+        classified = set(events["stock_code"].astype(str))
+        if classified:
+            scoped = panel.loc[panel["stock_code"].astype(str).isin(classified)].copy()
+    if scoped.empty:
+        return attach_industry(scoped, provider, request)
+    codes = tuple(sorted(scoped["stock_code"].astype(str).unique()))
+    industry_request = DataRequest.build(
+        start=request.start,
+        end=request.end,
+        stock_codes=codes,
+        columns=request.columns,
+    )
+    return attach_industry(scoped, provider, industry_request)
 
 
 def mark_tradable_flags(panel: pd.DataFrame, provider: object) -> pd.DataFrame:

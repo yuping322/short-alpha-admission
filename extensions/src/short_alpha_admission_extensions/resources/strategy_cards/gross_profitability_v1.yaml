@@ -47,6 +47,7 @@ data:
   point_in_time_risks:
   - ps_filter_from_the_source_is_not_applied
   - gross_margin_must_be_percentage_points
+  - names_with_no_sw_membership_are_dropped_before_the_coverage_gate
 evidence:
   external_project: joinquant_public_corpus
   external_evidence_id: gross_profitability_v1
@@ -66,6 +67,7 @@ expected_defects:
 - ps_filter_omitted
 - gp_over_assets
 - non_micro
+- unclassified_sw_dropped
 - external_unverified
 risk_budget:
   max_portfolio_weight: 0.0
