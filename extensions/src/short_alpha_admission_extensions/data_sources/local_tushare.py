@@ -70,6 +70,7 @@ class LocalTushareProvider:
         "rfscore7_pmi": ("research/rfscore7_pmi.parquet",),
         "rfscore7_minute_bars": ("research/rfscore7_minute_bars",),
         "fund_position_disclosures": ("research/fund_position_disclosures.parquet",),
+        "ah_share_comparison": ("research/ah_share_comparison.parquet",),
     }
 
     _SOURCE_COLUMNS = {
@@ -97,6 +98,7 @@ class LocalTushareProvider:
         "rfscore7_pmi": {"pub_date", "pmi"},
         "rfscore7_minute_bars": {"bar_end", "high", "low", "close", "amount_cny", "volume_shares"},
         "fund_position_disclosures": set(contract_for("fund_position_disclosures").required_columns),
+        "ah_share_comparison": set(contract_for("ah_share_comparison").required_columns),
     }
 
     _POLICY_HOURS = {
@@ -167,6 +169,8 @@ class LocalTushareProvider:
         coverage_start = str((pd.Timestamp(start) - pd.Timedelta(days=lookback_days)).date())
         if universe == "stock_daily":
             history = self.read("stock_daily", DataRequest.build(coverage_start, end))
+        elif universe == "ah_share_comparison":
+            history = self.read(universe, DataRequest.build(coverage_start, end))
         else:
             history = self.universe_history(universe, coverage_start, end)
         if history.empty or "stock_code" not in history.columns:
@@ -294,6 +298,7 @@ class LocalTushareProvider:
            "rfscore7_csi300": lambda req: self._research_market("rfscore7_csi300", "trade_date", req),
            "rfscore7_pmi": lambda req: self._research_market("rfscore7_pmi", "pub_date", req),
            "fund_position_disclosures": self._fund_disclosures,
+           "ah_share_comparison": self._ah_share_comparison,
        }
         if canonical not in dispatch:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
@@ -435,6 +440,23 @@ class LocalTushareProvider:
         if request.end:
             frame = frame.loc[frame[date_key].le(pd.Timestamp(request.end))]
         return frame, paths, [] if not frame.empty else ["no_rows"]
+
+    def _ah_share_comparison(self, request: DataRequest):
+        frame, paths, issues = self._research_market("ah_share_comparison", "trade_date", request)
+        frame["stock_code"] = frame.stock_code.map(normalize_stock_code)
+        if request.stock_codes:
+            frame = frame.loc[frame.stock_code.isin(request.stock_codes)]
+        if not frame.empty:
+            prices = frame[["a_close", "h_close", "ah_ratio"]].apply(pd.to_numeric, errors="coerce")
+            valid = (
+                np.isfinite(prices).all(axis=1) & prices.gt(0).all(axis=1)
+                & frame.stock_code.map(is_a_share_stock_code)
+                & frame.hk_code.astype(str).str.fullmatch(r"\d{5}\.HK")
+            )
+            if not valid.all():
+                raise DataContractError("A/H data requires valid paired codes, prices and same-currency ratios")
+            frame[prices.columns] = prices
+        return frame, paths, issues
 
     def _fund_disclosures(self, request: DataRequest):
         frame, paths, issues = self._research_market("fund_position_disclosures", "pub_date", request)

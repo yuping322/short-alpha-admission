@@ -39,6 +39,7 @@ def test_extension_resources_are_package_owned() -> None:
         "forward_paper_daily_v9", "live_low_turnover_v1",
         "v3_plus_csi300_research", "ind_neutral_quality_cashflow_admission", "rfscore7_pb10_research",
         "independent_alpha_research", "fund_disclosure_research", "standalone_str_research", "open_flush_research",
+        "joinquant_daily_research_v1", "joinquant_ah_research_v1",
         "rfscore7_pb10_all_research", "rfscore7_pb10_pmi_research",
         "rfscore7_pb10_pe_research", "rfscore7_pb10_rsrs_research", "rfscore7_pb10_entry_research",
     }
