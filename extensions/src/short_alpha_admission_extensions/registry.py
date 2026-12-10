@@ -100,9 +100,11 @@ from .strategies import (
    build_gross_profitability,
    build_hs300_temperature_switch,
    build_size_style_switch,
+   build_csi300_low_turnover,
 )
 from .strategies import (
     breadth_gated_small_cap,
+    csi300_low_turnover,
     gross_profitability,
     hs300_temperature_switch,
     industry_session_split,
@@ -1084,6 +1086,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         (gross_profitability.STRATEGY_ID, build_gross_profitability, gross_profitability.HOLD_DAYS, "gross_profitability"),
         (hs300_temperature_switch.STRATEGY_ID, build_hs300_temperature_switch, hs300_temperature_switch.HOLD_DAYS, "hs300_temperature"),
         (size_style_switch.STRATEGY_ID, build_size_style_switch, size_style_switch.HOLD_DAYS, "size_style_switch"),
+        (csi300_low_turnover.STRATEGY_ID, build_csi300_low_turnover, csi300_low_turnover.HOLD_DAYS, "csi300_low_turnover"),
     ):
         registry[strategy_id] = StrategySpec(
             strategy_id=strategy_id,

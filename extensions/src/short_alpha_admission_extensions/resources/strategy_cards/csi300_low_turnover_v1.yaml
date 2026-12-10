@@ -1,0 +1,83 @@
+schema_version: strategy_card/1.1
+strategy_id: csi300_low_turnover_v1
+version: v1
+display_name: 沪深300低换手
+status: research
+hypothesis:
+  economic_logic: 在沪深300成分里，去掉当前名称含ST的股票，只保留20日成交额不低于成分中位数的名字，再按60日平均自由流通换手率从低到高取20只。每月第一个交易日换仓，持有20个交易日。
+  expected_edge: 排序变量是换手率，不是已有低波价值策略使用的价格波动，也不是中证500里换手变化对收益的符号条件。
+  falsification: 入选股票的换手率高于当日成分中位数，或成交额低于成分中位数的股票被买入。
+signal_definition:
+  beta: csi300
+  alpha: low_turnover_liquid
+  selection: monthly 20 quiet liquid CSI300 names
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  pool: csi300
+  top_n: 20
+  turnover_window: 60
+  amount_window: 20
+  min_names: 5
+regime:
+  expected:
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+  - source_small_cap_and_low_pb_legs_are_not_used
+evidence:
+  external_project: joinquant_public_corpus
+  external_evidence_id: csi300_low_turnover_v1
+  experiment_family: jq_complement_v1
+  final_experiment_id: csi300_low_turnover_v1
+  trial_census_status: missing
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- static_st
+- source_small_and_value_legs_omitted
+- external_unverified
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - missing_trial_census
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-10 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi300_low_turnover.py::build_csi300_low_turnover
+  notes: 来源是聚宽《低PB小市值低换手策略总结》。低市净率和小市值两段与现有价值、小市值策略重复，没有移植。保留的是低换手排序，并限制在成交额不低于沪深300成分中位数的成分股里。ST用当前证券名称，不是时点ST历史。权重为0，不进入 live_low_turnover_v1。

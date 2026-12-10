@@ -1,4 +1,4 @@
-"""Synthetic tests for the five JoinQuant complement sleeves."""
+"""Synthetic tests for the JoinQuant complement sleeves."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.plugins.configs import run_config
 from short_alpha_admission.plugins.registry import build_registry
 
+from short_alpha_admission_extensions.strategies.csi300_low_turnover import build_csi300_low_turnover
 from short_alpha_admission_extensions.strategies.gross_profitability import build_gross_profitability
 from short_alpha_admission_extensions.strategies.hs300_temperature_switch import build_hs300_temperature_switch
 from short_alpha_admission_extensions.strategies.industry_session_split import build_industry_session_split
@@ -405,6 +406,48 @@ def _size_signals(large_slope: float, small_slope: float) -> pd.DataFrame:
     return signals
 
 
+def test_low_turnover_keeps_the_quiet_liquid_name() -> None:
+    dates = pd.bdate_range("2024-01-02", "2024-02-02")
+    specs = {
+        "sh.600001": (0.2, 2e8, False),
+        "sh.600002": (4.0, 2e8, False),
+        "sh.600003": (0.05, 1e6, False),
+        "sh.600004": (0.1, 2e8, True),
+        "sh.600005": (1.0, 2e8, False),
+    }
+    prices = []
+    basics = []
+    for code, (turnover, amount, _st) in specs.items():
+        for date in dates:
+            prices.append({
+                "stock_code": code, "trade_date": date, "open": 10, "high": 10, "low": 10,
+                "close": 10, "volume_shares": 1_000_000, "amount_cny": amount, "vwap": 10,
+            })
+            basics.append({
+                "stock_code": code, "trade_date": date, "turnover_rate_f_pct": turnover,
+                "circ_mv_cny": 1e11, "pb": 1.5, "pe_ttm": 10.0,
+            })
+    price_frame = _prices(prices)
+    basic_frame = pd.DataFrame({
+        "stock_code": list(specs),
+        "is_st_static": [specs[code][2] for code in specs],
+    })
+    provider = FrameProvider(
+        {
+            "stock_daily": price_frame,
+            "daily_basic": _prices(basics),
+            "stock_basic": basic_frame,
+        },
+        universes={"csi300": list(specs)},
+    )
+    signals, _daily = build_csi300_low_turnover(
+        PROJECT, "2024-02-01", "2024-02-05", data_provider=provider,
+        top_n=1, turnover_window=5, amount_window=5, min_names=1,
+    )
+    assert set(signals["stock_code"]) == {"sh.600001"}
+    assert validate_known_at(signals).empty
+
+
 def test_with_industry_drops_names_shenwan_never_classified() -> None:
     prices = _prices([
         {"trade_date": "2024-01-02", "stock_code": "sh.600000", "close": 10.0},
@@ -429,6 +472,7 @@ def test_complement_preset_is_zero_weight_and_live_book_is_unchanged() -> None:
         "gross_profitability_v1": 20,
         "hs300_temperature_switch_v1": 20,
         "size_style_switch_v1": 5,
+        "csi300_low_turnover_v1": 20,
     }
     for strategy_id, hold_days in expected.items():
         spec = registry[strategy_id]

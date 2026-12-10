@@ -44,6 +44,7 @@ _JQ_COMPLEMENT_ROWS = (
     ("gross_profitability_v1", "gross_profitability"),
     ("hs300_temperature_switch_v1", "hs300_temperature"),
     ("size_style_switch_v1", "size_style_switch"),
+    ("csi300_low_turnover_v1", "csi300_low_turnover"),
 )
 _JOINQUANT_PROFILES = {
     JOINQUANT_PROFILE: ("industry_reversal_v1", BREADTH_ID, "csi500_ind_pv_val_20d_v1", TURNOVER_ID),
