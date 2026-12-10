@@ -95,6 +95,18 @@ from .strategies import (
    build_small_val_lowvol_rev_20d,
    build_sniper_panic_pcr_breadth,
    build_csi500_ind_pv_val_20d,
+   build_industry_session_split,
+   build_breadth_gated_small_cap,
+   build_gross_profitability,
+   build_hs300_temperature_switch,
+   build_size_style_switch,
+)
+from .strategies import (
+    breadth_gated_small_cap,
+    gross_profitability,
+    hs300_temperature_switch,
+    industry_session_split,
+    size_style_switch,
 )
 from .strategies.ind_neutral_quality_cashflow_20d import (
     DEFAULT_HOLD_DAYS as QCF_HOLD_DAYS,
@@ -1064,6 +1076,30 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             entry_model="next_open", hold_days=hold, uses_market_data_provider=True,
             metadata={"family": kind, "source_quality": "local_contract_v1",
                       "evaluation_mode": "factor_research", "known_at_policy": "T_after_close"},
+        )
+    for strategy_id, builder, hold_days, family in (
+        (industry_session_split.STRATEGY_ID, build_industry_session_split, industry_session_split.HOLD_DAYS, "industry_session_split"),
+        (breadth_gated_small_cap.STRATEGY_ID, build_breadth_gated_small_cap, breadth_gated_small_cap.HOLD_DAYS, "breadth_gated_small_cap"),
+        (gross_profitability.STRATEGY_ID, build_gross_profitability, gross_profitability.HOLD_DAYS, "gross_profitability"),
+        (hs300_temperature_switch.STRATEGY_ID, build_hs300_temperature_switch, hs300_temperature_switch.HOLD_DAYS, "hs300_temperature"),
+        (size_style_switch.STRATEGY_ID, build_size_style_switch, size_style_switch.HOLD_DAYS, "size_style_switch"),
+    ):
+        registry[strategy_id] = StrategySpec(
+            strategy_id=strategy_id,
+            version="v1",
+            builder=builder,
+            card_path=cards / f"{strategy_id}.yaml",
+            role="Window",
+            default_weight=0.0,
+            entry_model="next_vwap",
+            hold_days=hold_days,
+            metadata={
+                "source_quality": "external_unverified",
+                "family": family,
+                "evaluation_mode": "factor_research",
+                "known_at_policy": "T_after_close",
+            },
+            uses_market_data_provider=True,
         )
     fingerprint = _source_hash(Path(project_root))
     # The catalog is the single place that stamps concrete strategy entries;

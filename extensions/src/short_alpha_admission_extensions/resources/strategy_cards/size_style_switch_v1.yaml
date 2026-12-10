@@ -1,0 +1,82 @@
+schema_version: strategy_card/1.1
+strategy_id: size_style_switch_v1
+version: v1
+display_name: 大小盘相对强弱切换
+status: research
+hypothesis:
+  economic_logic: 大盘指数是沪深300里流通市值最大的50只股票的等权日收益。小盘指数是剔除科创板、北交所和静态ST、且20日成交额不低于当日中位数的股票中，流通市值最低5%的等权日收益。两边各做89个交易日对数价格的年化斜率乘以R平方。得分更高且大于0的一边持有；两边都不大于0则空仓。大盘篮：沪深300里流通市值高于截面中位数、ROE和净利润同比都为正，按净利润同比取前10。小盘篮：流通市值低于全截面20分位、ROE和ROA都为正，取最小的30只。周频，持有5个交易日。
+  expected_edge: 现有大小盘策略没有这条相对趋势开关，也没有两边都走弱就空仓的规则。
+  falsification: 两边得分都不大于0时仍然持仓，或上涨的一边没有被选中。
+signal_definition:
+  beta: size_style
+  alpha: relative_trend_switch
+  selection: weekly large or small basket, cash when both trend scores are non-positive
+  side: long
+  hold_days: 5
+  rebalance: weekly
+  overlay_semantics: none
+parameters:
+  trend_window: 89
+  large_basket: 10
+  small_basket: 30
+  min_listed_sessions: 60
+regime:
+  expected:
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  point_in_time_risks:
+  - sse50_and_cni2000_are_replaced_by_synthetic_indexes
+  - cash_when_both_scores_are_non_positive
+evidence:
+  external_project: joinquant_public_corpus
+  external_evidence_id: size_style_switch_v1
+  experiment_family: jq_complement_v1
+  final_experiment_id: size_style_switch_v1
+  trial_census_status: missing
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- synthetic_size_indexes
+- cash_when_both_scores_non_positive
+- external_unverified
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - missing_trial_census
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-10 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/size_style_switch.py::build_size_style_switch
+  notes: 聚宽《根据大小盘相对强弱选择合适的板块》的可计算替代。上证50和国证2000没有本地成分合同。源策略在两边都为负时仍持有跌得少的一边；这里改成空仓，避免在两边都走弱时被迫持仓。不调用 val_lowvol 或 small_val。

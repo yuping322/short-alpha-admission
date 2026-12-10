@@ -1,0 +1,83 @@
+schema_version: strategy_card/1.1
+strategy_id: industry_session_split_v1
+version: v1
+display_name: 行业日内动量与隔夜反转
+status: research
+hypothesis:
+  economic_logic: 申万二级行业过去15个交易日的日内收益（收盘/开盘-1）做动量、隔夜收益（开盘/前收-1）做反转，两项排名相加。买入得分最高的约20%行业，每个行业按成交额最多取2只，全市场最多30只。信号在每月第一个交易日发出，持有20个交易日。行业得分用到信号日当天的开盘和收盘，不向前挪一天。
+  expected_edge: 和现有行业复合轮动（60日动量减拥挤加景气）不是同一条公式。
+  falsification: 2024-03-01起、next_vwap、单边15bp后的净收益不为正，或和 industry_composite_rotation_v1 的持仓高度重合。
+signal_definition:
+  beta: industry_session_split
+  alpha: intraday_momentum_overnight_reversal
+  selection: monthly top 20 percent of SW L2 industries, up to 2 names by amount, cap 30
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  window: 15
+  top_fraction: 0.20
+  names_per_industry: 2
+  max_names: 30
+regime:
+  expected:
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: industry_pit
+    known_at: T_close
+  - logical_name: universe_csi1000_pit
+    known_at: T_after_close
+  point_in_time_risks:
+  - sw_l2_membership_only_no_l1
+  - equal_weight_member_return_not_an_industry_index
+  - score_uses_the_signal_day_close
+evidence:
+  external_project: joinquant_public_corpus
+  external_evidence_id: industry_session_split_v1
+  experiment_family: jq_complement_v1
+  final_experiment_id: industry_session_split_v1
+  trial_census_status: missing
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- sw_l2_not_l1
+- equal_weight_industry
+- session_split_not_composite
+- external_unverified
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - missing_trial_census
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-10 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/industry_session_split.py::build_industry_session_split
+  notes: 聚宽《行业轮动的黄金律：日内动量与隔夜反转》的日频可计算部分。不调用 industry_composite_rotation。权重为0，只在 jq_complement_v1 里观察。

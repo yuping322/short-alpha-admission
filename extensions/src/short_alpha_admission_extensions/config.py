@@ -35,6 +35,14 @@ _INDEPENDENT_PROFILES = {
     "independent_alpha_research": tuple(INDEPENDENT_STRATEGIES),
     **{f"{kind}_research": (kind,) for kind in INDEPENDENT_STRATEGIES},
 }
+_JQ_COMPLEMENT_PROFILE = "jq_complement_v1"
+_JQ_COMPLEMENT_ROWS = (
+    ("industry_session_split_v1", "industry_session_split"),
+    ("breadth_gated_small_cap_v1", "breadth_gated_small_cap"),
+    ("gross_profitability_v1", "gross_profitability"),
+    ("hs300_temperature_switch_v1", "hs300_temperature"),
+    ("size_style_switch_v1", "size_style_switch"),
+)
 
 _EXECUTION = {
     "default_entry": "next_vwap",
@@ -292,6 +300,18 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "family_id": QCF_FAMILY,
             },
         ]
+    if profile_id == _JQ_COMPLEMENT_PROFILE:
+        return [
+            {
+                "strategy_id": strategy_id,
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": family_id,
+            }
+            for strategy_id, family_id in _JQ_COMPLEMENT_ROWS
+        ]
     if profile_id != "unified_portfolio_v1":
         raise KeyError(f"unknown Python config preset: {profile_id}")
     rows = []
@@ -320,11 +340,12 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     research = profile_id == "v3_plus_csi300_research"
     independent = profile_id in _INDEPENDENT_PROFILES
     qcf_admission = profile_id == QCF_ADMISSION_PROFILE
-    replay = research or independent or qcf_admission or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
+    jq_complement = profile_id == _JQ_COMPLEMENT_PROFILE
+    replay = research or independent or qcf_admission or jq_complement or profile_id == "paper_roster_v1" or profile_id in _RFSCORE_PROFILES
     mode = "paper_replay" if replay else "paper_daily"
     run = {
         "run_id": profile_id,
-        "start": "2024-03-01" if profile_id == "live_low_turnover_v1" else "2021-01-01",
+        "start": "2024-03-01" if profile_id in {"live_low_turnover_v1", _JQ_COMPLEMENT_PROFILE} else "2021-01-01",
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
     }
     output_kind = "runs" if replay else "paper"
@@ -342,6 +363,12 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             one_way_costs=[0.0015, 0.003], primary_scenario="next_open_15bp_2pct",
             stop_loss_pct=0.0, trailing_stop_pct=0.0,
         )
+    if jq_complement:
+        # The source sleeves have no stop. Cost, participation and the
+        # limit/ST/suspend blocks stay on the shared next-VWAP setting.
+        execution["stop_loss_pct"] = 0.0
+        execution["trailing_stop_pct"] = 0.0
+        execution["block_star_board"] = False
     if profile_id == "live_low_turnover_v1" or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.12
@@ -493,6 +520,7 @@ class ConfigCatalog:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
             "forward_paper_daily_v9", "live_low_turnover_v1", "v3_plus_csi300_research",
+            _JQ_COMPLEMENT_PROFILE,
             QCF_ADMISSION_PROFILE,
             *_RFSCORE_PROFILES,
             *_INDEPENDENT_PROFILES,

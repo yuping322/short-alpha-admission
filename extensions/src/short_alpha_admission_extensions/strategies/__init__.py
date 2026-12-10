@@ -51,3 +51,15 @@ from .low_turnover_core import (
 )
 from .sniper_panic_pcr_breadth import build_sniper_panic_pcr_breadth
 from .csi500_ind_pv_val import build_csi500_ind_pv_val_20d
+from . import (
+    breadth_gated_small_cap,
+    gross_profitability,
+    hs300_temperature_switch,
+    industry_session_split,
+    size_style_switch,
+)
+from .industry_session_split import build_industry_session_split
+from .breadth_gated_small_cap import build_breadth_gated_small_cap
+from .gross_profitability import build_gross_profitability
+from .hs300_temperature_switch import build_hs300_temperature_switch
+from .size_style_switch import build_size_style_switch

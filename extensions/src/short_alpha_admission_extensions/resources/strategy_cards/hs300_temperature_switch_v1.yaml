@@ -1,0 +1,83 @@
+schema_version: strategy_card/1.1
+strategy_id: hs300_temperature_switch_v1
+version: v1
+display_name: 沪深300温度切换
+status: research
+hypothesis:
+  economic_logic: 用沪深300成分的流通市值加权收益合成指数。220个交易日里，近5日收盘靠近区间低点为冷，靠近高点为热，近60日高点比220日低点高出20%以上为暖，其余沿用上一状态，初始为暖。冷和暖要求市净率在0到1之间、经营现金对利润分别高于2和1、净利润同比大于0，按ROA/PB排序。热要求市净率大于3、现金对利润高于0.5、净利润同比大于20个百分点，按ROA排序。每月第一个交易日取前5只，持有20个交易日。
+  expected_edge: 和现有三票暴露缩放不是同一套状态，选股条件也不同。
+  falsification: 合成指数用到了信号日之后的收盘，或冷热状态没有改变选股条件。
+signal_definition:
+  beta: hs300_temperature
+  alpha: temperature_quality_switch
+  selection: monthly top 5 CSI300 names under the cold, warm, or hot screen
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  pool: csi300
+  top_n: 5
+  temperature_window: 220
+  cold_pb_max: 1
+  hot_pb_min: 3
+regime:
+  expected:
+  - neutral_rotation
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  point_in_time_risks:
+  - index_is_rebuilt_from_member_prices
+  - roe_change_filter_is_omitted
+evidence:
+  external_project: joinquant_public_corpus
+  external_evidence_id: hs300_temperature_switch_v1
+  experiment_family: jq_complement_v1
+  final_experiment_id: hs300_temperature_switch_v1
+  trial_census_status: missing
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- synthetic_csi300_index
+- inc_return_omitted
+- external_unverified
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - missing_trial_census
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-10 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/hs300_temperature_switch.py::build_hs300_temperature_switch
+  notes: 聚宽《白马股攻防转换》里能用日频财报和行情做的部分。本地没有沪深300收盘序列，指数由成分行情合成，缺流通市值时改为等权。源策略的ROE变动过滤（inc_return）没有对应字段，不使用ROE水平代替。不读取 regime_continuous_allocation。
