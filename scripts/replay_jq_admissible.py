@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
 from short_alpha_admission_extensions.strategies.jq_more import (
     build_csi300_cash_earnings_yield,
@@ -177,21 +178,12 @@ def main() -> None:
         signals[strategy_id] = frame
         print(strategy_id, int(frame["signal_date"].nunique()), int(len(frame)), flush=True)
 
-    prices = pd.read_parquet(
-        args.root / "data" / "stocks" / "stock_daily_full.parquet",
-        columns=["stock_code", "trade_date", "close", "vwap"],
-    )
+    prices = provider.read("stock_daily", DataRequest.build(start="2023-01-01", end=args.end))
+    prices = prices.copy()
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
     prices["stock_code"] = prices["stock_code"].astype(str)
     close = prices.pivot(index="trade_date", columns="stock_code", values="close").sort_index()
     vwap = prices.pivot(index="trade_date", columns="stock_code", values="vwap").sort_index()
-    # Tushare amount is in thousands of yuan and volume is in lots of 100 shares,
-    # so the raw amount/volume ratio is one tenth of the quote. Scale it back
-    # when that is what the file contains. VWAP-to-VWAP returns do not need this;
-    # a path that mixes the close and VWAP does.
-    ratio = float((vwap.iloc[-1] / close.iloc[-1]).median())
-    if 0.05 < ratio < 0.2:
-        vwap = vwap * 10.0
     calendar = [pd.Timestamp(day) for day in close.index if pd.Timestamp(args.start) <= pd.Timestamp(day) <= pd.Timestamp(args.end)]
     weight_path = args.root / "data" / "tushare" / "index_weight" / "csi300_pit.parquet"
     index_weights = pd.read_parquet(weight_path)

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from short_alpha_admission.config.card_loader import load_card
+from short_alpha_admission.contracts.signals import validate_signals
 from short_alpha_admission.data.pit import validate_known_at
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.plugins.configs import run_config
@@ -368,6 +369,8 @@ def test_size_switch_holds_the_positive_side_and_goes_to_cash_when_both_fall() -
     best = rising.loc[rising["signal_date"].eq(rising["signal_date"].max()), "stock_code"]
     assert "sh.600019" in set(best)
     assert validate_known_at(rising).empty
+    validate_signals(rising)
+    assert rising["side"].eq("long").all()
     cash = _size_signals(large_slope=-0.01, small_slope=-0.012)
     assert cash.empty
 
