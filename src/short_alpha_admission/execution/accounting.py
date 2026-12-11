@@ -100,13 +100,37 @@ def _session_bars(
     return bars
 
 
+def _bar_adjusted_return(
+    raw_close_cur: float,
+    prev_close: float,
+    adj_cur: float,
+    last_adj: float,
+    pct_cur: float,
+) -> float:
+    """Compute ex-rights daily return for holding days (day_index >= 1).
+
+    Uses ``adj_factor`` when available on both bars, falls back to exchange-
+    reported ``pct_change`` (percentage points) when present on an active
+    trading bar, and otherwise falls back to raw close-to-close return.
+    """
+    if not (raw_close_cur == raw_close_cur):  # suspended / forward-filled bar
+        return 0.0
+    if not prev_close:
+        return float("nan")
+    if adj_cur == adj_cur and adj_cur > 0.0 and last_adj == last_adj and last_adj > 0.0:
+        return (raw_close_cur * adj_cur) / (prev_close * last_adj) - 1.0
+    if pct_cur == pct_cur:
+        return pct_cur / 100.0
+    return raw_close_cur / prev_close - 1.0
+
+
 def _precompute_stock_sessions(
     prices: pd.DataFrame,
     sessions: pd.DatetimeIndex,
     block_exit_limit_down: bool,
     block_exit_suspended: bool,
-) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """Pre-align each stock's close and exit-tradability flags onto ``sessions``."""
+) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """Pre-align each stock's close, corporate-action fields, and exit flags onto ``sessions``."""
     n_sessions = len(sessions)
     if n_sessions == 0 or prices.empty:
         return {}
@@ -127,13 +151,27 @@ def _precompute_stock_sessions(
     has_up = "up_limit" in work.columns
     if has_up:
         work["_up"] = pd.to_numeric(work["up_limit"], errors="coerce")
+    has_adj = "adj_factor" in work.columns
+    if has_adj:
+        work["_adj"] = pd.to_numeric(work["adj_factor"], errors="coerce")
+    has_pct = "pct_change" in work.columns
+    if has_pct:
+        work["_pct"] = pd.to_numeric(work["pct_change"], errors="coerce")
 
-    aligned: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    aligned: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
     for code, grp in work.groupby("stock_code", sort=False):
         idxs = grp["_sidx"].to_numpy(dtype=np.int64)
         raw_close = np.full(n_sessions, np.nan, dtype=np.float64)
         cvals = grp["_close"].to_numpy(dtype=np.float64)
         raw_close[idxs] = cvals
+
+        adj_arr = np.full(n_sessions, np.nan, dtype=np.float64)
+        if has_adj:
+            adj_arr[idxs] = grp["_adj"].to_numpy(dtype=np.float64)
+
+        pct_arr = np.full(n_sessions, np.nan, dtype=np.float64)
+        if has_pct:
+            pct_arr[idxs] = grp["_pct"].to_numpy(dtype=np.float64)
 
         ok_base = np.zeros(n_sessions, dtype=bool)
         ok_base[idxs] = True
@@ -157,7 +195,7 @@ def _precompute_stock_sessions(
             if bad_up.any():
                 ok_short[idxs[bad_up]] = False
 
-        aligned[str(code)] = (raw_close, ok_long, ok_short)
+        aligned[str(code)] = (raw_close, ok_long, ok_short, adj_arr, pct_arr)
     return aligned
 
 
@@ -213,7 +251,7 @@ def daily_pnl(
         stock_data = stock_sessions.get(code)
         if stock_data is None:
             continue
-        raw_close, ok_long, ok_short = stock_data
+        raw_close, ok_long, ok_short, adj_arr, pct_arr = stock_data
         entry_dt = pd.Timestamp(order.entry_date).normalize()
         start_idx = int(np.searchsorted(session_arr, entry_dt.to_datetime64(), side="left"))
         rem_len = n_sessions - start_idx
@@ -279,20 +317,35 @@ def daily_pnl(
         stop_trigger_date = pd.NaT
         stop_exit_reason = ""
         if stop_loss_pct > 0.0 or trailing_stop_pct > 0.0:
-            favorable_close = entry_price
+            adj_nav = 1.0
+            favorable_nav = 1.0
             ffill_c = entry_price
+            prev_c = entry_price
+            last_adj = float("nan")
             check_end = min(scheduled_exit_index, rem_len)
             for day_index in range(check_end):
-                rc = raw_close[start_idx + day_index]
+                spos = start_idx + day_index
+                rc = raw_close[spos]
+                adj_cur = adj_arr[spos]
+                pct_cur = pct_arr[spos]
                 if rc == rc:  # fast finite/not-NaN check
                     ffill_c = float(rc)
                 close = ffill_c
-                favorable_close = min(favorable_close, close) if side == "short" else max(favorable_close, close)
+                if day_index == 0:
+                    bar_ret = close / entry_price - 1.0 if entry_price else float("nan")
+                else:
+                    bar_ret = _bar_adjusted_return(rc, prev_c, adj_cur, last_adj, pct_cur)
+                if bar_ret == bar_ret:
+                    adj_nav *= 1.0 + bar_ret
+                prev_c = close
+                if adj_cur == adj_cur and adj_cur > 0.0:
+                    last_adj = float(adj_cur)
+                favorable_nav = min(favorable_nav, adj_nav) if side == "short" else max(favorable_nav, adj_nav)
                 stop_triggered = _check_stop_loss(
-                    close, entry_price, favorable_close, stop_loss_pct, trailing_stop_pct, side,
+                    adj_nav, 1.0, favorable_nav, stop_loss_pct, trailing_stop_pct, side,
                 )
                 if stop_triggered:
-                    stop_trigger_date = session_dates[start_idx + day_index]
+                    stop_trigger_date = session_dates[spos]
                     first_exit = day_index + 1
                     if first_exit >= rem_len:
                         exit_status = "open_at_end"
@@ -330,6 +383,7 @@ def daily_pnl(
         recorded_exit_date = pd.NaT if pending_exit else session_dates[start_idx + exit_bar_index]
         previous_price = entry_price
         ffill_c = entry_price
+        last_adj = float("nan")
         is_short = side == "short"
         strat_id = order.strategy_id
         strat_ver = order.strategy_version
@@ -342,14 +396,21 @@ def daily_pnl(
         for day_index in range(final_ledger_index + 1):
             spos = start_idx + day_index
             rc = raw_close[spos]
+            adj_cur = adj_arr[spos]
+            pct_cur = pct_arr[spos]
             if rc == rc:
                 ffill_c = float(rc)
             close = ffill_c
             is_exit = day_index == exit_bar_index and not pending_exit
 
-            price_return = close / previous_price - 1.0 if previous_price else np.nan
+            if day_index == 0:
+                price_return = close / previous_price - 1.0 if previous_price else np.nan
+            else:
+                price_return = _bar_adjusted_return(rc, previous_price, adj_cur, last_adj, pct_cur)
             gross_return = -price_return if is_short else price_return
             previous_price = close
+            if adj_cur == adj_cur and adj_cur > 0.0:
+                last_adj = float(adj_cur)
             e_cost = entry_cost_val if day_index == 0 else 0.0
             x_cost = exit_cost_val if not_open_end and is_exit else 0.0
             gross_contrib = gross_return * filled_w

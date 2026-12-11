@@ -176,6 +176,7 @@ def _scenario_run(root: Path, spec: StrategySpec, signals: pd.DataFrame, prices:
         block_exit_limit_down=config.block_limit_locked,
         block_exit_suspended=config.block_suspended,
         calendar=calendar,
+        netted_rebalance=scenario.netted_rebalance,
     )
     if daily.empty:
         raise RuntimeError(f"{spec.strategy_id}/{spec.version} has no held tranches")

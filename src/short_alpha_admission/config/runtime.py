@@ -63,6 +63,7 @@ class ExecutionScenario:
     max_open_gap: float
     stop_loss_pct: float = 0.0
     trailing_stop_pct: float = 0.0
+    netted_rebalance: bool = True
 
 
 @dataclass(frozen=True)
@@ -212,6 +213,7 @@ def _scenarios(raw: dict[str, Any]) -> tuple[ExecutionScenario, ...]:
     max_gap = float(raw.get("max_open_gap", 0.07))
     stop_loss_pct = float(raw.get("stop_loss_pct", 0.0))
     trailing_stop_pct = float(raw.get("trailing_stop_pct", 0.0))
+    netted_rebalance = bool(raw.get("netted_rebalance", True))
     scenarios = []
     for entry in entries:
         for cost in costs:
@@ -222,6 +224,7 @@ def _scenarios(raw: dict[str, Any]) -> tuple[ExecutionScenario, ...]:
                 max_open_gap=max_gap,
                 stop_loss_pct=stop_loss_pct,
                 trailing_stop_pct=trailing_stop_pct,
+                netted_rebalance=netted_rebalance,
             ))
     return tuple(scenarios)
 

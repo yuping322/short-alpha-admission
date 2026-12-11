@@ -129,11 +129,31 @@ def settle_account(
         holdings["mark_price"],
     )
     holdings["capital_base_cny"] = pd.to_numeric(holdings["capital_base_cny"])
+    has_pct = "pct_change" in marks.columns if not marks.empty else False
+    pct_lookup = pd.to_numeric(marks["pct_change"], errors="coerce") if has_pct else pd.Series(dtype=float)
     flows: list[dict] = []
-    for row in holdings.itertuples(index=False):
+    for idx, row in holdings.iterrows():
+        mark_p = float(row["mark_price"])
+        close_p = float(row["close"])
+        effective_close = close_p
+        if has_pct and row["stock_code"] in pct_lookup.index and mark_p > 0 and close_p > 0:
+            pct_val = float(pct_lookup.at[row["stock_code"]])
+            if np.isfinite(pct_val):
+                adj_ret = pct_val / 100.0
+                raw_ret = close_p / mark_p - 1.0
+                if abs(raw_ret - adj_ret) > 0.003:
+                    candidate_eff = mark_p * (1.0 + adj_ret)
+                    if np.isfinite(candidate_eff) and candidate_eff > 0:
+                        effective_close = candidate_eff
+                        corp_cash = float(row["shares"]) * (effective_close - close_p)
+                        cash += corp_cash
+                        corp_factor = close_p / effective_close
+                        holdings.at[idx, "entry_price"] = float(row["entry_price"]) * corp_factor
+                        holdings.at[idx, "peak_close"] = float(row["peak_close"]) * corp_factor
         flows.append({
-            "strategy_id": row.strategy_id, "strategy_version": row.strategy_version,
-            "capital_base_cny": row.capital_base_cny, "gross": row.shares * (row.close - row.mark_price),
+            "strategy_id": row["strategy_id"], "strategy_version": row["strategy_version"],
+            "capital_base_cny": row["capital_base_cny"],
+            "gross": float(row["shares"]) * (effective_close - mark_p),
             "entry_fee": 0.0, "exit_fee": 0.0, "buy": 0.0, "sell": 0.0,
         })
 

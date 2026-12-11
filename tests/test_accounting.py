@@ -190,3 +190,84 @@ def test_stop_loss_metadata_is_consistent_across_the_tranche():
 
     assert ledger["exit_status"].unique().tolist() == ["stop_loss"]
     assert ledger["exit_date"].unique().tolist() == [pd.Timestamp("2024-01-04")]
+
+
+def test_daily_pnl_ex_rights_adj_factor_and_no_false_stop_loss():
+    """A 10-for-5 split (raw price -33.3%) must neither book a loss nor trigger stop-loss."""
+    executions = pd.DataFrame([{
+        "strategy_id": "s", "strategy_version": "v1", "scenario_id": "adj",
+        "stock_code": "000001.SZ", "signal_date": pd.Timestamp("2024-01-01"),
+        "entry_date": pd.Timestamp("2024-01-02"), "hold_days": 3, "can_enter": True,
+        "filled_weight": 1.0, "requested_notional": 1.0, "filled_notional": 1.0,
+        "entry_price": 15.0, "entry_cost": 0.0, "exit_cost": 0.0,
+        "stop_loss_pct": 0.12, "trailing_stop_pct": 0.15,
+    }])
+    prices = pd.DataFrame({
+        "stock_code": ["000001.SZ"] * 3,
+        "trade_date": pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"]),
+        "close": [15.0, 10.2, 10.5],  # ex-rights 1.5x split on Jan 3 (+2% real gain)
+        "adj_factor": [1.0, 1.5, 1.5],
+        "volume": [100000] * 3,
+        "down_limit": [13.5, 9.0, 9.0],
+    })
+
+    daily, ledger = daily_pnl(executions, prices)
+
+    assert ledger["exit_status"].unique().tolist() == ["scheduled"]
+    assert daily["net_return"].tolist() == pytest.approx([0.0, 0.02, 10.5 / 10.2 - 1.0], rel=1e-6)
+
+
+def test_daily_pnl_ex_rights_pct_change_fallback():
+    """Without adj_factor, exchange pct_change preserves ex-dividend return and prevents false stops."""
+    executions = pd.DataFrame([{
+        "strategy_id": "s", "strategy_version": "v1", "scenario_id": "pct",
+        "stock_code": "000001.SZ", "signal_date": pd.Timestamp("2024-01-01"),
+        "entry_date": pd.Timestamp("2024-01-02"), "hold_days": 3, "can_enter": True,
+        "filled_weight": 1.0, "requested_notional": 1.0, "filled_notional": 1.0,
+        "entry_price": 10.0, "entry_cost": 0.0, "exit_cost": 0.0,
+        "stop_loss_pct": 0.10, "trailing_stop_pct": 0.0,
+    }])
+    prices = pd.DataFrame({
+        "stock_code": ["000001.SZ"] * 3,
+        "trade_date": pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"]),
+        "close": [10.0, 8.5, 8.67],  # 15% cash div on Jan 3; true return 0% then +2%
+        "pct_change": [0.0, 0.0, 2.0],
+        "volume": [100000] * 3,
+        "down_limit": [9.0, 7.65, 7.65],
+    })
+
+    daily, ledger = daily_pnl(executions, prices)
+
+    assert ledger["exit_status"].unique().tolist() == ["scheduled"]
+    assert daily["net_return"].tolist() == pytest.approx([0.0, 0.0, 0.02], rel=1e-6)
+
+
+def test_apply_execution_tranche_divisor_avoids_lot_too_small():
+    """Cyclical signals with tranche_divisor=1 must not be divided by hold_days into sub-lot orders."""
+    from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+
+    signals = pd.DataFrame([{
+        "strategy_id": "cyc", "strategy_version": "v1", "stock_code": "sh.600519",
+        "signal_date": pd.Timestamp("2024-01-02"), "target_weight": 0.01,
+        "hold_days": 20, "tranche_divisor": 1, "side": "long",
+    }])
+    prices = pd.DataFrame([
+        {
+            "stock_code": "sh.600519", "trade_date": pd.Timestamp("2024-01-02"),
+            "open": 80.0, "vwap": 80.0, "close": 80.0, "volume": 1_000_000,
+            "amount_cny": 80_000_000.0, "up_limit": 88.0, "down_limit": 72.0, "is_st_static": False,
+        },
+        {
+            "stock_code": "sh.600519", "trade_date": pd.Timestamp("2024-01-03"),
+            "open": 80.0, "vwap": 80.0, "close": 80.0, "volume": 1_000_000,
+            "amount_cny": 80_000_000.0, "up_limit": 88.0, "down_limit": 72.0, "is_st_static": False,
+        },
+    ])
+    cfg = ExecutionConfig(capital_base_cny=10_000_000.0, min_amount_cny=10_000_000.0)
+    # Without tranche_divisor: 10M * 0.01 / 20 = 5,000 CNY < 100 * 80 = 8,000 CNY -> LOT_TOO_SMALL
+    ex_default = apply_execution(signals.drop(columns=["tranche_divisor"]), prices, cfg)
+    assert ex_default.loc[0, "reject_reason"] == "LOT_TOO_SMALL"
+    # With tranche_divisor=1: 10M * 0.01 / 1 = 100,000 CNY -> 1,200 shares filled
+    ex_cyclical = apply_execution(signals, prices, cfg)
+    assert bool(ex_cyclical.loc[0, "can_enter"]) is True
+    assert ex_cyclical.loc[0, "filled_shares"] == 1200.0

@@ -176,3 +176,36 @@ def test_blocked_sale_does_not_free_industry_budget() -> None:
         old: "SUSPENDED", new: "ACCOUNT_RISK_LIMIT",
     }
     assert account["cash_cny"] == 50_000.0
+
+
+def test_settle_account_corporate_action_dividend_reconciles_equity_and_avoids_false_stop() -> None:
+    code = "sh.600001"
+    dates = pd.to_datetime(["2026-12-07", "2026-12-08"])
+    # 10% cash dividend on Dec 8: raw close drops 10.0 -> 9.0, true ex-div pct_change = +1.0%
+    prices = pd.DataFrame([
+        (code, dates[0], 10.0, 10.0, 10.0, 1_000_000, 50_000_000.0, 11.0, 9.0, False, 0.0),
+        (code, dates[1], 9.0, 9.0, 9.0, 1_000_000, 50_000_000.0, 9.9, 8.1, False, 1.0),
+    ], columns=[
+        "stock_code", "trade_date", "open", "vwap", "close", "volume", "amount_cny",
+        "up_limit", "down_limit", "is_st_static", "pct_change",
+    ])
+    prior = pd.DataFrame([{
+        "stock_code": code, "industry": "Bank", "strategy_id": "a", "strategy_version": "v1",
+        "tranche_id": "lot1", "signal_date": pd.Timestamp("2026-12-03"), "entry_date": pd.Timestamp("2026-12-04"),
+        "shares": 5000, "entry_price": 10.0, "mark_price": 10.0, "peak_close": 10.0, "exit_due": False,
+        "day_index": 1, "hold_days": 10, "capital_base_cny": 100_000.0, "portfolio_weight": 0.5,
+    }])
+    config = ExecutionConfig(
+        capital_base_cny=100_000.0, min_amount_cny=0, one_way_cost=0.0,
+        stop_loss_pct=0.05, trailing_stop_pct=0.05,
+    )
+    holdings, strategy, _, account = settle_account(
+        pd.DataFrame(), pd.DataFrame(), prior, prices, prices[["trade_date"]],
+        config, date="2026-12-08", cash=50_000.0,
+    )
+    # Effective close = 10.10 -> corp_cash = 5000 * (10.10 - 9.00) = 5,500; gross = 5000 * 0.10 = +500
+    assert account["cash_cny"] == pytest.approx(55_500.0)
+    assert account["equity_cny"] == pytest.approx(100_500.0)
+    assert account["net_return"] == pytest.approx(0.005)
+    assert strategy["net_return"].iloc[0] == pytest.approx(0.005)
+    assert bool(holdings["exit_due"].iloc[0]) is False

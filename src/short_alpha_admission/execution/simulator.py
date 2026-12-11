@@ -218,7 +218,11 @@ def apply_execution(
         out = out.merge(entry_quotes, on=keys, how="left", validate="many_to_one")
         price_col = "overlay_entry_price"
     out["entry_price"] = pd.to_numeric(out[price_col], errors="coerce")
-    out["requested_weight"] = out["target_weight"] / out["hold_days"].clip(lower=1)
+    if "tranche_divisor" in out.columns:
+        divisor = pd.to_numeric(out["tranche_divisor"], errors="coerce").fillna(out["hold_days"]).clip(lower=1)
+    else:
+        divisor = out["hold_days"].clip(lower=1)
+    out["requested_weight"] = out["target_weight"] / divisor
     out["requested_notional"] = out["requested_weight"] * config.capital_base_cny
     requested_shares = out["requested_notional"] / out["entry_price"].replace(0, np.nan)
     if "order_shares" in out:

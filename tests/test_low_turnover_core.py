@@ -158,8 +158,9 @@ def test_live_low_turnover_v1_config_preset_contract() -> None:
     assert cfg.portfolio_risk.max_total_weight == 0.80
     assert cfg.portfolio_risk.max_single_name_weight == 0.05
     assert cfg.portfolio_risk.max_industry_weight == 0.25
-    assert cfg.primary.stop_loss_pct == 0.12
-    assert cfg.primary.trailing_stop_pct == 0.15
+    assert cfg.primary.stop_loss_pct == 0.0
+    assert cfg.primary.trailing_stop_pct == 0.0
+    assert cfg.primary.netted_rebalance is True
 
 
 def test_low_turnover_core_handles_us_ns_datetime_and_ma120_warmup() -> None:

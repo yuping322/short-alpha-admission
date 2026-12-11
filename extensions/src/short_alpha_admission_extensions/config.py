@@ -399,8 +399,8 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["block_star_board"] = False
     if profile_id == "live_low_turnover_v1" or qcf_admission:
         execution["block_star_board"] = False
-        execution["stop_loss_pct"] = 0.12
-        execution["trailing_stop_pct"] = 0.15
+        execution["stop_loss_pct"] = 0.0
+        execution["trailing_stop_pct"] = 0.0
     if qcf_admission:
         run.update(start="2024-03-01", end="2026-12-07")
         execution.update(one_way_costs=[0.002, 0.0025], primary_scenario="next_vwap_20bp_2pct")
