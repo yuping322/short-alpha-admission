@@ -15,15 +15,28 @@ from short_alpha_admission.paper.rebalance import plan_netted_delta_orders
 POSITION_COLUMNS = [
     "stock_code", "strategy_id", "strategy_version", "tranche_id", "signal_date",
     "entry_date", "hold_days", "day_index", "shares", "entry_price", "mark_price",
-    "peak_close", "capital_base_cny", "exit_due", "industry",
+    "peak_close", "capital_base_cny", "exit_due", "exit_reason", "industry",
     "stop_loss_pct", "trailing_stop_pct",
 ]
+
+
+def _allocate_fee(total_fee: float, weights: list[float]) -> list[float]:
+    """Allocate order-level commission exactly across legs so sum(fees) == total_fee."""
+    if not weights:
+        return []
+    total_w = float(sum(weights))
+    if total_fee <= 0.0 or total_w <= 0.0:
+        return [0.0] * len(weights)
+    out = [total_fee * (float(w) / total_w) for w in weights]
+    out[-1] += total_fee - sum(out)
+    return out
 
 
 def plan_account(
     targets: pd.DataFrame, holdings: pd.DataFrame, prices: pd.DataFrame | dict | None,
     *, equity: float, signal_date: str, entry_date: pd.Timestamp,
     block_b_share: bool, block_star_board: bool,
+    min_order_notional_cny: float | None = None,
 ) -> pd.DataFrame:
     surviving = holdings[~holdings["exit_due"]] if not holdings.empty else holdings
     desired = pd.concat([
@@ -36,6 +49,7 @@ def plan_account(
         desired, holdings, capital_base_cny=equity, reference_prices=prices,
         signal_date=signal_date, planned_entry_date=entry_date,
         block_b_share=block_b_share, block_star_board=block_star_board,
+        min_order_notional_cny=min_order_notional_cny,
     )
     if orders.empty:
         return orders
@@ -45,7 +59,12 @@ def plan_account(
         .fillna(0).clip(lower=0).astype(int)
     )
     planned_codes = set(targets["stock_code"]) if not targets.empty else set()
-    orders.loc[~orders["stock_code"].isin(planned_codes) | orders["action"].eq("BLOCKED"), "add_shares"] = 0
+    orders.loc[
+        ~orders["stock_code"].isin(planned_codes)
+        | orders["action"].eq("BLOCKED")
+        | orders["reason"].eq("BELOW_MIN_ORDER_NOTIONAL"),
+        "add_shares",
+    ] = 0
     orders["liquidate"] = orders["action"].eq("SELL") & orders["target_shares"].eq(0)
     return orders
 
@@ -79,9 +98,9 @@ def _buy_headroom(
         equity * risk.max_single_name_weight - exposure[lots["stock_code"].eq(stock_code)].sum(),
     ]
     if risk.max_industry_weight is not None:
-        if not industry:
-            return 0.0
-        constraints.append(equity * risk.max_industry_weight - exposure[lots["industry"].eq(industry)].sum())
+        norm_ind = str(industry).strip() if (industry is not None and pd.notna(industry) and str(industry).strip()) else "UNCLASSIFIED"
+        lot_inds = lots["industry"].fillna("UNCLASSIFIED").astype(str).str.strip().replace("", "UNCLASSIFIED")
+        constraints.append(equity * risk.max_industry_weight - exposure[lot_inds.eq(norm_ind)].sum())
     if sleeve_budgets and not buyers.empty:
         sleeve_use = exposure.groupby(lots["strategy_id"]).sum().to_dict()
         remaining = internal
@@ -122,6 +141,7 @@ def settle_account(
     if "close" in marks:
         marks = marks[pd.to_numeric(marks["close"], errors="coerce").gt(0)]
     holdings = prior.reindex(columns=POSITION_COLUMNS).copy()
+    holdings["exit_reason"] = holdings["exit_reason"].astype("object").fillna("").astype(str)
     opening_equity = cash + float((holdings["shares"] * holdings["mark_price"]).sum())
     if opening_equity <= 0:
         raise ValueError("opening account equity must be positive")
@@ -133,9 +153,11 @@ def settle_account(
     has_pct = "pct_change" in marks.columns if not marks.empty else False
     pct_lookup = pd.to_numeric(marks["pct_change"], errors="coerce") if has_pct else pd.Series(dtype=float)
     flows: list[dict] = []
+    split_codes: set[str] = set()
     for idx, row in holdings.iterrows():
         mark_p = float(row["mark_price"])
         close_p = float(row["close"])
+        orig_shares = int(row["shares"])
         effective_close = close_p
         if has_pct and row["stock_code"] in pct_lookup.index and mark_p > 0 and close_p > 0:
             pct_val = float(pct_lookup.at[row["stock_code"]])
@@ -146,20 +168,40 @@ def settle_account(
                     candidate_eff = mark_p * (1.0 + adj_ret)
                     if np.isfinite(candidate_eff) and candidate_eff > 0:
                         effective_close = candidate_eff
-                        corp_cash = float(row["shares"]) * (effective_close - close_p)
-                        cash += corp_cash
                         corp_factor = close_p / effective_close
+                        ratio = effective_close / close_p
+                        if ratio >= 1.18:
+                            # Stock split / bonus share issue (e.g., 10-for-2..10-for-10):
+                            # preserve stock exposure via split-adjusted share count and credit
+                            # any fractional rounding residual to cash.
+                            new_shares = max(orig_shares, int(round(orig_shares * ratio)))
+                            residual_cash = orig_shares * effective_close - new_shares * close_p
+                            holdings.at[idx, "shares"] = new_shares
+                            cash += residual_cash
+                            split_codes.add(str(row["stock_code"]))
+                        else:
+                            # Cash dividend: credit per-share cash payout directly to cash.
+                            corp_cash = orig_shares * (effective_close - close_p)
+                            cash += corp_cash
                         holdings.at[idx, "entry_price"] = float(row["entry_price"]) * corp_factor
                         holdings.at[idx, "peak_close"] = float(row["peak_close"]) * corp_factor
         flows.append({
             "strategy_id": row["strategy_id"], "strategy_version": row["strategy_version"],
             "capital_base_cny": row["capital_base_cny"],
-            "gross": float(row["shares"]) * (effective_close - mark_p),
+            "gross": orig_shares * (effective_close - mark_p),
             "entry_fee": 0.0, "exit_fee": 0.0, "buy": 0.0, "sell": 0.0,
         })
 
     executions = []
-    ready = orders[orders["action"].isin(["BUY", "SELL"])] if not orders.empty else orders
+    ready = orders[orders["action"].isin(["BUY", "SELL"])].copy() if not orders.empty else orders
+    if split_codes and not ready.empty:
+        # Adjust full-liquidation SELL share counts upward on stock-split days.
+        for ridx, orow in ready.iterrows():
+            scode = str(orow["stock_code"])
+            if orow["action"] == "SELL" and scode in split_codes and bool(orow.get("liquidate", False)):
+                ex_shares = int(holdings.loc[holdings["stock_code"].eq(scode) & holdings["exit_due"].eq(True), "shares"].sum())
+                if ex_shares > 0:
+                    ready.at[ridx, "order_shares"] = ex_shares
     # Sales release cash before the proportional allocation of cash to buys.
     for action in ("SELL", "BUY"):
         if ready.empty:
@@ -231,7 +273,10 @@ def settle_account(
                 sell_fill = min(filled, requested_exit - internal)
             elif order.action == "BUY":
                 buy_price = model_price * (1.0 + config.fixed_slippage_bps / 10_000)
-                affordable = int(cash / (buy_price * (1.0 + config.one_way_cost)))
+                min_comm = float(config.min_commission_cny)
+                cash_for_prop = cash / (buy_price * (1.0 + config.one_way_cost))
+                cash_for_min = max(0.0, cash - min_comm) / buy_price
+                affordable = int(min(cash_for_prop, cash_for_min))
                 if affordable < filled:
                     capacity_reason = "INSUFFICIENT_CASH"
                     filled = affordable
@@ -256,15 +301,26 @@ def settle_account(
         left_external = sell_fill
         left_internal = internal
         legs: list[dict] = []
+        exit_plan: list[tuple[int, pd.Series, int, int, float]] = []
         for idx, lot in exits.iterrows():
             sold = min(int(lot["shares"]), left_external)
             transferred = min(int(lot["shares"]) - sold, left_internal)
             if sold + transferred == 0:
                 continue
+            value = sold * sell_price if sold else 0.0
+            exit_plan.append((idx, lot, sold, transferred, value))
+            left_external -= sold
+            left_internal -= transferred
+        total_sell_val = sum(item[4] for item in exit_plan)
+        order_sell_fee = (
+            max(total_sell_val * config.one_way_cost, float(config.min_commission_cny))
+            if total_sell_val > 0.0
+            else 0.0
+        )
+        sell_leg_fees = _allocate_fee(order_sell_fee, [item[4] for item in exit_plan])
+        for (idx, lot, sold, transferred, value), cost in zip(exit_plan, sell_leg_fees):
             gross = sold * (sell_price - close) if sold else 0.0
             gross += transferred * (model_price - close)
-            value = sold * sell_price if sold else 0.0
-            cost = value * config.one_way_cost
             legs.append({
                 "action": "SELL", "strategy_id": lot["strategy_id"], "tranche_id": lot["tranche_id"],
                 "shares": sold, "internal_shares": transferred, "fee_cny": cost,
@@ -274,8 +330,6 @@ def settle_account(
                 "gross": gross, "entry_fee": 0.0, "exit_fee": cost, "buy": 0.0, "sell": value,
             })
             holdings.at[idx, "shares"] -= sold + transferred
-            left_external -= sold
-            left_internal -= transferred
             cash += value - cost
             external_sell += value
             exit_fees += cost
@@ -285,12 +339,21 @@ def settle_account(
             raise ValueError(f"account order has no strategy allocation: {code}")
         total_pieces = _allocate(internal + buy_fill, weights)
         external_pieces = _allocate(buy_fill, pd.Series(total_pieces, dtype=float))
+        buy_plan: list[tuple[pd.Series, int, int, float]] = []
         for (_, buyer), quantity, bought in zip(buyers.iterrows(), total_pieces, external_pieces):
             if not quantity:
                 continue
-            transferred = quantity - bought
             value = bought * buy_price if bought else 0.0
-            cost = value * config.one_way_cost
+            buy_plan.append((buyer, quantity, bought, value))
+        total_buy_val = sum(item[3] for item in buy_plan)
+        order_buy_fee = (
+            max(total_buy_val * config.one_way_cost, float(config.min_commission_cny))
+            if total_buy_val > 0.0
+            else 0.0
+        )
+        buy_leg_fees = _allocate_fee(order_buy_fee, [item[3] for item in buy_plan])
+        for (buyer, quantity, bought, value), cost in zip(buy_plan, buy_leg_fees):
+            transferred = quantity - bought
             legs.append({
                 "action": "BUY", "strategy_id": buyer["strategy_id"], "tranche_id": buyer["tranche_id"],
                 "shares": bought, "internal_shares": transferred, "fee_cny": cost,
@@ -304,7 +367,8 @@ def settle_account(
             new_lots.append({
                 **buyer.reindex(POSITION_COLUMNS).to_dict(),
                 "entry_date": today, "entry_price": basis, "mark_price": close,
-                "day_index": 0, "shares": quantity, "peak_close": max(close, basis), "exit_due": False,
+                "day_index": 0, "shares": quantity, "peak_close": max(close, basis),
+                "exit_due": False, "exit_reason": "",
             })
             cash -= value + cost
             external_buy += value
@@ -322,12 +386,12 @@ def settle_account(
                 "entry_date": today, "action": order.action, "requested_shares": requested,
                 "filled_shares": fill, "internal_shares": internal, "model_entry_price": model_price,
                 "paper_fill_price": buy_price if order.action == "BUY" else sell_price,
-                "filled_notional": (buy_fill * buy_price if buy_fill else sell_fill * sell_price if sell_fill else 0.0),
+                "filled_notional": (total_buy_val if buy_fill else total_sell_val if sell_fill else 0.0),
                 "requested_notional": float(order.order_notional),
                 "fill_ratio": fill / requested if requested else np.nan,
                 "slippage_bps": 2 * config.fixed_slippage_bps,
                 "strategy_allocations": json.dumps(legs, ensure_ascii=False),
-                "fee_cny": (buy_fill * buy_price if buy_fill else sell_fill * sell_price if sell_fill else 0.0) * config.one_way_cost,
+                "fee_cny": order_buy_fee if buy_fill else order_sell_fee if sell_fill else 0.0,
                 "can_enter": fill > 0, "reject_reason": reason,
                 "execution_status": (
                     "INTERNAL_TRANSFER" if not requested else "REJECTED" if not fill
@@ -342,11 +406,20 @@ def settle_account(
     lot_ts = pd.to_numeric(holdings.get("trailing_stop_pct"), errors="coerce").fillna(config.trailing_stop_pct)
     holdings["stop_loss_pct"] = lot_sl
     holdings["trailing_stop_pct"] = lot_ts
-    holdings["exit_due"] = (
-        holdings["exit_due"].eq(True)
-        | (holdings["day_index"] + 1).ge((holdings["hold_days"] - 1).clip(lower=1))
-        | (lot_sl.gt(0) & holdings["mark_price"].le(holdings["entry_price"] * (1.0 - lot_sl)))
-        | (lot_ts.gt(0) & holdings["mark_price"].le(holdings["peak_close"] * (1.0 - lot_ts)))
+    prev_due = holdings["exit_due"].eq(True)
+    prev_reason = holdings.get("exit_reason", pd.Series("", index=holdings.index)).fillna("").astype(str)
+    time_exit = (holdings["day_index"] + 1).ge((holdings["hold_days"] - 1).clip(lower=1))
+    sl_exit = lot_sl.gt(0) & holdings["mark_price"].le(holdings["entry_price"] * (1.0 - lot_sl))
+    ts_exit = lot_ts.gt(0) & holdings["mark_price"].le(holdings["peak_close"] * (1.0 - lot_ts))
+    holdings["exit_due"] = prev_due | time_exit | sl_exit | ts_exit
+    holdings["exit_reason"] = np.where(
+        prev_due & prev_reason.ne(""),
+        prev_reason,
+        np.where(
+            sl_exit,
+            "STOP_LOSS",
+            np.where(ts_exit, "TRAILING_STOP", np.where(time_exit, "HOLD_EXPIRY", "")),
+        ),
     )
     holdings["trade_date"] = today
     holdings["exit_date"] = pd.NaT

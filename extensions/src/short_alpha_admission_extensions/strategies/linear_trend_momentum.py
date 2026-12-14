@@ -174,6 +174,9 @@ def build_linear_trend_momentum(
         & trend_ok.reindex(panel.index).fillna(False)
     )
     panel = panel[eligible].copy()
+    from .factor_utils import filter_tradable_pit
+
+    panel = filter_tradable_pit(panel, data_provider, start, end)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

@@ -195,9 +195,9 @@ def ensure_index_weights_bootstrapped(
     data_root: Path,
     trade_date: str,
     *,
-    lookback_months: int = 12,
+    lookback_months: int = 18,
 ) -> None:
-    """Ensure ``csi1000_pit.parquet`` and ``csi500_pit.parquet`` exist and are fresh."""
+    """Ensure ``csi1000_pit.parquet`` and ``csi500_pit.parquet`` exist and cover >=420d."""
     out_dir = data_root / "tushare" / "index_weight"
     out_dir.mkdir(parents=True, exist_ok=True)
     target = pd.Timestamp(trade_date)
@@ -216,8 +216,10 @@ def ensure_index_weights_bootstrapped(
             continue
         try:
             existing = pd.read_parquet(path, columns=["snapshot_date"])
-            latest = pd.to_datetime(existing["snapshot_date"], errors="coerce").max()
-            if pd.isna(latest) or (target - latest).days > 40:
+            dts = pd.to_datetime(existing["snapshot_date"], errors="coerce").dropna()
+            latest = dts.max() if not dts.empty else pd.NaT
+            earliest = dts.min() if not dts.empty else pd.NaT
+            if pd.isna(latest) or (target - latest).days > 40 or pd.isna(earliest) or (target - earliest).days < 400:
                 need_fetch.append((index_code, path))
         except Exception:
             need_fetch.append((index_code, path))
@@ -365,6 +367,26 @@ def refresh_etf_snapshot(
                     "snapshot": snapshot_id, "research_through": trade_date,
                 }), encoding="utf-8")
                 receipt_file.replace(pointer)
+                # Keep only the active snapshot plus 1 rollback copy so var/etf_defense
+                # never bloats GitHub Actions cache or the permanent Release tarball.
+                try:
+                    import shutil
+
+                    snaps = sorted(
+                        (p for p in (root / "snapshots").iterdir() if p.is_dir()),
+                        key=lambda p: p.stat().st_mtime,
+                        reverse=True,
+                    )
+                    kept = {snapshot.name}
+                    for p in snaps:
+                        if p.name in kept:
+                            continue
+                        if len(kept) < 2:
+                            kept.add(p.name)
+                            continue
+                        shutil.rmtree(p, ignore_errors=True)
+                except OSError:
+                    pass
                 return targets, "COMPLETE", snapshot
         except Exception as exc:
             detail = " ".join(str(exc).split())
@@ -1201,6 +1223,9 @@ def main(argv: list[str] | None = None) -> int:
         reports_dir = state_root / "daily_reports"
         reports_dir.mkdir(parents=True, exist_ok=True)
         (reports_dir / f"daily_report_{trade_date}.md").write_text(msg, encoding="utf-8")
+        holiday_dir = book_dir / "holidays"
+        holiday_dir.mkdir(parents=True, exist_ok=True)
+        (holiday_dir / f"{trade_date}.done").write_text(cal_reason, encoding="utf-8")
         _write_step_summary(msg)
         return 0
 
@@ -1268,6 +1293,8 @@ def main(argv: list[str] | None = None) -> int:
 
         backfill_start = os.environ.get("SAA_BACKFILL_START_DATE", "").strip() or (app.refresh.backfill_start or "")
         if not backfill_start:
+            required_depth_start = (pd.Timestamp(trade_date) - pd.Timedelta(days=420)).date().isoformat()
+            depth_grace_cutoff = (pd.Timestamp(required_depth_start) + pd.Timedelta(days=14)).date().isoformat()
             ledger_path = app.paths.data_root / "source_publish_times.json"
             if ledger_path.is_file():
                 try:
@@ -1276,12 +1303,17 @@ def main(argv: list[str] | None = None) -> int:
                         ledger.get("datasets", {}).get("stock_daily", {}).get("by_trade_date", {}).keys()
                     )
                     if sd_dates:
-                        backfill_start = str(sd_dates[-1])[:10]
+                        if str(sd_dates[0])[:10] > depth_grace_cutoff:
+                            # Warm-started cache lacks full 420d warmup depth (needed by 250d CGO
+                            # and 180d trend/regime windows); backfill missing earlier sessions once.
+                            backfill_start = required_depth_start
+                        else:
+                            backfill_start = str(sd_dates[-1])[:10]
                 except Exception:
                     pass
             if not backfill_start:
                 cold_start = True
-                backfill_start = (pd.Timestamp(trade_date) - pd.Timedelta(days=420)).date().isoformat()
+                backfill_start = required_depth_start
         if backfill_start:
             app = replace(app, refresh=replace(app.refresh, backfill_start=backfill_start))
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)

@@ -295,3 +295,236 @@ def test_concentrate_signals_for_capital_filters_unaffordable_and_balances_indus
     # Preserves original total target_weight (0.80 in this sparse example)
     assert out["target_weight"].sum() == pytest.approx(0.80)
 
+
+def test_settle_account_stock_split_adjusts_shares_and_reconciles_equity() -> None:
+    code = "sh.600001"
+    dates = pd.to_datetime(["2026-12-07", "2026-12-08"])
+    # 10-for-10 stock split: raw close 20.0 -> 10.0, true ex-rights pct_change = +2.0% -> close=10.20
+    prices = pd.DataFrame([
+        (code, dates[0], 20.0, 20.0, 20.0, 1_000_000, 50_000_000.0, 22.0, 18.0, False, 0.0),
+        (code, dates[1], 10.2, 10.2, 10.2, 1_000_000, 50_000_000.0, 11.0, 9.0, False, 2.0),
+    ], columns=[
+        "stock_code", "trade_date", "open", "vwap", "close", "volume", "amount_cny",
+        "up_limit", "down_limit", "is_st_static", "pct_change",
+    ])
+    prior = pd.DataFrame([{
+        "stock_code": code, "industry": "Bank", "strategy_id": "a", "strategy_version": "v1",
+        "tranche_id": "lot1", "signal_date": pd.Timestamp("2026-12-03"), "entry_date": pd.Timestamp("2026-12-04"),
+        "shares": 1000, "entry_price": 20.0, "mark_price": 20.0, "peak_close": 20.0, "exit_due": False,
+        "day_index": 1, "hold_days": 20, "capital_base_cny": 100_000.0, "portfolio_weight": 0.2,
+    }])
+    config = ExecutionConfig(
+        capital_base_cny=100_000.0, min_amount_cny=0, one_way_cost=0.0,
+        stop_loss_pct=0.12, trailing_stop_pct=0.15,
+    )
+    holdings, strategy, _, account = settle_account(
+        pd.DataFrame(), pd.DataFrame(), prior, prices, prices[["trade_date"]],
+        config, date="2026-12-08", cash=80_000.0,
+    )
+    # Stock split doubles shares 1000 -> 2000 instead of dumping ¥10,200 into cash
+    assert int(holdings["shares"].iloc[0]) == 2000
+    assert float(holdings["entry_price"].iloc[0]) == pytest.approx(10.0)
+    assert account["cash_cny"] == pytest.approx(80_000.0, abs=1e-6)
+    assert account["equity_cny"] == pytest.approx(100_400.0)
+    assert account["net_return"] == pytest.approx(0.004)
+    assert bool(holdings["exit_due"].iloc[0]) is False
+    assert strategy["net_return"].iloc[0] == pytest.approx(0.004)
+
+
+def test_settle_account_applies_min_commission_cny_and_reconciles() -> None:
+    code = "sh.600001"
+    dates = pd.to_datetime(["2026-12-07", "2026-12-08"])
+    prices = pd.DataFrame([
+        (code, dates[0], 10.0, 10.0, 10.0, 1_000_000, 50_000_000.0, 11.0, 9.0, False, 0.0),
+        (code, dates[1], 10.0, 10.0, 10.0, 1_000_000, 50_000_000.0, 11.0, 9.0, False, 0.0),
+    ], columns=[
+        "stock_code", "trade_date", "open", "vwap", "close", "volume", "amount_cny",
+        "up_limit", "down_limit", "is_st_static", "pct_change",
+    ])
+    # ¥2,000 order: proportional 15bp = ¥3.00, must floor at min_commission_cny = ¥5.00
+    config = ExecutionConfig(
+        capital_base_cny=100_000.0, min_amount_cny=0, one_way_cost=0.0015, min_commission_cny=5.0,
+    )
+    target = pd.DataFrame([{"stock_code": code, "industry": "", "feasible_weight": 0.02}])
+    allocations = pd.DataFrame([{
+        "stock_code": code, "strategy_id": "a", "strategy_version": "v1", "tranche_id": "t1",
+        "signal_date": dates[0], "hold_days": 10, "capital_base_cny": 100_000.0,
+        "feasible_portfolio_weight": 0.02, "industry": "",
+    }])
+    from short_alpha_admission.config.runtime import PortfolioRiskConfig
+
+    plan = plan_account(
+        target, pd.DataFrame(), {code: 10.0}, equity=100_000.0,
+        signal_date="2026-12-07", entry_date=dates[1], block_b_share=True, block_star_board=False,
+    )
+    risk = PortfolioRiskConfig(max_total_weight=0.8, max_single_name_weight=0.1, max_industry_weight=0.25)
+    holdings, strategy, fills, account = settle_account(
+        plan, allocations, pd.DataFrame(), prices, prices[["trade_date"]],
+        config, date="2026-12-08", cash=100_000.0, risk=risk,
+    )
+    # Missing industry falls back to UNCLASSIFIED instead of rejecting order
+    assert int(holdings["shares"].iloc[0]) == 200
+    assert float(fills["fee_cny"].iloc[0]) == pytest.approx(5.0)
+    assert account["fees_cny"] == pytest.approx(5.0)
+    assert account["cash_cny"] == pytest.approx(97_995.0)
+    assert account["equity_cny"] == pytest.approx(99_995.0)
+    assert strategy["portfolio_contribution"].sum() == pytest.approx(account["net_return"])
+
+
+def test_concentrate_signals_strict_star_affordability_and_incumbent_preservation() -> None:
+    from short_alpha_admission.paper.rebalance import concentrate_signals_for_capital
+
+    signals = pd.DataFrame([
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.688390", "score": 9.9, "target_weight": 0.2, "industry": "光伏"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600001", "score": 8.0, "target_weight": 0.2, "industry": "银行"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600002", "score": 7.8, "target_weight": 0.2, "industry": "医药"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600003", "score": 7.5, "target_weight": 0.2, "industry": "电力"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600004", "score": 7.2, "target_weight": 0.2, "industry": "化工"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600005", "score": 6.0, "target_weight": 0.2, "industry": "机械"},
+    ])
+    ref_prices = {
+        "sh.688390": 39.91,  # 200 STAR shares = ¥7,982 > ¥7,500 * 0.98 -> must be filtered out!
+        "sh.600001": 10.0, "sh.600002": 12.0, "sh.600003": 8.0, "sh.600004": 15.0, "sh.600005": 9.0,
+    }
+    # Sleeve budget = 30,000 CNY, min_position = 7,000 -> max_names = 4, slot_budget = 7,500
+    out = concentrate_signals_for_capital(
+        signals,
+        sleeve_budget_cny=30_000.0,
+        min_position_notional_cny=7_000.0,
+        reference_prices=ref_prices,
+        incumbent_codes={"sh.600005"},
+    )
+    codes = set(out["stock_code"])
+    assert len(out) == 4
+    assert "sh.688390" not in codes
+    # Existing incumbent sh.600005 preserved despite lower rank to prevent churn
+    assert "sh.600005" in codes
+
+
+def test_plan_account_suppresses_dust_buy_but_allows_full_liquidation() -> None:
+    # Dust buy ¥1,500 (< ¥2,500 min_order_notional_cny) -> HOLD / BELOW_MIN_ORDER_NOTIONAL
+    dust_buy = plan_account(
+        pd.DataFrame([{"stock_code": "sh.600001", "industry": "Bank", "feasible_weight": 0.015}]),
+        pd.DataFrame(),
+        {"sh.600001": 10.0},
+        equity=100_000.0,
+        signal_date="2026-12-11",
+        entry_date=pd.Timestamp("2026-12-14"),
+        block_b_share=True,
+        block_star_board=False,
+        min_order_notional_cny=2_500.0,
+    )
+    assert dust_buy[["action", "reason", "order_shares"]].iloc[0].tolist() == [
+        "HOLD", "BELOW_MIN_ORDER_NOTIONAL", 0.0,
+    ]
+
+    # Full liquidation of ¥1,500 position -> MUST still SELL!
+    small_holding = pd.DataFrame([{
+        "stock_code": "sh.600001", "industry": "Bank", "strategy_id": "a", "strategy_version": "v1",
+        "tranche_id": "t1", "signal_date": pd.Timestamp("2026-12-01"), "entry_date": pd.Timestamp("2026-12-02"),
+        "shares": 150, "entry_price": 10.0, "mark_price": 10.0, "peak_close": 10.0, "exit_due": True,
+        "day_index": 10, "hold_days": 10, "capital_base_cny": 100_000.0, "portfolio_weight": 0.015,
+    }])
+    full_sell = plan_account(
+        pd.DataFrame(),
+        small_holding,
+        {"sh.600001": 10.0},
+        equity=100_000.0,
+        signal_date="2026-12-11",
+        entry_date=pd.Timestamp("2026-12-14"),
+        block_b_share=True,
+        block_star_board=False,
+        min_order_notional_cny=2_500.0,
+    )
+    assert full_sell[["action", "order_shares"]].iloc[0].tolist() == ["SELL", 150.0]
+
+
+def test_stop_loss_does_not_resurrect_via_internal_transfer(tmp_path, monkeypatch) -> None:
+    from dataclasses import replace
+    from pathlib import Path
+
+    from short_alpha_admission.contracts.signals import normalise_signals
+    from short_alpha_admission.paper import main
+    from short_alpha_admission.plugins.configs import run_config
+
+    project = Path(__file__).resolve().parents[1]
+    config = run_config("live_low_turnover_50w_v1", project_root=project)
+    sid = "val_lowvol_liquid_20d_v1"  # card stop_loss_pct=0.12
+    codes = [f"sh.{600001 + i:06d}" for i in range(25)]
+    crash_code = codes[0]
+    spec = main.resolve_registry(project, [sid])[0]
+
+    def build(_root, _start, end, *, data_provider):
+        # Always ranks sh.600001 #1 every single day (simulating value trap after -15% drop)
+        frame = pd.DataFrame([
+            {"signal_date": end, "stock_code": c, "score": 100.0 - idx}
+            for idx, c in enumerate(codes)
+        ])
+        return normalise_signals(frame, sid, spec.version, spec.hold_days, "test", "test", "test"), pd.DataFrame()
+
+    crash_px_by_day = {
+        pd.Timestamp("2026-12-07"): 10.0,
+        pd.Timestamp("2026-12-08"): 10.0,  # Day 2 entry @ 10.0
+        pd.Timestamp("2026-12-09"): 8.5,   # Day 3 crashes -15% -> triggers 12% STOP_LOSS!
+        pd.Timestamp("2026-12-10"): 8.5,   # Day 4 executes SELL & enforces cooldown!
+    }
+
+    class Provider:
+        def read(self, dataset, request):
+            dates = pd.bdate_range(request.start, request.end)
+            if dataset == "trade_calendar":
+                return pd.DataFrame({"trade_date": dates, "is_open": 1})
+            req_codes = request.stock_codes or codes
+            rows = []
+            for dt in dates:
+                for c in req_codes:
+                    px = crash_px_by_day.get(dt, 10.0) if c == crash_code else 10.0
+                    rows.append({"trade_date": dt, "stock_code": c, "px": px})
+            frame = pd.DataFrame(rows)
+            if dataset == "stock_daily":
+                px = frame["px"]
+                return frame.drop(columns=["px"]).assign(
+                    open=px, close=px, vwap=px, volume_shares=1_000_000, amount_cny=50_000_000,
+                )
+            if dataset == "stk_limit":
+                px = frame["px"]
+                return frame.drop(columns=["px"]).assign(up_limit=px * 1.2, down_limit=px * 0.7)
+            if dataset == "st_flags_pit":
+                return frame.drop(columns=["px"]).assign(is_st_pit=False)
+            if dataset == "industry_pit":
+                return frame.drop(columns=["px"]).assign(
+                    industry_l2=frame["stock_code"].map(lambda s: f"Ind_{int(s[-2:]) % 7}")
+                )
+            raise AssertionError(dataset)
+
+        def snapshot(self):
+            return {}
+
+    monkeypatch.setattr(main, "resolve_registry", lambda *_: [replace(spec, builder=build)])
+    monkeypatch.setattr(main, "local_provider_from_config", lambda *_: Provider())
+    monkeypatch.setattr(main, "_source_health", lambda *_: pd.DataFrame())
+    options = dict(
+        root=tmp_path, project_root=project, strategy_ids=[sid], config=config,
+        history_start="2026-11-01", output_root=tmp_path, run_id="stop_test",
+        capital_base_cny=500_000, account_execution=True,
+    )
+    main.run_paper_daily(trade_date="2026-12-07", **options)
+    main.run_paper_daily(trade_date="2026-12-08", **options)
+    day3 = main.run_paper_daily(trade_date="2026-12-09", **options)
+    h3 = pd.read_parquet(day3 / "holdings.parquet")
+    o3 = pd.read_parquet(day3 / "netted_orders.parquet")
+    crash_h3 = h3[h3["stock_code"] == crash_code]
+    crash_o3 = o3[o3["stock_code"] == crash_code]
+    assert crash_h3["exit_reason"].iloc[0] == "STOP_LOSS"
+    # MUST issue a SELL order — NOT HOLD / INTERNAL_TRANSFER!
+    assert crash_o3[["action", "order_shares"]].iloc[0].tolist() == ["SELL", int(crash_h3["shares"].iloc[0])]
+
+    day4 = main.run_paper_daily(trade_date="2026-12-10", **options)
+    h4 = pd.read_parquet(day4 / "holdings.parquet")
+    o4 = pd.read_parquet(day4 / "netted_orders.parquet")
+    assert crash_code not in set(h4["stock_code"])
+    # Cooldown prevents immediate re-buying the stopped-out stock on Day 4
+    crash_o4 = o4[o4["stock_code"] == crash_code]
+    assert crash_o4.empty or crash_o4["action"].iloc[0] != "BUY"
+
+

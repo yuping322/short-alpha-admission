@@ -158,6 +158,9 @@ def build_regime_continuous_allocation(
         return pd.DataFrame(), pd.DataFrame()
 
     active_panel = eval_panel[eval_panel["exposure_scale"] > 0.0].dropna(subset=["score"]).copy()
+    from .factor_utils import filter_tradable_pit
+
+    active_panel = filter_tradable_pit(active_panel, data_provider, start, end)
     if active_panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     active_panel["_regime_run"] = active_panel["trade_date"].map(active_run_map)

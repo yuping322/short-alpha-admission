@@ -64,6 +64,7 @@ class ExecutionScenario:
     stop_loss_pct: float = 0.0
     trailing_stop_pct: float = 0.0
     netted_rebalance: bool = True
+    min_commission_cny: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,7 @@ class PortfolioRiskConfig:
     max_industry_weight: float | None = None
     style_bucket_limits: tuple[StyleBucketLimit, ...] = ()
     min_position_notional_cny: float | None = None
+    min_order_notional_cny: float | None = None
 
 
 
@@ -215,6 +217,7 @@ def _scenarios(raw: dict[str, Any]) -> tuple[ExecutionScenario, ...]:
     stop_loss_pct = float(raw.get("stop_loss_pct", 0.0))
     trailing_stop_pct = float(raw.get("trailing_stop_pct", 0.0))
     netted_rebalance = bool(raw.get("netted_rebalance", True))
+    min_commission_cny = float(raw.get("min_commission_cny", 0.0))
     scenarios = []
     for entry in entries:
         for cost in costs:
@@ -226,6 +229,7 @@ def _scenarios(raw: dict[str, Any]) -> tuple[ExecutionScenario, ...]:
                 stop_loss_pct=stop_loss_pct,
                 trailing_stop_pct=trailing_stop_pct,
                 netted_rebalance=netted_rebalance,
+                min_commission_cny=min_commission_cny,
             ))
     return tuple(scenarios)
 
@@ -342,6 +346,11 @@ def config_from_mapping(raw: dict[str, Any], *, project_root: Path,
             min_position_notional_cny=(
                 float((portfolio.get("risk_limits") or {})["min_position_notional_cny"])
                 if (portfolio.get("risk_limits") or {}).get("min_position_notional_cny") is not None
+                else None
+            ),
+            min_order_notional_cny=(
+                float((portfolio.get("risk_limits") or {})["min_order_notional_cny"])
+                if (portfolio.get("risk_limits") or {}).get("min_order_notional_cny") is not None
                 else None
             ),
         ),

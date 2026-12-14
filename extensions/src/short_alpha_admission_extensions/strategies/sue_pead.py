@@ -74,6 +74,9 @@ def build_sue_pead(
     # A stock with no PIT fundamental data at all has score NaN -> excluded
     # (fail-closed, consistent with micro_cap_core_v2).
     panel = panel[panel["score"].abs() > 0.0]
+    from .factor_utils import filter_tradable_pit
+
+    panel = filter_tradable_pit(panel, data_provider, start, end)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

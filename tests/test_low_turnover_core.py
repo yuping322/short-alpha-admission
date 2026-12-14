@@ -171,6 +171,8 @@ def test_live_low_turnover_50w_v1_config_preset_contract() -> None:
     shadow = [a for a in cfg.allocations if a.allocation == 0 and a.observe_when_zero]
     assert cfg.capital_base_cny == 500_000.0
     assert cfg.portfolio_risk.min_position_notional_cny == 7_000.0
+    assert cfg.portfolio_risk.min_order_notional_cny == 2_500.0
+    assert cfg.primary.min_commission_cny == 5.0
     assert cfg.portfolio_risk.max_total_weight == 0.80
     assert cfg.portfolio_risk.max_single_name_weight == 0.05
     assert cfg.portfolio_risk.max_industry_weight == 0.25

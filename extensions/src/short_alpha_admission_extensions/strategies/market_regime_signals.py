@@ -109,10 +109,11 @@ def market_breadth(panel: pd.DataFrame, window: int = BREADTH_WINDOW) -> pd.Data
     """Whole-market breadth: fraction of stocks above their own MA(window),
     as of yesterday. Returns [trade_date, breadth]."""
     work = panel.sort_values(["stock_code", "trade_date"]).copy()
-    ma = work.groupby("stock_code", group_keys=False)["close"].transform(
+    price_col = "adj_close" if "adj_close" in work.columns else "close"
+    ma = work.groupby("stock_code", group_keys=False)[price_col].transform(
         lambda x: x.rolling(window, min_periods=max(2, window // 2)).mean(),
     )
-    above = (work["close"] > ma).astype(float)
+    above = (work[price_col] > ma).astype(float)
     work["_above"] = above.groupby(work["stock_code"], group_keys=False).shift(1)
     grp = work.dropna(subset=["_above"]).groupby("trade_date", as_index=False)["_above"].mean()
     return grp.rename(columns={"_above": "breadth"})

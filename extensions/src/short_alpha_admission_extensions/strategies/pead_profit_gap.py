@@ -129,6 +129,9 @@ def build_pead_profit_gap(
     profit_ok = pd.to_numeric(panel["netprofit_yoy"], errors="coerce") > MIN_NETPROFIT_YOY_PCT
     eligible = panel["gap_up"] & profit_ok
     candidates = panel[eligible].copy()
+    from .factor_utils import filter_tradable_pit
+
+    candidates = filter_tradable_pit(candidates, data_provider, start, end)
     if candidates.empty:
         return pd.DataFrame(), pd.DataFrame()
 

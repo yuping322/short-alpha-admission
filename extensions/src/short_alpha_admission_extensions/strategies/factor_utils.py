@@ -47,6 +47,49 @@ def attach_adjusted_close(panel: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def filter_tradable_pit(
+    panel: pd.DataFrame,
+    data_provider: object,
+    start: str,
+    end: str | None,
+) -> pd.DataFrame:
+    """Exclude suspended bars and PIT ST stocks before top-K selection.
+
+    Falls back gracefully if a synthetic test provider does not expose
+    ``st_flags_pit``.
+    """
+    if panel.empty:
+        return panel
+    out = panel.copy()
+    for col in ("volume_shares", "volume", "amount_cny"):
+        if col in out.columns:
+            vals = pd.to_numeric(out[col], errors="coerce")
+            # Keep rows where the column is NaN (not provided) or strictly positive
+            out = out[vals.isna() | vals.gt(0.0)]
+    if out.empty:
+        return out
+    try:
+        from short_alpha_admission.market_data import DataRequest
+
+        codes = sorted(out["stock_code"].dropna().astype(str).unique().tolist())
+        st_df = data_provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
+    except Exception:
+        st_df = None
+    if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
+        st = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
+        st["trade_date"] = pd.to_datetime(st["trade_date"], errors="coerce").dt.normalize()
+        st = st.drop_duplicates(["stock_code", "trade_date"], keep="last")
+        out["_st_dt"] = pd.to_datetime(out["trade_date"], errors="coerce").dt.normalize()
+        out = out.merge(
+            st.rename(columns={"trade_date": "_st_dt"}),
+            on=["stock_code", "_st_dt"],
+            how="left",
+        )
+        out = out[~out["is_st_pit"].fillna(False).astype(bool)]
+        out = out.drop(columns=["_st_dt", "is_st_pit"], errors="ignore")
+    return out.reset_index(drop=True)
+
+
 def rolling_amount_factor(panel: pd.DataFrame) -> pd.Series:
     amount = panel.groupby("stock_code", group_keys=False)["amount_cny"].transform(
         lambda values: values.rolling(5, min_periods=2).mean(),

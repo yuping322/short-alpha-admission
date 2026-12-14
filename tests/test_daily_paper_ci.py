@@ -286,3 +286,30 @@ def test_daily_report_renders_dynamic_weights_and_shadow_pnl(tmp_path: Path) -> 
     assert "+0.65%" in md
     assert "+2.40%** (5日)" in md
 
+
+def test_etf_refresh_prunes_old_snapshots(tmp_path: Path, monkeypatch) -> None:
+    from scripts import run_daily_paper_ci as runner
+
+    def acquire(_token, _start, _end, source):
+        source.mkdir()
+
+    def research(_source, output, _start, end, _returns):
+        output.mkdir()
+        pd.DataFrame([
+            {"strategy_id": "etf_defense_momentum_no_equity", "cadence": "monthly",
+             "signal_date": end, "security_code": "511360.SH", "target_weight": 1.0}
+        ]).to_parquet(output / "etf_targets.parquet")
+        pd.DataFrame([
+            {"strategy_id": sid, "scenario_id": "next_open_monthly_10bp", "trade_date": end, "net_return": 0.001}
+            for sid in ("etf_defense_momentum_no_equity", "etf_defense_risk_parity_no_equity")
+        ]).to_parquet(output / "standalone_strategy_daily_pnl.parquet")
+
+    monkeypatch.setattr(runner, "acquire_etf_sources", acquire)
+    monkeypatch.setattr(runner, "run_etf_research", research)
+    for dt in ("2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"):
+        _, status, _ = runner.refresh_etf_snapshot(root=tmp_path, trade_date=dt, token="t", refresh=True)
+        assert status == "COMPLETE"
+    snaps = [p for p in (tmp_path / "snapshots").iterdir() if p.is_dir()]
+    assert len(snaps) == 2
+
+

@@ -37,6 +37,7 @@ class ExecutionConfig:
     stop_loss_pct: float = 0.0
     trailing_stop_pct: float = 0.0
     ma_stop_window: int = 0
+    min_commission_cny: float = 0.0
 
     def __post_init__(self) -> None:
         numeric_bounds = (
@@ -48,6 +49,7 @@ class ExecutionConfig:
             ("fixed_slippage_bps", self.fixed_slippage_bps, 0.0, 10000.0),
             ("stop_loss_pct", self.stop_loss_pct, 0.0, 1.0),
             ("trailing_stop_pct", self.trailing_stop_pct, 0.0, 1.0),
+            ("min_commission_cny", self.min_commission_cny, 0.0, None),
         )
         for name, value, lower, upper in numeric_bounds:
             if not math.isfinite(value):

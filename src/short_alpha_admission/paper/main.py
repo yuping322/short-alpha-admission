@@ -450,7 +450,65 @@ def _paper_execution_config(
         fixed_slippage_bps=paper_slippage_bps,
         stop_loss_pct=config.primary.stop_loss_pct,
         trailing_stop_pct=config.primary.trailing_stop_pct,
+        min_commission_cny=config.primary.min_commission_cny,
     )
+
+
+def _prior_account_context(
+    book: Path,
+    *,
+    cooldown_sessions: int = 5,
+) -> tuple[dict[str, set[str]], set[tuple[str, str]], set[tuple[str, str]]]:
+    """Read prior incumbents, recent stop-loss cooldown pairs, and already-recorded shadow signal dates."""
+    sessions = _verified_committed_sessions(book)
+    incumbents: dict[str, set[str]] = {}
+    stopped_pairs: set[tuple[str, str]] = set()
+    recorded_shadow: set[tuple[str, str]] = set()
+    if not sessions:
+        return incumbents, stopped_pairs, recorded_shadow
+
+    latest_h = sessions[-1] / "holdings.parquet"
+    if latest_h.is_file():
+        try:
+            hdf = pd.read_parquet(latest_h)
+            if not hdf.empty and {"strategy_id", "stock_code"}.issubset(hdf.columns):
+                if "shares" in hdf.columns:
+                    hdf = hdf[pd.to_numeric(hdf["shares"], errors="coerce").fillna(0).gt(0)]
+                if "exit_reason" in hdf.columns:
+                    hdf = hdf[~hdf["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})]
+                for sid, grp in hdf.groupby("strategy_id", sort=False):
+                    incumbents[str(sid)] = set(grp["stock_code"].dropna().astype(str))
+        except Exception:
+            pass
+
+    for sess in sessions[-max(int(cooldown_sessions), 1):]:
+        hp = sess / "holdings.parquet"
+        if not hp.is_file():
+            continue
+        try:
+            hdf = pd.read_parquet(hp)
+            if not hdf.empty and {"strategy_id", "stock_code", "exit_reason"}.issubset(hdf.columns):
+                stopped = hdf[hdf["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})]
+                for sid, code in zip(stopped["strategy_id"].astype(str), stopped["stock_code"].astype(str)):
+                    stopped_pairs.add((sid, code))
+        except Exception:
+            continue
+
+    for sess in sessions:
+        rp = sess / "research_signals.parquet"
+        if not rp.is_file():
+            continue
+        try:
+            rdf = pd.read_parquet(rp, columns=["strategy_id", "signal_date"])
+            if not rdf.empty:
+                dts = pd.to_datetime(rdf["signal_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+                for sid, dt in zip(rdf["strategy_id"].astype(str), dts):
+                    if pd.notna(dt):
+                        recorded_shadow.add((sid, str(dt)))
+        except Exception:
+            continue
+
+    return incumbents, stopped_pairs, recorded_shadow
 
 
 def _prior_fills(book: Path) -> pd.DataFrame:
@@ -1266,6 +1324,7 @@ def run_paper_daily(
     health.to_parquet(session / "data_health.parquet", index=False)
     blocked = set(health.loc[health.status.eq("BLOCK"), "strategy_id"].unique()) if not health.empty else set()
     card_by_strategy = {spec.strategy_id: card for spec, card in zip(specs, cards)}
+    prior_incumbents, recent_stopped_pairs, recorded_shadow_dates = _prior_account_context(root_out)
     strategy_status: list[dict[str, object]] = []
     for spec in specs:
         run_state = states.get(spec.strategy_id, "ACTIVE")
@@ -1315,6 +1374,7 @@ def run_paper_daily(
             or card_zero_weight
         )
         if observation_only:
+            current_research = pd.DataFrame()
             if not signals_all.empty:
                 signals_all = signals_all.copy()
                 validate_signals(signals_all)
@@ -1322,6 +1382,22 @@ def run_paper_daily(
                 if not current_research.empty:
                     current_research["evaluation_mode"] = evaluation_mode
                     research_signal_frames.append(current_research)
+                else:
+                    # For periodic (weekly/monthly) SHADOW strategies on a mid-cycle start,
+                    # persist the latest active in-window rebalance batch once so the virtual
+                    # shadow ledger immediately tracks its live holding period.
+                    eligible_hist = signals_all[signals_all["signal_date"].le(pd.Timestamp(date))]
+                    if not eligible_hist.empty:
+                        latest_sig_dt = pd.Timestamp(eligible_hist["signal_date"].max())
+                        lookback_lim = pd.Timedelta(days=max(int(spec.hold_days) * 2, 35))
+                        latest_iso = latest_sig_dt.date().isoformat()
+                        if (
+                            (pd.Timestamp(date) - latest_sig_dt) <= lookback_lim
+                            and (spec.strategy_id, latest_iso) not in recorded_shadow_dates
+                        ):
+                            carried = eligible_hist[eligible_hist["signal_date"].eq(latest_sig_dt)].copy()
+                            carried["evaluation_mode"] = evaluation_mode
+                            research_signal_frames.append(carried)
             reason = (
                 "zero_allocation_observation"
                 if run_state == "SHADOW"
@@ -1332,7 +1408,7 @@ def run_paper_daily(
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state,
                                     "status": "OBSERVATION_ONLY", "reason": reason,
                                     "history_signal_count": int(len(signals_all)),
-                                    "current_signal_count": int(len(current_research)) if not signals_all.empty else 0,
+                                    "current_signal_count": int(len(current_research)),
                                     "planned_order_count": 0, "zero_signal_reason_code": "observation_only"})
             continue
         if signals_all.empty:
@@ -1353,6 +1429,12 @@ def run_paper_daily(
         if account_execution and not current_signals["side"].eq("long").all():
             raise ValueError("net account execution requires long-only signals")
         history_signal_count = int(len(signals_all))
+        if run_state == "ACTIVE" and recent_stopped_pairs and not current_signals.empty:
+            blocked_codes = {code for sid, code in recent_stopped_pairs if sid == spec.strategy_id}
+            if blocked_codes:
+                current_signals = current_signals[
+                    ~current_signals["stock_code"].astype(str).isin(blocked_codes)
+                ].copy()
         if current_signals.empty:
             diagnostic_reason = _zero_signal_diagnostic(observations, date, signal_expectation)
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "NO_SIGNAL",
@@ -1369,6 +1451,7 @@ def run_paper_daily(
             min_pos_cny = config.portfolio_risk.min_position_notional_cny
             if min_pos_cny is not None and float(min_pos_cny) > 0.0 and not current_signals.empty:
                 sleeve_budget_cny = float(capital_base_cny) * float(weights[spec.strategy_id])
+                max_single_cny = float(capital_base_cny) * float(config.portfolio_risk.max_single_name_weight)
                 try:
                     sig_prices = provider.read(
                         "stock_daily",
@@ -1396,6 +1479,8 @@ def run_paper_daily(
                     sleeve_budget_cny=sleeve_budget_cny,
                     min_position_notional_cny=float(min_pos_cny),
                     reference_prices=sig_prices,
+                    max_single_stock_notional_cny=max_single_cny,
+                    incumbent_codes=prior_incumbents.get(spec.strategy_id, set()),
                 )
         card_exec = card.raw.get("execution", {}) or {}
         raw_sl = card_exec.get("stop_loss_pct")
@@ -1587,6 +1672,20 @@ def run_paper_daily(
             else pd.DataFrame()
         )
         if account_snapshot is not None and not open_portfolio_holdings.empty:
+            # Never allow a strategy to silently re-buy / INTERNAL_TRANSFER a stock
+            # that just triggered its own STOP_LOSS or TRAILING_STOP at today's close.
+            if "exit_reason" in open_portfolio_holdings.columns:
+                stopped_today = open_portfolio_holdings[
+                    open_portfolio_holdings["exit_due"].eq(True)
+                    & open_portfolio_holdings["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})
+                ]
+                if not stopped_today.empty:
+                    stopped_keys = set(zip(stopped_today["strategy_id"].astype(str), stopped_today["stock_code"].astype(str)))
+                    keep_mask = [
+                        (str(sid), str(code)) not in stopped_keys
+                        for sid, code in zip(merged_signals["strategy_id"], merged_signals["stock_code"])
+                    ]
+                    merged_signals.loc[[not k for k in keep_mask], "target_weight"] = 0.0
             # Unexpired positions occupy risk budget even when their strategy
             # emits a new signal. Only request incremental shares beyond them.
             carry_only_holdings = open_portfolio_holdings[~open_portfolio_holdings["exit_due"]].copy()
@@ -1597,6 +1696,16 @@ def run_paper_daily(
             incremental = merged_signals["target_weight"].sub(reduction).clip(lower=0.0)
             used = merged_signals["strategy_id"].map(carry_only_holdings.groupby("strategy_id")["portfolio_weight"].sum())
             available = (1.0 - used.fillna(0.0).div(budget)).clip(lower=0.0).fillna(0.0)
+            # Suppress Day 2+ dust top-ups when a sleeve already holds unexpired positions
+            # and its remaining lot-rounding cash is too small for a meaningful position.
+            min_topup_cny = max(
+                float(config.portfolio_risk.min_order_notional_cny or 0.0),
+                float(config.portfolio_risk.min_position_notional_cny or 0.0) * 0.6,
+            )
+            if min_topup_cny > 0.0 and account_snapshot["equity_cny"] > 0.0:
+                rem_cny = available * budget.fillna(0.0) * float(account_snapshot["equity_cny"])
+                has_unexpired = used.fillna(0.0).gt(1e-9)
+                available = available.where(~(has_unexpired & rem_cny.lt(min_topup_cny)), 0.0)
             requested = incremental.groupby(merged_signals["strategy_id"]).transform("sum").replace(0.0, np.nan)
             merged_signals["target_weight"] = incremental * available.div(requested).clip(upper=1.0).fillna(0.0)
         projected, risk_projection = project_account_intents(
@@ -1663,6 +1772,7 @@ def run_paper_daily(
                 portfolio_targets, open_portfolio_holdings, ref_prices, equity=account_snapshot["equity_cny"],
                 signal_date=date, entry_date=_next_trade_date(provider, pd.Timestamp(date)),
                 block_b_share=config.block_b_share, block_star_board=config.block_star_board,
+                min_order_notional_cny=config.portfolio_risk.min_order_notional_cny,
             )
             if order_frames:
                 order_frames[0] = order_frames[0].assign(
@@ -1682,6 +1792,7 @@ def run_paper_daily(
                 block_star_board=config.block_star_board,
                 signal_date=date,
                 planned_entry_date=planned_entry_ts,
+                min_order_notional_cny=config.portfolio_risk.min_order_notional_cny,
             )
 
     (pd.concat(signal_frames, ignore_index=True) if signal_frames else pd.DataFrame()).to_parquet(

@@ -125,10 +125,11 @@ def industry_breadth_ma20(panel: pd.DataFrame, window: int = MA_BREADTH_WINDOW) 
     [trade_date, industry_l2, ind_breadth].
     """
     work = panel.sort_values(["stock_code", "trade_date"]).copy()
-    ma = work.groupby("stock_code", group_keys=False)["close"].transform(
+    price_col = "adj_close" if "adj_close" in work.columns else "close"
+    ma = work.groupby("stock_code", group_keys=False)[price_col].transform(
         lambda x: x.rolling(window, min_periods=max(2, window // 2)).mean(),
     )
-    above = (work["close"] > ma).astype(float)
+    above = (work[price_col] > ma).astype(float)
     # Use yesterday's above/below flag to stay T-1-known.
     work["_above"] = above.groupby(work["stock_code"], group_keys=False).shift(1)
     grp = work.dropna(subset=["_above"]).groupby(["trade_date", "industry_l2"], as_index=False)["_above"].mean()

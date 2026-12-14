@@ -98,6 +98,8 @@ def concentrate_signals_for_capital(
     reference_prices: dict[str, float] | pd.DataFrame | None = None,
     lot_size: int = 100,
     star_lot_size: int = 200,
+    max_single_stock_notional_cny: float | None = None,
+    incumbent_codes: set[str] | None = None,
 ) -> pd.DataFrame:
     """Concentrate a sleeve's daily signals into lot-affordable top-K stocks.
 
@@ -106,8 +108,10 @@ def concentrate_signals_for_capital(
     A-share 100-share (200-share STAR) minimum lot rules.  When
     ``min_position_notional_cny`` is configured, this keeps up to
     ``floor(sleeve_budget_cny / min_position_notional_cny)`` affordable,
-    highest-scored names (round-robin across industries when present) and
-    preserves the sleeve's total target weight.
+    highest-scored names (preserving still-eligible ``incumbent_codes`` to
+    respect each strategy's own rank buffer, then filling remaining slots
+    round-robin across industries) and preserves the sleeve's total target
+    weight.
     """
     if (
         signals.empty
@@ -117,8 +121,8 @@ def concentrate_signals_for_capital(
     ):
         return signals.copy()
     max_names = max(1, int(float(sleeve_budget_cny) // float(min_position_notional_cny)))
-    slot_budget = float(sleeve_budget_cny) / float(max_names)
     price_map = _reference_price_map(reference_prices)
+    incumbents = {str(c) for c in (incumbent_codes or set())}
 
     parts: list[pd.DataFrame] = []
     group_key = "signal_date" if "signal_date" in signals.columns else None
@@ -129,13 +133,21 @@ def concentrate_signals_for_capital(
         orig_total = float(orig_tw.sum())
         if orig_total <= 1e-12:
             continue
+        effective_budget = float(sleeve_budget_cny) * min(orig_total, 1.0)
+        raw_slot = effective_budget / float(min(len(work), max_names))
+        slot_budget = (
+            min(raw_slot, float(max_single_stock_notional_cny))
+            if (max_single_stock_notional_cny is not None and float(max_single_stock_notional_cny) > 0.0)
+            else raw_slot
+        )
         if price_map:
             def _affordable(code: str) -> bool:
                 px = price_map.get(str(code))
                 if px is None or px <= 0:
                     return True
                 min_lot = star_lot_size if str(code).startswith("sh.688") else lot_size
-                return px * min_lot <= slot_budget * 1.15
+                # Strict 0.98 buffer prevents floor(slot_budget / px) < min_lot (LOT_TOO_SMALL)
+                return px * min_lot <= slot_budget * 0.98
 
             aff_mask = work["stock_code"].astype(str).map(_affordable)
             if aff_mask.any():
@@ -145,17 +157,38 @@ def concentrate_signals_for_capital(
             work["_sort_score"] = pd.to_numeric(work[score_col], errors="coerce").fillna(-np.inf)
             work = work.sort_values(["_sort_score", "stock_code"], ascending=[False, True])
             ind_col = next((c for c in ("industry_tag", "industry", "industry_l2") if c in work.columns), None)
-            if ind_col is not None and work[ind_col].dropna().nunique() >= 2:
-                work["_ind_key"] = work[ind_col].fillna("UNKNOWN").astype(str)
-                work["_ind_rank"] = work.groupby("_ind_key", sort=False).cumcount()
-                work = work.sort_values(
-                    ["_ind_rank", "_sort_score", "stock_code"],
-                    ascending=[True, False, True],
-                ).head(max_names)
-                work = work.drop(columns=["_ind_key", "_ind_rank"])
+
+            kept_inc = work.iloc[0:0].copy()
+            if incumbents:
+                inc_mask = work["stock_code"].astype(str).isin(incumbents)
+                if inc_mask.any():
+                    kept_inc = work.loc[inc_mask].head(max_names).copy()
+                    work = work.loc[~work["stock_code"].isin(set(kept_inc["stock_code"]))].copy()
+
+            need = max_names - len(kept_inc)
+            if need > 0 and not work.empty:
+                if ind_col is not None and work[ind_col].dropna().nunique() >= 2:
+                    work["_ind_key"] = work[ind_col].fillna("UNKNOWN").astype(str)
+                    inc_ind_counts = (
+                        kept_inc[ind_col].fillna("UNKNOWN").astype(str).value_counts().to_dict()
+                        if not kept_inc.empty
+                        else {}
+                    )
+                    work["_ind_rank"] = (
+                        work.groupby("_ind_key", sort=False).cumcount()
+                        + work["_ind_key"].map(inc_ind_counts).fillna(0).astype(int)
+                    )
+                    new_picks = work.sort_values(
+                        ["_ind_rank", "_sort_score", "stock_code"],
+                        ascending=[True, False, True],
+                    ).head(need)
+                    new_picks = new_picks.drop(columns=["_ind_key", "_ind_rank"])
+                else:
+                    new_picks = work.head(need)
+                work = pd.concat([kept_inc, new_picks], ignore_index=True)
             else:
-                work = work.head(max_names)
-            work = work.drop(columns=["_sort_score"])
+                work = kept_inc
+            work = work.drop(columns=["_sort_score"], errors="ignore")
         kept_tw = pd.to_numeric(work["target_weight"], errors="coerce").fillna(0.0).clip(lower=0.0)
         kept_sum = float(kept_tw.sum())
         if kept_sum > 1e-12:
@@ -207,6 +240,7 @@ def plan_netted_delta_orders(
     planned_entry_date: pd.Timestamp | str | None = None,
     weight_deadband: float = 0.0,
     unsellable_codes: set[str] | None = None,
+    min_order_notional_cny: float | None = None,
 ) -> pd.DataFrame:
     """Build a unified, wash-trade-free netted delta order book across all sleeves.
 
@@ -379,6 +413,25 @@ def plan_netted_delta_orders(
         ):
             action, reason = "BLOCKED", "STAR_BOARD" if is_star else "B_SHARE"
             order_shares = order_notional = 0.0
+        min_ord_cny = (
+            float(min_order_notional_cny)
+            if (min_order_notional_cny is not None and float(min_order_notional_cny) > 0.0)
+            else 0.0
+        )
+        is_full_liquidation = action == "SELL" and tw <= 1e-12
+        if (
+            min_ord_cny > 0.0
+            and action in {"BUY", "SELL"}
+            and not is_full_liquidation
+            and np.isfinite(order_notional)
+            and order_notional < min_ord_cny
+        ):
+            t_shares = c_shares
+            d_shares = 0.0
+            order_shares = 0.0
+            order_notional = 0.0
+            action = "HOLD"
+            reason = "BELOW_MIN_ORDER_NOTIONAL"
         rows.append({
             "signal_date": inferred_signal_date,
             "planned_entry_date": entry_ts,

@@ -131,6 +131,9 @@ def build_industry_composite_rotation(
     panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
     panel = panel[panel["is_target_industry"].fillna(False) & (panel["industry_l2"] != "UNKNOWN")]
     panel = panel.dropna(subset=["score"])
+    from .factor_utils import filter_tradable_pit
+
+    panel = filter_tradable_pit(panel, data_provider, start, end)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 

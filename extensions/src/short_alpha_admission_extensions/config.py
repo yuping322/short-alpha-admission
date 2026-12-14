@@ -436,6 +436,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             stop_loss_pct=0.0, trailing_stop_pct=0.0,
         )
     if profile_id == "live_low_turnover_50w_v1":
+        execution["min_commission_cny"] = 5.0
         portfolio_block: dict[str, Any] = {
             "capital_base_cny": 500_000,
             "risk_limits": {
@@ -443,6 +444,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
                 "max_single_name_weight": 0.05,
                 "max_industry_weight": 0.25,
                 "min_position_notional_cny": 7_000.0,
+                "min_order_notional_cny": 2_500.0,
             },
         }
     else:

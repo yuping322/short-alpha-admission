@@ -88,12 +88,17 @@ jobs:
           TODAY=$(TZ=Asia/Shanghai date +%F)
           BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
           REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TODAY}/paper_report.html"
-          if [ -f "$REPORT" ]; then
+          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${TODAY}.done"
+          if [ -f "$REPORT" ] || [ -f "$HOLIDAY" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             {
               echo "## ✅ v0.1.39 例行补漏巡检跳过（${TODAY}）"
               echo ""
-              echo "- 今日（\`${TODAY}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已由首轮定时任务生成完毕，本次补漏巡检无需重复执行。"
+              if [ -f "$HOLIDAY" ]; then
+                echo "- 今日（\`${TODAY}\`）A 股休市，已由首轮定时任务确认并跳过，本次补漏巡检无需重复执行。"
+              else
+                echo "- 今日（\`${TODAY}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已由首轮定时任务生成完毕，本次补漏巡检无需重复执行。"
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -158,6 +163,7 @@ jobs:
           fi
 
       - name: Run daily incremental refresh and v0.1.39 paper simulation
+        id: run_paper
         if: steps.already_ran.outputs.skip != 'true'
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
@@ -165,6 +171,10 @@ jobs:
         run: |
           PROFILE="${{ inputs.profile_id || 'live_low_turnover_50w_v1' }}"
           BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
+          TARGET_DATE="${{ inputs.trade_date }}"
+          if [ -z "$TARGET_DATE" ]; then
+            TARGET_DATE=$(TZ=Asia/Shanghai date +%F)
+          fi
           args=(--profile "${PROFILE}" --book "${BOOK}")
           if [ -n "${{ inputs.trade_date }}" ]; then
             args+=(--date "${{ inputs.trade_date }}")
@@ -173,9 +183,14 @@ jobs:
             args+=(--skip-refresh)
           fi
           python scripts/run_daily_paper_ci.py "${args[@]}"
+          if [ -f "var/short_alpha_review/paper/${BOOK}/holidays/${TARGET_DATE}.done" ]; then
+            echo "is_holiday=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_holiday=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Save incremental market data cache (always, preserves resumable progress)
-        if: always() && steps.already_ran.outputs.skip != 'true'
+      - name: Save incremental market data cache (always on trading days, preserves resumable progress)
+        if: always() && steps.already_ran.outputs.skip != 'true' && steps.run_paper.outputs.is_holiday != 'true'
         uses: actions/cache/save@v4
         with:
           path: data
@@ -191,7 +206,7 @@ jobs:
           key: saa-paper-state-v0139-50w-${{ github.run_id }}
 
       - name: Backup v0.1.39 (50w) ledger snapshot to permanent GitHub Release
-        if: success() && steps.already_ran.outputs.skip != 'true'
+        if: success() && steps.already_ran.outputs.skip != 'true' && steps.run_paper.outputs.is_holiday != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -239,4 +254,3 @@ jobs:
             var/short_alpha_review/paper/*/sessions/trade_date=*/research_signals.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/account.json
             var/short_alpha_review/paper/*/sessions/trade_date=*/manifest.json
-            var/etf_defense/latest/etf_targets.parquet
