@@ -87,7 +87,7 @@ short-alpha-admission etf compare-book \
 
 ## GitHub 候选模拟盘
 
-`Daily Paper Candidate` 在 `main` 使用独立的 `live_low_turnover_v1_candidate` 账本、行情缓存和产物。现行 `daily_paper.yml` 和 `v0.1.38.1` 继续运行稳定账本。
+`Daily Paper Candidate` 在 `main` 使用独立的 `live_low_turnover_v1_candidate` 账本、行情缓存和产物。现行 `daily_paper.yml` 检出 `v0.1.38.2` 运行稳定账本。这一版会先补齐账本里缺掉的开市日，再记当天。
 
 首次启动用手动入口勾选 `initialize`，并配置专用 `PAPER_CANDIDATE_TUSHARE_TOKEN`。如供应商限制出口 IP，可将 `PAPER_CANDIDATE_RUNNER` 指向具备获准固定出口的 Linux runner。手动连续验证后，可设置 `PAPER_CANDIDATE_SCHEDULE=true` 启用候选任务的北京时间工作日 20:26 和 21:20 两轮调度。
 

@@ -25,9 +25,9 @@ on:
         default: 'live_low_turnover_v1_rehearsal'
         type: string
       code_ref:
-        description: 'Git tag/branch to run (defaults to stable tag v0.1.38.1 so main experiments never break daily paper)'
+        description: 'Git tag/branch to run (defaults to stable tag v0.1.38.2 so main experiments never break daily paper)'
         required: false
-        default: 'v0.1.38.1'
+        default: 'v0.1.38.2'
         type: string
 
 concurrency:
@@ -40,12 +40,12 @@ permissions:
 jobs:
   daily-paper:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - name: Checkout stable release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_ref || 'v0.1.38.1' }}
+          ref: ${{ inputs.code_ref || 'v0.1.38.2' }}
 
       - name: Restore paper simulation ledger and ETF state cache
         uses: actions/cache/restore@v4
