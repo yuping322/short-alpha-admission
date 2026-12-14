@@ -435,10 +435,13 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
                 "fina_indicator",
                 "fina.indicator",
                 "st_flags_pit",
+                "stock_basic",
                 "universe_csi1000_pit",
                 "universe.csi1000_pit",
                 "universe_csi500_pit",
                 "universe.csi500_pit",
+                "universe_csi300_pit",
+                "universe.csi300_pit",
             }
             status = "WARN" if name in assumption_only else "BLOCK"
             if "pit_publish_timestamp_unavailable" not in issues:
