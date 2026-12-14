@@ -13,6 +13,40 @@ def percentage_to_decimal(values: pd.Series) -> pd.Series:
     return values / 100.0
 
 
+def attach_adjusted_close(panel: pd.DataFrame) -> pd.DataFrame:
+    """Attach strictly causal ex-rights ``adj_close`` (and ``adj_ret1``) onto ``panel``.
+
+    Uses exchange-reported ``pct_change`` (percentage points) when present so
+    splits and cash dividends do not create artificial price drops in momentum,
+    reversal, volatility, CGO reference-price, or OLS trend features.  Falls
+    back transparently to raw ``close`` when ``pct_change`` is absent (such as
+    in synthetic unit tests).  Preserves ``panel``'s row order and index.
+    """
+    if panel.empty or "close" not in panel.columns:
+        return panel
+    out = panel.copy()
+    close = pd.to_numeric(out["close"], errors="coerce")
+    if "pct_change" not in out.columns:
+        out["adj_close"] = close
+        out["adj_ret1"] = out.groupby("stock_code", sort=False)["adj_close"].pct_change(fill_method=None)
+        return out
+    orig_index = out.index
+    order = out.sort_values(["stock_code", "trade_date"], kind="mergesort")
+    c_ord = pd.to_numeric(order["close"], errors="coerce")
+    pct_ret = pd.to_numeric(order["pct_change"], errors="coerce") / 100.0
+    raw_ret = c_ord.groupby(order["stock_code"], sort=False).pct_change(fill_method=None)
+    ret = pct_ret.where(pct_ret.notna(), raw_ret)
+    is_first = order.groupby("stock_code", sort=False).cumcount().eq(0)
+    step = (1.0 + ret.where(~is_first, 0.0).fillna(0.0)).clip(lower=1e-6)
+    cum = step.groupby(order["stock_code"], sort=False).cumprod()
+    first_close = c_ord.groupby(order["stock_code"], sort=False).transform("first").fillna(1.0)
+    adj_close = (first_close * cum).reindex(orig_index)
+    adj_ret1 = ret.where(~is_first, np.nan).reindex(orig_index)
+    out["adj_close"] = adj_close
+    out["adj_ret1"] = adj_ret1
+    return out
+
+
 def rolling_amount_factor(panel: pd.DataFrame) -> pd.Series:
     amount = panel.groupby("stock_code", group_keys=False)["amount_cny"].transform(
         lambda values: values.rolling(5, min_periods=2).mean(),

@@ -36,7 +36,7 @@ def test_extension_resources_are_package_owned() -> None:
     root = resources.files("short_alpha_admission_extensions") / "resources"
     assert set(configs.profile_ids()) == {
         "paper_roster_v1", "unified_portfolio_v1",
-        "forward_paper_daily_v9", "live_low_turnover_v1",
+        "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1",
         "v3_plus_csi300_research", "ind_neutral_quality_cashflow_admission", "rfscore7_pb10_research",
         "independent_alpha_research", "fund_disclosure_research", "standalone_str_research", "open_flush_research",
         "joinquant_daily_research_v1", "joinquant_ah_research_v1", "jq_complement_v1",

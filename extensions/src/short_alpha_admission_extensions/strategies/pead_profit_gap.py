@@ -53,6 +53,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from short_alpha_admission.market_data import DataRequest
@@ -97,16 +98,22 @@ def build_pead_profit_gap(
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
+    from .factor_utils import attach_adjusted_close
+
+    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    panel = attach_adjusted_close(panel)
+    adj_ratio = panel["adj_close"] / pd.to_numeric(panel["close"], errors="coerce").replace(0.0, np.nan)
+    panel["_adj_open"] = pd.to_numeric(panel["open"], errors="coerce") * adj_ratio.fillna(1.0)
+
+    grp = panel.groupby("stock_code", group_keys=False)
+    open_y = grp["_adj_open"].shift(1)
+    close_y = grp["adj_close"].shift(1)
+    gap_up = panel[["_adj_open", "adj_close"]].min(axis=1) > pd.concat([open_y, close_y], axis=1).max(axis=1)
+    panel["gap_up"] = gap_up.fillna(False)
+
     panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
-    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
-
-    grp = panel.groupby("stock_code", group_keys=False)
-    open_y = grp["open"].shift(1)
-    close_y = grp["close"].shift(1)
-    gap_up = panel[["open", "close"]].min(axis=1) > pd.concat([open_y, close_y], axis=1).max(axis=1)
-    panel["gap_up"] = gap_up.fillna(False)
 
     panel = merge_quality_into_panel(
         panel, data_provider, request, required_columns=("netprofit_yoy",),

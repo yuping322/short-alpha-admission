@@ -20,9 +20,14 @@ on:
         default: false
         type: boolean
       book_id:
-        description: 'Isolated paper book ID for v0.1.39'
+        description: 'Isolated paper book ID for v0.1.39 (500k CNY live-capital rehearsal)'
         required: false
-        default: 'live_low_turnover_v0139'
+        default: 'live_low_turnover_50w_v0139'
+        type: string
+      profile_id:
+        description: 'Run config profile ID (defaults to 500k CNY concentrated live_low_turnover_50w_v1)'
+        required: false
+        default: 'live_low_turnover_50w_v1'
         type: string
       code_ref:
         description: 'Git tag/branch to run (defaults to stable tag v0.1.39)'
@@ -35,7 +40,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   daily-paper-v0139:
@@ -47,22 +52,41 @@ jobs:
         with:
           ref: ${{ inputs.code_ref || 'v0.1.39' }}
 
-      - name: Restore isolated v0.1.39 paper ledger and ETF state cache
+      - name: Restore isolated v0.1.39 (50w) paper ledger and ETF state cache
         uses: actions/cache/restore@v4
         with:
           path: |
             var/short_alpha_review/paper
             var/etf_defense
-          key: saa-paper-state-v0139-${{ github.run_id }}
+          key: saa-paper-state-v0139-50w-${{ github.run_id }}
           restore-keys: |
-            saa-paper-state-v0139-
+            saa-paper-state-v0139-50w-
+
+      - name: Fallback restore v0.1.39 ledger from permanent GitHub Release (holiday cache-eviction guard)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
+          if [ ! -f "var/short_alpha_review/paper/${BOOK}/book.json" ]; then
+            if gh release view paper-state-v0139 -R "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "Cache missed or evicted; restoring ${BOOK} ledger from permanent release paper-state-v0139..."
+              gh release download paper-state-v0139 -R "${{ github.repository }}" -p "saa_paper_state_v0139_50w.tar.gz" -D /tmp --clobber || true
+              if [ -f /tmp/saa_paper_state_v0139_50w.tar.gz ]; then
+                tar -xzf /tmp/saa_paper_state_v0139_50w.tar.gz -C .
+                rm -f /tmp/saa_paper_state_v0139_50w.tar.gz
+                echo "Restored ledger snapshot from paper-state-v0139."
+              fi
+            else
+              echo "No paper-state-v0139 backup release yet; starting fresh 500k CNY ledger."
+            fi
+          fi
 
       - name: Check if today's scheduled run already completed
         id: already_ran
         if: github.event_name == 'schedule'
         run: |
           TODAY=$(TZ=Asia/Shanghai date +%F)
-          BOOK="${{ inputs.book_id || 'live_low_turnover_v0139' }}"
+          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
           REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TODAY}/paper_report.html"
           if [ -f "$REPORT" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -129,7 +153,7 @@ jobs:
               tar -xzf /tmp/saa_data_seed.tar.gz -C .
               rm -f /tmp/saa_data_seed.tar.gz
             else
-              echo "No data-seed-v1 release found; proceeding with self-contained 210d Tushare cold-start bootstrap."
+              echo "No data-seed-v1 release found; proceeding with self-contained 420d Tushare cold-start bootstrap."
             fi
           fi
 
@@ -139,7 +163,9 @@ jobs:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           SAA_PROJECT_ROOT: ${{ github.workspace }}
         run: |
-          args=(--profile live_low_turnover_v1 --book "${{ inputs.book_id || 'live_low_turnover_v0139' }}")
+          PROFILE="${{ inputs.profile_id || 'live_low_turnover_50w_v1' }}"
+          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
+          args=(--profile "${PROFILE}" --book "${BOOK}")
           if [ -n "${{ inputs.trade_date }}" ]; then
             args+=(--date "${{ inputs.trade_date }}")
           fi
@@ -155,16 +181,43 @@ jobs:
           path: data
           key: saa-data-v0139-${{ github.run_id }}
 
-      - name: Save isolated v0.1.39 paper ledger and ETF state cache
+      - name: Save isolated v0.1.39 (50w) paper ledger and ETF state cache
         if: always() && steps.already_ran.outputs.skip != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             var/short_alpha_review/paper
             var/etf_defense
-          key: saa-paper-state-v0139-${{ github.run_id }}
+          key: saa-paper-state-v0139-50w-${{ github.run_id }}
 
-      - name: Upload v0.1.39 daily report and paper session artifacts
+      - name: Backup v0.1.39 (50w) ledger snapshot to permanent GitHub Release
+        if: success() && steps.already_ran.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
+          if [ -d "var/short_alpha_review/paper/${BOOK}" ]; then
+            paths=("var/short_alpha_review/paper/${BOOK}")
+            if [ -d "var/etf_defense" ]; then
+              paths+=("var/etf_defense")
+            fi
+            tar -czf /tmp/saa_paper_state_v0139_50w.tar.gz "${paths[@]}"
+            if ! gh release view paper-state-v0139 -R "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release create paper-state-v0139 \
+                -R "${{ github.repository }}" \
+                --target main \
+                --prerelease \
+                --title "v0.1.39 Paper Ledger Backup (500k CNY)" \
+                --notes "Rolling automated permanent backup of the v0.1.39 500k CNY paper ledger and ETF state (protects against GitHub Actions 7-day cache eviction during long holidays)."
+            fi
+            gh release upload paper-state-v0139 /tmp/saa_paper_state_v0139_50w.tar.gz \
+              -R "${{ github.repository }}" \
+              --clobber
+            rm -f /tmp/saa_paper_state_v0139_50w.tar.gz
+            echo "Uploaded permanent ledger backup to release paper-state-v0139."
+          fi
+
+      - name: Upload v0.1.39 daily report and full paper ledger artifacts
         if: always() && steps.already_ran.outputs.skip != 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -173,9 +226,17 @@ jobs:
           if-no-files-found: ignore
           path: |
             var/daily_reports/
+            var/short_alpha_review/paper/*/book.json
             var/short_alpha_review/paper/*/sessions/trade_date=*/paper_report.html
             var/short_alpha_review/paper/*/sessions/trade_date=*/strategy_status.csv
             var/short_alpha_review/paper/*/sessions/trade_date=*/portfolio_targets.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/netted_orders.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/portfolio_daily_pnl.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/holdings.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/fills.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/daily_pnl.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/shadow_daily_pnl.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/research_signals.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/account.json
+            var/short_alpha_review/paper/*/sessions/trade_date=*/manifest.json
             var/etf_defense/latest/etf_targets.parquet

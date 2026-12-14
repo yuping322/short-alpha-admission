@@ -247,7 +247,7 @@ def build_sniper_panic_pcr_breadth(
     if basic is None or basic.empty:
         raise ValueError(f"daily_basic is required for {STRATEGY_ID}")
 
-    keep_p = [c for c in ("stock_code", "trade_date", "close", "amount_cny", "volume", "down_limit") if c in prices.columns]
+    keep_p = [c for c in ("stock_code", "trade_date", "close", "amount_cny", "volume", "down_limit", "pct_change") if c in prices.columns]
     panel = prices[keep_p].copy()
     panel["trade_date"] = pd.to_datetime(panel["trade_date"], errors="coerce").astype("datetime64[ns]")
     basic = basic.copy()
@@ -259,10 +259,13 @@ def build_sniper_panic_pcr_breadth(
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     panel["close"] = pd.to_numeric(panel["close"], errors="coerce")
     panel["amount_cny"] = pd.to_numeric(panel["amount_cny"], errors="coerce")
+    from .factor_utils import attach_adjusted_close
+
+    panel = attach_adjusted_close(panel)
     g = panel.groupby("stock_code", group_keys=False)
-    panel["ret1"] = g["close"].pct_change(1, fill_method=None)
-    panel["ret5"] = g["close"].pct_change(5, fill_method=None)
-    panel["ma20"] = panel.groupby("stock_code")["close"].rolling(20, min_periods=12).mean().reset_index(level=0, drop=True)
+    panel["ret1"] = panel["adj_ret1"]
+    panel["ret5"] = g["adj_close"].pct_change(5, fill_method=None)
+    panel["ma20"] = panel.groupby("stock_code")["adj_close"].rolling(20, min_periods=12).mean().reset_index(level=0, drop=True)
     panel["vol60"] = panel.groupby("stock_code")["ret1"].rolling(60, min_periods=30).std().reset_index(level=0, drop=True)
     panel["amt20"] = panel.groupby("stock_code")["amount_cny"].rolling(20, min_periods=10).mean().reset_index(level=0, drop=True)
     panel["hist_bars"] = g.cumcount() + 1

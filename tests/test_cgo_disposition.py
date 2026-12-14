@@ -130,6 +130,18 @@ class TestComputeCGO:
         cgo = _compute_cgo(panel, lookback=10)
         assert cgo.iloc[-1] > 0
 
+    def test_cgo_split_immunity_via_adjusted_close(self):
+        """A 10-for-10 stock split (raw close 20 -> 10 with pct_change=0) must not create a fake -100% CGO."""
+        panel = pd.DataFrame({
+            "stock_code": ["a"] * 5,
+            "trade_date": pd.bdate_range("2024-01-01", periods=5),
+            "close": [20.0, 20.0, 20.0, 10.0, 10.0],
+            "pct_change": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "turnover_rate_f_pct": [5.0] * 5,
+        })
+        cgo = _compute_cgo(panel, lookback=10)
+        assert cgo.iloc[-1] == pytest.approx(0.0, abs=1e-9)
+
 
 class TestBuildCgoDisposition:
     def test_default_build(self, mock_provider, project_root):

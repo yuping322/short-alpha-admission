@@ -63,7 +63,8 @@ def _reference_price(panel: pd.DataFrame, lookback: int = N_LOOKBACK) -> pd.Seri
     """
     turnover = pd.to_numeric(panel["turnover_rate_f_pct"], errors="coerce").fillna(0.0) / 100.0
     turnover = turnover.clip(lower=0.0, upper=1.0)
-    close = pd.to_numeric(panel["close"], errors="coerce")
+    price_col = "adj_close" if "adj_close" in panel.columns else "close"
+    close = pd.to_numeric(panel[price_col], errors="coerce")
 
     def _rp_for_stock(idx: np.ndarray, close_vals: np.ndarray, turn_vals: np.ndarray) -> np.ndarray:
         n = len(close_vals)
@@ -96,8 +97,14 @@ def _reference_price(panel: pd.DataFrame, lookback: int = N_LOOKBACK) -> pd.Seri
 
 
 def _compute_cgo(panel: pd.DataFrame, lookback: int = N_LOOKBACK) -> pd.Series:
-    rp = _reference_price(panel, lookback)
-    close = pd.to_numeric(panel["close"], errors="coerce")
+    work = panel
+    if "adj_close" not in work.columns and "pct_change" in work.columns:
+        from .factor_utils import attach_adjusted_close
+
+        work = attach_adjusted_close(work)
+    rp = _reference_price(work, lookback)
+    price_col = "adj_close" if "adj_close" in work.columns else "close"
+    close = pd.to_numeric(work[price_col], errors="coerce")
     cgo = (close - rp) / rp.replace(0.0, np.nan)
     return cgo
 
@@ -135,18 +142,24 @@ def build_cgo_disposition(
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
-    panel = apply_universe_history(panel, universe_history)
-    if panel.empty:
-        return pd.DataFrame(), pd.DataFrame()
 
     db = data_provider.read("daily_basic", request)
     panel = merge_required_features(
         panel, db, ["turnover_rate_f_pct"], dataset_id="daily_basic",
     )
 
+    from .factor_utils import attach_adjusted_close
+
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    panel = attach_adjusted_close(panel)
     panel["cgo"] = _compute_cgo(panel)
     panel["score"] = -panel["cgo"]
+
+    # Apply PIT universe filter AFTER per-stock rolling reference-price computation
+    # so newly added constituents retain their pre-inclusion price history.
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
 
     # Restrict to the requested signal window after computing RP with the
     # extended lookback.

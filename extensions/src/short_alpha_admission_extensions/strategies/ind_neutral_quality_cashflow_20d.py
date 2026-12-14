@@ -67,7 +67,8 @@ def build_ind_neutral_quality_cashflow_20d(
     if basic is None or basic.empty:
         raise ValueError(f"daily_basic is required for {STRATEGY_ID}")
 
-    panel = prices[["stock_code", "trade_date", "close", "amount_cny"]].copy()
+    keep_p = [c for c in ("stock_code", "trade_date", "close", "amount_cny", "pct_change") if c in prices.columns]
+    panel = prices[keep_p].copy()
     panel["trade_date"] = pd.to_datetime(panel["trade_date"], errors="coerce").astype("datetime64[ns]")
     basic = basic[["stock_code", "trade_date", "pe_ttm", "pb"]].copy()
     basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce").astype("datetime64[ns]")
@@ -76,8 +77,11 @@ def build_ind_neutral_quality_cashflow_20d(
     panel = _merge_pit_industry(panel, data_provider, lookback_start, end)
 
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    from .factor_utils import attach_adjusted_close
+
+    panel = attach_adjusted_close(panel)
     g = panel.groupby("stock_code", group_keys=False)
-    panel["ret1"] = g["close"].pct_change(1, fill_method=None)
+    panel["ret1"] = panel["adj_ret1"]
     panel["vol60"] = panel.groupby("stock_code")["ret1"].rolling(VOL_WINDOW, min_periods=20).std().reset_index(
         level=0, drop=True,
     )

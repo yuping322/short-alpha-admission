@@ -209,3 +209,89 @@ def test_settle_account_corporate_action_dividend_reconciles_equity_and_avoids_f
     assert account["net_return"] == pytest.approx(0.005)
     assert strategy["net_return"].iloc[0] == pytest.approx(0.005)
     assert bool(holdings["exit_due"].iloc[0]) is False
+
+
+def test_settle_account_respects_per_lot_stop_loss_and_trailing_stop() -> None:
+    dates = pd.to_datetime(["2026-12-07", "2026-12-08"])
+    prices = pd.DataFrame([
+        ("sh.600001", dates[0], 10.0, 10.0, 10.0, 1_000_000, 50_000_000.0, 11.0, 9.0, False, 0.0),
+        ("sh.600001", dates[1], 8.5, 8.5, 8.5, 1_000_000, 50_000_000.0, 11.0, 8.0, False, -15.0),
+        ("sh.600002", dates[0], 10.0, 10.0, 10.0, 1_000_000, 50_000_000.0, 11.0, 9.0, False, 0.0),
+        ("sh.600002", dates[1], 8.5, 8.5, 8.5, 1_000_000, 50_000_000.0, 11.0, 8.0, False, -15.0),
+        ("sh.600003", dates[0], 10.0, 10.0, 10.0, 1_000_000, 50_000_000.0, 11.0, 9.0, False, 0.0),
+        ("sh.600003", dates[1], 10.2, 10.2, 10.2, 1_000_000, 50_000_000.0, 12.0, 8.0, False, 2.0),
+    ], columns=[
+        "stock_code", "trade_date", "open", "vwap", "close", "volume", "amount_cny",
+        "up_limit", "down_limit", "is_st_static", "pct_change",
+    ])
+    prior = pd.DataFrame([
+        {
+            "stock_code": "sh.600001", "industry": "Bank", "strategy_id": "val_lowvol_liquid_20d_v1",
+            "strategy_version": "v1", "tranche_id": "lot_stop", "signal_date": pd.Timestamp("2026-12-03"),
+            "entry_date": pd.Timestamp("2026-12-04"), "shares": 1000, "entry_price": 10.0, "mark_price": 10.0,
+            "peak_close": 10.0, "exit_due": False, "day_index": 1, "hold_days": 20, "capital_base_cny": 100_000.0,
+            "portfolio_weight": 0.1, "stop_loss_pct": 0.12, "trailing_stop_pct": 0.15,
+        },
+        {
+            "stock_code": "sh.600002", "industry": "Bank", "strategy_id": "csi500_ind_pv_val_20d_v1",
+            "strategy_version": "v1", "tranche_id": "lot_nostop", "signal_date": pd.Timestamp("2026-12-03"),
+            "entry_date": pd.Timestamp("2026-12-04"), "shares": 1000, "entry_price": 10.0, "mark_price": 10.0,
+            "peak_close": 10.0, "exit_due": False, "day_index": 1, "hold_days": 20, "capital_base_cny": 100_000.0,
+            "portfolio_weight": 0.1, "stop_loss_pct": 0.0, "trailing_stop_pct": 0.0,
+        },
+        {
+            "stock_code": "sh.600003", "industry": "Tech", "strategy_id": "small_val_lowvol_rev_20d_v1",
+            "strategy_version": "v1", "tranche_id": "lot_trail", "signal_date": pd.Timestamp("2026-12-03"),
+            "entry_date": pd.Timestamp("2026-12-04"), "shares": 1000, "entry_price": 10.0, "mark_price": 10.0,
+            "peak_close": 12.5, "exit_due": False, "day_index": 1, "hold_days": 20, "capital_base_cny": 100_000.0,
+            "portfolio_weight": 0.1, "stop_loss_pct": 0.12, "trailing_stop_pct": 0.15,
+        },
+    ])
+    # Account default has 0% stop-loss; per-lot card stops must still trigger independently
+    config = ExecutionConfig(
+        capital_base_cny=100_000.0, min_amount_cny=0, one_way_cost=0.0,
+        stop_loss_pct=0.0, trailing_stop_pct=0.0,
+    )
+    holdings, _, _, _ = settle_account(
+        pd.DataFrame(), pd.DataFrame(), prior, prices, prices[["trade_date"]],
+        config, date="2026-12-08", cash=70_000.0,
+    )
+    exit_by_lot = holdings.set_index("tranche_id")["exit_due"].astype(bool).to_dict()
+    assert exit_by_lot["lot_stop"] is True
+    assert exit_by_lot["lot_nostop"] is False
+    # 10.2 / 12.5 - 1 = -18.4% <= -15% trailing stop
+    assert exit_by_lot["lot_trail"] is True
+
+
+def test_concentrate_signals_for_capital_filters_unaffordable_and_balances_industries() -> None:
+    from short_alpha_admission.paper.rebalance import concentrate_signals_for_capital
+
+    signals = pd.DataFrame([
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600519", "score": 9.9, "target_weight": 0.1, "industry": "白酒"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600001", "score": 8.0, "target_weight": 0.1, "industry": "银行"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600002", "score": 7.9, "target_weight": 0.1, "industry": "银行"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600003", "score": 7.8, "target_weight": 0.1, "industry": "银行"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600010", "score": 7.5, "target_weight": 0.1, "industry": "医药"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600020", "score": 7.2, "target_weight": 0.1, "industry": "电力"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600030", "score": 7.0, "target_weight": 0.1, "industry": "化工"},
+        {"signal_date": pd.Timestamp("2026-12-11"), "stock_code": "sh.600040", "score": 6.8, "target_weight": 0.1, "industry": "机械"},
+    ])
+    ref_prices = {
+        "sh.600519": 1500.0,  # 100 shares = 150,000 CNY >> 7,000 slot budget -> must be filtered out
+        "sh.600001": 12.0, "sh.600002": 15.0, "sh.600003": 18.0,
+        "sh.600010": 25.0, "sh.600020": 9.0, "sh.600030": 14.0, "sh.600040": 22.0,
+    }
+    # Sleeve budget = 35,000 CNY (7% of 500k), min_position = 7,000 -> 5 names
+    out = concentrate_signals_for_capital(
+        signals,
+        sleeve_budget_cny=35_000.0,
+        min_position_notional_cny=7_000.0,
+        reference_prices=ref_prices,
+    )
+    assert len(out) == 5
+    assert "sh.600519" not in set(out["stock_code"])
+    # Round-robin picks 1 from each of the 5 affordable industries instead of 3 banks
+    assert out["industry"].nunique() == 5
+    # Preserves original total target_weight (0.80 in this sparse example)
+    assert out["target_weight"].sum() == pytest.approx(0.80)
+

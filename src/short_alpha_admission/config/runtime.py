@@ -132,6 +132,7 @@ class PortfolioRiskConfig:
     max_single_name_weight: float = 0.10
     max_industry_weight: float | None = None
     style_bucket_limits: tuple[StyleBucketLimit, ...] = ()
+    min_position_notional_cny: float | None = None
 
 
 
@@ -337,6 +338,11 @@ def config_from_mapping(raw: dict[str, Any], *, project_root: Path,
             ),
             style_bucket_limits=_parse_style_bucket_limits(
                 (portfolio.get("risk_limits") or {}).get("style_bucket_limits")
+            ),
+            min_position_notional_cny=(
+                float((portfolio.get("risk_limits") or {})["min_position_notional_cny"])
+                if (portfolio.get("risk_limits") or {}).get("min_position_notional_cny") is not None
+                else None
             ),
         ),
         block_st=bool(execution.get("block_st", True)),

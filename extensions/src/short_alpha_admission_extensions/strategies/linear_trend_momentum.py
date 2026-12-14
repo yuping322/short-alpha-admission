@@ -103,9 +103,10 @@ def _ols_trend_stats(panel: pd.DataFrame, window: int = TREND_WINDOW) -> pd.Data
     slopes = pd.Series(np.nan, index=panel.index)
     intercepts = pd.Series(np.nan, index=panel.index)
     r2s = pd.Series(np.nan, index=panel.index)
+    price_col = "adj_close" if "adj_close" in panel.columns else "close"
     for _, group_idx in panel.groupby("stock_code", sort=False).groups.items():
         order = panel.loc[group_idx].sort_values("trade_date").index
-        s, b, r2 = _for_stock(panel.loc[order, "close"].to_numpy())
+        s, b, r2 = _for_stock(pd.to_numeric(panel.loc[order, price_col], errors="coerce").to_numpy())
         slopes.loc[order] = s
         intercepts.loc[order] = b
         r2s.loc[order] = r2
@@ -131,12 +132,14 @@ def build_linear_trend_momentum(
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
-    panel = apply_universe_history(panel, universe_history)
-    if panel.empty:
-        return pd.DataFrame(), pd.DataFrame()
-    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    from .factor_utils import attach_adjusted_close
 
-    panel["high30"] = panel.groupby("stock_code", group_keys=False)["high"].transform(
+    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    panel = attach_adjusted_close(panel)
+    adj_ratio = panel["adj_close"] / pd.to_numeric(panel["close"], errors="coerce").replace(0.0, np.nan)
+    panel["_adj_high"] = pd.to_numeric(panel["high"], errors="coerce") * adj_ratio.fillna(1.0)
+
+    panel["high30"] = panel.groupby("stock_code", group_keys=False)["_adj_high"].transform(
         lambda x: x.rolling(HIGH_WINDOW, min_periods=HIGH_WINDOW).max(),
     )
     panel["vol_short"] = panel.groupby("stock_code", group_keys=False)["volume_shares"].transform(
@@ -150,8 +153,12 @@ def build_linear_trend_momentum(
     panel = pd.concat([panel, trend], axis=1)
     panel["slope_intercept_ratio"] = panel["trend_slope"] / panel["trend_intercept"].replace(0.0, np.nan)
 
-    not_extended = panel["high30"] / panel["close"].replace(0.0, np.nan) < EXTENDED_RATIO_MAX
-    price_ok = panel["close"] < PRICE_CEILING
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    not_extended = panel["high30"] / panel["adj_close"].replace(0.0, np.nan) < EXTENDED_RATIO_MAX
+    price_ok = pd.to_numeric(panel["close"], errors="coerce") < PRICE_CEILING
     volume_ratio = panel["vol_short"] / panel["vol_long"].replace(0.0, np.nan)
     no_volume_spike = volume_ratio <= VOLUME_SPIKE_MAX
     trend_ok = (panel["slope_intercept_ratio"] > SLOPE_INTERCEPT_RATIO_MIN) & (panel["trend_r2"] > R2_MIN)

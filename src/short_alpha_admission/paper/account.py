@@ -16,6 +16,7 @@ POSITION_COLUMNS = [
     "stock_code", "strategy_id", "strategy_version", "tranche_id", "signal_date",
     "entry_date", "hold_days", "day_index", "shares", "entry_price", "mark_price",
     "peak_close", "capital_base_cny", "exit_due", "industry",
+    "stop_loss_pct", "trailing_stop_pct",
 ]
 
 
@@ -337,11 +338,15 @@ def settle_account(
     holdings["mark_price"] = holdings.pop("close")
     holdings = pd.concat([holdings[holdings["shares"].gt(0)], pd.DataFrame(new_lots)], ignore_index=True)
     holdings["peak_close"] = holdings[["peak_close", "mark_price"]].max(axis=1)
+    lot_sl = pd.to_numeric(holdings.get("stop_loss_pct"), errors="coerce").fillna(config.stop_loss_pct)
+    lot_ts = pd.to_numeric(holdings.get("trailing_stop_pct"), errors="coerce").fillna(config.trailing_stop_pct)
+    holdings["stop_loss_pct"] = lot_sl
+    holdings["trailing_stop_pct"] = lot_ts
     holdings["exit_due"] = (
         holdings["exit_due"].eq(True)
         | (holdings["day_index"] + 1).ge((holdings["hold_days"] - 1).clip(lower=1))
-        | (config.stop_loss_pct > 0) & holdings["mark_price"].le(holdings["entry_price"] * (1 - config.stop_loss_pct))
-        | (config.trailing_stop_pct > 0) & holdings["mark_price"].le(holdings["peak_close"] * (1 - config.trailing_stop_pct))
+        | (lot_sl.gt(0) & holdings["mark_price"].le(holdings["entry_price"] * (1.0 - lot_sl)))
+        | (lot_ts.gt(0) & holdings["mark_price"].le(holdings["peak_close"] * (1.0 - lot_ts)))
     )
     holdings["trade_date"] = today
     holdings["exit_date"] = pd.NaT

@@ -209,7 +209,7 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return allocated + observed
     if profile_id == "forward_paper_daily_v9":
         return deepcopy(_FORMAL_STRATEGIES)
-    if profile_id == "live_low_turnover_v1":
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1"}:
         return [
             # Active 10-engine diversified core (v0.1.39, total 70% + 30% cash):
             # - Every single sleeve capped at <=10% (4%-10%) and strictly within
@@ -394,7 +394,11 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
     mode = "paper_replay" if replay else "paper_daily"
     run = {
         "run_id": profile_id,
-        "start": "2024-03-01" if profile_id in {"live_low_turnover_v1", _JQ_COMPLEMENT_PROFILE} else "2021-01-01",
+        "start": (
+            "2024-03-01"
+            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", _JQ_COMPLEMENT_PROFILE}
+            else "2021-01-01"
+        ),
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
     }
     output_kind = "runs" if replay else "paper"
@@ -418,7 +422,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
         execution["block_star_board"] = False
-    if profile_id == "live_low_turnover_v1" or qcf_admission:
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1"} or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
@@ -431,6 +435,26 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             one_way_costs=[0.002, 0.0025], primary_scenario="next_vwap_20bp_2pct",
             stop_loss_pct=0.0, trailing_stop_pct=0.0,
         )
+    if profile_id == "live_low_turnover_50w_v1":
+        portfolio_block: dict[str, Any] = {
+            "capital_base_cny": 500_000,
+            "risk_limits": {
+                "max_total_weight": 0.80,
+                "max_single_name_weight": 0.05,
+                "max_industry_weight": 0.25,
+                "min_position_notional_cny": 7_000.0,
+            },
+        }
+    else:
+        portfolio_block = {
+            "capital_base_cny": 10_000_000,
+            "risk_limits": (
+                {"max_total_weight": 0.80, "max_single_name_weight": 0.05,
+                 "max_industry_weight": 0.25}
+                if profile_id in {"unified_portfolio_v1", "live_low_turnover_v1"}
+                else {"max_total_weight": 1.0, "max_single_name_weight": 0.10}
+            ),
+        }
     return {
         "schema_version": "runtime_config/2.0",
         "mode": mode,
@@ -450,15 +474,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             )}
             if profile_id == "paper_roster_v1" else {}
         ),
-        "portfolio": {
-            "capital_base_cny": 10_000_000,
-            "risk_limits": (
-                {"max_total_weight": 0.80, "max_single_name_weight": 0.05,
-                 "max_industry_weight": 0.25}
-                if profile_id in {"unified_portfolio_v1", "live_low_turnover_v1"}
-                else {"max_total_weight": 1.0, "max_single_name_weight": 0.10}
-            ),
-        },
+        "portfolio": portfolio_block,
         "outputs": {
             "root": f"var/short_alpha_review/{output_kind}",
             "fingerprint_inputs": True,
@@ -574,7 +590,8 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1", "v3_plus_csi300_research",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1",
+            "v3_plus_csi300_research",
             _JQ_COMPLEMENT_PROFILE,
             QCF_ADMISSION_PROFILE,
             *_RFSCORE_PROFILES,

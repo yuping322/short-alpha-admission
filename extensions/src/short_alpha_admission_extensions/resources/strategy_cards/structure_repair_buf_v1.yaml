@@ -10,10 +10,10 @@ hypothesis:
 signal_definition:
   beta: repair_window
   alpha: value + stable_pv + lowvol + smooth_lowturn + small_size (rank buffered)
-  selection: cyclical 14-session checkpoint top 30 csi1000 with 2.5x rank exit buffer
+  selection: deterministic semi-monthly checkpoint top 30 csi1000 with 2.5x rank exit buffer (emitted daily)
   side: long
   hold_days: 15
-  rebalance: cyclical_15d
+  rebalance: daily_buffered_15d
   overlay_semantics: none
 parameters:
   pool: csi1000

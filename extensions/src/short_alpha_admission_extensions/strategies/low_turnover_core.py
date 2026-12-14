@@ -155,7 +155,8 @@ def _build_low_turnover_sleeve(
     if basic is None or basic.empty:
         raise ValueError(f"daily_basic is required for {strategy_id}")
 
-    panel = prices[["stock_code", "trade_date", "close", "amount_cny"]].copy()
+    keep_p = [c for c in ("stock_code", "trade_date", "close", "amount_cny", "pct_change") if c in prices.columns]
+    panel = prices[keep_p].copy()
     panel["trade_date"] = pd.to_datetime(panel["trade_date"], errors="coerce")
     basic = basic.copy()
     basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce")
@@ -170,10 +171,13 @@ def _build_low_turnover_sleeve(
 
     # Sort chronologically per stock before any rolling computation (strictly causal)
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    from .factor_utils import attach_adjusted_close
+
+    panel = attach_adjusted_close(panel)
     g = panel.groupby("stock_code", group_keys=False)
-    panel["ret1"] = g["close"].pct_change(1, fill_method=None)
-    panel["ret20"] = g["close"].pct_change(20, fill_method=None)
-    panel["ret120"] = g["close"].pct_change(120, fill_method=None)
+    panel["ret1"] = panel["adj_ret1"]
+    panel["ret20"] = g["adj_close"].pct_change(20, fill_method=None)
+    panel["ret120"] = g["adj_close"].pct_change(120, fill_method=None)
     panel["vol20"] = panel.groupby("stock_code")["ret1"].rolling(20, min_periods=12).std().reset_index(level=0, drop=True)
     panel["vol60"] = panel.groupby("stock_code")["ret1"].rolling(60, min_periods=30).std().reset_index(level=0, drop=True)
     panel["amt20"] = panel.groupby("stock_code")["amount_cny"].rolling(20, min_periods=10).mean().reset_index(level=0, drop=True)

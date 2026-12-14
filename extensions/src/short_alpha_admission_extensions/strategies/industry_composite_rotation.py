@@ -95,6 +95,13 @@ def build_industry_composite_rotation(
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
+    from .factor_utils import attach_adjusted_close
+
+    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    panel = attach_adjusted_close(panel)
+    panel["_ret20"] = panel.groupby("stock_code", group_keys=False)["adj_close"].transform(
+        lambda x: x.pct_change(REVERSAL_WINDOW, fill_method=None)
+    )
     panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -115,7 +122,7 @@ def build_industry_composite_rotation(
     )
 
     # Layer 2: stock score within target industries.
-    ret20 = panel.groupby("stock_code", group_keys=False)["close"].transform(lambda x: x.pct_change(REVERSAL_WINDOW))
+    ret20 = panel["_ret20"]
     yoy = pd.to_numeric(panel.get("netprofit_yoy"), errors="coerce")
     panel["_yoy_rank"] = yoy.groupby(panel["trade_date"], group_keys=False).rank(pct=True)
     panel["_rev_rank"] = (-ret20).groupby(panel["trade_date"], group_keys=False).rank(pct=True)

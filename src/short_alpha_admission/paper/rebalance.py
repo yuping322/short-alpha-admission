@@ -90,6 +90,82 @@ def cap_sparse_sleeve_weights(
     return out
 
 
+def concentrate_signals_for_capital(
+    signals: pd.DataFrame,
+    *,
+    sleeve_budget_cny: float,
+    min_position_notional_cny: float | None,
+    reference_prices: dict[str, float] | pd.DataFrame | None = None,
+    lot_size: int = 100,
+    star_lot_size: int = 200,
+) -> pd.DataFrame:
+    """Concentrate a sleeve's daily signals into lot-affordable top-K stocks.
+
+    For smaller real-money accounts (e.g. 500k CNY), spreading a 7% sleeve
+    (35k CNY) across 30-100 names yields ~350-1,100 CNY per stock, which fails
+    A-share 100-share (200-share STAR) minimum lot rules.  When
+    ``min_position_notional_cny`` is configured, this keeps up to
+    ``floor(sleeve_budget_cny / min_position_notional_cny)`` affordable,
+    highest-scored names (round-robin across industries when present) and
+    preserves the sleeve's total target weight.
+    """
+    if (
+        signals.empty
+        or min_position_notional_cny is None
+        or float(min_position_notional_cny) <= 0.0
+        or float(sleeve_budget_cny) <= 0.0
+    ):
+        return signals.copy()
+    max_names = max(1, int(float(sleeve_budget_cny) // float(min_position_notional_cny)))
+    slot_budget = float(sleeve_budget_cny) / float(max_names)
+    price_map = _reference_price_map(reference_prices)
+
+    parts: list[pd.DataFrame] = []
+    group_key = "signal_date" if "signal_date" in signals.columns else None
+    groups = [(None, signals)] if group_key is None else list(signals.groupby(group_key, sort=False))
+    for _, grp in groups:
+        work = grp.copy()
+        orig_tw = pd.to_numeric(work["target_weight"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        orig_total = float(orig_tw.sum())
+        if orig_total <= 1e-12:
+            continue
+        if price_map:
+            def _affordable(code: str) -> bool:
+                px = price_map.get(str(code))
+                if px is None or px <= 0:
+                    return True
+                min_lot = star_lot_size if str(code).startswith("sh.688") else lot_size
+                return px * min_lot <= slot_budget * 1.15
+
+            aff_mask = work["stock_code"].astype(str).map(_affordable)
+            if aff_mask.any():
+                work = work.loc[aff_mask].copy()
+        if len(work) > max_names:
+            score_col = "score" if "score" in work.columns else "target_weight"
+            work["_sort_score"] = pd.to_numeric(work[score_col], errors="coerce").fillna(-np.inf)
+            work = work.sort_values(["_sort_score", "stock_code"], ascending=[False, True])
+            ind_col = next((c for c in ("industry_tag", "industry", "industry_l2") if c in work.columns), None)
+            if ind_col is not None and work[ind_col].dropna().nunique() >= 2:
+                work["_ind_key"] = work[ind_col].fillna("UNKNOWN").astype(str)
+                work["_ind_rank"] = work.groupby("_ind_key", sort=False).cumcount()
+                work = work.sort_values(
+                    ["_ind_rank", "_sort_score", "stock_code"],
+                    ascending=[True, False, True],
+                ).head(max_names)
+                work = work.drop(columns=["_ind_key", "_ind_rank"])
+            else:
+                work = work.head(max_names)
+            work = work.drop(columns=["_sort_score"])
+        kept_tw = pd.to_numeric(work["target_weight"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        kept_sum = float(kept_tw.sum())
+        if kept_sum > 1e-12:
+            work["target_weight"] = kept_tw * (orig_total / kept_sum)
+        else:
+            work["target_weight"] = orig_total / float(len(work))
+        parts.append(work)
+    return pd.concat(parts, ignore_index=True) if parts else signals.iloc[0:0].copy()
+
+
 def _reference_price_map(reference_prices: dict[str, float] | pd.DataFrame | None) -> dict[str, float]:
     if reference_prices is None:
         return {}

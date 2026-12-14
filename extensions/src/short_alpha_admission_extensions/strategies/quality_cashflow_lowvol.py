@@ -74,7 +74,10 @@ def build_quality_cashflow_lowvol(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
-    panel["_ret"] = panel.groupby("stock_code", sort=False)["close"].pct_change()
+    from .factor_utils import attach_adjusted_close
+
+    panel = attach_adjusted_close(panel)
+    panel["_ret"] = panel["adj_ret1"]
     panel["hv_60d"] = panel.groupby("stock_code", sort=False)["_ret"].transform(
         lambda x: x.rolling(VOL_WINDOW, min_periods=20).std(),
     )

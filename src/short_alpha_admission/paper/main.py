@@ -46,6 +46,7 @@ from short_alpha_admission.data.health import source_health as _source_health
 from short_alpha_admission.paper.rebalance import (
     cap_sparse_sleeve_weights,
     card_top_n,
+    concentrate_signals_for_capital,
     plan_netted_delta_orders,
     settle_netted_delta_orders,
 )
@@ -1352,7 +1353,6 @@ def run_paper_daily(
         if account_execution and not current_signals["side"].eq("long").all():
             raise ValueError("net account execution requires long-only signals")
         history_signal_count = int(len(signals_all))
-        current_signal_count = int(len(current_signals))
         if current_signals.empty:
             diagnostic_reason = _zero_signal_diagnostic(observations, date, signal_expectation)
             strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "NO_SIGNAL",
@@ -1366,14 +1366,54 @@ def run_paper_daily(
                 sleeve_allocation=float(weights[spec.strategy_id]),
                 top_n=card_top_n(card),
             )
+            min_pos_cny = config.portfolio_risk.min_position_notional_cny
+            if min_pos_cny is not None and float(min_pos_cny) > 0.0 and not current_signals.empty:
+                sleeve_budget_cny = float(capital_base_cny) * float(weights[spec.strategy_id])
+                try:
+                    sig_prices = provider.read(
+                        "stock_daily",
+                        DataRequest.build(
+                            start=date,
+                            end=date,
+                            stock_codes=sorted(current_signals["stock_code"].dropna().astype(str).unique().tolist()),
+                        ),
+                    )
+                except Exception:
+                    sig_prices = None
+                try:
+                    if "industry" not in current_signals.columns:
+                        ind_in = current_signals[["signal_date", "stock_code"]].rename(
+                            columns={"signal_date": "trade_date"}
+                        )
+                        ind_out = attach_pit_industry(ind_in, provider)
+                        if "industry" in ind_out.columns and len(ind_out) == len(current_signals):
+                            current_signals = current_signals.copy()
+                            current_signals["industry"] = ind_out["industry"].to_numpy()
+                except Exception:
+                    pass
+                current_signals = concentrate_signals_for_capital(
+                    current_signals,
+                    sleeve_budget_cny=sleeve_budget_cny,
+                    min_position_notional_cny=float(min_pos_cny),
+                    reference_prices=sig_prices,
+                )
+        card_exec = card.raw.get("execution", {}) or {}
+        raw_sl = card_exec.get("stop_loss_pct")
+        raw_ts = card_exec.get("trailing_stop_pct")
+        current_signals["stop_loss_pct"] = (
+            float(raw_sl) if raw_sl is not None else float(config.primary.stop_loss_pct)
+        )
+        current_signals["trailing_stop_pct"] = (
+            float(raw_ts) if raw_ts is not None else float(config.primary.trailing_stop_pct)
+        )
         current_signals["portfolio_weight"] = weights[spec.strategy_id] if run_state == "ACTIVE" else 0.0
         current_signals["paper_status"] = "PENDING_T_PLUS_1"
         current_signals["planned_entry_date"] = _next_trade_date(provider, pd.Timestamp(date))
         current_signals = _attach_tranche_ids(current_signals)
         strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "READY", "reason": "",
                                 "history_signal_count": history_signal_count,
-                                "current_signal_count": current_signal_count,
-                                "planned_order_count": current_signal_count,
+                                "current_signal_count": int(len(current_signals)),
+                                "planned_order_count": int(len(current_signals)),
                                 "zero_signal_reason_code": ""})
         signal_frames.append(current_signals)
         order_frames.append(current_signals.copy())
@@ -1516,7 +1556,7 @@ def run_paper_daily(
         merged_signals = pd.concat(signal_frames, ignore_index=True)
         if config.portfolio_risk.max_industry_weight is not None:
             saved_trade_date = merged_signals["trade_date"].copy() if "trade_date" in merged_signals.columns else None
-            risk_input = merged_signals.drop(columns=["trade_date"], errors="ignore").rename(
+            risk_input = merged_signals.drop(columns=["trade_date", "industry"], errors="ignore").rename(
                 columns={"signal_date": "trade_date"}
             )
             risk_input = attach_pit_industry(risk_input, provider)

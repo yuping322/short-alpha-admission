@@ -146,7 +146,7 @@ def build_csi500_ind_pv_val_20d(
     if basic is None or basic.empty:
         raise ValueError(f"daily_basic is required for {STRATEGY_ID}")
 
-    panel = prices[[c for c in ("stock_code", "trade_date", "close", "high", "low", "amount_cny", "volume", "up_limit", "down_limit") if c in prices.columns]].copy()
+    panel = prices[[c for c in ("stock_code", "trade_date", "close", "high", "low", "amount_cny", "volume", "up_limit", "down_limit", "pct_change") if c in prices.columns]].copy()
     panel["trade_date"] = pd.to_datetime(panel["trade_date"], errors="coerce").astype("datetime64[ns]")
     basic = basic.copy()
     basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce").astype("datetime64[ns]")
@@ -158,8 +158,11 @@ def build_csi500_ind_pv_val_20d(
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     panel["close"] = pd.to_numeric(panel["close"], errors="coerce")
     panel["amount_cny"] = pd.to_numeric(panel["amount_cny"], errors="coerce")
+    from .factor_utils import attach_adjusted_close
+
+    panel = attach_adjusted_close(panel)
     g = panel.groupby("stock_code", group_keys=False)
-    panel["ret60_skip5"] = g["close"].shift(5) / g["close"].shift(65) - 1.0
+    panel["ret60_skip5"] = g["adj_close"].shift(5) / g["adj_close"].shift(65) - 1.0
     panel["amt5_med"] = panel.groupby("stock_code")["amount_cny"].rolling(5, min_periods=5).median().reset_index(level=0, drop=True)
     panel["amt20_med"] = panel.groupby("stock_code")["amount_cny"].rolling(20, min_periods=20).median().reset_index(level=0, drop=True)
 

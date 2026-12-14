@@ -97,6 +97,14 @@ def build_regime_continuous_allocation(
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
+    from .factor_utils import attach_adjusted_close
+
+    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    panel = attach_adjusted_close(panel)
+    panel["_mom20"] = panel.groupby("stock_code", sort=False)["adj_close"].pct_change(20, fill_method=None)
+    panel["_lowvol20"] = -panel.groupby("stock_code", sort=False)["adj_ret1"].transform(
+        lambda x: x.rolling(20, min_periods=5).std(),
+    )
     panel = apply_universe_history(panel, universe_history)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -114,13 +122,8 @@ def build_regime_continuous_allocation(
     exposure = compute_continuous_exposure(benchmark, turnover_by_date, breadth_df)
 
     # Base score: 20d momentum + 20d low-vol (+ PIT roe_waa when available)
-    mom = panel.groupby("stock_code", sort=False)["close"].pct_change(20)
-    ret = panel.groupby("stock_code", sort=False)["close"].pct_change()
-    lowvol = -ret.groupby(panel["stock_code"], sort=False).transform(
-        lambda x: x.rolling(20, min_periods=5).std(),
-    )
-    mom_rk = mom.groupby(panel["trade_date"], sort=False).rank(pct=True)
-    lv_rk = lowvol.groupby(panel["trade_date"], sort=False).rank(pct=True)
+    mom_rk = panel["_mom20"].groupby(panel["trade_date"], sort=False).rank(pct=True)
+    lv_rk = panel["_lowvol20"].groupby(panel["trade_date"], sort=False).rank(pct=True)
 
     source_ids = ["stock_daily", "benchmark_csi1000", "daily_basic"]
     try:
@@ -131,10 +134,8 @@ def build_regime_continuous_allocation(
         )
         panel_q = merge_quality_into_panel(panel, data_provider, fina_req, required_columns=("roe_waa",))
         roe_rk = pd.to_numeric(panel_q["roe_waa"], errors="coerce").groupby(panel_q["trade_date"], sort=False).rank(pct=True)
-        # Re-align momentum & lowvol ranks on panel_q order
-        mom_q = panel_q.groupby("stock_code", sort=False)["close"].pct_change(20).groupby(panel_q["trade_date"], sort=False).rank(pct=True)
-        ret_q = panel_q.groupby("stock_code", sort=False)["close"].pct_change()
-        lv_q = (-ret_q.groupby(panel_q["stock_code"], sort=False).transform(lambda x: x.rolling(20, min_periods=5).std())).groupby(panel_q["trade_date"], sort=False).rank(pct=True)
+        mom_q = panel_q["_mom20"].groupby(panel_q["trade_date"], sort=False).rank(pct=True)
+        lv_q = panel_q["_lowvol20"].groupby(panel_q["trade_date"], sort=False).rank(pct=True)
         panel = panel_q
         panel["score"] = (mom_q + lv_q + roe_rk.fillna(0.5)) / 3.0
         source_ids.append("fina_indicator")

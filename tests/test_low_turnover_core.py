@@ -165,6 +165,23 @@ def test_live_low_turnover_v1_config_preset_contract() -> None:
     assert cfg.primary.netted_rebalance is True
 
 
+def test_live_low_turnover_50w_v1_config_preset_contract() -> None:
+    cfg = run_config("live_low_turnover_50w_v1", project_root=PROJECT_ROOT)
+    active = [a for a in cfg.allocations if a.allocation > 0]
+    shadow = [a for a in cfg.allocations if a.allocation == 0 and a.observe_when_zero]
+    assert cfg.capital_base_cny == 500_000.0
+    assert cfg.portfolio_risk.min_position_notional_cny == 7_000.0
+    assert cfg.portfolio_risk.max_total_weight == 0.80
+    assert cfg.portfolio_risk.max_single_name_weight == 0.05
+    assert cfg.portfolio_risk.max_industry_weight == 0.25
+    assert len(active) == 10
+    assert len(shadow) == 6
+    assert abs(sum(a.allocation for a in active) - 0.70) < 1e-9
+    assert cfg.primary.stop_loss_pct == 0.0
+    assert cfg.primary.trailing_stop_pct == 0.0
+    assert cfg.primary.netted_rebalance is True
+
+
 def test_low_turnover_core_handles_us_ns_datetime_and_ma120_warmup() -> None:
     from short_alpha_admission_extensions.strategies.low_turnover_core import (
         _causal_macro_scale,

@@ -242,3 +242,47 @@ def test_daily_report_does_not_replace_missing_benchmark_with_zero(tmp_path: Pat
     assert "累计超额 **-**" in result
     assert "最大回撤 `-5.00%`" in result
     assert "ETF 通道降级" in result
+
+
+def test_daily_report_renders_dynamic_weights_and_shadow_pnl(tmp_path: Path) -> None:
+    session = tmp_path / "sessions" / "trade_date=2026-12-11"
+    session.mkdir(parents=True)
+    pd.DataFrame([{"trade_date": "2026-12-11", "net_return": 0.002}]).to_parquet(
+        session / "portfolio_daily_pnl.parquet", index=False,
+    )
+    pd.DataFrame([
+        {
+            "strategy_id": "structure_repair_buf_v1",
+            "run_state": "ACTIVE",
+            "status": "READY",
+            "current_signal_count": 30,
+            "planned_order_count": 5,
+            "reason": "",
+            "execution_status": "SUCCEEDED",
+        },
+        {
+            "strategy_id": "ind_neutral_val_lowvol_20d_v1",
+            "run_state": "SHADOW",
+            "status": "OBSERVATION_ONLY",
+            "current_signal_count": 25,
+            "planned_order_count": 0,
+            "reason": "zero_allocation_observation",
+            "execution_status": "SUCCEEDED",
+        },
+    ]).to_csv(session / "strategy_status.csv", index=False)
+
+    md = render_daily_report_markdown(
+        trade_date="2026-12-11",
+        profile_id="live_low_turnover_50w_v1",
+        book_id="live_low_turnover_50w_v0139",
+        book_kind="REHEARSAL",
+        session_dir=session,
+        refresh_status="COMPLETE",
+        allocation_weights={"structure_repair_buf_v1": 0.07},
+        shadow_pnl={"ind_neutral_val_lowvol_20d_v1": {"net_return": 0.0065, "cum_return": 0.024, "days": 5.0}},
+    )
+    assert "结构修复缓冲15d(7%)" in md
+    assert "| 影子策略 | 观察状态 | 当日净收益 | 累计净收益 |" in md
+    assert "+0.65%" in md
+    assert "+2.40%** (5日)" in md
+

@@ -49,22 +49,26 @@ DEFAULT_PROFILE = "live_low_turnover_v1"
 DEFAULT_REHEARSAL_BOOK = "live_low_turnover_v1_candidate"
 
 STRATEGY_LABELS: dict[str, str] = {
-    "val_lowvol_liquid_20d_v1": "全A价值低波(9%)",
-    "sniper_panic_pcr_breadth_v1": "恐慌PCR宽度狙击(7%)",
-    "sue_pead_v1": "财报超预期PEAD(7%)",
-    "regime_continuous_allocation_v1": "宏观连续择时(7%)",
-    "industry_composite_rotation_v1": "申万行业轮动(6%)",
-    "small_val_lowvol_rev_20d_v1": "小盘价值低波反转(6%)",
-    "csi500_ind_pv_val_20d_v1": "中证500行业量价(5%)",
-    "pead_profit_gap_v1": "业绩断层事件(5%)",
-    "structure_repair_d15": "资金结构修复15d(5%)",
-    "panic_rebound_v1": "极端恐慌抄底(5%)",
-    "regime_timing_sleeve_v1": "旧版离散择时(4%)",
-    "cgo_disposition_v1_d15": "处置效应CGO15d(4%)",
+    "val_lowvol_liquid_20d_v1": "全A价值低波",
+    "sniper_panic_pcr_breadth_v1": "恐慌PCR宽度狙击",
+    "sue_pead_v1": "财报超预期PEAD",
+    "structure_repair_buf_v1": "结构修复缓冲15d",
+    "regime_continuous_allocation_v1": "宏观连续择时",
+    "industry_composite_rotation_v1": "申万行业轮动",
+    "small_val_lowvol_rev_20d_v1": "小盘价值低波反转",
+    "csi500_ind_pv_val_20d_v1": "中证500行业量价",
+    "pead_profit_gap_v1": "业绩断层事件",
+    "structure_repair_d15": "资金结构修复15d",
+    "panic_rebound_v1": "极端恐慌抄底",
+    "regime_timing_sleeve_v1": "旧版离散择时",
+    "cgo_disposition_v1_d15": "处置效应CGO15d",
     "ind_neutral_val_lowvol_20d_v1": "影子:行业中性价值低波",
     "quality_cashflow_lowvol_v1": "影子:质量现金流低波",
+    "ind_neutral_quality_cashflow_20d_v1": "影子:行业中性质量现金流",
     "industry_reversal_v1": "影子:行业超跌反转",
     "linear_trend_momentum_v1": "影子:120日线性趋势动量",
+    "piotroski_like_v1": "影子:F分数低估值",
+    "industry_relative_pb_v1": "影子:行业相对低PB",
 }
 
 ETF_LABELS: dict[str, str] = {
@@ -572,6 +576,130 @@ def _fmt_bar(weight: float, max_weight: float, width: int = 14) -> str:
     return "█" * filled
 
 
+def _compute_stock_shadow_pnl(
+    session_dir: Path,
+    data_root: Path | None,
+    trade_date: str,
+    *,
+    project_root_dir: Path | None = None,
+    profile_id: str | None = None,
+) -> dict[str, dict[str, float]]:
+    """Compute virtual T+1 VWAP ex-rights daily & cumulative returns for stock SHADOW sleeves."""
+    if data_root is None:
+        return {}
+    sessions_root = session_dir.parent
+    if not sessions_root.is_dir():
+        return {}
+    frames: list[pd.DataFrame] = []
+    for sdir in sorted(sessions_root.glob("trade_date=*")):
+        d_str = sdir.name.replace("trade_date=", "")
+        if d_str > trade_date:
+            continue
+        p = sdir / "research_signals.parquet"
+        if p.is_file():
+            try:
+                df = pd.read_parquet(p)
+                if not df.empty:
+                    frames.append(df)
+            except Exception:
+                continue
+    if not frames:
+        return {}
+    all_sigs = pd.concat(frames, ignore_index=True)
+    if not {"strategy_id", "stock_code", "signal_date"}.issubset(all_sigs.columns):
+        return {}
+    all_sigs["signal_date"] = pd.to_datetime(all_sigs["signal_date"], errors="coerce").dt.normalize()
+    all_sigs = all_sigs.dropna(subset=["signal_date", "stock_code"])
+    all_sigs = all_sigs[all_sigs["signal_date"] <= pd.Timestamp(trade_date)]
+    if all_sigs.empty:
+        return {}
+    all_sigs = all_sigs.drop_duplicates(["strategy_id", "signal_date", "stock_code"], keep="last")
+    if "strategy_version" not in all_sigs.columns:
+        all_sigs["strategy_version"] = "v1"
+    if "hold_days" not in all_sigs.columns:
+        all_sigs["hold_days"] = 20
+    if "target_weight" not in all_sigs.columns:
+        all_sigs["target_weight"] = 1.0 / all_sigs.groupby(["strategy_id", "signal_date"])["stock_code"].transform("count")
+    if "side" not in all_sigs.columns:
+        all_sigs["side"] = "long"
+
+    try:
+        from short_alpha_admission.execution.accounting import daily_pnl
+        from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+        from short_alpha_admission.market_data import DataRequest, local_provider_from_config
+
+        root = project_root_dir or project_root()
+        cfg = run_config(profile_id or DEFAULT_PROFILE, project_root=root)
+        provider = local_provider_from_config(data_root, root, cfg.data)
+        start_str = str(all_sigs["signal_date"].min().date())
+        codes = sorted(all_sigs["stock_code"].dropna().astype(str).unique().tolist())
+        req = DataRequest.build(start=start_str, end=trade_date, stock_codes=codes)
+        prices = provider.read("stock_daily", req)
+        if prices is None or prices.empty:
+            return {}
+        prices = prices.copy()
+        prices["volume"] = prices.get("volume_shares", prices.get("volume", 1.0))
+        try:
+            limits = provider.read("stk_limit", req)
+            if limits is not None and not limits.empty:
+                prices = prices.merge(
+                    limits[["stock_code", "trade_date", "up_limit", "down_limit"]],
+                    on=["stock_code", "trade_date"],
+                    how="left",
+                )
+        except Exception:
+            pass
+        cal_df = provider.read("trade_calendar", DataRequest.build(start=start_str, end=trade_date))
+        calendar = (
+            cal_df.loc[pd.to_numeric(cal_df["is_open"], errors="coerce").eq(1), ["trade_date"]]
+            if cal_df is not None and not cal_df.empty and "is_open" in cal_df.columns
+            else None
+        )
+        ex_cfg = ExecutionConfig(
+            one_way_cost=0.0015,
+            capital_base_cny=10_000_000.0,
+            min_amount_cny=10_000_000.0,
+            entry_model="next_vwap",
+            block_static_st=False,
+            block_star_board=False,
+            scenario_id="shadow_virtual_15bp",
+        )
+        out: dict[str, dict[str, float]] = {}
+        rows_to_save: list[dict[str, object]] = []
+        target_ts = pd.Timestamp(trade_date)
+        for sid, grp in all_sigs.groupby("strategy_id", sort=False):
+            execs = apply_execution(grp.copy(), prices, ex_cfg, calendar=calendar)
+            daily, _ = daily_pnl(execs, prices, calendar=calendar, netted_rebalance=True)
+            if daily.empty:
+                continue
+            daily = daily.sort_values("trade_date")
+            daily["trade_date"] = pd.to_datetime(daily["trade_date"]).dt.normalize()
+            daily = daily[daily["trade_date"] <= target_ts]
+            if daily.empty:
+                continue
+            rets = pd.to_numeric(daily["net_return"], errors="coerce").fillna(0.0)
+            cum_ret = float((1.0 + rets).prod() - 1.0)
+            today_rows = daily[daily["trade_date"] == target_ts]
+            day_ret = float(today_rows["net_return"].iloc[-1]) if not today_rows.empty else float("nan")
+            active_days = int(len(daily))
+            out[str(sid)] = {"net_return": day_ret, "cum_return": cum_ret, "days": float(active_days)}
+            rows_to_save.append({
+                "strategy_id": str(sid),
+                "trade_date": trade_date,
+                "net_return": day_ret,
+                "cum_return": cum_ret,
+                "active_days": active_days,
+            })
+        if rows_to_save:
+            try:
+                pd.DataFrame(rows_to_save).to_parquet(session_dir / "shadow_daily_pnl.parquet", index=False)
+            except Exception:
+                pass
+        return out
+    except Exception:
+        return {}
+
+
 def render_daily_report_markdown(
     *,
     trade_date: str,
@@ -586,6 +714,8 @@ def render_daily_report_markdown(
     etf_dir: Path | None = None,
     monthly_rebalance_due: bool = False,
     runtime_context_path: Path | None = None,
+    allocation_weights: dict[str, float] | None = None,
+    shadow_pnl: dict[str, dict[str, float]] | None = None,
 ) -> str:
     """Build a rich, scannable Chinese Markdown daily dashboard for GitHub Actions Summary."""
     name_map = _load_stock_name_map(data_root)
@@ -594,13 +724,19 @@ def render_daily_report_markdown(
     if not nav_hist.empty:
         nav_hist = nav_hist[nav_hist["trade_date"].le(trade_date)]
     stock_to_strats, strat_to_stocks = _strategy_stock_map(session_dir)
+    weight_lookup = allocation_weights or {}
+    shadow_pnl_map = shadow_pnl or {}
 
     def _stock_label(code: str) -> str:
         nm = name_map.get(code, "")
         return f"`{code}` {nm}".strip()
 
     def _short_strat(sid: str) -> str:
-        return STRATEGY_LABELS.get(sid, sid)
+        base = STRATEGY_LABELS.get(sid, sid)
+        w = weight_lookup.get(sid)
+        if w is not None and w > 0:
+            return f"{base}({w * 100:.0f}%)"
+        return base
 
     lines: list[str] = [
         f"# 📊 量化模拟盘每日全景日报（{trade_date}）",
@@ -773,21 +909,29 @@ def render_daily_report_markdown(
 
         if not shadow_df.empty:
             shadow_lines.extend([
-                "### A 股股票影子观察池（不占资金，每日记账）",
-                "| 影子策略 | 观察状态 | 当日净收益 | 今日信号股数 | 今日前 3 只代表选股 | 说明 |",
-                "| :--- | :---: | :---: | :---: | :--- | :--- |",
+                "### A 股股票影子观察池（不占资金，独立虚拟账本 T+1 VWAP 复权记账）",
+                "| 影子策略 | 观察状态 | 当日净收益 | 累计净收益 | 今日信号股数 | 今日前 3 只代表选股 | 说明 |",
+                "| :--- | :---: | :---: | :---: | :---: | :--- | :--- |",
             ])
             for _, row in shadow_df.iterrows():
                 sid = str(row.get("strategy_id", ""))
                 st = str(row.get("status", ""))
                 sig_n = int(pd.to_numeric(row.get("current_signal_count", 0), errors="coerce") or 0)
-                pnl_info = dp_map.get(sid)
-                ret_txt = f"**{pnl_info['net_return'] * 100:+.2f}%**" if pnl_info is not None else "-"
+                pnl_info = shadow_pnl_map.get(sid) or dp_map.get(sid)
+                day_r = pnl_info.get("net_return") if pnl_info is not None else None
+                cum_r = pnl_info.get("cum_return") if pnl_info is not None else None
+                days_n = int(pnl_info.get("days", 0)) if pnl_info is not None else 0
+                ret_txt = f"**{day_r * 100:+.2f}%**" if day_r is not None and pd.notna(day_r) else "-"
+                cum_txt = (
+                    f"**{cum_r * 100:+.2f}%** ({days_n}日)"
+                    if cum_r is not None and pd.notna(cum_r) and days_n > 0
+                    else "-"
+                )
                 top3 = strat_to_stocks.get(sid, [])[:3]
                 top3_txt = "、".join(_stock_label(c) for c in top3) if top3 else "-"
                 reason = "" if pd.isna(row.get("reason")) else str(row.get("reason"))
                 shadow_lines.append(
-                    f"| {_short_strat(sid)} (`{sid}`) | `{st}` | {ret_txt} | {sig_n} | {top3_txt} | {reason or '-'} |"
+                    f"| {_short_strat(sid)} (`{sid}`) | `{st}` | {ret_txt} | {cum_txt} | {sig_n} | {top3_txt} | {reason or '-'} |"
                 )
 
         etf_shadow_rows = _load_etf_shadow_ledger(etf_dir, trade_date)
@@ -1137,7 +1281,7 @@ def main(argv: list[str] | None = None) -> int:
                     pass
             if not backfill_start:
                 cold_start = True
-                backfill_start = (pd.Timestamp(trade_date) - pd.Timedelta(days=210)).date().isoformat()
+                backfill_start = (pd.Timestamp(trade_date) - pd.Timedelta(days=420)).date().isoformat()
         if backfill_start:
             app = replace(app, refresh=replace(app.refresh, backfill_start=backfill_start))
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
@@ -1230,6 +1374,10 @@ def main(argv: list[str] | None = None) -> int:
             output_path=rt_ctx_path,
         )
 
+    alloc_weights = {item.strategy_id: float(item.allocation) for item in runtime.allocations if item.enabled}
+    stock_shadow_pnl = _compute_stock_shadow_pnl(
+        session_dir, app.paths.data_root, trade_date, project_root_dir=project, profile_id=args.profile,
+    )
     report_md = render_daily_report_markdown(
         trade_date=trade_date,
         profile_id=args.profile,
@@ -1243,6 +1391,8 @@ def main(argv: list[str] | None = None) -> int:
         etf_dir=etf_out_dir,
         monthly_rebalance_due=monthly_due,
         runtime_context_path=rt_ctx_path,
+        allocation_weights=alloc_weights,
+        shadow_pnl=stock_shadow_pnl,
     )
     (reports_dir / f"daily_report_{trade_date}.md").write_text(report_md, encoding="utf-8")
     if etf_out_dir is not None:

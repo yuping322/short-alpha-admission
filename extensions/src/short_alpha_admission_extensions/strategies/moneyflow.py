@@ -196,24 +196,29 @@ def build_structure_repair_buffered(
     data_provider: MarketDataProvider,
     **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Low-turnover rank-buffered cyclical variant of ``structure_repair_d15``.
+    """Low-turnover rank-buffered variant of ``structure_repair_d15``.
 
-    Replaces noisy 1-day turnover with a 10-day rolling mean, adds a ``2.5x``
-    rank continuation buffer (``Top 30 / exit 75``), and emits signals on
-    aligned ``hold_days - 1`` checkpoints with ``tranche_divisor=1`` so exit
-    and re-entry net on the same trading session.
+    Uses a 60-calendar-day warmup lookback, ex-rights daily returns, 10-day
+    smoothed turnover, and a ``2.5x`` rank continuation buffer (``Top 30 /
+    exit 75``).  The buffered holding roster refreshes on deterministic
+    calendar checkpoints (1st and 16th calendar-day transitions, ~15 trading
+    days apart) and is emitted on every trading day so live paper builds
+    positions immediately on Day 1 without start-date drift.
     """
     codes, universe_history = load_universe(data_provider, pool, start, end)
-    request = DataRequest.build(start=start, end=end, stock_codes=codes)
+    lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=60)).strftime("%Y-%m-%d")
+    request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
-    panel = apply_universe_history(panel, universe_history)
-    if panel.empty:
-        return pd.DataFrame(), pd.DataFrame()
-    g = panel.groupby("stock_code", group_keys=False)
-    panel["ret_1d"] = g.close.pct_change()
-    panel["vol20"] = g.ret_1d.transform(lambda s: s.rolling(20, min_periods=10).std())
+    from .factor_utils import attach_adjusted_close
+
+    panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    panel = attach_adjusted_close(panel)
+    panel["ret_1d"] = panel["adj_ret1"]
+    panel["vol20"] = panel.groupby("stock_code", group_keys=False)["ret_1d"].transform(
+        lambda s: s.rolling(20, min_periods=10).std()
+    )
     panel["pv_corr20"] = rolling_price_volume_correlation(panel)
     db = data_provider.read("daily_basic", request)
     panel = panel.merge(
@@ -225,6 +230,13 @@ def build_structure_repair_buffered(
         panel.groupby("stock_code", group_keys=False)["turn_raw"]
         .transform(lambda s: s.rolling(turn_window, min_periods=3).mean())
     )
+    panel = apply_universe_history(panel, universe_history)
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    panel = panel[panel["trade_date"] >= pd.Timestamp(start)].copy()
+    if panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
     components = {
         "value": -pd.to_numeric(panel.get("pb"), errors="coerce"),
         "stable": -panel.pv_corr20,
@@ -236,21 +248,30 @@ def build_structure_repair_buffered(
     dates = sorted(panel["trade_date"].unique())
     groups = {d: grp for d, grp in panel.groupby("trade_date", sort=False)}
     held: set[str] = set()
+    last_bucket: tuple[int, int, int] | None = None
     buf_rank = int(round(top_n * exit_mult))
-    step = max(1, int(hold_days) - 1)
     parts: list[pd.DataFrame] = []
-    for idx, dt in enumerate(dates):
-        if idx % step != 0:
-            continue
+    for dt in dates:
+        ts = pd.Timestamp(dt)
+        bucket = (ts.year, ts.month, 0 if ts.day <= 15 else 1)
         day = groups[dt].dropna(subset=["score"]).sort_values("score", ascending=False).reset_index(drop=True)
         if day.empty:
             continue
         day["_rank"] = np.arange(1, len(day) + 1)
-        keep = day[day["stock_code"].isin(held) & (day["_rank"] <= buf_rank)]
-        need = max(0, top_n - len(keep))
-        add = day[~day["stock_code"].isin(set(keep["stock_code"]))].head(need)
-        sel = pd.concat([keep, add], ignore_index=True).head(top_n)
-        held = set(sel["stock_code"].astype(str))
+        if not held or bucket != last_bucket:
+            keep = day[day["stock_code"].isin(held) & (day["_rank"] <= buf_rank)]
+            need = max(0, top_n - len(keep))
+            add = day[~day["stock_code"].isin(set(keep["stock_code"]))].head(need)
+            sel = pd.concat([keep, add], ignore_index=True).head(top_n)
+            held = set(sel["stock_code"].astype(str))
+            last_bucket = bucket
+        else:
+            # Emit current active buffered holdings (fill any temporarily missing slot causally)
+            sel = day[day["stock_code"].isin(held)].copy()
+            if len(sel) < top_n:
+                need = top_n - len(sel)
+                add = day[~day["stock_code"].isin(set(sel["stock_code"]))].head(need)
+                sel = pd.concat([sel, add], ignore_index=True).head(top_n)
         parts.append(sel.drop(columns=["_rank"]).copy())
     if not parts:
         return pd.DataFrame(), pd.DataFrame()
@@ -265,7 +286,6 @@ def build_structure_repair_buffered(
         "local_contract_v1", "local_tushare:structure_repair_buf_v1",
         entry_model="next_vwap",
     )
-    signals["tranche_divisor"] = 1
     signals["beta_tag"] = "repair_window"
     signals["alpha_tag"] = "structure_only_buffered"
     signals["capacity_tag"] = "small_medium"
