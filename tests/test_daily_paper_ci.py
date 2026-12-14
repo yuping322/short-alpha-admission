@@ -9,7 +9,9 @@ import pandas as pd
 from scripts.run_daily_paper_ci import (
     check_a_share_trading_day,
     is_first_trading_day_of_month,
+    missed_exchange_sessions,
     render_daily_report_markdown,
+    replay_missed_rehearsal_sessions,
 )
 
 
@@ -164,3 +166,48 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
     assert "limit_up_locked" in md
     assert "2/2 PASS" in md
     assert "✅ 无告警" in md
+
+
+def test_missed_exchange_sessions_replays_open_days_before_the_requested_date(tmp_path: Path) -> None:
+    calendar = tmp_path / "trade_cal.parquet"
+    pd.DataFrame([
+        {"trade_date": "2026-12-08", "is_open": 1},
+        {"trade_date": "2026-12-09", "is_open": 1},
+        {"trade_date": "2026-12-10", "is_open": 1},
+        {"trade_date": "2026-12-11", "is_open": 1},
+        {"trade_date": "2026-12-12", "is_open": 0},
+        {"trade_date": "2026-12-13", "is_open": 0},
+        {"trade_date": "2026-12-14", "is_open": 1},
+    ]).to_parquet(calendar, index=False)
+    book = tmp_path / "book"
+    (book / "sessions" / "trade_date=2026-12-08").mkdir(parents=True)
+    (book / "sessions" / "trade_date=2026-12-08" / "manifest.json").write_text("{}", encoding="utf-8")
+
+    assert missed_exchange_sessions(book, "2026-12-14", calendar) == [
+        "2026-12-09", "2026-12-10", "2026-12-11",
+    ]
+    assert missed_exchange_sessions(book, "2026-12-08", calendar) == []
+
+    refreshed: list[str] = []
+    settled: list[str] = []
+
+    def refresh_day(day: str) -> str:
+        refreshed.append(day)
+        return "COMPLETE"
+
+    def run_day(day: str) -> Path:
+        settled.append(day)
+        session = book / "sessions" / f"trade_date={day}"
+        session.mkdir()
+        return session
+
+    recovered = replay_missed_rehearsal_sessions(
+        book=book,
+        trade_date="2026-12-14",
+        calendar_path=calendar,
+        refresh_day=refresh_day,
+        run_day=run_day,
+    )
+    assert recovered == ["2026-12-09", "2026-12-10", "2026-12-11"]
+    assert refreshed == recovered
+    assert settled == recovered

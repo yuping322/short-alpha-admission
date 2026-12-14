@@ -151,6 +151,52 @@ def ensure_trade_calendar_bootstrapped(data_root: Path, *, end_year: int = 2027)
     return cal_path
 
 
+def missed_exchange_sessions(book: Path, trade_date: str, calendar_path: Path) -> list[str]:
+    """Open sessions after the last committed manifest and before ``trade_date``.
+
+    The stable runner used to call ``run_paper_daily`` only for Shanghai
+    "today". A delayed or dropped cron then tried a later date and the book
+    refused to skip the missing day. Replaying these dates in order is what
+    lets the next scheduled run continue the same rehearsal book.
+    """
+    completed = sorted(
+        path.parent.name.removeprefix("trade_date=")
+        for path in (book / "sessions").glob("trade_date=*/manifest.json")
+    )
+    if not completed or completed[-1] >= trade_date:
+        return []
+    if not calendar_path.is_file():
+        raise RuntimeError(f"trade calendar missing ({calendar_path}); cannot recover {trade_date}")
+    calendar = pd.read_parquet(calendar_path, columns=["trade_date", "is_open"])
+    days = pd.to_datetime(calendar.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1), "trade_date"])
+    dates = days.dt.strftime("%Y-%m-%d")
+    if trade_date not in set(dates):
+        raise RuntimeError(f"Missing official exchange calendar coverage for {trade_date}")
+    return sorted(set(dates[dates.gt(completed[-1]) & dates.lt(trade_date)]))
+
+
+def replay_missed_rehearsal_sessions(
+    *,
+    book: Path,
+    trade_date: str,
+    calendar_path: Path,
+    refresh_day,
+    run_day,
+) -> list[str]:
+    """Refresh and settle each missed open day before the requested session."""
+    missing = missed_exchange_sessions(book, trade_date, calendar_path)
+    accepted = {"COMPLETE", "DATA_READY", "SKIPPED"}
+    for day in missing:
+        status = str(refresh_day(day))
+        if status not in accepted:
+            raise RuntimeError(f"gap refresh failed for {day}: {status}")
+        print(f"Recovering paper session {day}")
+        session_dir = Path(run_day(day))
+        if session_dir.parent.name != "sessions":
+            raise RuntimeError(f"Paper recovery did not complete for {day}")
+    return missing
+
+
 def _ts_to_stock_code(ts_code: str) -> str:
     text = str(ts_code or "").strip()
     if "." not in text:
@@ -945,25 +991,57 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         book_kind = "REHEARSAL"
-        session_dir = run_paper_daily(
-            root=project,
-            project_root=project,
-            strategy_ids=roster,
+        paper_output = canonical_output_root(project) / "paper"
+        book_dir = paper_output / args.book
+
+        def run_rehearsal_day(day: str) -> Path:
+            return run_paper_daily(
+                root=project,
+                project_root=project,
+                strategy_ids=roster,
+                trade_date=day,
+                history_start=effective_history_start,
+                output_root=paper_output,
+                run_id=args.book,
+                config=runtime,
+                config_id=args.profile,
+                cost=contract["one_way_cost"],
+                paper_slippage_bps=contract["paper_slippage_bps"],
+                capital_base_cny=contract["capital_base_cny"],
+                min_amount_cny=contract["min_amount_cny"],
+                max_open_gap=contract["max_open_gap"],
+                participation_rate=contract["participation_rate"],
+                book_kind="REHEARSAL",
+                activation_policy=activation,
+            )
+
+        def refresh_rehearsal_day(day: str) -> str:
+            if args.skip_refresh:
+                return "SKIPPED"
+            gap_refresh = run_refresh(date=day, profile_ids=[args.profile], app=app)
+            gap_status = str(gap_refresh.get("status", "UNKNOWN"))
+            print(
+                json.dumps(
+                    {
+                        "stage": "data_refresh",
+                        "status": gap_status,
+                        "trade_date": day,
+                        "recovery": True,
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                )
+            )
+            return gap_status
+
+        replay_missed_rehearsal_sessions(
+            book=book_dir,
             trade_date=trade_date,
-            history_start=effective_history_start,
-            output_root=canonical_output_root(project) / "paper",
-            run_id=args.book,
-            config=runtime,
-            config_id=args.profile,
-            cost=contract["one_way_cost"],
-            paper_slippage_bps=contract["paper_slippage_bps"],
-            capital_base_cny=contract["capital_base_cny"],
-            min_amount_cny=contract["min_amount_cny"],
-            max_open_gap=contract["max_open_gap"],
-            participation_rate=contract["participation_rate"],
-            book_kind="REHEARSAL",
-            activation_policy=activation,
+            calendar_path=app.paths.data_root / "tushare" / "trade_cal" / "all.parquet",
+            refresh_day=refresh_rehearsal_day,
+            run_day=run_rehearsal_day,
         )
+        session_dir = run_rehearsal_day(trade_date)
 
     reports_dir = project / "var" / "daily_reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
