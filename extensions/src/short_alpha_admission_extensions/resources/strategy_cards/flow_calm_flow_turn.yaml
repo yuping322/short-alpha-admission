@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: flow_calm_flow_turn
 version: v1
 display_name: 资金流防守版（低波+贴近VWAP+低拥挤）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 资金净流入 + 长期低波动 + VWAP 贴近 + 低换手 + 小市值，共同筛选处于稳态的修复标的。
   expected_edge: Rank IC 0.085, Sharpe 1.87，比进攻版更稳定，换手虽高（0.141）但持仓分散，适合作为常开 Overlay。

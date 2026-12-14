@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: lhb_enhancement
 version: vendor_event_v1
 display_name: 龙虎榜高质量事件增强（multiplicative boost）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 龙虎榜高质量事件（S 级、机构买入等）能作为主策略信号的事件级置信度乘数，不应该独立承担仓位。
   expected_edge: 对已有短周期主信号的命中股票施加 boost_factor 提权，改善 D3 边际收益。

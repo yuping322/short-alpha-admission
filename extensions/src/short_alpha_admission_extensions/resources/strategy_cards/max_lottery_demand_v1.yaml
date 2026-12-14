@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: max_lottery_demand_v1
 version: v1
 display_name: MAX彩票需求因子（F-06，独立实现）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 情绪扩散期散户偏好追逐trailing 20日最大单日收益（MAX）高的"彩票股"。终审表原以为该因子藏于'78 国盛59因子'文件，源码核实后发现该文件里公式本身缺失（只有列名引用，实际值来自外部未提供的预计算CSV），且该文件实际启用的是低波动因子而非MAX。本策略是独立实现的标准MAX定义，不是任何源文件的复现，方向（高MAX占优还是低MAX占优）本身是待验证的开放问题，不预设结论。
   expected_edge: 任何方向均无本项目可获取的先验证据；本 admission run 是该构造的第一次测试，不是复现已有结论。

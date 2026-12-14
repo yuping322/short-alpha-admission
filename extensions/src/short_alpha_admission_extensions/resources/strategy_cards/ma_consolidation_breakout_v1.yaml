@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: ma_consolidation_breakout_v1
 version: v1
 display_name: 均线黏合突破30日新高（T-01）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 窄幅整理期间多空筹码充分换手，MA13/34/55黏合代表长期无分歧；放量突破30日新高后套牢盘少，上涨阻力小。赚"反应不足"的钱。这是本项目第一个与 e5c 机制不同的趋势/突破代表，用于检验终审表标记的"趋势簇空白"是否是 e5c 特有的弱点还是这批数据上趋势本身就没有 alpha。
   expected_edge: 源文件未提供本项目可获取的独立回测数字；本 admission run 是首次统一口径证据。

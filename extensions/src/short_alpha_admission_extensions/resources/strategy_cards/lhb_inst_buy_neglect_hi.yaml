@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: lhb_inst_buy_neglect_hi
 version: vendor_event_v1
 display_name: 龙虎榜机构买入 + 低关注度（研究最优）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 机构买入提示且净买额为正的龙虎榜事件，叠加低换手率（<=30%分位）的低关注度过滤，捕获被市场忽略的高质量信号。
   expected_edge: 低关注度过滤减少了拥挤交易的负向影响，事件日 Sharpe 达 3.94（d1d3_alpha_poc 研究）。

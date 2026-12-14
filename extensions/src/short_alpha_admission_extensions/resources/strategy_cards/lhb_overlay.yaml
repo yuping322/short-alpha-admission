@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: lhb_overlay
 version: vendor_event_v1
 display_name: 龙虎榜净买入增强（供应商摘要版）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 龙虎榜净买入为正的盘后事件，对已有短周期主信号提供质量增强。
   expected_edge: 与主策略交集或提权后改善 D3 净收益，而非独立承担主仓位。

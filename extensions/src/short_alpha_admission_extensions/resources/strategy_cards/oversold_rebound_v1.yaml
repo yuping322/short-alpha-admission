@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: oversold_rebound_v1
 version: v1
 display_name: 超跌反弹（右侧确认版）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 右侧确认的超跌反弹：连续下跌后首次上穿55日均线，且近10日未创新低（10日低=60日低），赌反转已经开始而非继续抄底接刀。相比 panic_rebound_v1（左侧、恐慌当日买入），本策略等确认信号出现后才买入，胜率与踏空风险的权衡方向相反。
   expected_edge: 源文件未提供本项目可获取的独立回测数字；本 admission run 是首次统一口径证据。

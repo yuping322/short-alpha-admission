@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: lhb_union
 version: vendor_event_v2
 display_name: 龙虎榜多预设联合事件（过滤深化）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 将多个高质量龙虎榜过滤预设合并为并集，在保留信号密度的同时提高事件质量。默认组合 net_buy_pos（密度）+ inst_buy_pos（机构质量）+
     best_reasons（原因质量），覆盖互补信号源。

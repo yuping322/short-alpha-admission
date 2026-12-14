@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: limit_up_continuation_v1
 version: v1
 display_name: 涨停生态延续（1-2板）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 买入当前仍锁死在涨停板上（1-2个交易日板龄，含当日）的股票，赌板继续。根据本项目LHB研究（tradeability=C层平均封板高度更高、成交率更低），过高板位可成交性和收益均恶化，因此只做1-2板窗口，不做高位接力。与姊妹策略broken_board_reversal_v1（选"昨天在板、今天已不在板"）在同一天选股互斥，不会重叠。
   expected_edge: 尚无本系统或任何来源的独立回测证据；这是 NEXT_STAGE_BLUEPRINT.md §2.2 中列为P0的新方向的第一次实现，属于探索阶段。

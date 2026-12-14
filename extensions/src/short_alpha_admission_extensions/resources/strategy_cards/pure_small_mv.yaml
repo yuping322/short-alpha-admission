@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: pure_small_mv
 version: v1
 display_name: 纯小市值基线（流通市值截面排序）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 在CSI1000内部选取流通市值最小的30支股票，利用A股小市值效应的传统截面溢价。纯单因子基线，作为所有增强融合策略的比较基准。
   expected_edge: CSI1000内小市值因子IS Rank IC ~0.03-0.06，D5 15bp成本下预期Sharpe ~0.3-0.6

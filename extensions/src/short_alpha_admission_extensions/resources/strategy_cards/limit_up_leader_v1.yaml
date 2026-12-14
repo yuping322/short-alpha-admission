@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: limit_up_leader_v1
 version: v1
 display_name: 连板龙头（D-05，无门控）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 人气惯性——当日最高连板数的股票是全场焦点，从众资金次日仍会来抬轿。这是 limit_up_ecology 家族第三个成员：买入市场当日绝对最高连板streak的名字，而不是 limit_up_continuation_v1 用的[1,2]低位区间。共享 limit_up_ecology.py 的连板计算逻辑。
   expected_edge: 源文件未提供本项目可获取的独立回测数字；本 admission run 是首次统一口径证据。

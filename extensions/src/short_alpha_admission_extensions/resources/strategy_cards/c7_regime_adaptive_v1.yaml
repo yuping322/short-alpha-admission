@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: c7_regime_adaptive_v1
 version: v1
 display_name: C7区制自适应多因子（RAMA移植）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 移植 analysis_v2 C7/RAMA：按自有区制分类（高波动/牛/熊/正常）动态混合五个因子族（低波稳定/质量/价值/动量/反转），权重=70%滚动60日IC + 30%区制先验。本项目数据契约缺CSI800、跨资产动量和情绪数据，动量/反转/低波稳定三个因子族均为替代实现，详见代码文档。
   economic_logic_caveat: 四处必要替代——CSI1000替代CSI800；20日价格动量替代跨资产QVIX动量；5日反转替代Baker-Wurgler情绪；close-amount 10日相关性替代未验证的corr_c10_amt20原始公式。质量（roe_waa+netprofit_yoy+ocf_to_profit）和价值（-pb）与原版较接近。

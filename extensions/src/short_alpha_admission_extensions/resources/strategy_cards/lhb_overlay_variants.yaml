@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: lhb_overlay_variants
 version: vendor_event_v2
 display_name: 龙虎榜最佳原因择股（best_reasons variant）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 最佳原因（best_reasons）过滤的龙虎榜事件，兼顾收益质量和事件数量。使用 max-weight 策略避免过度集中。
   expected_edge: 最佳原因事件在 D3 持有期内有较好的收益质量，信号覆盖率适中。

@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: pv_short_cycle_v1
 version: v1
 display_name: 短周期量价截面复合（QuantGPT+TeamCoin）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 四个独立验证的日线量价截面因子等权融合：QuantGPT walk-forward验证的量价相关性反转、短期反转、成交量相对变化三因子，加上 jk2bt TeamCoin 条件化日内动量因子。四者机制不同（相关性结构、价格反转、量能变化、波动条件化动量），预期部分分散。
   expected_edge: QuantGPT 7窗口 walk-forward（CSI1000/5d, direction_consistency=1.0）：corr_close_vol OOS Sharpe 2.45、short_term_rev OOS Sharpe 1.32、vol_rel_mean OOS Sharpe 1.70；TeamCoin IC_IR=+1.34（jk2bt digest）。均为因子级证据，非组合级回测；且 QuantGPT 挖矿搜索规模巨大，须在 trial census 中如实降级。

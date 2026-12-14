@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: first_board_low_open_v1
 version: v1
 display_name: 首板低开策略（D-01）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 昨日追首板被套/恐慌者今早恐慌割肉，低开接带血筹码吃日内修复；或高开抢跑的弱转强票。两个并行池：池A（弱势追涨低开）、池B（真首板低开）。这是终审表 D 簇里唯一不依赖连板streak本身、而是依赖"隔夜跳空"信息差的机制，与已有的 limit_up_ecology 家族（continuation/broken_board/leader/board_reject）都不同。
   expected_edge: 源文件标题自报"最大回撤15%，年化50%"，未经本项目口径复算，按终审表红牌区规则（"年化X倍标题一律以复测为准"）不采信原始数字。

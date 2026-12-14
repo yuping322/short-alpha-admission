@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: lhb_enhancement_variants
 version: vendor_event_v2
 display_name: 龙虎榜S级提权增强（s_grade multiplicative boost）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: S级（s_grade）龙虎榜事件的 boost_factor 信号质量最高，用于主策略的事件级提权。
   expected_edge: S级事件的高信噪比特性，能在与核心策略交集时提供可靠的置信度乘数。

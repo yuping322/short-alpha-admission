@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: broken_board_reversal_v1
 version: v1
 display_name: 涨停生态炸板反转（1-2板）
-status: research
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: 买入昨天还在1-2日涨停板上、今天已经不再锁死的股票，赌短板破位后的反弹而非持续下跌。与姊妹策略limit_up_continuation_v1（选"今天仍锁死"的股票）在同一天选股互斥，构造上不会重叠计数。
   expected_edge: 尚无本系统或任何来源的独立回测证据；这是 NEXT_STAGE_BLUEPRINT.md §2.2 中列为P0的新方向的第一次实现，属于探索阶段。

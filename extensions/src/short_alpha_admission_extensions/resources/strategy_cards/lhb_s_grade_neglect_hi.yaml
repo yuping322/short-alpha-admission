@@ -2,7 +2,8 @@ schema_version: strategy_card/1.1
 strategy_id: lhb_s_grade_neglect_hi
 version: vendor_event_v1
 display_name: 龙虎榜S级 + 低关注度（最高质量低拥挤）
-status: import_validation
+status: archived_no_alpha
+archive_note: "2026-12-10 Tier-4 archived: negative gross excess even under zero-cost, ex-rights, netted-rebalance counterfactuals (2024-03..2026-12)."
 hypothesis:
   economic_logic: S级事件（最佳原因+净买占比>10%）叠加低换手率（<=30%分位）低关注度过滤，捕获被市场忽略的最高质量信号。
   expected_edge: S级事件的高信噪比与 neglect 低拥挤过滤形成双重增强，预期每笔收益最高。

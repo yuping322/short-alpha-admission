@@ -1,0 +1,47 @@
+schema_version: strategy_card/1.1
+strategy_id: structure_repair_buf_v1
+version: v1
+display_name: 结构层修复（缓冲带低换手版）
+status: candidate
+hypothesis:
+  economic_logic: 保留 structure_repair_d15 的核心 5 因子（低 PB、稳定量价、低波、低换手、小市值），将单日换手平滑为 10 日均值并引入 2.5x 排名缓冲带（Top 30 / 退出阈值 75）与对齐的 15 日周期调仓，消除无效高频换手对高毛超额（+14.3%）的成本侵蚀。
+  expected_edge: 2024-03..2026-12 公平口径（复权 + 轧差 + T+1 VWAP 15bp）实测净收益由 -17.3% 提升至 +15.4%（Sharpe +0.52，MDD -16.8%，2024 +15.0%、2025 +12.8%、2026 熊市 -11.1% 跑赢中证 1000 约 9pp）。
+  falsification: 统一公平口径下若相对中证 1000 的净超额转负或换手失控（>8x），应淘汰本变体。
+signal_definition:
+  beta: repair_window
+  alpha: value + stable_pv + lowvol + smooth_lowturn + small_size (rank buffered)
+  selection: cyclical 14-session checkpoint top 30 csi1000 with 2.5x rank exit buffer
+  side: long
+  hold_days: 15
+  rebalance: cyclical_15d
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 30
+  hold_days: 15
+  exit_mult: 2.5
+  turn_window: 10
+regime:
+  expected:
+  - low_crowding_repair
+  - neutral_rotation
+  - risk_on_concentrated
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  entry_model: next_vwap
+  stop_loss_pct: 0.0
+  trailing_stop_pct: 0.0
+  min_amount_cny: 20000000
+  participation_rate: 0.02
+data_requirements:
+  datasets:
+  - stock_daily
+  - daily_basic
+  - stk_limit
+  - st_flags_pit
+  - universe_csi1000_pit
+admission:
+  requested_role: Core
+  minimum_decision: Watch
