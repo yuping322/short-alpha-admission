@@ -66,7 +66,7 @@ def test_admission_profile_registered() -> None:
     live = run_config("live_low_turnover_v1", project_root=PROJECT_ROOT)
     active = {row.strategy_id for row in live.allocations if row.enabled and row.allocation > 0}
     assert set(ids) == {IND_NEUTRAL_QCF_CANDIDATE_ID, *active, *OVERLAP_SHADOW_IDS}
-    assert len(active) == 12
+    assert len(active) == 10
     assert sum(1 for a in cfg.allocations if a.allocation == 0) == len(ids)
     assert {item.scenario_id for item in cfg.scenarios} == {PRIMARY_SCENARIO, STRESS_SCENARIO}
 
@@ -142,7 +142,7 @@ def test_evidence_script_replays_both_scenarios_and_analyzes_no_decision(tmp_pat
     output = tmp_path / "evidence"
     assert script.main(["--output", str(output)]) == 0
     report = json.loads((output / "admission_analysis.json").read_text())
-    assert len(report["gate3_residual_dispersion"]["by_engine"]) == 12
+    assert len(report["gate3_residual_dispersion"]["by_engine"]) == 10
     assert set(OVERLAP_SHADOW_IDS).issubset(report["overlap"])
 
 

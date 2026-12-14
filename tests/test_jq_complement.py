@@ -37,17 +37,15 @@ from short_alpha_admission_extensions.strategies.size_style_switch import build_
 
 PROJECT = Path(__file__).resolve().parents[1]
 LIVE_WEIGHTS = {
-    "val_lowvol_liquid_20d_v1": 0.09,
-    "sniper_panic_pcr_breadth_v1": 0.07,
-    "sue_pead_v1": 0.07,
-    "regime_continuous_allocation_v1": 0.07,
+    "val_lowvol_liquid_20d_v1": 0.10,
+    "sniper_panic_pcr_breadth_v1": 0.09,
+    "sue_pead_v1": 0.09,
+    "structure_repair_buf_v1": 0.07,
+    "csi500_ind_pv_val_20d_v1": 0.07,
+    "small_val_lowvol_rev_20d_v1": 0.07,
+    "pead_profit_gap_v1": 0.06,
     "industry_composite_rotation_v1": 0.06,
-    "small_val_lowvol_rev_20d_v1": 0.06,
-    "csi500_ind_pv_val_20d_v1": 0.05,
-    "pead_profit_gap_v1": 0.05,
-    "structure_repair_d15": 0.05,
-    "panic_rebound_v1": 0.05,
-    "regime_timing_sleeve_v1": 0.04,
+    "regime_continuous_allocation_v1": 0.05,
     "cgo_disposition_v1_d15": 0.04,
 }
 

@@ -211,41 +211,64 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return deepcopy(_FORMAL_STRATEGIES)
     if profile_id == "live_low_turnover_v1":
         return [
-            # Active 12-engine diversified core (total 70% + 30% cash):
-            # - Every single sleeve capped at <=9% (4%-9%) so no single strategy
-            #   failure can trigger a large portfolio drawdown.
-            # - Strictly respects every strategy card's max_portfolio_weight cap.
-            # - Spans 11 distinct economic families across price, valuation, earnings
-            #   surprise (SUE/PEAD), macro timing, industry rotation, moneyflow,
-            #   behavioral disposition (CGO), panic events, PCR/breadth sniper,
-            #   and CSI500 industry-neutral PV/value.
+            # Active 10-engine diversified core (v0.1.39, total 70% + 30% cash):
+            # - Every single sleeve capped at <=10% (4%-10%) and strictly within
+            #   each strategy card's max_portfolio_weight cap.
+            # - Replaced structure_repair_d15 with low-turnover rank-buffered
+            #   structure_repair_buf_v1 (+15.4% vs -5.7%); removed negative-Sharpe
+            #   drags panic_rebound_v1 and regime_timing_sleeve_v1.
+            # - Spans 10 distinct economic families across value/low-vol, PCR/breadth
+            #   sniper, SUE/PEAD, buffered structure repair, CSI500 PV/value,
+            #   small-cap value/reversal, PEAD profit gap, industry rotation,
+            #   macro continuous allocation, and behavioral CGO disposition.
             {
                 "strategy_id": "val_lowvol_liquid_20d_v1",
                 "version": "v1",
-                "allocation": 0.09,
+                "allocation": 0.10,
                 "enabled": True,
                 "family_id": "low_turnover_value_lowvol",
             },
             {
                 "strategy_id": "sniper_panic_pcr_breadth_v1",
                 "version": "v1",
-                "allocation": 0.07,
+                "allocation": 0.09,
                 "enabled": True,
                 "family_id": "sniper_panic_event",
             },
             {
                 "strategy_id": "sue_pead_v1",
                 "version": "v1",
-                "allocation": 0.07,
+                "allocation": 0.09,
                 "enabled": True,
                 "family_id": "earnings_surprise",
             },
             {
-                "strategy_id": "regime_continuous_allocation_v1",
+                "strategy_id": "structure_repair_buf_v1",
                 "version": "v1",
                 "allocation": 0.07,
                 "enabled": True,
-                "family_id": "regime_timing",
+                "family_id": "moneyflow_repair",
+            },
+            {
+                "strategy_id": "csi500_ind_pv_val_20d_v1",
+                "version": "v1",
+                "allocation": 0.07,
+                "enabled": True,
+                "family_id": "csi500_industry_neutral_pv_value",
+            },
+            {
+                "strategy_id": "small_val_lowvol_rev_20d_v1",
+                "version": "v1",
+                "allocation": 0.07,
+                "enabled": True,
+                "family_id": "small_cap_low_turnover",
+            },
+            {
+                "strategy_id": "pead_profit_gap_v1",
+                "version": "v1",
+                "allocation": 0.06,
+                "enabled": True,
+                "family_id": "pead_event",
             },
             {
                 "strategy_id": "industry_composite_rotation_v1",
@@ -255,44 +278,9 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "family_id": "industry_rotation",
             },
             {
-                "strategy_id": "small_val_lowvol_rev_20d_v1",
-                "version": "v1",
-                "allocation": 0.06,
-                "enabled": True,
-                "family_id": "small_cap_low_turnover",
-            },
-            {
-                "strategy_id": "csi500_ind_pv_val_20d_v1",
+                "strategy_id": "regime_continuous_allocation_v1",
                 "version": "v1",
                 "allocation": 0.05,
-                "enabled": True,
-                "family_id": "csi500_industry_neutral_pv_value",
-            },
-            {
-                "strategy_id": "pead_profit_gap_v1",
-                "version": "v1",
-                "allocation": 0.05,
-                "enabled": True,
-                "family_id": "pead_event",
-            },
-            {
-                "strategy_id": "structure_repair_d15",
-                "version": "v1",
-                "allocation": 0.05,
-                "enabled": True,
-                "family_id": "moneyflow_repair",
-            },
-            {
-                "strategy_id": "panic_rebound_v1",
-                "version": "v1",
-                "allocation": 0.05,
-                "enabled": True,
-                "family_id": "panic_rebound",
-            },
-            {
-                "strategy_id": "regime_timing_sleeve_v1",
-                "version": "v1",
-                "allocation": 0.04,
                 "enabled": True,
                 "family_id": "regime_timing",
             },
@@ -322,17 +310,7 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "family_id": "quality_cashflow",
             },
             {
-                "strategy_id": "industry_reversal_v1",
-                "version": "v1",
-                "allocation": 0.0,
-                "enabled": True,
-                "observe_when_zero": True,
-                "family_id": "industry_reversal",
-            },
-            {
-                # Right-side 120d linear trend momentum (sole registered stock candidate
-                # passing fixed Gate 3 residual dispersion vs 12 active engines:
-                # g3_mean=-0.021, g3_max=+0.140, weekly turnover=0.16x).
+                # Right-side 120d linear trend momentum (passes Gate 3 & Gate 4).
                 "strategy_id": "linear_trend_momentum_v1",
                 "version": "v1",
                 "allocation": 0.0,
@@ -347,6 +325,24 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "enabled": True,
                 "observe_when_zero": True,
                 "family_id": QCF_FAMILY,
+            },
+            {
+                # PR #18 JoinQuant complement: simplified Piotroski F-score + low PB (+11.2%, Sh 0.35).
+                "strategy_id": "piotroski_like_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "piotroski_value",
+            },
+            {
+                # PR #18 JoinQuant complement: industry-relative PB (+8.8%, 2026 -2.9%, near-orthogonal).
+                "strategy_id": "industry_relative_pb_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "industry_relative_pb",
             },
         ]
     if profile_id == _JQ_COMPLEMENT_PROFILE:

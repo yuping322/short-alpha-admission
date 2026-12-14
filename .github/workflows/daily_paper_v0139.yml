@@ -1,0 +1,181 @@
+name: Daily Paper Simulation (v0.1.39)
+
+on:
+  schedule:
+    # Off-peak minutes staggered from v0.1.38.1 (20:23 / 21:17) to avoid Tushare API bursts:
+    # 1) Primary: UTC 12:37 Mon-Fri == Asia/Shanghai 20:37 Mon-Fri (clears 20:00 T_AFTER_CLOSE_POLICY cutoff)
+    - cron: '37 12 * * 1-5'
+    # 2) Backup safety net: UTC 13:31 Mon-Fri == Asia/Shanghai 21:31 Mon-Fri (auto-skips if primary succeeded)
+    - cron: '31 13 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      trade_date:
+        description: 'Optional trade date override (YYYY-MM-DD); leave empty for Asia/Shanghai today'
+        required: false
+        default: ''
+        type: string
+      skip_refresh:
+        description: 'Skip Tushare incremental refresh (use cached data only)'
+        required: false
+        default: false
+        type: boolean
+      book_id:
+        description: 'Isolated paper book ID for v0.1.39'
+        required: false
+        default: 'live_low_turnover_v0139'
+        type: string
+      code_ref:
+        description: 'Git tag/branch to run (defaults to stable tag v0.1.39)'
+        required: false
+        default: 'v0.1.39'
+        type: string
+
+concurrency:
+  group: daily-paper-v0139
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  daily-paper-v0139:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout stable release tag (v0.1.39)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.code_ref || 'v0.1.39' }}
+
+      - name: Restore isolated v0.1.39 paper ledger and ETF state cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            var/short_alpha_review/paper
+            var/etf_defense
+          key: saa-paper-state-v0139-${{ github.run_id }}
+          restore-keys: |
+            saa-paper-state-v0139-
+
+      - name: Check if today's scheduled run already completed
+        id: already_ran
+        if: github.event_name == 'schedule'
+        run: |
+          TODAY=$(TZ=Asia/Shanghai date +%F)
+          BOOK="${{ inputs.book_id || 'live_low_turnover_v0139' }}"
+          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TODAY}/paper_report.html"
+          if [ -f "$REPORT" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "## ✅ v0.1.39 例行补漏巡检跳过（${TODAY}）"
+              echo ""
+              echo "- 今日（\`${TODAY}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已由首轮定时任务生成完毕，本次补漏巡检无需重复执行。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python 3.12
+        if: steps.already_ran.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Safe secret-existence checks via $GITHUB_OUTPUT (never reference secrets.* directly in step `if:`)
+      - name: Check required secrets
+        id: secret_check
+        if: steps.already_ran.outputs.skip != 'true'
+        run: |
+          echo "has_quant_core=${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+          echo "has_tushare=${{ secrets.TUSHARE_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure quant-core private-repo credentials
+        if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core == 'true'
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.QUANT_CORE_CHECKOUT_TOKEN }}@github.com/yuping322/quant-core".insteadOf "https://github.com/yuping322/quant-core"
+
+      - name: Install short-alpha-admission and extensions (full with quant-core)
+        if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.' -e './extensions[ops]'
+
+      - name: Install short-alpha-admission and extensions (public runtime deps without private quant-core)
+        if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core != 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
+          python -m pip install --no-deps -e '.' -e './extensions'
+
+      - name: Restore incremental market data cache (isolated save, warm-starts from shared data cache)
+        if: steps.already_ran.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: saa-data-v0139-${{ github.run_id }}
+          restore-keys: |
+            saa-data-v0139-
+            saa-data-v1-
+
+      - name: Cold-start seed restore from private release (if data cache is empty)
+        if: steps.already_ran.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f data/source_publish_times.json ]; then
+            if gh release view data-seed-v1 -R "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "Restoring initial PIT market data snapshot from private release data-seed-v1..."
+              gh release download data-seed-v1 -R "${{ github.repository }}" -p "saa_data_seed.tar.gz" -D /tmp --clobber
+              tar -xzf /tmp/saa_data_seed.tar.gz -C .
+              rm -f /tmp/saa_data_seed.tar.gz
+            else
+              echo "No data-seed-v1 release found; proceeding with self-contained 210d Tushare cold-start bootstrap."
+            fi
+          fi
+
+      - name: Run daily incremental refresh and v0.1.39 paper simulation
+        if: steps.already_ran.outputs.skip != 'true'
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          SAA_PROJECT_ROOT: ${{ github.workspace }}
+        run: |
+          args=(--profile live_low_turnover_v1 --book "${{ inputs.book_id || 'live_low_turnover_v0139' }}")
+          if [ -n "${{ inputs.trade_date }}" ]; then
+            args+=(--date "${{ inputs.trade_date }}")
+          fi
+          if [ "${{ inputs.skip_refresh }}" = "true" ]; then
+            args+=(--skip-refresh)
+          fi
+          python scripts/run_daily_paper_ci.py "${args[@]}"
+
+      - name: Save incremental market data cache (always, preserves resumable progress)
+        if: always() && steps.already_ran.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: saa-data-v0139-${{ github.run_id }}
+
+      - name: Save isolated v0.1.39 paper ledger and ETF state cache
+        if: always() && steps.already_ran.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            var/short_alpha_review/paper
+            var/etf_defense
+          key: saa-paper-state-v0139-${{ github.run_id }}
+
+      - name: Upload v0.1.39 daily report and paper session artifacts
+        if: always() && steps.already_ran.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-paper-v0139-report-${{ github.run_id }}
+          retention-days: 90
+          if-no-files-found: ignore
+          path: |
+            var/daily_reports/
+            var/short_alpha_review/paper/*/sessions/trade_date=*/paper_report.html
+            var/short_alpha_review/paper/*/sessions/trade_date=*/strategy_status.csv
+            var/short_alpha_review/paper/*/sessions/trade_date=*/portfolio_targets.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/netted_orders.parquet
+            var/short_alpha_review/paper/*/sessions/trade_date=*/portfolio_daily_pnl.parquet
+            var/etf_defense/latest/etf_targets.parquet

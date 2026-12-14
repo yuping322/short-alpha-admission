@@ -145,11 +145,13 @@ def test_live_low_turnover_v1_config_preset_contract() -> None:
     cfg = run_config("live_low_turnover_v1", project_root=PROJECT_ROOT)
     active = [a for a in cfg.allocations if a.allocation > 0]
     shadow = [a for a in cfg.allocations if a.allocation == 0 and a.observe_when_zero]
-    assert len(active) == 12
+    assert len(active) == 10
     assert max(a.allocation for a in active) <= 0.10 + 1e-9  # small per-sleeve cap
-    assert len({a.family_id for a in active}) == 11  # broad multi-family diversification
-    assert len(shadow) == 5  # long-term valuable reserve preserved in shadow mode
-    assert "linear_trend_momentum_v1" in {a.strategy_id for a in shadow}
+    assert len({a.family_id for a in active}) == 10  # broad multi-family diversification
+    assert "structure_repair_buf_v1" in {a.strategy_id for a in active}
+    assert len(shadow) == 6  # long-term valuable reserve preserved in shadow mode
+    shadow_ids = {a.strategy_id for a in shadow}
+    assert {"linear_trend_momentum_v1", "piotroski_like_v1", "industry_relative_pb_v1"}.issubset(shadow_ids)
     assert abs(sum(a.allocation for a in cfg.allocations) - 0.70) < 1e-9
     specs = resolve_registry(PROJECT_ROOT, [a.strategy_id for a in cfg.allocations])
     cards = [load_card(s.card_path) for s in specs]

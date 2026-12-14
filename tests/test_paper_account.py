@@ -127,14 +127,14 @@ def test_rehearsal_consumes_the_frozen_account_orders(tmp_path, monkeypatch) -> 
     first = main.run_paper_daily(trade_date="2026-12-07", **options)
     order = pd.read_parquet(first / "netted_orders.parquet").iloc[0]
     assert order["action"] == "BUY"
-    assert order["order_shares"] == 360
+    assert order["order_shares"] == 400
     second = main.run_paper_daily(trade_date="2026-12-08", **options)
     fill = pd.read_parquet(second / "fills.parquet").iloc[0]
     pnl = pd.read_parquet(second / "portfolio_daily_pnl.parquet").iloc[0]
     assert fill["filled_shares"] == order["order_shares"]
-    assert pd.read_parquet(second / "holdings.parquet")["shares"].sum() == 360
+    assert pd.read_parquet(second / "holdings.parquet")["shares"].sum() == 400
     assert pd.read_parquet(second / "daily_pnl.parquet")["portfolio_contribution"].sum() == pytest.approx(pnl["net_return"])
-    assert "Today Net Return</div><div class=\"value\">-0.0007%" in (second / "paper_report.html").read_text()
+    assert "Today Net Return</div><div class=\"value\">-0.0008%" in (second / "paper_report.html").read_text()
     assert main.run_paper_daily(trade_date="2026-12-08", **options) == second
 
 
