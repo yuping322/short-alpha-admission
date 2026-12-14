@@ -197,7 +197,84 @@ def run_auction_replay(
     for s_idx, today in enumerate(sessions):
         prev_day = sessions[s_idx - 1] if s_idx > 0 else None
 
-        # ── Step 1: T+1 Intraday Exit State Machine for existing positions ──
+        # ── Step 1: 09:25 Call-Auction Entry from T-1 Pre-Screen Pools (using overnight cash/slots) ──
+        if prev_day is not None and len(positions) < int(cfg.max_positions):
+            pre_df = pre_by_date.get(prev_day)
+            auc_df = auc_by_date.get(today)
+            if pre_df is not None and auc_df is not None and not pre_df.empty and not auc_df.empty:
+                merged = pre_df.merge(auc_df, on="stock_code", how="inner")
+                candidates: list[tuple[float, str, str, float]] = []
+                for row in merged.itertuples(index=False):
+                    code = str(row.stock_code)
+                    if code in positions:
+                        continue
+                    bar = bar_map.get((today, code))
+                    if bar is None or bar["volume"] <= 0.0:
+                        continue
+                    open_px = float(row.open_price)
+                    auc_vol = float(row.auction_volume)
+                    prev_close = float(row.prev_close)
+                    prev_vol = float(row.prev_volume)
+                    if open_px <= 0.0 or prev_close <= 0.0 or prev_vol <= 0.0 or auc_vol <= 0.0:
+                        continue
+                    # Block one-word limit-up or limit-down at 09:25 open
+                    if np.isfinite(bar["up_limit"]) and open_px >= bar["up_limit"] * 0.998:
+                        continue
+                    if np.isfinite(bar["down_limit"]) and open_px <= bar["down_limit"] * 1.002:
+                        continue
+                    auc_vol_ratio = auc_vol / prev_vol
+                    if auc_vol_ratio < float(cfg.min_auc_vol_ratio):
+                        continue
+                    open_pct = open_px / prev_close - 1.0
+
+                    matched_pool = None
+                    for pool_name in pools:
+                        if bool(getattr(row, pool_name, False)):
+                            lo, hi = POOL_OPEN_PCT_BOUNDS[pool_name]
+                            if lo <= open_pct <= hi:
+                                matched_pool = pool_name
+                                break
+                    if matched_pool is not None:
+                        candidates.append((auc_vol_ratio, code, matched_pool, open_px))
+
+                candidates.sort(key=lambda item: (-item[0], item[1]))
+                free_slots = int(cfg.max_positions) - len(positions)
+                # Compute current equity for position sizing before entries
+                pos_mv = sum(
+                    int(p["shares"]) * bar_map.get((today, c), {"open": float(p["entry_price"])})["open"]
+                    for c, p in positions.items()
+                )
+                equity_est = cash + pos_mv
+                target_slot_cny = equity_est * float(cfg.max_position_weight)
+
+                for _, code, matched_pool, open_px in candidates[:free_slots]:
+                    fill_px = open_px * (1.0 + slip_rate)
+                    budget = min(target_slot_cny, cash)
+                    max_shares = int(np.floor(budget / (fill_px * (1.0 + float(cfg.commission_rate))) / cfg.lot_size) * cfg.lot_size)
+                    if max_shares < cfg.lot_size:
+                        continue
+                    notional = max_shares * fill_px
+                    fee = _calc_fee(notional, is_sell=False, cfg=cfg)
+                    total_cost = notional + fee
+                    while total_cost > cash + 1e-6 and max_shares >= cfg.lot_size:
+                        max_shares -= cfg.lot_size
+                        notional = max_shares * fill_px
+                        fee = _calc_fee(notional, is_sell=False, cfg=cfg)
+                        total_cost = notional + fee
+                    if max_shares < cfg.lot_size or total_cost > cash + 1e-6:
+                        continue
+                    cash -= total_cost
+                    positions[code] = {
+                        "pool": matched_pool,
+                        "entry_date": today,
+                        "entry_price": fill_px,
+                        "shares": max_shares,
+                        "entry_cost_total": total_cost,
+                        "hold_days": 0,
+                        "last_state": "entered_0925",
+                    }
+
+        # ── Step 2: T+1 Intraday Exit State Machine (09:30 / 11:25 / 14:50; skips today's entries) ──
         for code in list(positions):
             pos = positions[code]
             if pos["entry_date"] == today:
@@ -280,78 +357,6 @@ def run_auction_replay(
                     "hold_days": int(pos["hold_days"]),
                 })
                 del positions[code]
-
-        # ── Step 2: 09:25 Call-Auction Entry from T-1 Pre-Screen Pools ──
-        if prev_day is not None and len(positions) < int(cfg.max_positions):
-            pre_df = pre_by_date.get(prev_day)
-            auc_df = auc_by_date.get(today)
-            if pre_df is not None and auc_df is not None and not pre_df.empty and not auc_df.empty:
-                merged = pre_df.merge(auc_df, on="stock_code", how="inner")
-                candidates: list[tuple[float, str, str, float]] = []
-                for row in merged.itertuples(index=False):
-                    code = str(row.stock_code)
-                    if code in positions:
-                        continue
-                    bar = bar_map.get((today, code))
-                    if bar is None or bar["volume"] <= 0.0:
-                        continue
-                    open_px = float(row.open_price)
-                    auc_vol = float(row.auction_volume)
-                    prev_close = float(row.prev_close)
-                    prev_vol = float(row.prev_volume)
-                    if open_px <= 0.0 or prev_close <= 0.0 or prev_vol <= 0.0 or auc_vol <= 0.0:
-                        continue
-                    # Block one-word limit-up or limit-down at 09:25 open
-                    if np.isfinite(bar["up_limit"]) and open_px >= bar["up_limit"] * 0.998:
-                        continue
-                    if np.isfinite(bar["down_limit"]) and open_px <= bar["down_limit"] * 1.002:
-                        continue
-                    auc_vol_ratio = auc_vol / prev_vol
-                    if auc_vol_ratio < float(cfg.min_auc_vol_ratio):
-                        continue
-                    open_pct = open_px / prev_close - 1.0
-
-                    matched_pool = None
-                    for pool_name in pools:
-                        if bool(getattr(row, pool_name, False)):
-                            lo, hi = POOL_OPEN_PCT_BOUNDS[pool_name]
-                            if lo <= open_pct <= hi:
-                                matched_pool = pool_name
-                                break
-                    if matched_pool is not None:
-                        candidates.append((auc_vol_ratio, code, matched_pool, open_px))
-
-                candidates.sort(key=lambda item: (-item[0], item[1]))
-                free_slots = int(cfg.max_positions) - len(positions)
-                # Compute current equity for position sizing before entries
-                pos_mv = sum(
-                    int(p["shares"]) * bar_map.get((today, c), {"open": float(p["entry_price"])})["open"]
-                    for c, p in positions.items()
-                )
-                equity_est = cash + pos_mv
-                target_slot_cny = equity_est * float(cfg.max_position_weight)
-
-                for _, code, matched_pool, open_px in candidates[:free_slots]:
-                    fill_px = open_px * (1.0 + slip_rate)
-                    budget = min(target_slot_cny, cash)
-                    max_shares = int(np.floor(budget / (fill_px * (1.0 + float(cfg.commission_rate))) / cfg.lot_size) * cfg.lot_size)
-                    if max_shares < cfg.lot_size:
-                        continue
-                    notional = max_shares * fill_px
-                    fee = _calc_fee(notional, is_sell=False, cfg=cfg)
-                    total_cost = notional + fee
-                    if total_cost > cash + 1e-6:
-                        continue
-                    cash -= total_cost
-                    positions[code] = {
-                        "pool": matched_pool,
-                        "entry_date": today,
-                        "entry_price": fill_px,
-                        "shares": max_shares,
-                        "entry_cost_total": total_cost,
-                        "hold_days": 0,
-                        "last_state": "entered_0925",
-                    }
 
         # ── Step 3: Mark-to-Market EOD NAV ──
         eod_mv = 0.0

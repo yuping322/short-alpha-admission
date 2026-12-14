@@ -285,8 +285,11 @@ def replay_dynamic_cash_sweep(
 
         open_eq = float(stock.at[day, "opening_equity_cny"])
         raw_cash = float(stock.at[day, "cash_cny"])
+        prev_day_cash = float(stock.at[sessions[idx - 1], "cash_cny"]) if idx > 0 else raw_cash
+        intraday_free_cash = prev_day_cash - float(stock.at[day, "buy_notional_cny"]) - float(stock.at[day, "fees_cny"])
+        usable_cash = min(raw_cash, max(0.0, intraday_free_cash))
         buffer_cny = max(0.0, open_eq * float(min_cash_buffer_ratio))
-        target_sweep = max(0.0, raw_cash - buffer_cny)
+        target_sweep = max(0.0, usable_cash - buffer_cny)
         trade_delta = target_sweep - etf_nav
         fee = abs(trade_delta) * cost_rate
         etf_nav = max(0.0, target_sweep)

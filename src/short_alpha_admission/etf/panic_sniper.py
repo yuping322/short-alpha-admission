@@ -183,6 +183,7 @@ def build_etf_panic_sniper_targets(
     max_premium: float = DEFAULT_MAX_PREMIUM,
     cash_park_codes: tuple[str, ...] = PANIC_SNIPER_CASH_PARK,
     offensive_codes: tuple[str, ...] | list[str] | None = None,
+    include_live_tail: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build daily ``saa_etf_target/1.0`` target weights for ``etf_panic_sniper_5d_v1``.
 
@@ -213,16 +214,17 @@ def build_etf_panic_sniper_targets(
         return pd.DataFrame(), pd.DataFrame()
 
     start_ts = pd.Timestamp(start) if start is not None else dates[0]
-    end_ts = pd.Timestamp(end) if end is not None else dates[-2]
+    end_ts = pd.Timestamp(end) if end is not None else (dates[-1] if include_live_tail else dates[-2])
 
     # Track active offensive slots: code -> remaining holding sessions (decrements each session).
     active_slots: dict[str, dict[str, float | int]] = {}
     target_rows: list[dict[str, object]] = []
     diag_rows: list[dict[str, object]] = []
 
-    for idx in range(len(dates) - 1):
+    loop_end = len(dates) if include_live_tail else (len(dates) - 1)
+    for idx in range(loop_end):
         sig_date = dates[idx]
-        eff_date = dates[idx + 1]
+        eff_date = dates[idx + 1] if (idx + 1) < len(dates) else (sig_date + pd.tseries.offsets.BDay(1))
         if sig_date < start_ts or sig_date > end_ts:
             continue
 

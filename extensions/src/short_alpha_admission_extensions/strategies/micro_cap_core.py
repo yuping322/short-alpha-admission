@@ -351,11 +351,26 @@ def build_micro_cap_core_v3(
     if eligible.empty:
         return pd.DataFrame(), guards.reset_index()
 
-    # Weekly rebalance + idempotent post-cash-month first trading day re-entry.
+    # Weekly rebalance + idempotent post-cash-month first trading day re-entry
+    # (enforce minimum DEFAULT_HOLD_DAYS session spacing after a post-cash re-entry
+    # so mid-week Feb/May re-entries never double-overlap the next Monday tranche).
     all_dates = pd.Series(sorted(raw_panel["trade_date"].dropna().unique()))
+    date_to_pos = {pd.Timestamp(d): i for i, d in enumerate(all_dates)}
     weekly_dates = set(all_dates.loc[weekly_rebalance_mask(all_dates)])
     reentry_dates = set(guards.index[guards["is_post_cash_reentry"]])
-    rebalance_dates = weekly_dates | reentry_dates
+    raw_reb = sorted(weekly_dates | reentry_dates)
+    rebalance_dates: set[pd.Timestamp] = set()
+    last_reentry_pos: int | None = None
+    for d in raw_reb:
+        ts = pd.Timestamp(d)
+        pos = date_to_pos.get(ts)
+        if ts in reentry_dates:
+            rebalance_dates.add(ts)
+            last_reentry_pos = pos
+        elif last_reentry_pos is not None and pos is not None and (pos - last_reentry_pos) < DEFAULT_HOLD_DAYS:
+            continue
+        else:
+            rebalance_dates.add(ts)
 
     eval_start = pd.Timestamp(start)
     eligible = eligible.loc[
@@ -374,7 +389,21 @@ def build_micro_cap_core_v3(
     if eligible.empty:
         return pd.DataFrame(), guards.reset_index()
 
-    selected = apply_rank_buffer(eligible, buy_n=int(buy_n), hold_n=int(hold_n))
+    # Reset rank-buffer incumbents whenever the strategy went 100% cash/halted between rebalances.
+    zero_dates = set(guards.index[guards["exposure_scale"].le(0.0)])
+    active_reb_dates = sorted(eligible["trade_date"].dropna().unique())
+    reset_dates: set[pd.Timestamp] = set()
+    prev_reb: pd.Timestamp | None = None
+    for d in active_reb_dates:
+        ts = pd.Timestamp(d)
+        if ts in reentry_dates or (
+            prev_reb is not None and any(prev_reb < z < ts for z in zero_dates)
+        ):
+            reset_dates.add(ts)
+        prev_reb = ts
+    selected = apply_rank_buffer(
+        eligible, buy_n=int(buy_n), hold_n=int(hold_n), reset_dates=reset_dates,
+    )
     if selected.empty:
         return pd.DataFrame(), guards.reset_index()
 

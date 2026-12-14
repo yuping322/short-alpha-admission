@@ -421,3 +421,122 @@ def test_registry_new_strategies_and_frozen_metadata() -> None:
     assert by_id["small_cap_fusion"].disabled_reason == "superseded"
     assert by_id["small_cap_fusion"].superseded_by == "small_cap_pv_gdhs_v2"
     assert by_id["lhb_union"].enabled is False
+
+
+def test_b01_b02_ma5_stop_fires_early_on_d3_and_handles_split_adjustment() -> None:
+    """Regression for B-01 (D3 early exit on day 1) & B-02 (adjusted close prevents ex-div false stop)."""
+    from short_alpha_admission.execution.accounting import daily_pnl
+    from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+
+    dates = pd.bdate_range("2025-01-02", periods=10)
+    # Stock A: plunges below MA5 on entry day (day 0 = idx 5) -> MUST exit on day 1 (idx 6), NOT scheduled day 2 (idx 7)!
+    closes_a = [10.0, 10.0, 10.0, 10.0, 10.0, 8.5, 8.6, 8.7, 8.8, 8.9]
+    # Stock B: flat economic value, 2-for-1 split on idx 5 (raw close halves, adj_factor doubles) -> MUST NOT trigger MA5 stop!
+    closes_b = [10.0, 10.0, 10.0, 10.0, 10.0, 5.0, 5.0, 5.0, 5.0, 5.0]
+    adj_b = [1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+
+    rows = []
+    for i, d in enumerate(dates):
+        for code, c, adj in (("sz.000001", closes_a[i], 1.0), ("sz.000002", closes_b[i], adj_b[i])):
+            rows.append({
+                "stock_code": code,
+                "trade_date": d,
+                "open": c,
+                "high": c * 1.01,
+                "low": c * 0.99,
+                "close": c,
+                "vwap": c,
+                "volume": 1e6,
+                "volume_shares": 1e6,
+                "amount_cny": 1e8,
+                "adj_factor": adj,
+                "up_limit": c * 1.2,
+                "down_limit": c * 0.8,
+            })
+    prices = pd.DataFrame(rows)
+    sigs = pd.DataFrame([
+        {
+            "strategy_id": "test_ma5", "strategy_version": "v1", "signal_date": dates[4],
+            "stock_code": "sz.000001", "side": "long", "target_weight": 0.5, "hold_days": 3,
+            "entry_model": "next_vwap", "score": 1.0, "rank_pct": 1.0,
+        },
+        {
+            "strategy_id": "test_ma5", "strategy_version": "v1", "signal_date": dates[4],
+            "stock_code": "sz.000002", "side": "long", "target_weight": 0.5, "hold_days": 3,
+            "entry_model": "next_vwap", "score": 1.0, "rank_pct": 1.0,
+        },
+    ])
+    cfg = ExecutionConfig(one_way_cost=0.0, apply_slippage=False, ma_stop_window=5)
+    execs = apply_execution(sigs, prices, cfg, calendar=dates)
+    _, trades = daily_pnl(execs, prices, cost=0.0, calendar=dates)
+    by_code = trades.groupby("stock_code").agg(exit_status=("exit_status", "first"), max_day=("day_index", "max"))
+    assert by_code.loc["sz.000001", "exit_status"] == "ma5_stop"
+    assert int(by_code.loc["sz.000001", "max_day"]) == 1  # Exited on T+1 (day_index=1), earlier than scheduled day 2!
+    assert by_code.loc["sz.000002", "exit_status"] == "scheduled"  # Split-adjusted close did NOT false-trigger!
+
+
+def test_b03_auction_replay_no_intraday_cash_time_travel() -> None:
+    """Regression for B-03: 09:25 entry cannot spend cash freed by same-day 11:25/14:50 exits."""
+    from short_alpha_admission_extensions.intraday.auction_replay import (
+        AuctionReplayConfig,
+        run_auction_replay,
+    )
+
+    dates = pd.bdate_range("2025-03-03", periods=4)
+    # Day 0: stock A hits first board; Day 1: buy A at 09:25 (consumes 100% of max_positions=1).
+    # Day 1: stock B hits first board; Day 2: A exits at 14:50, B opens at 09:25 -> B MUST NOT be bought on Day 2!
+    bars = pd.DataFrame([
+        {"stock_code": "sz.000001", "trade_date": dates[0], "open": 10.0, "high": 11.0, "low": 10.0, "close": 11.0, "volume": 1000, "up_limit": 11.0, "down_limit": 9.0},
+        {"stock_code": "sz.000001", "trade_date": dates[1], "open": 10.9, "high": 11.2, "low": 10.8, "close": 11.0, "volume": 1000, "up_limit": 12.1, "down_limit": 9.9},
+        {"stock_code": "sz.000001", "trade_date": dates[2], "open": 11.0, "high": 11.1, "low": 10.9, "close": 11.0, "volume": 1000, "up_limit": 12.1, "down_limit": 9.9},
+        {"stock_code": "sz.000001", "trade_date": dates[3], "open": 11.0, "high": 11.0, "low": 11.0, "close": 11.0, "volume": 1000, "up_limit": 12.1, "down_limit": 9.9},
+        {"stock_code": "sz.000002", "trade_date": dates[0], "open": 10.0, "high": 10.2, "low": 9.9, "close": 10.0, "volume": 1000, "up_limit": 11.0, "down_limit": 9.0},
+        {"stock_code": "sz.000002", "trade_date": dates[1], "open": 10.0, "high": 11.0, "low": 10.0, "close": 11.0, "volume": 1000, "up_limit": 11.0, "down_limit": 9.0},
+        {"stock_code": "sz.000002", "trade_date": dates[2], "open": 10.9, "high": 11.2, "low": 10.8, "close": 11.0, "volume": 1000, "up_limit": 12.1, "down_limit": 9.9},
+        {"stock_code": "sz.000002", "trade_date": dates[3], "open": 11.0, "high": 11.0, "low": 11.0, "close": 11.0, "volume": 1000, "up_limit": 12.1, "down_limit": 9.9},
+    ])
+    auc = pd.DataFrame([
+        {"trade_date": dates[1], "stock_code": "sz.000001", "open_price": 10.9, "auction_volume": 100},
+        {"trade_date": dates[2], "stock_code": "sz.000002", "open_price": 10.9, "auction_volume": 100},
+    ])
+    chk = pd.DataFrame([
+        {"trade_date": dates[2], "stock_code": "sz.000001", "px_0930": 11.0, "px_1125": 11.0, "px_1450": 11.0},
+    ])
+    cfg = AuctionReplayConfig(max_positions=1, max_position_weight=0.95)
+    res = run_auction_replay(bars, auc, chk, config=cfg)
+    assert list(res.trades["stock_code"]) == ["sz.000001"]  # sz.000002 was NOT bought with future 14:50 slot/cash!
+
+
+def test_b07_rank_buffer_resets_after_cash_gap() -> None:
+    """Regression for B-07: apply_rank_buffer clears stale incumbents on reset_dates."""
+    from short_alpha_admission_extensions.strategies.small_cap_funnel import apply_rank_buffer
+
+    d1, d2 = pd.Timestamp("2024-12-30"), pd.Timestamp("2025-02-05")
+    df = pd.DataFrame([
+        {"trade_date": d1, "stock_code": "A", "score": 10.0},
+        {"trade_date": d1, "stock_code": "B", "score": 9.0},
+        {"trade_date": d1, "stock_code": "C", "score": 8.0},
+        {"trade_date": d2, "stock_code": "C", "score": 10.0},
+        {"trade_date": d2, "stock_code": "B", "score": 9.0},
+        {"trade_date": d2, "stock_code": "A", "score": 8.0},
+    ])
+    # Without reset: A is rank 3 <= hold_n=3, so A stays as incumbent for buy_n=2
+    no_reset = apply_rank_buffer(df, buy_n=2, hold_n=3)
+    assert set(no_reset.loc[no_reset["trade_date"] == d2, "stock_code"]) == {"A", "B"}
+    # With reset on d2 (post-cash): held is cleared -> pure top-2 = {C, B}
+    with_reset = apply_rank_buffer(df, buy_n=2, hold_n=3, reset_dates={d2})
+    assert set(with_reset.loc[with_reset["trade_date"] == d2, "stock_code"]) == {"C", "B"}
+
+
+def test_b09_etf_panic_sniper_include_live_tail() -> None:
+    """Regression for B-09: include_live_tail=True emits live target for final session dates[-1]."""
+    from short_alpha_admission.etf.panic_sniper import build_etf_panic_sniper_targets
+
+    dates = pd.bdate_range("2025-01-02", periods=65)
+    closes = pd.DataFrame({"510300.SH": 4.0, "511880.SH": 100.0}, index=dates)
+    amount = pd.DataFrame({"510300.SH": 5e8, "511880.SH": 5e8}, index=dates)
+    t_bt, d_bt = build_etf_panic_sniper_targets(closes, None, amount, include_live_tail=False)
+    t_live, d_live = build_etf_panic_sniper_targets(closes, None, amount, include_live_tail=True)
+    assert pd.Timestamp(d_bt["trade_date"].max()) == dates[-2]
+    assert pd.Timestamp(d_live["trade_date"].max()) == dates[-1]
+    assert pd.Timestamp(t_live["effective_date"].max()) > dates[-1]

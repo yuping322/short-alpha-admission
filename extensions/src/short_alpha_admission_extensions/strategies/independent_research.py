@@ -133,16 +133,17 @@ def build_research_candidate(
     candidates = candidates.loc[candidates.is_st_pit.eq(False)].copy()
     if kind == "open_flush" and require_profitable and not candidates.empty:
         basic = data_provider.read("daily_basic", DataRequest.build(start, end, sorted(candidates.stock_code.unique())))
-        if basic is not None and not basic.empty and "pe_ttm" in basic.columns:
-            basic = basic[KEY + ["pe_ttm"]].copy()
-            basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce").astype("datetime64[ns]")
-            basic["pe_ttm"] = pd.to_numeric(basic["pe_ttm"], errors="coerce")
-            basic = basic.drop_duplicates(KEY, keep="last")
-            candidates = candidates.merge(basic, on=KEY, how="left", validate="one_to_one")
-            candidates = merge_pit_roe(candidates, data_provider, warm, end, strategy_id=sid)
-            ep_ok = candidates["pe_ttm"].gt(0) & candidates["pe_ttm"].lt(300)
-            roe_ok = candidates["roe_pit"].gt(0)
-            candidates = candidates.loc[(ep_ok & roe_ok).fillna(False)].copy()
+        if basic is None or basic.empty or "pe_ttm" not in basic.columns:
+            raise ValueError(f"{sid} requires daily_basic.pe_ttm when require_profitable=True")
+        basic = basic[KEY + ["pe_ttm"]].copy()
+        basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce").astype("datetime64[ns]")
+        basic["pe_ttm"] = pd.to_numeric(basic["pe_ttm"], errors="coerce")
+        basic = basic.drop_duplicates(KEY, keep="last")
+        candidates = candidates.merge(basic, on=KEY, how="left", validate="one_to_one")
+        candidates = merge_pit_roe(candidates, data_provider, warm, end, strategy_id=sid)
+        ep_ok = candidates["pe_ttm"].gt(0) & candidates["pe_ttm"].lt(300)
+        roe_ok = candidates["roe_pit"].gt(0)
+        candidates = candidates.loc[(ep_ok & roe_ok).fillna(False)].copy()
     if industry_seats is not None:
         industry = data_provider.read("industry_pit", DataRequest.build(start, end, stocks))
         candidates = candidates.merge(industry[KEY + ["industry_l2"]], on=KEY, validate="one_to_one")
@@ -168,7 +169,10 @@ def build_research_candidate(
     selected["score_raw"] = selected.score
     selected["alpha_tag"] = sid
     selected["beta_tag"] = pool
-    selected["known_at"] = data_provider.known_at(["stock_daily", "st_flags_pit"], selected.trade_date)
+    known_deps = ["stock_daily", "st_flags_pit"]
+    if kind == "open_flush" and require_profitable:
+        known_deps.extend(["daily_basic", "fina_indicator"])
+    selected["known_at"] = data_provider.known_at(known_deps, selected.trade_date)
     return normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}), sid, VERSION, hold, role.lower(),
         "local_contract_v1", sid, entry_model="next_open",

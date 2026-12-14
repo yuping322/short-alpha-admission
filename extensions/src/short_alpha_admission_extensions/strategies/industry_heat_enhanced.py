@@ -56,8 +56,11 @@ def build_industry_heat_enhanced(
     Every feature is known at T close.  No future-return column is created.
     Execution, costs, and fills belong to the shared admission pipeline.
     """
-    codes, universe_history = load_universe(data_provider, pool, start, end)
-    request = DataRequest.build(start=start, end=end, stock_codes=codes)
+    from .strategy_utils import calendar_lookback_date
+
+    lookback_start = calendar_lookback_date(start, 45)
+    codes, universe_history = load_universe(data_provider, pool, lookback_start, end)
+    request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
 
     # ── stock daily ────────────────────────────────────────────────────────
     panel = data_provider.read("stock_daily", request)
@@ -101,7 +104,7 @@ def build_industry_heat_enhanced(
     panel["close_to_high"] = panel["close"] / panel["high"].replace(0, np.nan)
 
     panel = attach_pit_st_flags(
-        panel, data_provider, DataRequest.build(start=start, end=end, stock_codes=codes),
+        panel, data_provider, DataRequest.build(start=lookback_start, end=end, stock_codes=codes),
     )
 
     panel = require_unique(panel, ["stock_code", "trade_date"], "tradable_diffusion_v3 panel")
@@ -155,7 +158,8 @@ def build_industry_heat_enhanced(
         lambda s: s.quantile(TURNOVER_QUANTILE)
     )
     candidates = panel[
-        panel["tradable_diffusion"].fillna(False)
+        panel["trade_date"].ge(pd.Timestamp(start))
+        & panel["tradable_diffusion"].fillna(False)
         & panel["in_top_industry"].fillna(False)
         & panel["is_limit_up"].eq(False)
         & panel["is_limit_down"].eq(False)

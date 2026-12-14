@@ -200,10 +200,12 @@ def _compute_trigger_dates(
                         )
                     use_fallback = True
 
-    if use_fallback:
+    if pcr is None or "pcr_volume" not in pcr.columns or p.empty:
         triggered = reg.loc[mask_breadth_only.fillna(False), "trade_date"]
         return set(pd.to_datetime(triggered).astype("datetime64[ns]")), True
 
+    # Per-date graceful fallback: preserve valid historical PCR triggers even if the
+    # tail of option_pcr is stale; dates missing PCR naturally fall back to mask_breadth_only.
     ma60 = p["pcr_volume"].rolling(60, min_periods=20).mean()
     sd60 = p["pcr_volume"].rolling(60, min_periods=20).std()
     p["pcr_z60_lag"] = (p["pcr_volume"] - ma60.shift(1)) / sd60.shift(1).replace(0.0, np.nan)
@@ -215,9 +217,9 @@ def _compute_trigger_dates(
         how="left",
     )
     pcr_ext = (reg["pcr_z60_lag"] > 1.5) | (reg["pcr_volume"] >= reg["pcr_q90_lag60"])
-    mask_pcr_weak = pcr_ext & ((reg["breadth20"] < 0.35) | (reg["ret5"] <= -0.025))
+    mask_pcr_weak = pcr_ext.fillna(False) & ((reg["breadth20"] < 0.35) | (reg["ret5"] <= -0.025))
     triggered = reg.loc[(mask_pcr_weak | mask_breadth_only).fillna(False), "trade_date"]
-    return set(pd.to_datetime(triggered).astype("datetime64[ns]")), False
+    return set(pd.to_datetime(triggered).astype("datetime64[ns]")), bool(use_fallback)
 
 
 def build_sniper_panic_pcr_breadth(
@@ -321,6 +323,20 @@ def build_sniper_panic_pcr_breadth(
         return pd.DataFrame(), prices
 
     trig_panel = merge_pit_roe(trig_panel, data_provider, lookback_start, end, strategy_id=STRATEGY_ID)
+    if "down_limit" not in trig_panel.columns or trig_panel["down_limit"].isna().all():
+        trig_codes = sorted(trig_panel["stock_code"].dropna().unique())
+        lim = _read_optional_dataset(
+            data_provider,
+            "stk_limit",
+            DataRequest.build(start=start, end=end, stock_codes=trig_codes),
+        )
+        if lim is not None and not lim.empty and "down_limit" in lim.columns:
+            lim = lim[["stock_code", "trade_date", "down_limit"]].copy()
+            lim["trade_date"] = pd.to_datetime(lim["trade_date"], errors="coerce").astype("datetime64[ns]")
+            lim = lim.drop_duplicates(["stock_code", "trade_date"], keep="last")
+            trig_panel = trig_panel.drop(columns=["down_limit"], errors="ignore").merge(
+                lim, on=["stock_code", "trade_date"], how="left",
+            )
     down_lim = (
         pd.to_numeric(trig_panel.get("down_limit"), errors="coerce")
         if "down_limit" in trig_panel.columns

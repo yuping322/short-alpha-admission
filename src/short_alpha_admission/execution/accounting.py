@@ -324,8 +324,14 @@ def daily_pnl(
             cache_key = (code, ma_stop_window)
             ma_arr = ma_cache.get(cache_key)
             if ma_arr is None:
-                # Strictly causal rolling mean of observed closes up to each session.
-                s_close = pd.Series(raw_close, dtype="float64")
+                # Strictly causal rolling mean of split/dividend-adjusted closes
+                # (uses adj_arr when positive/finite, falling back to raw_close).
+                adj_close_arr = np.where(
+                    np.isfinite(adj_arr) & (adj_arr > 0.0) & np.isfinite(raw_close),
+                    raw_close * adj_arr,
+                    raw_close,
+                )
+                s_close = pd.Series(adj_close_arr, dtype="float64")
                 ma_arr = s_close.rolling(ma_stop_window, min_periods=ma_stop_window).mean().to_numpy(dtype=np.float64)
                 ma_cache[cache_key] = ma_arr
 
@@ -357,14 +363,19 @@ def daily_pnl(
                 stop_triggered = _check_stop_loss(
                     adj_nav, 1.0, favorable_nav, stop_loss_pct, trailing_stop_pct, side,
                 )
-                if not stop_triggered and ma_arr is not None and day_index >= 1 and rc == rc:
+                if not stop_triggered and ma_arr is not None and rc == rc:
                     ma_val = ma_arr[spos]
+                    cmp_close = (
+                        float(rc) * float(adj_cur)
+                        if (adj_cur == adj_cur and adj_cur > 0.0)
+                        else float(rc)
+                    )
                     if ma_val == ma_val and ma_val > 0.0:
                         if side == "short":
-                            if rc > ma_val:
+                            if cmp_close > ma_val:
                                 stop_triggered = f"ma{ma_stop_window}_stop"
                         else:
-                            if rc < ma_val:
+                            if cmp_close < ma_val:
                                 stop_triggered = f"ma{ma_stop_window}_stop"
                 if stop_triggered:
                     stop_trigger_date = session_dates[spos]

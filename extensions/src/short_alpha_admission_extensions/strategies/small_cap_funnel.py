@@ -125,7 +125,7 @@ def apply_small_cap_funnel(
         except Exception:
             sb = pd.DataFrame()
         if sb is not None and not sb.empty and "stock_code" in sb.columns:
-            cols = [c for c in ("stock_code", "list_date", "delist_date") if c in sb.columns and c not in work.columns or c == "stock_code"]
+            cols = [c for c in ("stock_code", "list_date", "delist_date") if (c in sb.columns and c not in work.columns) or c == "stock_code"]
             if len(cols) > 1:
                 work = work.merge(sb[cols].drop_duplicates("stock_code", keep="last"), on="stock_code", how="left")
 
@@ -231,6 +231,7 @@ def apply_rank_buffer(
     code_col: str = "stock_code",
     score_col: str = "score",
     ascending: bool = False,
+    reset_dates: set[pd.Timestamp] | None = None,
 ) -> pd.DataFrame:
     """Apply sticky rank-buffer hysteresis across rebalance dates.
 
@@ -251,7 +252,10 @@ def apply_rank_buffer(
     held: set[str] = set()
     selected_parts: list[pd.DataFrame] = []
 
-    for _, grp in scores_df.groupby(date_col, sort=True):
+    reset_set = {pd.Timestamp(d) for d in reset_dates} if reset_dates else set()
+    for day, grp in scores_df.groupby(date_col, sort=True):
+        if reset_set and pd.Timestamp(day) in reset_set:
+            held = set()
         ranked = grp.sort_values(
             [score_col, code_col], ascending=[ascending, True]
         ).reset_index(drop=True)
