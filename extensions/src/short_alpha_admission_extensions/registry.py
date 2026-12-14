@@ -44,6 +44,7 @@ from .strategies import (
     build_lhb_net_buy_ratio_10,
     build_lhb_union,
     build_industry_heat_enhanced,
+    build_industry_heat_v3_plus,
     build_industry_heat_v4,
     build_lhb_overlay, build_lhb_enhancement,
     build_moneyflow_repair,
@@ -68,6 +69,8 @@ from .strategies import (
    build_pv_short_cycle,
    build_micro_cap_core,
    build_micro_cap_core_v2,
+    build_micro_cap_core_v3,
+    build_small_cap_pv_gdhs_v2,
    build_s5_top2pct,
    build_limit_up_continuation,
    build_broken_board_reversal,
@@ -1128,6 +1131,110 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             metadata={"family": family, "source_quality": "local_contract_v1",
                       "evaluation_mode": "factor_research", "known_at_policy": "T_after_close"},
         )
+    # Track C1/C2 & Track A1 short-cycle P0 strategy registrations
+    registry["micro_cap_core_v3"] = StrategySpec(
+        strategy_id="micro_cap_core_v3",
+        version="v3",
+        builder=_adapt(build_micro_cap_core_v3),
+        card_path=cards / "micro_cap_core_v3.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=5,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "micro_cap_core",
+            "track": "track_c_micro_cap",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+        },
+    )
+    registry["small_cap_pv_gdhs_v2"] = StrategySpec(
+        strategy_id="small_cap_pv_gdhs_v2",
+        version="v2",
+        builder=_adapt(build_small_cap_pv_gdhs_v2),
+        card_path=cards / "small_cap_pv_gdhs_v2.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=5,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "small_cap_multifactor",
+            "track": "track_c_small_cap_pv_gdhs",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+        },
+    )
+    registry["industry_heat_v3r1"] = StrategySpec(
+        strategy_id="industry_heat_v3r1",
+        version="v3r1",
+        builder=_adapt(build_industry_heat_v3_plus),
+        card_path=cards / "industry_heat_v3r1.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=3,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "industry_heat",
+            "track": "track_a_ultra_short",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+        },
+    )
+
+    # Mark superseded legacy Track-C variants & frozen Track-A (lhb / daily limit-up) strategies
+    _TRACK_C_SUPERSEDED: dict[str, str] = {
+        "micro_cap_core_v1": "micro_cap_core_v3",
+        "micro_cap_core_v2": "micro_cap_core_v3",
+        "pure_small_mv": "micro_cap_core_v3",
+        "breadth_gated_small_cap_v1": "micro_cap_core_v3",
+        "small_cap_enhanced": "small_cap_pv_gdhs_v2",
+        "small_cap_div_lowvol": "small_cap_pv_gdhs_v2",
+        "small_cap_momentum": "small_cap_pv_gdhs_v2",
+        "small_cap_fusion": "small_cap_pv_gdhs_v2",
+        "small_cap_quality_flow_fusion": "small_cap_pv_gdhs_v2",
+        "gdhs_quality_fusion": "small_cap_pv_gdhs_v2",
+        "zhihu_gdhs_small_cap": "small_cap_pv_gdhs_v2",
+    }
+    _TRACK_A_FROZEN: tuple[str, ...] = (
+        "lhb_best_reasons_neglect_hi",
+        "lhb_cross_sectional_v1",
+        "lhb_enhancement",
+        "lhb_enhancement_variants",
+        "lhb_gap_controlled_5pct",
+        "lhb_inst_buy_neglect_hi",
+        "lhb_inst_buy_neglect_hi_variants",
+        "lhb_inst_buy_pos",
+        "lhb_inst_buy_top30",
+        "lhb_net_buy_pos_neglect_hi",
+        "lhb_net_buy_ratio_10",
+        "lhb_overlay",
+        "lhb_overlay_variants",
+        "lhb_s_grade",
+        "lhb_s_grade_neglect_hi",
+        "lhb_union",
+        "broken_board_reversal_v1",
+        "first_board_low_open_v1",
+        "limit_up_continuation_v1",
+        "limit_up_leader_gated_v1",
+        "limit_up_leader_v1",
+    )
+    for sid, replacement in _TRACK_C_SUPERSEDED.items():
+        if sid in registry:
+            meta = dict(registry[sid].metadata)
+            meta["deprecated"] = True
+            meta["superseded_by"] = replacement
+            meta["lifecycle"] = "frozen_superseded"
+            registry[sid] = replace(registry[sid], metadata=meta)
+    for sid in _TRACK_A_FROZEN:
+        if sid in registry:
+            meta = dict(registry[sid].metadata)
+            meta["deprecated"] = True
+            meta["lifecycle"] = "frozen_archived"
+            registry[sid] = replace(registry[sid], metadata=meta)
+
     fingerprint = _source_hash(Path(project_root))
     # The catalog is the single place that stamps concrete strategy entries;
     # the core runtime records these values but never knows strategy code.

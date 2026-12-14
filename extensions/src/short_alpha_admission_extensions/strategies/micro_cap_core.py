@@ -279,3 +279,127 @@ def build_micro_cap_core_v2(
         strategy_id="micro_cap_core_v2",
         strategy_version=STRATEGY_VERSION_V2,
     )
+
+
+STRATEGY_VERSION_V3 = "v3"
+DEFAULT_V3_BUY_N = 40
+DEFAULT_V3_HOLD_N = 60
+
+
+def build_micro_cap_core_v3(
+    root: Path,
+    start: str,
+    end: str | None,
+    pool: str = "csi1000",
+    buy_n: int = DEFAULT_V3_BUY_N,
+    hold_n: int = DEFAULT_V3_HOLD_N,
+    *,
+    data_provider: MarketDataProvider,
+    use_calendar_cash: bool = True,
+    use_acute_breaker: bool = True,
+    use_diffusion_scaler: bool = True,
+    **kwargs,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Micro-cap core v3: unified fail-closed funnel + rank buffer (40/60) + 3-layer anti-stampede guards.
+
+    Weekly rebalance (ISO week first session + idempotent Feb/May post-cash re-entry),
+    D5 holding period, next_vwap entry, sparse-safe scaled equal weight.
+    """
+    del root, kwargs
+    from .micro_cap_guards import combine_micro_cap_guards
+    from .small_cap_funnel import apply_rank_buffer, apply_small_cap_funnel
+
+    codes, universe_history = load_universe(data_provider, pool, start, end)
+    lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=int(MIN_HISTORY_TRADING_DAYS * 1.6))).strftime("%Y-%m-%d")
+    request = DataRequest.build(start=lookback_start, end=end, stock_codes=codes)
+    raw_panel = data_provider.read("stock_daily", request)
+    if raw_panel is None or raw_panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    raw_panel = raw_panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
+    raw_panel["trade_date"] = pd.to_datetime(raw_panel["trade_date"], errors="coerce").astype("datetime64[ns]")
+
+    basic = data_provider.read("daily_basic", request)
+    if basic is None or basic.empty or "circ_mv_cny" not in basic.columns:
+        raise ValueError("daily_basic.circ_mv_cny is required for micro_cap_core_v3")
+    basic = basic.copy()
+    basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce").astype("datetime64[ns]")
+    keep_b = [c for c in ("stock_code", "trade_date", "circ_mv_cny", "total_mv_cny", "pe_ttm", "ps_ttm") if c in basic.columns]
+    raw_panel = raw_panel.merge(
+        basic[keep_b].drop_duplicates(["stock_code", "trade_date"], keep="last"),
+        on=["stock_code", "trade_date"],
+        how="left",
+    )
+    raw_panel = apply_universe_history(raw_panel, universe_history)
+    if raw_panel.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    # Compute guards on the full PIT universe before filtering so breadth & bottom-20 selloff are unbiased.
+    guards = combine_micro_cap_guards(
+        raw_panel,
+        use_calendar_cash=use_calendar_cash,
+        use_acute_breaker=use_acute_breaker,
+        use_diffusion_scaler=use_diffusion_scaler,
+    )
+
+    eligible = apply_small_cap_funnel(
+        raw_panel,
+        data_provider=data_provider,
+        start=lookback_start,
+        end=end,
+        require_fundamentals=True,
+    )
+    if eligible.empty:
+        return pd.DataFrame(), guards.reset_index()
+
+    # Weekly rebalance + idempotent post-cash-month first trading day re-entry.
+    all_dates = pd.Series(sorted(raw_panel["trade_date"].dropna().unique()))
+    weekly_dates = set(all_dates.loc[weekly_rebalance_mask(all_dates)])
+    reentry_dates = set(guards.index[guards["is_post_cash_reentry"]])
+    rebalance_dates = weekly_dates | reentry_dates
+
+    eval_start = pd.Timestamp(start)
+    eligible = eligible.loc[
+        eligible["trade_date"].ge(eval_start) & eligible["trade_date"].isin(rebalance_dates)
+    ].copy()
+    if eligible.empty:
+        return pd.DataFrame(), guards.reset_index()
+
+    eligible["exposure_scale"] = eligible["trade_date"].map(guards["exposure_scale"]).fillna(0.0).astype(float)
+    eligible = eligible.loc[eligible["exposure_scale"].gt(0.0)].copy()
+    if eligible.empty:
+        return pd.DataFrame(), guards.reset_index()
+
+    eligible["score"] = -pd.to_numeric(eligible["circ_mv_cny"], errors="coerce")
+    eligible = eligible.dropna(subset=["score"]).copy()
+    if eligible.empty:
+        return pd.DataFrame(), guards.reset_index()
+
+    selected = apply_rank_buffer(eligible, buy_n=int(buy_n), hold_n=int(hold_n))
+    if selected.empty:
+        return pd.DataFrame(), guards.reset_index()
+
+    day_counts = selected.groupby("trade_date")["stock_code"].transform("count").clip(lower=int(buy_n)).astype(float)
+    selected["rank_pct"] = selected.groupby("trade_date")["score"].rank(pct=True)
+    selected["target_weight"] = selected["exposure_scale"] / day_counts
+    selected["known_at"] = data_provider.known_at(
+        ["stock_daily", "daily_basic", "fina_indicator"], selected["trade_date"]
+    )
+    signals = normalise_signals(
+        selected.rename(columns={"trade_date": "signal_date"}),
+        "micro_cap_core_v3", STRATEGY_VERSION_V3, DEFAULT_HOLD_DAYS, "window",
+        "local_contract_v1", "local_tushare:micro_cap_core_v3",
+        entry_model="next_vwap",
+    )
+    signals["beta_tag"] = "micro_cap_size_guarded"
+    signals["alpha_tag"] = "micro_cap_core_v3_rank_buffer"
+    signals["capacity_tag"] = "medium"
+    signals["defect_tags"] = "csi1000_domain_not_all_a;size_drawdown_regime_sensitive"
+
+    daily = selected.groupby("trade_date", as_index=False).agg(
+        n_names=("stock_code", "nunique"),
+        exposure_scale=("exposure_scale", "first"),
+    )
+    daily["strategy_id"] = "micro_cap_core_v3"
+    daily["strategy_version"] = STRATEGY_VERSION_V3
+    daily["source_quality"] = "local_contract_v1"
+    return signals, daily

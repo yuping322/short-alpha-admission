@@ -133,6 +133,31 @@ _UNIFIED_DISABLED = {
     "industry_breadth_rotation_v1": "oos_failed_2026",
     "flow_netmf_tech": "oos_failed_2026",
     "pure_small_mv": "oos_failed_2026",
+    # Track C legacy small/micro-cap variants superseded by micro_cap_core_v3 / small_cap_pv_gdhs_v2
+    "micro_cap_core_v1": "superseded",
+    "breadth_gated_small_cap_v1": "superseded",
+    "small_cap_enhanced": "superseded",
+    "small_cap_div_lowvol": "superseded",
+    "small_cap_momentum": "superseded",
+    "small_cap_fusion": "superseded",
+    "small_cap_quality_flow_fusion": "superseded",
+    "gdhs_quality_fusion": "superseded",
+    "zhihu_gdhs_small_cap": "superseded",
+    # Track A frozen LHB & daily limit-up strategies (archived due to negative 0bp edge / missing intraday auction)
+    "lhb_best_reasons_neglect_hi": "oos_failed_2026",
+    "lhb_enhancement": "oos_failed_2026",
+    "lhb_enhancement_variants": "oos_failed_2026",
+    "lhb_gap_controlled_5pct": "oos_failed_2026",
+    "lhb_inst_buy_neglect_hi": "oos_failed_2026",
+    "lhb_inst_buy_pos": "oos_failed_2026",
+    "lhb_net_buy_pos_neglect_hi": "oos_failed_2026",
+    "lhb_net_buy_ratio_10": "oos_failed_2026",
+    "lhb_overlay": "oos_failed_2026",
+    "lhb_overlay_variants": "oos_failed_2026",
+    "lhb_s_grade_neglect_hi": "oos_failed_2026",
+    "lhb_union": "oos_failed_2026",
+    "first_board_low_open_v1": "oos_failed_2026",
+    "limit_up_leader_gated_v1": "oos_failed_2026",
 }
 
 
@@ -354,7 +379,7 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             "enabled": not disabled,
             "observe_when_zero": False,
             "disabled_reason": disabled_reason,
-            "superseded_by": None,
+            "superseded_by": spec.metadata.get("superseded_by"),
             "family_id": str(spec.metadata.get("family") or "unclassified"),
         })
     return rows

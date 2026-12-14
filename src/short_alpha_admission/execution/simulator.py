@@ -36,6 +36,7 @@ class ExecutionConfig:
     apply_slippage: bool = True
     stop_loss_pct: float = 0.0
     trailing_stop_pct: float = 0.0
+    ma_stop_window: int = 0
 
     def __post_init__(self) -> None:
         numeric_bounds = (
@@ -70,6 +71,8 @@ class ExecutionConfig:
             raise ValueError("max_exit_delay must be a non-negative integer")
         if isinstance(self.lot_size, bool) or not isinstance(self.lot_size, int) or self.lot_size <= 0:
             raise ValueError("lot_size must be a positive integer")
+        if isinstance(self.ma_stop_window, bool) or not isinstance(self.ma_stop_window, int) or self.ma_stop_window < 0:
+            raise ValueError("ma_stop_window must be a non-negative integer")
 
 
 def round_entry_shares(shares: pd.Series, stock_codes: pd.Series, lot_size: int) -> pd.Series:
@@ -361,6 +364,7 @@ def apply_execution(
     # ── Extra fields for accounting layer ──
     out["stop_loss_pct"] = config.stop_loss_pct
     out["trailing_stop_pct"] = config.trailing_stop_pct
+    out["ma_stop_window"] = config.ma_stop_window
 
     out["execution_config"] = (
         f"{config.entry_model}|cost={config.one_way_cost:.6f}|part={config.participation_rate:.4f}|slippage={config.slippage_mode}"

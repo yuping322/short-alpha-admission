@@ -39,6 +39,38 @@ FIELDS = {
 }
 
 
+PANIC_SNIPER_UNIVERSE = {
+    # Broad-market & growth (6 existing + 3 new)
+    "510300.SH": "broad",
+    "510500.SH": "broad",
+    "512100.SH": "broad",
+    "159915.SZ": "broad",
+    "588000.SH": "broad",
+    "510880.SH": "dividend",
+    # Sector & thematic (10 new)
+    "159928.SZ": "sector",
+    "512000.SH": "sector",
+    "512010.SH": "sector",
+    "512400.SH": "sector",
+    "512480.SH": "sector",
+    "512660.SH": "sector",
+    "512800.SH": "sector",
+    "515030.SH": "sector",
+    "515220.SH": "sector",
+    "515790.SH": "sector",
+    # Overseas & defensive / cash park (4)
+    "513100.SH": "overseas",
+    "513050.SH": "overseas",
+    "518880.SH": "gold",
+    "511010.SH": "duration",
+}
+PANIC_SNIPER_CASH_PARK = ("511880.SH", "511010.SH", "511360.SH")
+PANIC_SNIPER_FIELDS = {
+    **FIELDS,
+    "fund_daily": "ts_code,trade_date,open,high,low,close,pre_close,vol,amount",
+}
+
+
 def query(token: str, api: str, **params: str) -> pd.DataFrame:
     request = Request(
         "https://api.tushare.pro",

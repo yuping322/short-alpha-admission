@@ -11,6 +11,7 @@ from short_alpha_admission.market_data.provider import MarketDataProvider
 
 from ..research.fund_disclosures import FUND_DATASET, fund_changes, fund_disclosure_scores
 from ..research.open_flush import open_flush_observations
+from .factor_utils import merge_pit_roe
 from .low_turnover_core import _select_with_industry_cap
 from .rfscore7_pb10 import salience_str
 from .small_cap_universe import apply_universe_history, load_universe
@@ -59,7 +60,15 @@ def market_salience(
 
 
 def build_research_candidate(
-    root: Path, start: str, end: str | None, *, data_provider: MarketDataProvider, kind: str, **kwargs,
+    root: Path,
+    start: str,
+    end: str | None,
+    *,
+    data_provider: MarketDataProvider,
+    kind: str,
+    require_profitable: bool = True,
+    max_single_weight: float = 0.05,
+    **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     del root, kwargs
     sid, hold, pool, seats, industry_seats, role = STRATEGIES[kind]
@@ -122,6 +131,18 @@ def build_research_candidate(
         raise ValueError(f"{sid} needs PIT ST history for its candidate securities")
     candidates = candidates.merge(st[KEY + ["is_st_pit"]], on=KEY, validate="one_to_one")
     candidates = candidates.loc[candidates.is_st_pit.eq(False)].copy()
+    if kind == "open_flush" and require_profitable and not candidates.empty:
+        basic = data_provider.read("daily_basic", DataRequest.build(start, end, sorted(candidates.stock_code.unique())))
+        if basic is not None and not basic.empty and "pe_ttm" in basic.columns:
+            basic = basic[KEY + ["pe_ttm"]].copy()
+            basic["trade_date"] = pd.to_datetime(basic["trade_date"], errors="coerce").astype("datetime64[ns]")
+            basic["pe_ttm"] = pd.to_numeric(basic["pe_ttm"], errors="coerce")
+            basic = basic.drop_duplicates(KEY, keep="last")
+            candidates = candidates.merge(basic, on=KEY, how="left", validate="one_to_one")
+            candidates = merge_pit_roe(candidates, data_provider, warm, end, strategy_id=sid)
+            ep_ok = candidates["pe_ttm"].gt(0) & candidates["pe_ttm"].lt(300)
+            roe_ok = candidates["roe_pit"].gt(0)
+            candidates = candidates.loc[(ep_ok & roe_ok).fillna(False)].copy()
     if industry_seats is not None:
         industry = data_provider.read("industry_pit", DataRequest.build(start, end, stocks))
         candidates = candidates.merge(industry[KEY + ["industry_l2"]], on=KEY, validate="one_to_one")
@@ -137,7 +158,12 @@ def build_research_candidate(
             for _, group in candidates.groupby("trade_date", sort=False)
         ]).copy()
 
-    selected["target_weight"] = 1 / seats if kind != "open_flush" else .05
+    if kind != "open_flush":
+        selected["target_weight"] = 1.0 / seats
+    else:
+        day_counts = selected.groupby("trade_date")["stock_code"].transform("count")
+        denom = day_counts.clip(lower=seats).astype(float)
+        selected["target_weight"] = (1.0 / denom).clip(upper=float(max_single_weight))
     selected["rank_pct"] = selected.groupby("trade_date").score.rank(pct=True)
     selected["score_raw"] = selected.score
     selected["alpha_tag"] = sid

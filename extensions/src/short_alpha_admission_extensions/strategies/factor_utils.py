@@ -377,7 +377,55 @@ def merge_complete_features(
     )
 
 
+
+
+def merge_pit_roe(
+    panel: pd.DataFrame,
+    data_provider: object,
+    lookback_start: str,
+    end: str | None,
+    *,
+    strategy_id: str = "strategy",
+) -> pd.DataFrame:
+    """Attach strictly point-in-time ROE (``pub_date <= trade_date`` and ``pub_date >= stat_date``)."""
+    from short_alpha_admission.market_data import DataRequest
+
+    fina_start = (pd.Timestamp(lookback_start) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
+    fina = data_provider.read("fina_indicator", DataRequest.build(start=fina_start, end=end))
+    if fina is None or fina.empty:
+        raise ValueError(f"fina_indicator is required for {strategy_id}")
+    df = fina.copy()
+    pub_col = next((c for c in ("pub_date", "ann_date", "f_ann_date") if c in df.columns), None)
+    roe_col = next((c for c in ("roe", "roe_waa", "roe_dt") if c in df.columns), None)
+    if pub_col is None or roe_col is None or "stock_code" not in df.columns:
+        raise ValueError(f"fina_indicator missing pub/ann_date or roe column for {strategy_id}")
+
+    df["pub_date"] = pd.to_datetime(df[pub_col], errors="coerce").astype("datetime64[ns]")
+    df["roe_pit"] = pd.to_numeric(df[roe_col], errors="coerce")
+    if "stat_date" in df.columns:
+        df["stat_date"] = pd.to_datetime(df["stat_date"], errors="coerce").astype("datetime64[ns]")
+        df = df.dropna(subset=["stock_code", "pub_date", "stat_date"])
+        df = df.loc[df["pub_date"] >= df["stat_date"]].copy()
+        df = df.sort_values(["pub_date", "stat_date"])
+    else:
+        df = df.dropna(subset=["stock_code", "pub_date"]).sort_values(["pub_date"])
+
+    df = df.drop_duplicates(["stock_code", "pub_date"], keep="last")
+    left = panel.copy()
+    left["trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce").astype("datetime64[ns]")
+    merged = pd.merge_asof(
+        left.sort_values(["trade_date", "stock_code"]),
+        df[["stock_code", "pub_date", "roe_pit"]].sort_values(["pub_date", "stock_code"]),
+        left_on="trade_date",
+        right_on="pub_date",
+        by="stock_code",
+        direction="backward",
+    )
+    return merged.drop(columns=["pub_date"], errors="ignore")
+
+
 __all__ = [
+    "merge_pit_roe",
     "attach_complete_industry",
     "cross_sectional_standardize",
     "daily_rank_ic",

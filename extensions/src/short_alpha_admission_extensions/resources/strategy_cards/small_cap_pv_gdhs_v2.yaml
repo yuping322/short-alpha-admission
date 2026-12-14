@@ -1,0 +1,81 @@
+schema_version: strategy_card/1.1
+strategy_id: small_cap_pv_gdhs_v2
+version: v2
+display_name: 小盘量价+股东户数+质量行业中性周频 v2（无moneyflow）
+status: research
+hypothesis:
+  economic_logic: 将高换手小盘日频变体统一收口为周频（5日持有）行业中性正交三因子组合：0.50*PV(6)量价低换手窄幅反转 + 0.25*GDHS(3)筹码集中度 + 0.25*Quality(3)盈利与现金流质量，彻底剔除失效的moneyflow依赖，叠加统一Fail-Closed过滤漏斗与30进50出Rank Buffer。
+  expected_edge: 与纯市值微盘(C1)形成低相关正交互补，在控制行业暴露和换手成本前提下捕捉小盘错杀与筹码集中溢价。
+  falsification: 统一T+1净额调仓口径下，成本后收益为负或与micro_cap_core_v3日收益相关性高于0.80。
+signal_definition:
+  beta: small_cap_ind_neutral_weekly
+  alpha: 0.50*ind_neutral(PV6) + 0.25*ind_neutral(GDHS3) + 0.25*ind_neutral(Quality3)
+  selection: weekly top 30/50 csi1000 (SW-L2 industry-neutral, rank buffer 30/50)
+  side: long
+  hold_days: 5
+  rebalance: weekly
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_n: 30
+  buy_n: 30
+  hold_n: 50
+  hold_days: 5
+  pv_weight: 0.50
+  gdhs_weight: 0.25
+  quality_weight: 0.25
+regime:
+  expected: [risk_on_diffusion, neutral_rotation]
+  forbidden: [systematic_selloff, liquidity_stress]
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives: [next_open, next_close]
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: gdhs.daily
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_close
+  - logical_name: st_flags_pit
+    known_at: T_after_close
+    coverage_universe: csi1000
+    coverage_lookback_calendar_days: 0
+  point_in_time_risks:
+  - gdhs_quarterly_forward_filled
+  - pit_industry_dependency
+evidence:
+  external_project: short_alpha_admission_three_track_refactor_202612
+  external_evidence_id: track_c2_small_cap_pv_gdhs_v2
+  experiment_family: small_cap_multifactor
+  final_experiment_id: small_cap_pv_gdhs_v2
+  trial_census_status: pending
+  research_period: [2021-01-01, 2023-12-31]
+  validation_period: [2024-01-01, 2025-06-30]
+  lockbox_period: [2025-07-01, 2026-12-11]
+expected_defects:
+- gdhs_quarterly_forward_filled
+- pit_industry_dependency
+risk_budget:
+  max_portfolio_weight: 0.15
+  max_single_name_weight: 0.015
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-13 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/small_cap_pv_gdhs_v2.py::build_small_cap_pv_gdhs_v2
+  notes: Track C2 orthogonal small-cap weekly engine superseding legacy small_cap_* and zhihu_gdhs_small_cap variants.

@@ -241,6 +241,8 @@ def daily_pnl(
     has_side = "side" in tradable.columns
     has_stop = "stop_loss_pct" in tradable.columns
     has_trail = "trailing_stop_pct" in tradable.columns
+    has_ma_stop = "ma_stop_window" in tradable.columns
+    ma_cache: dict[tuple[str, int], np.ndarray] = {}
     has_tranche_id = "tranche_id" in tradable.columns
     has_exit_cost = "exit_cost" in tradable.columns
     has_scenario = "scenario_id" in tradable.columns
@@ -296,6 +298,7 @@ def daily_pnl(
 
         stop_loss_pct = float(getattr(order, "stop_loss_pct", 0.0)) if has_stop else 0.0
         trailing_stop_pct = float(getattr(order, "trailing_stop_pct", 0.0)) if has_trail else 0.0
+        ma_stop_window = int(getattr(order, "ma_stop_window", 0)) if has_ma_stop else 0
 
         tranche_id = (
             str(order.tranche_id)
@@ -316,7 +319,17 @@ def daily_pnl(
 
         stop_trigger_date = pd.NaT
         stop_exit_reason = ""
-        if stop_loss_pct > 0.0 or trailing_stop_pct > 0.0:
+        ma_arr: np.ndarray | None = None
+        if ma_stop_window > 0:
+            cache_key = (code, ma_stop_window)
+            ma_arr = ma_cache.get(cache_key)
+            if ma_arr is None:
+                # Strictly causal rolling mean of observed closes up to each session.
+                s_close = pd.Series(raw_close, dtype="float64")
+                ma_arr = s_close.rolling(ma_stop_window, min_periods=ma_stop_window).mean().to_numpy(dtype=np.float64)
+                ma_cache[cache_key] = ma_arr
+
+        if stop_loss_pct > 0.0 or trailing_stop_pct > 0.0 or ma_stop_window > 0:
             adj_nav = 1.0
             favorable_nav = 1.0
             ffill_c = entry_price
@@ -344,6 +357,15 @@ def daily_pnl(
                 stop_triggered = _check_stop_loss(
                     adj_nav, 1.0, favorable_nav, stop_loss_pct, trailing_stop_pct, side,
                 )
+                if not stop_triggered and ma_arr is not None and day_index >= 1 and rc == rc:
+                    ma_val = ma_arr[spos]
+                    if ma_val == ma_val and ma_val > 0.0:
+                        if side == "short":
+                            if rc > ma_val:
+                                stop_triggered = f"ma{ma_stop_window}_stop"
+                        else:
+                            if rc < ma_val:
+                                stop_triggered = f"ma{ma_stop_window}_stop"
                 if stop_triggered:
                     stop_trigger_date = session_dates[spos]
                     first_exit = day_index + 1

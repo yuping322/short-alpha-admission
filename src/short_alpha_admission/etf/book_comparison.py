@@ -236,3 +236,74 @@ def run_book_comparison(book: Path, source: Path, output: Path, start: str, end:
         "funding": "fixed_initial_cash_reserve_without_stock_trades_or_cross_sleeve_transfers",
         "sha256": {path.name: sha256_file(path) for path in sorted(output.iterdir())},
     })
+
+
+def replay_dynamic_cash_sweep(
+    ledger: pd.DataFrame,
+    market: Market,
+    sessions: pd.DatetimeIndex,
+    *,
+    sweep_codes: tuple[str, ...] = ("511880.SH", "511010.SH", "511360.SH"),
+    min_cash_buffer_ratio: float = 0.02,
+    one_way_cost_bps: float = 2.0,
+) -> pd.DataFrame:
+    """Dynamically sweep idle cash from sparse stock sleeves into a liquid reserve ETF.
+
+    Unlike ``replay_book`` (which locks a fixed initial reserve), this routine
+    sweeps excess cash above ``min_cash_buffer_ratio * opening_equity`` each
+    session into the first available reserve ETF in ``sweep_codes`` and redeems
+    only when stock fills need liquidity. All prices and yields are strictly
+    causal (next-open entry/exit, close-to-close carry).
+    """
+    calendar = market.closes.index
+    if sessions.empty or not sessions.isin(calendar).all():
+        raise ValueError("dynamic cash sweep requires valid ETF trading sessions")
+    sweep_code = next(
+        (code for code in sweep_codes if code in market.closes.columns and market.closes[code].reindex(sessions).notna().all()),
+        None,
+    )
+    if sweep_code is None:
+        raise ValueError(f"none of sweep_codes={sweep_codes} has complete close coverage on sessions")
+
+    stock = ledger.reindex(sessions)
+    if stock[LEDGER_FIELDS].isna().any().any():
+        raise ValueError("stock ledger has missing rows for dynamic cash sweep sessions")
+
+    close_s = market.closes[sweep_code].reindex(sessions).astype(float)
+    cost_rate = float(one_way_cost_bps) / 10_000.0
+    etf_nav = 0.0
+    cum_extra_pnl = 0.0
+    prev_close = float(close_s.iloc[0])
+    rows: list[dict[str, object]] = []
+
+    for idx, day in enumerate(sessions):
+        cur_close = float(close_s.iloc[idx])
+        etf_ret = (cur_close / prev_close - 1.0) if (idx > 0 and prev_close > 0.0) else 0.0
+        carry_pnl = etf_nav * etf_ret
+        etf_nav += carry_pnl
+        cum_extra_pnl += carry_pnl
+
+        open_eq = float(stock.at[day, "opening_equity_cny"])
+        raw_cash = float(stock.at[day, "cash_cny"])
+        buffer_cny = max(0.0, open_eq * float(min_cash_buffer_ratio))
+        target_sweep = max(0.0, raw_cash - buffer_cny)
+        trade_delta = target_sweep - etf_nav
+        fee = abs(trade_delta) * cost_rate
+        etf_nav = max(0.0, target_sweep)
+        cum_extra_pnl -= fee
+
+        combined_equity = float(stock.at[day, "equity_cny"]) + cum_extra_pnl
+        rows.append({
+            "trade_date": day,
+            "sweep_code": sweep_code,
+            "stock_equity_cny": float(stock.at[day, "equity_cny"]),
+            "combined_equity_cny": combined_equity,
+            "swept_notional_cny": etf_nav,
+            "sweep_trade_notional_cny": abs(trade_delta),
+            "sweep_carry_pnl_cny": carry_pnl,
+            "sweep_fee_cny": fee,
+            "cum_incremental_pnl_cny": cum_extra_pnl,
+        })
+        prev_close = cur_close
+
+    return pd.DataFrame(rows)

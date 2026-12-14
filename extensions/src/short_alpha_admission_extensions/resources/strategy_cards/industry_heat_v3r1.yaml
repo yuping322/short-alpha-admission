@@ -1,0 +1,73 @@
+schema_version: strategy_card/1.1
+strategy_id: industry_heat_v3r1
+version: v3r1
+display_name: 行业热度扩散窗口 v3r1（进攻占比复合Beta + MA5均线止损）
+status: research
+hypothesis:
+  economic_logic: 保留已验证的行业热度v3严格三条件市场门控（limit_hot + market_ret_20 > 0 + pcr_z20 < 0）和低换手强势选股alpha，将行业Beta升级为0.6*beta_mom5 + 0.4*beta_attack（行业内日内涨幅>=9%进攻股占比），并配套执行层T+1起生效的MA5均线止损以截断超短退潮回撤。
+  expected_edge: 在不放宽稀疏高胜率门控的前提下，更敏锐识别领涨进攻板块并降低退潮期尾部回撤。
+  falsification: 统一T+1成本口径下，v3r1的净夏普或回撤未能改善v3基准。
+signal_definition:
+  beta: industry 0.6*beta_mom5 + 0.4*beta_attack Top5 + limit_hot + CSI1000 20d return > 0 + option PCR z20 < 0
+  alpha: non-limit low daily turnover_rate_f + close_to_high + limit proximity + 0.25*beta_composite
+  selection: top 10 stocks within top 5 industries; signal amount >= 20m CNY
+  side: long
+  hold_days: 3
+  rebalance: daily when gate is open
+  overlay_semantics: none
+parameters:
+  pool: csi1000
+  top_industries: 5
+  top_names: 10
+  hold_days: 3
+  attack_threshold: 0.09
+  mom_weight: 0.60
+  attack_weight: 0.40
+  ma_stop_window: 5
+regime:
+  expected: [limit_hot, industry_momentum, market_trend_positive, pcr_below_recent_mean]
+  forbidden: [retreat, opening_unbuyable, market_trend_negative, pcr_extreme_high]
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives: [next_open, next_close]
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_after_close
+  - logical_name: daily_basic.turnover_rate_f
+    known_at: T_close
+  - logical_name: industry_pit.sw2021_membership_daily
+    known_at: T_close
+  - logical_name: benchmark_csi1000
+    known_at: T_close
+  - logical_name: option_pcr
+    known_at: T_after_close
+  point_in_time_risks: [option_pcr_publish_time, historical_st_flag_coverage]
+evidence:
+  external_project: short_alpha_admission_three_track_refactor_202612
+  external_evidence_id: track_a1_industry_heat_v3r1
+  experiment_family: industry_heat_v3_comprehensive
+  final_experiment_id: industry_heat_v3r1
+  trial_census_status: pending
+  research_period: [2024-01-01, 2025-06-30]
+  validation_period: [2025-07-01, 2026-06-30]
+  lockbox_period: [2026-07-01, 2026-12-11]
+expected_defects: [capacity_small, sparse_selection, cost_sensitive, industry_concentrated, pcr_dependency]
+risk_budget:
+  max_portfolio_weight: 0.15
+  max_single_name_weight: 0.02
+  max_industry_weight: 1.00
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: [pit_failed, no_true_daily_pnl, no_tradability, option_pcr_missing]
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-13 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/industry_heat_enhanced.py::build_industry_heat_v3_plus
+  notes: Track A1 enhanced ultra-short industry heat window strategy with attack-share beta and MA5 stop support.

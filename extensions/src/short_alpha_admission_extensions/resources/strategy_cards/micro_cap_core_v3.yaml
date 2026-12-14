@@ -1,0 +1,82 @@
+schema_version: strategy_card/1.1
+strategy_id: micro_cap_core_v3
+version: v3
+display_name: 微盘核心 v3（统一漏斗 + Rank Buffer 40/60 + 三层防踩踏风控）
+status: research
+hypothesis:
+  economic_logic: 在微盘市值升序主线基础上，统一Fail-Closed基本面与营收漏斗（剔除ST/科创/北交/B股/亏损/低营收/涨停），引入40进60出Rank Buffer降低周频换手，并叠加1/4月日历空仓（2/5月首日幂等入场）、#28微盘急跌熔断（5日冷却）与#37中证1000扩散双EMA半仓风控，保留小微盘弹性同时截断踩踏尾部回撤。
+  expected_edge: 统一T+1成本口径下，相较v1/v2降低换手磨损并显著压低微盘流动性踩踏回撤。
+  falsification: 统一执行与净额调仓口径下，v3在OOS窗口的净夏普或最大回撤未能优于v2。
+signal_definition:
+  beta: micro_cap_size_guarded
+  alpha: negate(circ_mv_cny) | unified_funnel + rank_buffer(40/60) + 3-layer_guards
+  selection: weekly top 40/60 csi1000 (ISO week first session + Feb/May first session re-entry)
+  side: long
+  hold_days: 5
+  rebalance: weekly
+  overlay_semantics: scale
+parameters:
+  pool: csi1000
+  top_n: 40
+  buy_n: 40
+  hold_n: 60
+  hold_days: 5
+  max_price_cny: 50
+  min_amount_20d_cny: 20000000
+  min_listing_calendar_days: 250
+  min_revenue_cny: 200000000
+  max_pe_ttm: 100
+  cash_months: [1, 4]
+regime:
+  expected: [risk_on_diffusion, neutral_rotation]
+  forbidden: [systematic_selloff, liquidity_stress, earnings_audit_months]
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives: [next_open, next_close]
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_close
+  - logical_name: stk_limit
+    known_at: T_close
+  - logical_name: st_flags_pit
+    known_at: T_after_close
+    coverage_universe: csi1000
+    coverage_lookback_calendar_days: 0
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  point_in_time_risks:
+  - csi1000_domain_not_all_a_universe
+  - size_drawdown_regime_sensitive
+evidence:
+  external_project: short_alpha_admission_three_track_refactor_202612
+  external_evidence_id: track_c1_micro_cap_core_v3
+  experiment_family: micro_cap_core
+  final_experiment_id: micro_cap_core_v3
+  trial_census_status: pending
+  research_period: [2021-01-01, 2023-12-31]
+  validation_period: [2024-01-01, 2025-06-30]
+  lockbox_period: [2025-07-01, 2026-12-11]
+expected_defects:
+- csi1000_domain_not_all_a
+- size_drawdown_regime_sensitive
+risk_budget:
+  max_portfolio_weight: 0.15
+  max_single_name_weight: 0.015
+  max_industry_weight: 0.30
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-13 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/micro_cap_core.py::build_micro_cap_core_v3
+  notes: Track C1 primary weekly micro-cap engine superseding micro_cap_core_v1/v2 and legacy micro-cap variants.

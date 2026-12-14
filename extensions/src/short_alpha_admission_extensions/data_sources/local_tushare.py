@@ -563,8 +563,9 @@ class LocalTushareProvider:
             return self._empty("daily_basic"), paths, ["no_rows"]
         frame = self._date_filter(frame, request)
         frame["circ_mv_cny"] = pd.to_numeric(frame.get("circ_mv"), errors="coerce") * 10_000.0
+        frame["total_mv_cny"] = pd.to_numeric(frame.get("total_mv"), errors="coerce") * 10_000.0
         frame["turnover_rate_f_pct"] = pd.to_numeric(frame.get("turnover_rate_f", frame.get("turnover_rate")), errors="coerce")
-        keep = ["stock_code", "trade_date", "pb", "ps", "ps_ttm", "circ_mv_cny", "turnover_rate_f_pct", "pe", "pe_ttm"]
+        keep = ["stock_code", "trade_date", "pb", "ps", "ps_ttm", "circ_mv_cny", "total_mv_cny", "turnover_rate_f_pct", "pe", "pe_ttm"]
         return frame[[column for column in keep if column in frame.columns]].dropna(subset=["trade_date", "stock_code"]), paths, self._missing_issue("daily_basic")
 
     def _moneyflow(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:

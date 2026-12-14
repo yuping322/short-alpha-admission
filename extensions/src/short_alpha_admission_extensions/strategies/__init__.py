@@ -3,7 +3,7 @@
 
 from .e5c import build_e5c, VARIANTS
 from .industry_heat_regime import build_industry_heat_regime
-from .industry_heat_enhanced import build_industry_heat_enhanced, build_industry_heat_v4
+from .industry_heat_enhanced import build_industry_heat_enhanced, build_industry_heat_v3_plus, build_industry_heat_v4
 from .lhb import *
 from .moneyflow import *
 from .pure_small_mv import build_pure_small_mv
@@ -19,7 +19,7 @@ from .small_cap_fusion import build_small_cap_fusion
 from .small_cap_quality_flow_fusion import build_small_cap_quality_flow_fusion
 from .cgo_disposition import build_cgo_disposition
 from .pv_short_cycle import build_pv_short_cycle
-from .micro_cap_core import build_micro_cap_core, build_micro_cap_core_v2
+from .micro_cap_core import build_micro_cap_core, build_micro_cap_core_v2, build_micro_cap_core_v3
 from .s5_top2pct import build_s5_top2pct
 from .limit_up_continuation import build_limit_up_continuation
 from .broken_board_reversal import build_broken_board_reversal
@@ -77,3 +77,4 @@ from .jq_more import (
     build_industry_relative_pb,
     build_piotroski_like,
 )
+from .small_cap_pv_gdhs_v2 import build_small_cap_pv_gdhs_v2

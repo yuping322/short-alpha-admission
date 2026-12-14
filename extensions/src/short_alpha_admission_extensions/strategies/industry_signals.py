@@ -133,3 +133,46 @@ def industry_breadth_ma20(panel: pd.DataFrame, window: int = MA_BREADTH_WINDOW) 
     work["_above"] = above.groupby(work["stock_code"], group_keys=False).shift(1)
     grp = work.dropna(subset=["_above"]).groupby(["trade_date", "industry_l2"], as_index=False)["_above"].mean()
     return grp.rename(columns={"_above": "ind_breadth"})
+
+
+def industry_attack_share(
+    panel: pd.DataFrame,
+    *,
+    threshold: float = 0.09,
+    mode: str = "high",
+) -> pd.DataFrame:
+    """Fraction of industry members surging >= ``threshold`` intraday or at close.
+
+    Parameters
+    ----------
+    panel : pd.DataFrame
+        Daily stock panel containing ``stock_code``, ``trade_date``,
+        ``industry_l2``, ``close``, and ``high`` (plus ``pre_close`` if present).
+    threshold : float
+        Minimum surge ratio over previous close (default 0.09 = +9%).
+    mode : {"high", "close"}
+        ``"high"`` measures intraday peak surge ``high / pre_close - 1 >= threshold``;
+        ``"close"`` measures close-to-close surge ``close / pre_close - 1 >= threshold``.
+
+    Returns
+    -------
+    pd.DataFrame
+        Long frame ``[trade_date, industry_l2, ind_attack_share]``.
+    """
+    if mode not in {"high", "close"}:
+        raise ValueError(f"unsupported industry_attack_share mode: {mode}")
+    work = panel.sort_values(["stock_code", "trade_date"]).copy()
+    if "pre_close" in work.columns:
+        prev_close = pd.to_numeric(work["pre_close"], errors="coerce")
+        fallback_prev = work.groupby("stock_code", group_keys=False)["close"].shift(1)
+        prev_close = prev_close.where(prev_close.gt(0.0), pd.to_numeric(fallback_prev, errors="coerce"))
+    else:
+        prev_close = pd.to_numeric(
+            work.groupby("stock_code", group_keys=False)["close"].shift(1), errors="coerce"
+        )
+    num_col = "high" if (mode == "high" and "high" in work.columns) else "close"
+    num = pd.to_numeric(work[num_col], errors="coerce")
+    surge = (num / prev_close.replace(0.0, np.nan)) - 1.0
+    work["_attack"] = surge.ge(float(threshold)).where(surge.notna(), np.nan).astype(float)
+    grp = work.groupby(["trade_date", "industry_l2"], as_index=False)["_attack"].mean()
+    return grp.rename(columns={"_attack": "ind_attack_share"})

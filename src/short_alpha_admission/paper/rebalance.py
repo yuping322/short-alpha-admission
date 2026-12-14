@@ -129,6 +129,8 @@ def plan_netted_delta_orders(
     block_star_board: bool = False,
     signal_date: pd.Timestamp | str | None = None,
     planned_entry_date: pd.Timestamp | str | None = None,
+    weight_deadband: float = 0.0,
+    unsellable_codes: set[str] | None = None,
 ) -> pd.DataFrame:
     """Build a unified, wash-trade-free netted delta order book across all sleeves.
 
@@ -199,12 +201,44 @@ def plan_netted_delta_orders(
     entry_ts = pd.Timestamp(planned_entry_date) if planned_entry_date is not None else pd.NaT
     cap = float(capital_base_cny)
     lot = max(int(lot_size), 1)
+    deadband = max(0.0, float(weight_deadband))
+    unsellable = {str(c) for c in (unsellable_codes or set())}
+
+    # Deduct locked unsellable holdings from available buy budget so total planned
+    # exposure never exceeds the original target budget (capped at 1.0).
+    locked_codes = {
+        c for c in unsellable
+        if current_map.get(c, 0.0) > 1e-12 and target_map.get(c, 0.0) < current_map.get(c, 0.0) - 1e-12
+    }
+    effective_target_map = dict(target_map)
+    if locked_codes:
+        orig_total_target = min(1.0, sum(target_map.values()))
+        locked_weight = sum(current_map[c] for c in locked_codes)
+        for c in locked_codes:
+            effective_target_map[c] = current_map[c]
+        remaining_budget = max(0.0, orig_total_target - locked_weight)
+        unlocked_target_sum = sum(
+            w for c, w in effective_target_map.items() if c not in locked_codes and w > 0.0
+        )
+        if unlocked_target_sum > remaining_budget + 1e-12 and unlocked_target_sum > 0.0:
+            rescale = remaining_budget / unlocked_target_sum
+            for c in list(effective_target_map):
+                if c not in locked_codes:
+                    effective_target_map[c] = effective_target_map[c] * rescale
 
     rows: list[dict[str, object]] = []
     for code in all_codes:
-        tw = target_map.get(code, 0.0)
+        tw = effective_target_map.get(code, 0.0)
         cw = current_map.get(code, 0.0)
         dw = tw - cw
+        is_locked_unsellable = code in locked_codes
+        in_deadband = (
+            not is_locked_unsellable
+            and deadband > 0.0
+            and tw > 1e-12
+            and cw > 1e-12
+            and abs(dw) < deadband
+        )
         t_notional = tw * cap
         c_notional = cw * cap
         d_notional = dw * cap
@@ -219,23 +253,34 @@ def plan_netted_delta_orders(
                 c_shares = float(current_shares_explicit[code])
             else:
                 c_shares = float(np.floor(c_notional / px / increment) * increment)
-            if tw <= 1e-12 and c_shares > 0:
-                # Full liquidation: sell entire held balance (including any odd lot).
-                d_shares = -c_shares
-            else:
-                raw_delta = t_shares - c_shares
-                d_shares = float(np.sign(raw_delta) * np.floor(abs(raw_delta) / increment) * increment)
-                if 0 < abs(d_shares) < minimum:
-                    d_shares = 0.0
-            if d_shares > 0:
-                action = "BUY"
-            elif d_shares < 0:
-                action = "SELL"
-            elif abs(t_shares - c_shares) > 1e-12 or (c_shares <= 0 and tw > 1e-12):
-                action = "LOT_TOO_SMALL"
-                reason = action
-            else:
+            if is_locked_unsellable:
+                t_shares = c_shares
+                d_shares = 0.0
                 action = "HOLD"
+                reason = "UNSELLABLE_LOCKED"
+            elif in_deadband:
+                t_shares = c_shares
+                d_shares = 0.0
+                action = "HOLD"
+                reason = "WITHIN_DEADBAND"
+            else:
+                if tw <= 1e-12 and c_shares > 0:
+                    # Full liquidation: sell entire held balance (including any odd lot).
+                    d_shares = -c_shares
+                else:
+                    raw_delta = t_shares - c_shares
+                    d_shares = float(np.sign(raw_delta) * np.floor(abs(raw_delta) / increment) * increment)
+                    if 0 < abs(d_shares) < minimum:
+                        d_shares = 0.0
+                if d_shares > 0:
+                    action = "BUY"
+                elif d_shares < 0:
+                    action = "SELL"
+                elif abs(t_shares - c_shares) > 1e-12 or (c_shares <= 0 and tw > 1e-12):
+                    action = "LOT_TOO_SMALL"
+                    reason = action
+                else:
+                    action = "HOLD"
             order_shares = abs(d_shares)
             order_notional = order_shares * px
         else:
@@ -244,9 +289,11 @@ def plan_netted_delta_orders(
             d_shares = np.nan
             order_shares = np.nan
             order_notional = abs(d_notional)
-            if dw > 1e-12:
-                action = reason = "PRICE_MISSING"
-            elif dw < -1e-12:
+            if is_locked_unsellable:
+                action, reason = "HOLD", "UNSELLABLE_LOCKED"
+            elif in_deadband:
+                action, reason = "HOLD", "WITHIN_DEADBAND"
+            elif dw > 1e-12 or dw < -1e-12:
                 action = reason = "PRICE_MISSING"
             else:
                 action = "HOLD"
