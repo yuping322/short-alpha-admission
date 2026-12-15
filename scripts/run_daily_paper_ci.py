@@ -32,6 +32,7 @@ from short_alpha_admission.config.runtime import config_sha256
 from short_alpha_admission.etf.evidence import PNL as ETF_PNL_FILE
 from short_alpha_admission.etf.research import run_research as run_etf_research
 from short_alpha_admission.etf.sources import acquire as acquire_etf_sources
+from short_alpha_admission.infrastructure.files import atomic_write_parquet
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
 from short_alpha_admission.paper.book import release_manifest
 from short_alpha_admission.paper.evidence import session_artifact_issues
@@ -161,10 +162,7 @@ def ensure_trade_calendar_bootstrapped(data_root: Path, *, trade_date: str) -> P
             "%Y-%m-%d"
         ),
     }).dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
-    cal_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cal_path.with_suffix(".parquet.writing")
-    frame.to_parquet(tmp, index=False)
-    os.replace(tmp, cal_path)
+    atomic_write_parquet(frame, cal_path)
     return cal_path
 
 
@@ -265,9 +263,7 @@ def ensure_index_weights_bootstrapped(
                 .sort_values(["snapshot_date", "stock_code"])
                 .reset_index(drop=True)
             )
-            tmp = path.with_suffix(".parquet.writing")
-            combined.to_parquet(tmp, index=False)
-            os.replace(tmp, path)
+            atomic_write_parquet(combined, path)
 
 
 def is_first_trading_day_of_month(trade_date: str, data_root: Path) -> bool:
@@ -605,6 +601,7 @@ def _compute_stock_shadow_pnl(
     *,
     project_root_dir: Path | None = None,
     profile_id: str | None = None,
+    shadow_output_path: Path | None = None,
 ) -> dict[str, dict[str, float]]:
     """Compute virtual T+1 VWAP ex-rights daily & cumulative returns for stock SHADOW sleeves."""
     if data_root is None:
@@ -713,8 +710,11 @@ def _compute_stock_shadow_pnl(
                 "active_days": active_days,
             })
         if rows_to_save:
+            out_path = shadow_output_path or (
+                session_dir.parent.parent / "shadow" / f"shadow_daily_pnl_{trade_date}.parquet"
+            )
             try:
-                pd.DataFrame(rows_to_save).to_parquet(session_dir / "shadow_daily_pnl.parquet", index=False)
+                atomic_write_parquet(pd.DataFrame(rows_to_save), out_path)
             except Exception:
                 pass
         return out
@@ -1264,15 +1264,6 @@ def main(argv: list[str] | None = None) -> int:
         account_execution=True,
         code_revision=os.environ.get("GITHUB_SHA"),
     )
-    if previous_receipts and not committed_session.is_dir() and not (release_path or approval_path):
-        for missing in missed_exchange_sessions(
-            book_dir, trade_date, app.paths.data_root / "tushare" / "trade_cal" / "all.parquet",
-        ):
-            print(f"Recovering verified paper session {missing}")
-            recovered = run_session(trade_date=missing, history_start=effective_history_start, require_data_release=True)
-            if recovered.parent.name != "sessions":
-                raise RuntimeError(f"Paper recovery did not complete for {missing}")
-
     refresh_status = "SKIPPED"
     cold_start = False
     backfill_start = ""
@@ -1342,6 +1333,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if cold_start and backfill_start and not previous_receipts:
         effective_history_start = max(str(runtime.start)[:10], backfill_start)
+
+    if previous_receipts and not committed_session.is_dir() and not (release_path or approval_path):
+        for missing in missed_exchange_sessions(
+            book_dir, trade_date, app.paths.data_root / "tushare" / "trade_cal" / "all.parquet",
+        ):
+            print(f"Recovering verified paper session {missing}")
+            recovered = run_session(
+                trade_date=missing, history_start=effective_history_start, require_data_release=False,
+            )
+            if recovered.parent.name != "sessions":
+                raise RuntimeError(f"Paper recovery did not complete for {missing}")
 
     etf_status = "SKIPPED"
     etf_base_dir = state_root / "etf_defense"
@@ -1413,6 +1415,7 @@ def main(argv: list[str] | None = None) -> int:
     alloc_weights = {item.strategy_id: float(item.allocation) for item in runtime.allocations if item.enabled}
     stock_shadow_pnl = _compute_stock_shadow_pnl(
         session_dir, app.paths.data_root, trade_date, project_root_dir=project, profile_id=args.profile,
+        shadow_output_path=reports_dir / f"shadow_daily_pnl_{trade_date}.parquet",
     )
     report_md = render_daily_report_markdown(
         trade_date=trade_date,

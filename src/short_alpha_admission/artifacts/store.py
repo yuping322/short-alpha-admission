@@ -4,11 +4,12 @@ import hashlib
 import json
 import os
 import subprocess
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from short_alpha_admission.infrastructure.files import sha256_file as _sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_text, sha256_file as _sha256_file
 
 def source_tree_hash(root: Path) -> str:
     """Hash the installed core package, independent of checkout layout."""
@@ -69,10 +70,7 @@ def git_state(root: Path) -> dict[str, Any]:
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.writing")
-    temporary.write_text(json.dumps(payload, indent=2, default=str, sort_keys=True), encoding="utf-8")
-    os.replace(temporary, path)
+    atomic_write_text(path, json.dumps(payload, indent=2, default=str, sort_keys=True))
 
 
 def validate_run_id(run_id: str) -> str:
@@ -94,9 +92,9 @@ def prepare_run(output_root: Path, run_id: str) -> tuple[Path, Path]:
     run_id = validate_run_id(run_id)
     output_root = Path(output_root).expanduser().resolve()
     final = output_root / run_id
-    staging = output_root / ".staging" / run_id
-    if final.exists() or staging.exists():
+    if final.exists():
         raise FileExistsError(f"run already exists: {run_id}")
+    staging = output_root / ".staging" / f"{run_id}.{os.getpid()}.{uuid.uuid4().hex[:12]}"
     staging.mkdir(parents=True, exist_ok=False)
     return staging, final
 

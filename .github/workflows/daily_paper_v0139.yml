@@ -67,7 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
-          if [ ! -f "var/short_alpha_review/paper/${BOOK}/book.json" ]; then
+          if [ ! -f "var/short_alpha_review/paper/${BOOK}/state.json" ] && [ ! -f "var/short_alpha_review/paper/${BOOK}/book_config.json" ]; then
             if gh release view paper-state-v0139 -R "${{ github.repository }}" >/dev/null 2>&1; then
               echo "Cache missed or evicted; restoring ${BOOK} ledger from permanent release paper-state-v0139..."
               gh release download paper-state-v0139 -R "${{ github.repository }}" -p "saa_paper_state_v0139_50w.tar.gz" -D /tmp --clobber || true
@@ -241,7 +241,8 @@ jobs:
           if-no-files-found: ignore
           path: |
             var/daily_reports/
-            var/short_alpha_review/paper/*/book.json
+            var/short_alpha_review/paper/*/state.json
+            var/short_alpha_review/paper/*/book_config.json
             var/short_alpha_review/paper/*/sessions/trade_date=*/paper_report.html
             var/short_alpha_review/paper/*/sessions/trade_date=*/strategy_status.csv
             var/short_alpha_review/paper/*/sessions/trade_date=*/portfolio_targets.parquet
@@ -250,7 +251,5 @@ jobs:
             var/short_alpha_review/paper/*/sessions/trade_date=*/holdings.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/fills.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/daily_pnl.parquet
-            var/short_alpha_review/paper/*/sessions/trade_date=*/shadow_daily_pnl.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/research_signals.parquet
-            var/short_alpha_review/paper/*/sessions/trade_date=*/account.json
             var/short_alpha_review/paper/*/sessions/trade_date=*/manifest.json

@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -141,12 +142,18 @@ def close_book_at_cutover(
         "disposition", "cutover_reason", "successor_book", "cutover_trade_date",
     ]
     orders_path = book / "cancelled_at_cutover.csv"
-    temporary = orders_path.with_suffix(orders_path.suffix + ".writing")
-    with temporary.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
-    os.replace(temporary, orders_path)
+    temporary = orders_path.with_name(f".{orders_path.name}.{os.getpid()}.{uuid.uuid4().hex[:12]}.writing")
+    try:
+        with temporary.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, orders_path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     payload = {
         "schema_version": "paper_book_closure/1.0",
         "status": "CLOSED_AT_CUTOVER",

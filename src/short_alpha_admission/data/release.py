@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import uuid
 import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -180,7 +182,7 @@ def publish_existing_release(root: Path, project_root: Path, profile: RunConfig 
     date_root = release_root / f"trade_date={date}"
     namespace = f"config={identity_sha256}" if is_python_config else f"profile={identity_sha256}"
     final = date_root / namespace
-    staging = release_root / ".staging" / f"trade_date={date}" / namespace
+    staging = release_root / ".staging" / f"trade_date={date}" / f"{namespace}.{os.getpid()}.{uuid.uuid4().hex[:12]}"
     health_csv = health.to_csv(index=False)
     health_sha256 = _text_sha256(health_csv)
     read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
@@ -221,49 +223,51 @@ def publish_existing_release(root: Path, project_root: Path, profile: RunConfig 
             final.rename(recovery)
         else:
             raise FileExistsError(f"release already exists with another status: {final}")
-    if staging.exists():
-        raise FileExistsError(f"release staging already exists: {staging}")
-    staging.mkdir(parents=True)
-    (staging / "source_status.csv").write_text(health_csv, encoding="utf-8")
-    coverage = pd.DataFrame(snapshot.get("coverage", []))
-    coverage.to_csv(staging / "coverage.csv", index=False)
-    # The release is a content lock, not merely a timestamp.  Paper sessions
-    # record this exact manifest and can reject a changed shared cache.
-    write_json(staging / "read_set_manifest.json", {
-        "schema_version": "data_release_read_set/1.0", "trade_date": date,
-        "source_files": read_set,
-        "read_set_sha256": read_set_sha256,
-    })
-    manifest = {
-        "schema_version": "data_release/2.0" if is_python_config else "data_release/1.2",
-        "status": status,
-        "trade_date": date,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "config_id": config_id,
-        "config_schema_version": "runtime_config/2.0" if is_python_config else config.schema_version,
-        "config_sha256": identity_sha256,
-        "resolved_config": config_payload(config) if is_python_config else None,
-        "profile_path": None if is_python_config else str(Path(profile).resolve()),
-        "profile_sha256": None if is_python_config else identity_sha256,
-        "provider_snapshot": snapshot,
-        "source_status_sha256": health_sha256,
-        "source_count": int(len(health)),
-        "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
-        "read_set_sha256": read_set_sha256,
-        "read_set_file": "read_set_manifest.json",
-        "preflight_status": preflight_status,
-        # A data release is evidence for Preflight, not a strategy Run or a
-        # Review.  Later stages therefore remain absent regardless of whether
-        # the release itself is ready.
-        "run_status": None,
-        "review_decision": None,
-        "overall_status": derive_overall_status(preflight_status, None, None),
-    }
-    validate_stage_state(
-        manifest["preflight_status"], manifest["run_status"], manifest["review_decision"],
-        allow_in_progress=True,
-    )
-    write_json(staging / "manifest.json", manifest)
-    final.parent.mkdir(parents=True, exist_ok=True)
-    os.replace(staging, final)
+    staging.mkdir(parents=True, exist_ok=False)
+    try:
+        (staging / "source_status.csv").write_text(health_csv, encoding="utf-8")
+        coverage = pd.DataFrame(snapshot.get("coverage", []))
+        coverage.to_csv(staging / "coverage.csv", index=False)
+        # The release is a content lock, not merely a timestamp.  Paper sessions
+        # record this exact manifest and can reject a changed shared cache.
+        write_json(staging / "read_set_manifest.json", {
+            "schema_version": "data_release_read_set/1.0", "trade_date": date,
+            "source_files": read_set,
+            "read_set_sha256": read_set_sha256,
+        })
+        manifest = {
+            "schema_version": "data_release/2.0" if is_python_config else "data_release/1.2",
+            "status": status,
+            "trade_date": date,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "config_id": config_id,
+            "config_schema_version": "runtime_config/2.0" if is_python_config else config.schema_version,
+            "config_sha256": identity_sha256,
+            "resolved_config": config_payload(config) if is_python_config else None,
+            "profile_path": None if is_python_config else str(Path(profile).resolve()),
+            "profile_sha256": None if is_python_config else identity_sha256,
+            "provider_snapshot": snapshot,
+            "source_status_sha256": health_sha256,
+            "source_count": int(len(health)),
+            "blocked_count": int(health.status.eq("BLOCK").sum()) if not health.empty else 0,
+            "read_set_sha256": read_set_sha256,
+            "read_set_file": "read_set_manifest.json",
+            "preflight_status": preflight_status,
+            # A data release is evidence for Preflight, not a strategy Run or a
+            # Review.  Later stages therefore remain absent regardless of whether
+            # the release itself is ready.
+            "run_status": None,
+            "review_decision": None,
+            "overall_status": derive_overall_status(preflight_status, None, None),
+        }
+        validate_stage_state(
+            manifest["preflight_status"], manifest["run_status"], manifest["review_decision"],
+            allow_in_progress=True,
+        )
+        write_json(staging / "manifest.json", manifest)
+        final.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staging, final)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return final

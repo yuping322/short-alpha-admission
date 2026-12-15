@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import uuid
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ import pandas as pd
 
 from short_alpha_admission.infrastructure.files import sha256_file
 
+from short_alpha_admission.infrastructure.files import atomic_write_text
 from .publish import commit_staged_publications
 from .sources import DailySource, fetched_at_utc
 from .receipts import append_receipt, receipt_file_lock
@@ -64,9 +64,7 @@ class DailyRefresh:
 
     @staticmethod
     def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:
-        temporary = path.with_suffix(path.suffix + ".writing")
-        temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        os.replace(temporary, path)
+        atomic_write_text(path, json.dumps(payload, indent=2, default=str))
 
     def run(self, trade_date: str, *, datasets: tuple[str, ...] = CORE_DATASETS, publish: bool = True) -> RefreshResult:
         date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
