@@ -3,7 +3,7 @@ from __future__ import annotations
 from importlib.metadata import EntryPoint
 from typing import Callable
 
-from .discovery import load
+from .discovery import discover, load
 
 
 BUILTIN_COMMANDS = {
@@ -22,6 +22,10 @@ def command_entry_points() -> dict[str, EntryPoint]:
         name: EntryPoint(name=name, value=value, group=COMMAND_GROUP)
         for name, value in BUILTIN_COMMANDS.items()
     }
+    for entry in discover(COMMAND_GROUP):
+        if entry.name in entries:
+            raise RuntimeError(f"CLI command plugin cannot shadow existing command: {entry.name}")
+        entries[entry.name] = entry
     return entries
 
 

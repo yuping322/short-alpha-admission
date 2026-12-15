@@ -65,6 +65,11 @@ def export_strategy_runtime_context(
     as_of_iso = _validate_iso_tz(as_of, "as_of")
     known_at_iso = _validate_iso_tz(known_at, "known_at")
     valid_until_iso = _validate_iso_tz(valid_until, "valid_until") if valid_until is not None else None
+    if valid_until_iso is not None:
+        as_of_dt = datetime.fromisoformat(as_of_iso[:-1] + "+00:00" if as_of_iso.endswith("Z") else as_of_iso)
+        until_dt = datetime.fromisoformat(valid_until_iso[:-1] + "+00:00" if valid_until_iso.endswith("Z") else valid_until_iso)
+        if until_dt < as_of_dt:
+            raise ValueError("valid_until must not precede as_of")
 
     ordered_ids = sorted({str(sid).strip() for sid in strategy_ids if str(sid).strip()})
     if not ordered_ids:
@@ -85,7 +90,9 @@ def export_strategy_runtime_context(
 
     plan = _load_activation_plan(activation_plan)
     activation_map: dict[str, tuple[float, list[str]]] = {}
-    if not plan.empty and "strategy_id" in plan.columns:
+    if not plan.empty and "strategy_id" not in plan.columns:
+        raise ValueError("activation_plan is missing required 'strategy_id' column")
+    if not plan.empty:
         if "trade_date" in plan.columns:
             plan = plan.sort_values("trade_date")
         for row in plan.to_dict("records"):

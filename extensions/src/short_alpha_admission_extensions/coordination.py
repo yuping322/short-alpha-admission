@@ -57,4 +57,6 @@ def coordinate_signals(
     return result, []
 
 
+coordinate_signals.plugin_api_version = "1"  # type: ignore[attr-defined]
+
 __all__ = ["coordinate_signals"]

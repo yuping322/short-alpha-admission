@@ -102,6 +102,8 @@ def ensure_python_book(
             strategy_ids=roster, require_forward=True,
             activation_policy=activation_policy,
             portfolio_release_path=portfolio_release_path,
+            portfolio_approval_path=portfolio_approval_path,
+            as_of=trade_date,
         )
         if str(existing.get("history_start") or "")[:10] != str(runtime.start)[:10]:
             raise RuntimeError("paper history_start changed after book freeze; start a new book")
@@ -121,6 +123,8 @@ def ensure_python_book(
         execution_contract=contract, activation_policy=activation_policy,
         activation_policy_id=app.daily.activation_policy,
         portfolio_release_path=portfolio_release_path,
+        portfolio_approval_path=portfolio_approval_path,
+        as_of=trade_date,
         supersedes_book=predecessor,
     )
     if cutover and book_id == app.daily.portfolio_book:

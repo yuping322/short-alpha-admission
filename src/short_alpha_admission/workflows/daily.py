@@ -94,6 +94,14 @@ def portfolio_session_check(session: Path, app: AppConfig) -> dict[str, object]:
     errors = []
     if manifest.get("status") != "COMPLETE":
         errors.append(f"session_status:{manifest.get('status')}")
+    if (
+        manifest.get("book_kind") == "FORWARD"
+        and manifest.get("runtime_config_id") == app.daily.portfolio_profile
+    ):
+        if not isinstance(manifest.get("portfolio_release"), dict) or not manifest.get("portfolio_release"):
+            errors.append("missing_portfolio_release")
+        if not isinstance(manifest.get("portfolio_approval"), dict) or not manifest.get("portfolio_approval"):
+            errors.append("missing_portfolio_approval")
     fills = pd.read_parquet(session / "fills.parquet")
     if not fills.empty:
         req_series = (
@@ -124,6 +132,15 @@ def portfolio_session_check(session: Path, app: AppConfig) -> dict[str, object]:
             errors.append(f"portfolio_lot_too_small_ratio:{lot_ratio:.6f}")
     else:
         fill_ratio, lot_ratio = None, 0.0
+        if session.name.startswith("trade_date="):
+            prior_sessions = sorted(
+                cand for cand in session.parent.glob("trade_date=*")
+                if cand.is_dir() and cand.name < session.name
+            )
+            if prior_sessions:
+                prior_planned = prior_sessions[-1] / "planned_orders.parquet"
+                if prior_planned.is_file() and not pd.read_parquet(prior_planned).empty:
+                    errors.append("empty_fills_with_prior_planned_orders")
     return {
         "status": "PASS" if not errors else "BLOCK", "errors": errors,
         "portfolio_fill_ratio": fill_ratio,

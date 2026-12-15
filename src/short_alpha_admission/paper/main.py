@@ -1099,8 +1099,8 @@ def run_paper_daily(
         if portfolio_release is None:
             raise ValueError("Portfolio approval requires a Portfolio Release")
         portfolio_approval = load_portfolio_approval(portfolio_approval_path, portfolio_release)
-    if book_kind.upper() == "FORWARD" and portfolio_release is not None and portfolio_approval is None:
-        raise RuntimeError("FORWARD Portfolio Release execution requires a human approval receipt")
+    if portfolio_release is not None and portfolio_approval is None:
+        raise RuntimeError("Portfolio Release execution requires a human approval receipt")
     provider = local_provider_from_config(root, project_root, config.data)
     date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
     root_out = output_root / run_id
@@ -1111,6 +1111,8 @@ def run_paper_daily(
         strategy_ids=frozen_roster_ids, require_forward=book_kind.upper() == "FORWARD",
         activation_policy_path=activation_policy_path, activation_policy=activation_policy,
         portfolio_release_path=portfolio_release_path,
+        portfolio_approval_path=portfolio_approval_path,
+        as_of=date,
     )
     # Do this before state repair, pending settlement, NAV chaining, or
     # rollups.  No prior session may influence a new day until its complete

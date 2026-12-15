@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,6 +19,46 @@ from short_alpha_admission.infrastructure.files import sha256_file
 _ACCEPTED_STATUSES = {
     "OPTIMAL", "OPTIMAL_INACCURATE", "SOFT_RELAXED", "ANCHOR_FALLBACK", "CASH_FALLBACK",
 }
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _parse_strict_iso_date(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Portfolio Release validity dates are invalid: {field}")
+    text = value.strip()
+    if len(text) == 10:
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError as exc:
+            raise ValueError(f"Portfolio Release validity dates are invalid: {field}") from exc
+    normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        return datetime.fromisoformat(normalized).date().isoformat()
+    except ValueError as exc:
+        raise ValueError(f"Portfolio Release validity dates are invalid: {field}") from exc
+
+
+def _canonical_strategy_budget_sha256(
+    *,
+    policy_sha256: str,
+    valid_from: str,
+    valid_until: str | None,
+    allocations: list[dict[str, Any]],
+    cash_weight: float,
+) -> str:
+    canonical = json.dumps(
+        {
+            "decision_level": "STRATEGY_BUDGET",
+            "policy_sha256": policy_sha256,
+            "valid_from": valid_from,
+            "valid_until": valid_until,
+            "allocations": allocations,
+            "cash_weight": cash_weight,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -62,9 +103,10 @@ def build_strategy_budget_release(
     """
     if status not in _ACCEPTED_STATUSES:
         raise ValueError(f"unsupported release status: {status}")
-    date.fromisoformat(str(valid_from)[:10])
-    if valid_until is not None:
-        date.fromisoformat(str(valid_until)[:10])
+    valid_from_norm = _parse_strict_iso_date(valid_from, "valid_from")
+    valid_until_norm = _parse_strict_iso_date(valid_until, "valid_until") if valid_until is not None else None
+    if valid_until_norm is not None and valid_until_norm < valid_from_norm:
+        raise ValueError("Portfolio Release valid_until must not precede valid_from")
 
     ver_map = versions or {}
     rows: list[dict[str, Any]] = []
@@ -92,19 +134,13 @@ def build_strategy_budget_release(
     cash_weight = round(max(0.0, 1.0 - total), 6)
 
     policy_sha = hashlib.sha256(str(policy_id).encode("utf-8")).hexdigest()
-    canonical = json.dumps(
-        {
-            "decision_level": "STRATEGY_BUDGET",
-            "policy_sha256": policy_sha,
-            "valid_from": str(valid_from)[:10],
-            "valid_until": str(valid_until)[:10] if valid_until else None,
-            "allocations": rows,
-            "cash_weight": cash_weight,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
+    decision_sha = _canonical_strategy_budget_sha256(
+        policy_sha256=policy_sha,
+        valid_from=valid_from_norm,
+        valid_until=valid_until_norm,
+        allocations=rows,
+        cash_weight=cash_weight,
     )
-    decision_sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     payload: dict[str, Any] = {
         "schema_version": "portfolio_release/1.0",
         "portfolio_release_id": f"pr-{decision_sha[:20]}",
@@ -112,7 +148,7 @@ def build_strategy_budget_release(
         "policy_sha256": policy_sha,
         "decision_level": "STRATEGY_BUDGET",
         "status": status,
-        "valid_from": str(valid_from)[:10],
+        "valid_from": valid_from_norm,
         "cash_weight": cash_weight,
         "allocations": rows,
         "audit": {
@@ -121,8 +157,8 @@ def build_strategy_budget_release(
             "total_allocation": total,
         },
     }
-    if valid_until is not None:
-        payload["valid_until"] = str(valid_until)[:10]
+    if valid_until_norm is not None:
+        payload["valid_until"] = valid_until_norm
     return payload
 
 
@@ -148,7 +184,9 @@ def build_portfolio_approval(
     }
 
 
-def load_portfolio_release(path: Path, *, as_of: str | None = None) -> PortfolioRelease:
+def load_portfolio_release(
+    path: Path, *, as_of: str | None = None, verify_decision_sha: bool = False,
+) -> PortfolioRelease:
     path = path.expanduser().resolve()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -168,18 +206,19 @@ def load_portfolio_release(path: Path, *, as_of: str | None = None) -> Portfolio
     release_id = str(raw.get("portfolio_release_id") or "")
     decision_sha = str(raw.get("decision_sha256") or "")
     policy_sha = str(raw.get("policy_sha256") or "")
-    if release_id != f"pr-{decision_sha[:20]}" or len(decision_sha) != 64 or len(policy_sha) != 64:
+    if (
+        release_id != f"pr-{decision_sha[:20]}"
+        or not _HEX64_RE.fullmatch(decision_sha)
+        or not _HEX64_RE.fullmatch(policy_sha)
+    ):
         raise ValueError("Portfolio Release identity/hash fields are invalid")
-    valid_from = str(raw.get("valid_from") or "")[:10]
-    valid_until = str(raw.get("valid_until"))[:10] if raw.get("valid_until") else None
-    try:
-        date.fromisoformat(valid_from)
-        if valid_until:
-            date.fromisoformat(valid_until)
-    except ValueError as exc:
-        raise ValueError("Portfolio Release validity dates are invalid") from exc
+    valid_from = _parse_strict_iso_date(raw.get("valid_from"), "valid_from")
+    raw_until = raw.get("valid_until")
+    valid_until = _parse_strict_iso_date(raw_until, "valid_until") if raw_until is not None else None
+    if valid_until is not None and valid_until < valid_from:
+        raise ValueError("Portfolio Release valid_until must not precede valid_from")
     if as_of:
-        current = date.fromisoformat(str(as_of)[:10])
+        current = date.fromisoformat(_parse_strict_iso_date(str(as_of), "as_of"))
         if current < date.fromisoformat(valid_from) or (valid_until and current > date.fromisoformat(valid_until)):
             raise ValueError(f"Portfolio Release is not valid on {current}")
     rows = raw.get("allocations")
@@ -192,20 +231,40 @@ def load_portfolio_release(path: Path, *, as_of: str | None = None) -> Portfolio
         if not isinstance(item, dict):
             raise ValueError("Portfolio Release allocation row must be an object")
         sid = str(item.get("strategy_id") or "")
-        weight = float(item.get("allocation", float("nan")))
+        raw_weight = item.get("allocation", float("nan"))
+        if isinstance(raw_weight, bool):
+            raise ValueError(f"invalid Portfolio Release allocation row: {sid or '<missing>'}")
+        weight = float(raw_weight)
         if not sid or sid in seen or not math.isfinite(weight) or weight < 0:
             raise ValueError(f"invalid Portfolio Release allocation row: {sid or '<missing>'}")
-        selected = bool(item.get("selected", False))
+        raw_selected = item.get("selected", False)
+        if not isinstance(raw_selected, bool):
+            raise ValueError(f"Portfolio Release selected flag must be boolean: {sid}")
+        selected = raw_selected
         if selected != (weight > 1e-9):
             raise ValueError(f"Portfolio Release selected flag disagrees with allocation: {sid}")
         seen.add(sid)
         total += weight
         normalized.append(dict(item))
-    cash = float(raw.get("cash_weight", float("nan")))
+    raw_cash = raw.get("cash_weight", float("nan"))
+    if isinstance(raw_cash, bool):
+        raise ValueError("Portfolio Release allocations and cash must sum to one")
+    cash = float(raw_cash)
     if not math.isfinite(cash) or cash < -1e-9 or abs(total + cash - 1.0) > 1e-6:
         raise ValueError("Portfolio Release allocations and cash must sum to one")
-    if abs(float(audit.get("total_allocation", total)) - total) > 1e-6:
+    raw_audit_total = audit.get("total_allocation", total)
+    if isinstance(raw_audit_total, bool) or abs(float(raw_audit_total) - total) > 1e-6:
         raise ValueError("Portfolio Release audit total does not match allocations")
+    if verify_decision_sha:
+        expected_sha = _canonical_strategy_budget_sha256(
+            policy_sha256=policy_sha,
+            valid_from=valid_from,
+            valid_until=valid_until,
+            allocations=normalized,
+            cash_weight=cash,
+        )
+        if expected_sha != decision_sha:
+            raise ValueError("Portfolio Release decision_sha256 does not match canonical payload")
     return PortfolioRelease(
         path=path,
         file_sha256=sha256_file(path),
@@ -271,4 +330,8 @@ def load_portfolio_approval(path: Path, release: PortfolioRelease) -> PortfolioA
     approved_at = str(raw.get("approved_at") or "").strip()
     if not approved_by or not approved_at:
         raise ValueError("Portfolio Release approval requires approved_by and approved_at")
+    try:
+        datetime.fromisoformat(approved_at[:-1] + "+00:00" if approved_at.endswith("Z") else approved_at)
+    except ValueError as exc:
+        raise ValueError("Portfolio Release approval approved_at is not valid ISO-8601") from exc
     return PortfolioApproval(path, sha256_file(path), approved_by, approved_at, raw)

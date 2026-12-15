@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from .discovery import discover, load
+from .discovery import CORE_PLUGIN_API_VERSION, PluginCompatibilityError, discover, load
 
 
 def coordinate_signals(
@@ -19,7 +19,14 @@ def coordinate_signals(
         raise RuntimeError("multiple coordination extensions are installed")
     coordinator = load(entries[0])
     if callable(coordinator) and not hasattr(coordinator, "coordinate_signals"):
-        coordinator = coordinator()
+        if getattr(coordinator, "__name__", "") != "coordinate_signals":
+            coordinator = coordinator()
+    api_version = getattr(coordinator, "plugin_api_version", None)
+    if str(api_version) != CORE_PLUGIN_API_VERSION:
+        raise PluginCompatibilityError(
+            f"coordination plugin {entries[0].value} uses plugin_api_version={api_version!r}, "
+            f"expected {CORE_PLUGIN_API_VERSION!r}"
+        )
     function: Callable[..., tuple[dict[str, Any], list[dict[str, str]]]] = getattr(
         coordinator, "coordinate_signals", coordinator,
     )

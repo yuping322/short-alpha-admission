@@ -184,6 +184,8 @@ def init_book(
     activation_policy: dict | None = None,
     activation_policy_id: str | None = None,
     portfolio_release_path: Path | None = None,
+    portfolio_approval_path: Path | None = None,
+    as_of: str | None = None,
     supersedes_book: Path | None = None,
 ) -> dict:
     kind = book_kind.upper()
@@ -215,8 +217,15 @@ def init_book(
         raise FileNotFoundError(portfolio_release_path)
     portfolio_contract = None
     if portfolio_release_path:
-        from short_alpha_admission.contracts.portfolio_release import load_portfolio_release
-        release = load_portfolio_release(portfolio_release_path)
+        from short_alpha_admission.contracts.portfolio_release import (
+            load_portfolio_approval,
+            load_portfolio_release,
+        )
+        release = load_portfolio_release(portfolio_release_path, as_of=as_of or first_eligible_trade_date)
+        if portfolio_approval_path is not None:
+            load_portfolio_approval(portfolio_approval_path, release)
+        elif kind == "FORWARD":
+            raise RuntimeError("FORWARD Portfolio Release requires a human approval receipt")
         portfolio_contract = {
             "decision_level": release.decision_level,
             "policy_sha256": release.policy_sha256,
@@ -285,6 +294,8 @@ def require_book(
     activation_policy_path: Path | None = None,
     activation_policy: dict | None = None,
     portfolio_release_path: Path | None = None,
+    portfolio_approval_path: Path | None = None,
+    as_of: str | None = None,
 ) -> dict:
     closure = read_book_closure(book)
     if closure.get("status") == "CLOSED_AT_CUTOVER":
@@ -329,8 +340,15 @@ def require_book(
             raise RuntimeError("activation policy changed after book freeze; start a new book")
     expected_portfolio = payload.get("portfolio_release_contract")
     if portfolio_release_path:
-        from short_alpha_admission.contracts.portfolio_release import load_portfolio_release
-        release = load_portfolio_release(portfolio_release_path)
+        from short_alpha_admission.contracts.portfolio_release import (
+            load_portfolio_approval,
+            load_portfolio_release,
+        )
+        release = load_portfolio_release(portfolio_release_path, as_of=as_of)
+        if portfolio_approval_path is not None:
+            load_portfolio_approval(portfolio_approval_path, release)
+        elif require_forward:
+            raise RuntimeError("FORWARD Portfolio Release requires a human approval receipt")
         actual_portfolio = {
             "decision_level": release.decision_level,
             "policy_sha256": release.policy_sha256,

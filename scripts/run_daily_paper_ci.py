@@ -1364,7 +1364,11 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(f"Invalid committed session for {args.book} {trade_date}")
         if session_artifact_issues(session_dir, manifest, require_forward_context=book_kind == "FORWARD"):
             raise RuntimeError(f"Committed session evidence failed integrity checks for {args.book} {trade_date}")
-    elif release_path and approval_path and release_path.is_file() and approval_path.is_file():
+    elif release_path is not None or approval_path is not None:
+        if not (release_path and approval_path and release_path.is_file() and approval_path.is_file()):
+            raise RuntimeError(
+                "Portfolio Release execution requires both existing --portfolio-release and --portfolio-approval files"
+            )
         book_kind = "FORWARD"
         ensure_python_book(
             project_root=project,

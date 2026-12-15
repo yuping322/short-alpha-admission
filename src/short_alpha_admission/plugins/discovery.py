@@ -87,7 +87,8 @@ def plugin_metadata(entry_point: EntryPoint, catalog: Any) -> dict[str, str]:
         source = Path(module.__file__) if getattr(module, "__file__", None) else None
         if source and source.is_file():
             digest = hashlib.sha256()
-            files = sorted(source.parent.rglob("*.py")) if source.name == "__init__.py" else [source]
+            is_package = source.name == "__init__.py" or (source.parent / "__init__.py").is_file()
+            files = sorted(source.parent.rglob("*.py")) if is_package else [source]
             for path in files:
                 digest.update(str(path.relative_to(source.parent)).encode())
                 digest.update(path.read_bytes())
