@@ -76,20 +76,49 @@ def daily_lock(path: Path):
         descriptor.close()
 
 
-def retry(operation: Callable[[], object], app: AppConfig) -> object:
+def retry(
+    operation: Callable[[], object],
+    app: AppConfig,
+    *,
+    timeout_seconds: float | None = None,
+) -> object:
     last: Exception | None = None
+    deadline = (time.monotonic() + float(timeout_seconds)) if timeout_seconds is not None else None
     for attempt in range(1, app.retry.max_attempts + 1):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError(f"operation exceeded retry timeout ({timeout_seconds}s)") from last
         try:
-            return operation()
+            result = operation()
+            if deadline is not None and time.monotonic() > deadline:
+                raise TimeoutError(f"operation exceeded retry timeout ({timeout_seconds}s)")
+            return result
+        except TimeoutError:
+            raise
         except Exception as exc:
             last = exc
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError(f"operation exceeded retry timeout ({timeout_seconds}s)") from exc
             if attempt < app.retry.max_attempts and app.retry.delay_seconds:
-                time.sleep(app.retry.delay_seconds)
+                remaining = (deadline - time.monotonic()) if deadline is not None else app.retry.delay_seconds
+                if deadline is not None and remaining <= 0:
+                    raise TimeoutError(f"operation exceeded retry timeout ({timeout_seconds}s)") from exc
+                time.sleep(min(app.retry.delay_seconds, remaining))
     assert last is not None
     raise last
 
 
 def portfolio_session_check(session: Path, app: AppConfig) -> dict[str, object]:
+    book_cfg_path = session.parent.parent / "book_config.json"
+    if book_cfg_path.is_file():
+        book_cfg = json.loads(book_cfg_path.read_text(encoding="utf-8"))
+        frozen = book_cfg.get("execution_contract") or {}
+        if "min_active_fill_ratio" in frozen and frozen["min_active_fill_ratio"] != app.paper.min_active_fill_ratio:
+            raise RuntimeError("paper execution contract changed after book freeze; start a new book")
+        if (
+            "max_active_lot_too_small_ratio" in frozen
+            and frozen["max_active_lot_too_small_ratio"] != app.paper.max_active_lot_too_small_ratio
+        ):
+            raise RuntimeError("paper execution contract changed after book freeze; start a new book")
     manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
     errors = []
     if manifest.get("status") != "COMPLETE":
@@ -256,11 +285,15 @@ def run_one_day(
             })
         if status == "COMPLETE":
             try:
-                refreshed = retry(lambda: run_refresh(
-                    date=trade_date,
-                    profile_ids=[app.daily.portfolio_profile],
-                    app=app,
-                ), app)
+                refreshed = retry(
+                    lambda: run_refresh(
+                        date=trade_date,
+                        profile_ids=[app.daily.portfolio_profile],
+                        app=app,
+                    ),
+                    app,
+                    timeout_seconds=app.retry.refresh_timeout_seconds,
+                )
                 stages.append({"stage": "data_refresh", **refreshed})
                 if refreshed.get("status") != "COMPLETE":
                     status = "BLOCKED"

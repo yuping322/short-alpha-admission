@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, get_args, get_origin, get_type_hints
@@ -189,6 +190,27 @@ def validate_app_config(config: AppConfig) -> None:
         raise ValueError("retry timeouts must be positive")
     if config.refresh.min_free_gib < 0:
         raise ValueError("refresh.min_free_gib must be non-negative")
+    if not math.isfinite(config.refresh.sleep_seconds) or config.refresh.sleep_seconds < 0:
+        raise ValueError("refresh.sleep_seconds must be finite and non-negative")
+    if config.refresh.max_stocks is not None and config.refresh.max_stocks < 1:
+        raise ValueError("refresh.max_stocks must be positive")
+    if config.refresh.backfill_start is not None:
+        date.fromisoformat(str(config.refresh.backfill_start))
+    if not math.isfinite(config.paper.paper_slippage_bps) or config.paper.paper_slippage_bps < 0:
+        raise ValueError("paper.paper_slippage_bps must be finite and non-negative")
+    if not math.isfinite(config.paper.min_active_fill_ratio) or not 0.0 <= config.paper.min_active_fill_ratio <= 1.0:
+        raise ValueError("paper.min_active_fill_ratio must be in [0, 1]")
+    if (
+        not math.isfinite(config.paper.max_active_lot_too_small_ratio)
+        or not 0.0 <= config.paper.max_active_lot_too_small_ratio <= 1.0
+    ):
+        raise ValueError("paper.max_active_lot_too_small_ratio must be in [0, 1]")
+    if config.paper.history_days < 1:
+        raise ValueError("paper.history_days must be positive")
+    if str(config.paper.book_kind).upper() not in {"FORWARD", "REHEARSAL"}:
+        raise ValueError(f"unsupported paper.book_kind: {config.paper.book_kind}")
+    if config.paper.max_daily_zero_signal_streak < 0:
+        raise ValueError("paper.max_daily_zero_signal_streak must be non-negative")
     if not 1 <= config.review.port <= 65535:
         raise ValueError("review.port must be in [1, 65535]")
     for field_name in ("portfolio_profile", "portfolio_book", "activation_policy"):
@@ -223,8 +245,8 @@ def resolved_trade_date(requested: str | None, data_root: Path | None = None) ->
                 eligible = dates[dates.dt.date <= date.today()]
                 if not eligible.empty:
                     return eligible.max().date().isoformat()
-            except Exception:
-                pass
+            except Exception as exc:
+                raise RuntimeError(f"failed to read trade calendar {calendar}: {exc}") from exc
     return date.today().isoformat()
 
 

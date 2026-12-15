@@ -458,8 +458,15 @@ def config_payload(config: RunConfig) -> dict[str, Any]:
 
 
 def config_sha256(config: RunConfig) -> str:
+    payload = config_payload(config)
+    payload.pop("output_root", None)
+    data = payload.get("data")
+    if isinstance(data, dict):
+        data = dict(data)
+        data.pop("root", None)
+        payload["data"] = data
     serialized = json.dumps(
-        config_payload(config), ensure_ascii=False, sort_keys=True,
+        payload, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
     )
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
@@ -559,6 +566,17 @@ def validate_config(config: RunConfig) -> None:
         for s in config.scenarios
     ):
         raise ValueError("minimum amount must be finite and non-negative")
+    if any(
+        not math.isfinite(s.min_commission_cny) or s.min_commission_cny < 0
+        for s in config.scenarios
+    ):
+        raise ValueError("min_commission_cny must be finite and non-negative")
+    for notional_name, notional_val in (
+        ("min_position_notional_cny", config.portfolio_risk.min_position_notional_cny),
+        ("min_order_notional_cny", config.portfolio_risk.min_order_notional_cny),
+    ):
+        if notional_val is not None and (not math.isfinite(notional_val) or notional_val < 0):
+            raise ValueError(f"{notional_name} must be finite and non-negative")
     if any(
         not math.isfinite(s.max_open_gap) or s.max_open_gap < 0 or s.max_open_gap >= 1
         for s in config.scenarios

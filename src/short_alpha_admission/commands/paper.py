@@ -75,7 +75,12 @@ def main(argv: list[str] | None = None) -> int:
         result = book_status(book)
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return 0 if str(result["status"]).startswith("READY") else 2
-    if not (book / "book_config.json").is_file():
+    effective_book_kind = app.paper.book_kind.upper() if action == "replay" else "FORWARD"
+    effective_history_start = None
+    if action == "replay":
+        from datetime import date as _date, timedelta
+        effective_history_start = (_date.fromisoformat(date) - timedelta(days=app.paper.history_days)).isoformat()
+    if effective_book_kind == "FORWARD" and not (book / "book_config.json").is_file():
         raise RuntimeError(
             f"paper book is not initialized: {book}; use --set paper.action=cutover"
         )
@@ -84,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         book_id=book_id, trade_date=date, activation_policy=activation,
         portfolio_release_path=release_path,
         portfolio_approval_path=approval_path,
+        book_kind=effective_book_kind,
+        history_start=effective_history_start,
     )
     print(session)
     return _session_exit_code(session)

@@ -86,8 +86,8 @@ def validate_signals(df: pd.DataFrame) -> None:
     if (decision_at.dt.date != signal_dates.dt.date).any():
         raise ValueError("decision_at must be on the signal date")
     side = df["side"].astype(str).str.lower()
-    if not side.isin({"long", "short"}).all():
-        raise ValueError("side must be long or short")
+    if not side.isin({"long", "flat"}).all():
+        raise ValueError("side must be long or flat")
     if not df["entry_model"].astype(str).isin({"next_open", "next_vwap", "next_close"}).all():
         raise ValueError("unsupported entry_model")
     holds = pd.to_numeric(df["hold_days"], errors="coerce")
@@ -103,10 +103,17 @@ def validate_signals(df: pd.DataFrame) -> None:
         raise ValueError("invalid hold_days or target_weight")
     for column in (
         "run_id", "schema_version", "strategy_id", "strategy_version", "stock_code",
-        "signal_instance", "signal_type",
+        "signal_instance", "signal_type", "source_quality", "source_artifact",
     ):
         if df[column].isna().any() or df[column].astype(str).str.strip().eq("").any():
             raise ValueError(f"{column} is required for every signal")
-    sums = weights.groupby([df["strategy_id"], df["strategy_version"], df["signal_date"]]).sum()
+    if not df["schema_version"].astype(str).str.startswith("signal_board/").all():
+        raise ValueError("schema_version must start with signal_board/")
+    dup = df.duplicated(["strategy_id", "strategy_version", "signal_date", "stock_code", "signal_instance"])
+    if dup.any():
+        raise ValueError(f"duplicate signals: {int(dup.sum())}")
+    sums = weights.groupby(
+        [df["strategy_id"], df["strategy_version"], df["signal_date"], df["signal_instance"]],
+    ).sum()
     if (sums > 1.000001).any():
         raise ValueError("daily target weights exceed one")

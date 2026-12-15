@@ -122,7 +122,7 @@ def apply_small_cap_funnel(
     if "list_date" not in work.columns or "delist_date" not in work.columns:
         try:
             sb = data_provider.read("stock_basic", DataRequest.build(stock_codes=codes))
-        except Exception:
+        except (KeyError, NotImplementedError):
             sb = pd.DataFrame()
         if sb is not None and not sb.empty and "stock_code" in sb.columns:
             cols = [c for c in ("stock_code", "list_date", "delist_date") if (c in sb.columns and c not in work.columns) or c == "stock_code"]
@@ -157,7 +157,7 @@ def apply_small_cap_funnel(
     if "up_limit" not in work.columns or "down_limit" not in work.columns:
         try:
             lim = data_provider.read("stk_limit", DataRequest.build(start=start, end=end, stock_codes=codes))
-        except Exception:
+        except (KeyError, NotImplementedError):
             lim = pd.DataFrame()
         if lim is not None and not lim.empty:
             lim = lim.copy()

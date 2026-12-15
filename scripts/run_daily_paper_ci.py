@@ -110,8 +110,8 @@ def check_a_share_trading_day(
             if not hit.empty:
                 is_open = int(pd.to_numeric(hit["is_open"], errors="coerce").fillna(0).iloc[-1]) == 1
                 return is_open, ("SSE 交易日（本地日历）" if is_open else "A 股法定节假日休市（本地日历）")
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"failed to read local trade calendar {cal_path}: {exc}") from exc
 
     token = os.environ.get("TUSHARE_TOKEN", "").strip()
     if allow_remote_lookup and token:
@@ -124,10 +124,10 @@ def check_a_share_trading_day(
             if cal is not None and not cal.empty:
                 is_open = int(cal["is_open"].iloc[-1]) == 1
                 return is_open, ("SSE 交易日（Tushare 实时日历）" if is_open else "A 股法定节假日休市（Tushare 实时日历）")
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"failed to query remote trade calendar for {trade_date}: {exc}") from exc
 
-    return True, "工作日（未命中本地交易日历，按交易日继续）"
+    return False, "交易日历缺失且无法校验，按休市/阻断处理（fail-closed）"
 
 
 def ensure_trade_calendar_bootstrapped(data_root: Path, *, trade_date: str) -> Path:
@@ -281,9 +281,9 @@ def is_first_trading_day_of_month(trade_date: str, data_root: Path) -> bool:
             ].dropna()
             if not open_days.empty:
                 return open_days.min().date().isoformat() == trade_date
-        except Exception:
-            pass
-    return ts.day <= 3 and ts.weekday() < 5
+        except Exception as exc:
+            raise RuntimeError(f"failed to read local trade calendar {cal_path}: {exc}") from exc
+    return False
 
 
 def _load_latest_etf_targets(etf_out_dir: Path, trade_date: str) -> pd.DataFrame:

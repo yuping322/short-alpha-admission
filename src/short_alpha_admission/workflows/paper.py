@@ -76,6 +76,8 @@ def execution_contract(runtime: RunConfig, app: AppConfig) -> dict[str, float]:
         "min_amount_cny": primary.min_amount_cny,
         "max_open_gap": primary.max_open_gap,
         "participation_rate": primary.participation_rate,
+        "min_active_fill_ratio": app.paper.min_active_fill_ratio,
+        "max_active_lot_too_small_ratio": app.paper.max_active_lot_too_small_ratio,
     }
 
 
@@ -145,12 +147,14 @@ def run_due_session(
     portfolio_approval_path: Path | None = None,
     regime_check_dir: Path | None = None,
     account_execution: bool = False,
+    book_kind: str = "FORWARD",
+    history_start: str | None = None,
 ) -> Path:
     contract = execution_contract(runtime, app)
     roster = [item.strategy_id for item in runtime.allocations if item.enabled]
     return run_paper_daily(
         root=project_root, project_root=project_root, strategy_ids=roster,
-        trade_date=trade_date, history_start=runtime.start,
+        trade_date=trade_date, history_start=history_start or runtime.start,
         output_root=canonical_output_root(project_root) / "paper",
         run_id=book_id, config=runtime, config_id=profile_id,
         cost=contract["one_way_cost"],
@@ -159,7 +163,9 @@ def run_due_session(
         min_amount_cny=contract["min_amount_cny"],
         max_open_gap=contract["max_open_gap"],
         participation_rate=contract["participation_rate"],
-        book_kind="FORWARD", activation_policy=activation_policy,
+        min_active_fill_ratio=contract["min_active_fill_ratio"],
+        max_active_lot_too_small_ratio=contract["max_active_lot_too_small_ratio"],
+        book_kind=book_kind, activation_policy=activation_policy,
         account_execution=account_execution,
         regime_check_dir=(
             regime_check_dir

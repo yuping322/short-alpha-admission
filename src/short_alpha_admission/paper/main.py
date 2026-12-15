@@ -479,8 +479,8 @@ def _prior_account_context(
                     hdf = hdf[~hdf["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})]
                 for sid, grp in hdf.groupby("strategy_id", sort=False):
                     incumbents[str(sid)] = set(grp["stock_code"].dropna().astype(str))
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"failed to read prior session artifact {latest_h}: {exc}") from exc
 
     for sess in sessions[-max(int(cooldown_sessions), 1):]:
         hp = sess / "holdings.parquet"
@@ -492,22 +492,22 @@ def _prior_account_context(
                 stopped = hdf[hdf["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})]
                 for sid, code in zip(stopped["strategy_id"].astype(str), stopped["stock_code"].astype(str)):
                     stopped_pairs.add((sid, code))
-        except Exception:
-            continue
+        except Exception as exc:
+            raise RuntimeError(f"failed to read prior session artifact {hp}: {exc}") from exc
 
     for sess in sessions:
         rp = sess / "research_signals.parquet"
         if not rp.is_file():
             continue
         try:
-            rdf = pd.read_parquet(rp, columns=["strategy_id", "signal_date"])
-            if not rdf.empty:
+            rdf = pd.read_parquet(rp)
+            if not rdf.empty and {"strategy_id", "signal_date"}.issubset(rdf.columns):
                 dts = pd.to_datetime(rdf["signal_date"], errors="coerce").dt.strftime("%Y-%m-%d")
                 for sid, dt in zip(rdf["strategy_id"].astype(str), dts):
                     if pd.notna(dt):
                         recorded_shadow.add((sid, str(dt)))
-        except Exception:
-            continue
+        except Exception as exc:
+            raise RuntimeError(f"failed to read prior session artifact {rp}: {exc}") from exc
 
     return incumbents, stopped_pairs, recorded_shadow
 
@@ -1081,6 +1081,8 @@ def run_paper_daily(
     account_execution: bool = False,
     require_data_release: bool = False,
     code_revision: str | None = None,
+    min_active_fill_ratio: float | None = None,
+    max_active_lot_too_small_ratio: float | None = None,
 ) -> Path:
     """Append one deterministic paper session.
 
@@ -1137,6 +1139,15 @@ def run_paper_daily(
             "max_open_gap": max_open_gap,
             "participation_rate": participation_rate,
         }
+        frozen_contract = book_contract.get("execution_contract") or {}
+        if (
+            min_active_fill_ratio is not None
+            or max_active_lot_too_small_ratio is not None
+            or "min_active_fill_ratio" in frozen_contract
+            or "max_active_lot_too_small_ratio" in frozen_contract
+        ):
+            execution_contract["min_active_fill_ratio"] = min_active_fill_ratio
+            execution_contract["max_active_lot_too_small_ratio"] = max_active_lot_too_small_ratio
         if book_contract.get("execution_contract") != execution_contract:
             raise RuntimeError("paper execution contract changed after book freeze; start a new book")
     session_final = root_out / "sessions" / f"trade_date={date}"

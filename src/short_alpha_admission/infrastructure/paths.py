@@ -33,10 +33,14 @@ def resolve_output_root(project_root: Path, configured: str | Path | None, *, ki
     """Resolve an output root against the workspace, never the current cwd.
 
     ``configured`` may be an absolute local path for an explicit test or
-    recovery run. Relative values are always project-root relative.
+    recovery run. Relative values are always project-root relative, except
+    canonical ``var/short_alpha_review/...`` defaults which honor ``SAA_STATE_ROOT``.
     """
     if configured is None:
         return canonical_output_root(project_root) / kind
+    candidate = Path(configured).expanduser()
+    if not candidate.is_absolute() and candidate.parts[:2] == ("var", "short_alpha_review"):
+        return (canonical_output_root(project_root).joinpath(*candidate.parts[2:])).resolve()
     return resolve_project_path(project_root, configured)
 
 

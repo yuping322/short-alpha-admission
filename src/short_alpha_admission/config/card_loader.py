@@ -63,6 +63,8 @@ def validate_card_against_runtime(card: StrategyCard, *, strategy_id: str, versi
         "role": (card.role, role),
     }
     errors = [f"{key}: card={left!r}, runtime={right!r}" for key, (left, right) in values.items() if left != right]
+    if allocation is not None and allocation > 0 and card.max_portfolio_weight is None:
+        errors.append("card is missing risk_budget.max_portfolio_weight for active allocation")
     if allocation is not None and card.max_portfolio_weight is not None and allocation > card.max_portfolio_weight + 1e-9:
         errors.append(f"allocation {allocation:.6f} exceeds card max {card.max_portfolio_weight:.6f}")
     if errors:

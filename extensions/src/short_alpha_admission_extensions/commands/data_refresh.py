@@ -846,25 +846,41 @@ def run_runtime_refresh(
         routes["lhb_detail_summary"] = AkshareLHBSource()
     refresher = DailyRefresh(root, RoutedSource(routes), data_root=data_root)
     candidates = _completed_open_dates(data_root, trade_date)
-    dates = _missing_receipt_dates(
-        data_root,
-        candidates,
-        selected,
-        backfill_start=settings.backfill_start or profile.start,
-    )
+    effective_start = settings.backfill_start or profile.start
+    if settings.resume:
+        dates = _missing_receipt_dates(
+            data_root,
+            candidates,
+            selected,
+            backfill_start=effective_start,
+        )
+    else:
+        dates = [d for d in candidates if d >= effective_start]
     if not dates:
         target = candidates[-1] if candidates else trade_date
-        _refresh_profile_slow_pit(project, data_root, profile, target)
-        release = publish_existing_release(root, project, profile, target)
-        manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
-        _record_lhb_alert(project, release, target)
-        return {"status": manifest["status"], "release": release, "dates": []}
+        if settings.refresh_slow_sources_if_stale:
+            _refresh_profile_slow_pit(project, data_root, profile, target)
+        if settings.publish:
+            release = publish_existing_release(root, project, profile, target)
+            manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
+            _record_lhb_alert(project, release, target)
+            return {"status": manifest["status"], "release": release, "dates": []}
+        if settings.verify:
+            health, snapshot = verify_release(root, project, profile, target)
+            return {
+                "status": "DATA_BLOCKED" if health.empty or health.status.eq("BLOCK").any() else "DATA_READY",
+                "health": health,
+                "snapshot": snapshot,
+                "dates": [],
+            }
+        return {"status": "DATA_READY", "dates": []}
     _sync_pit_dependencies(tushare.pro, data_root, dates)
     target = candidates[-1] if candidates else max(dates)
-    _refresh_profile_slow_pit(project, data_root, profile, target)
+    if settings.refresh_slow_sources_if_stale:
+        _refresh_profile_slow_pit(project, data_root, profile, target)
     releases: list[str] = []
     for date_value in dates:
-        result = refresher.run(date_value, datasets=selected, publish=True)
+        result = refresher.run(date_value, datasets=selected, publish=settings.publish)
         if result.status != "DATA_READY":
             return {
                 "status": "DATA_BLOCKED",
@@ -876,21 +892,30 @@ def run_runtime_refresh(
                     if getattr(r, "status", "") != "PASS"
                 ],
             }
-        release = publish_existing_release(root, project, profile, date_value)
-        manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
-        _record_lhb_alert(project, release, date_value)
-        if manifest.get("status") != "DATA_READY":
-            blocked_rows: list[dict[str, object]] = []
-            status_csv = release / "source_status.csv"
-            if status_csv.is_file():
-                board = pd.read_csv(status_csv)
-                bad = board[board["status"] == "BLOCK"] if "status" in board.columns else pd.DataFrame()
-                blocked_rows = bad[["strategy_id", "dataset_id", "reason"]].head(15).to_dict(orient="records")
-            return {
-                "status": "DATA_BLOCKED",
-                "dates": dates,
-                "failed_date": date_value,
-                "release_blocked_rows": blocked_rows,
-            }
-        releases.append(str(release))
+        if settings.publish:
+            release = publish_existing_release(root, project, profile, date_value)
+            manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
+            _record_lhb_alert(project, release, date_value)
+            if manifest.get("status") != "DATA_READY":
+                blocked_rows: list[dict[str, object]] = []
+                status_csv = release / "source_status.csv"
+                if status_csv.is_file():
+                    board = pd.read_csv(status_csv)
+                    bad = board[board["status"] == "BLOCK"] if "status" in board.columns else pd.DataFrame()
+                    blocked_rows = bad[["strategy_id", "dataset_id", "reason"]].head(15).to_dict(orient="records")
+                return {
+                    "status": "DATA_BLOCKED",
+                    "dates": dates,
+                    "failed_date": date_value,
+                    "release_blocked_rows": blocked_rows,
+                }
+            releases.append(str(release))
+        elif settings.verify:
+            health, _ = verify_release(root, project, profile, date_value)
+            if health.empty or health.status.eq("BLOCK").any():
+                return {
+                    "status": "DATA_BLOCKED",
+                    "dates": dates,
+                    "failed_date": date_value,
+                }
     return {"status": "DATA_READY", "dates": dates, "releases": releases}
