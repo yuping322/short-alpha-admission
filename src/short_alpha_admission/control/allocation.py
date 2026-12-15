@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 """One allocation contract shared by admission, activation, and paper books."""
 
 from dataclasses import dataclass
@@ -63,17 +65,26 @@ def allocation_ledger(
     """Produce auditable base and effective weights without redistributing cash."""
     multipliers: dict[str, float] = {}
     reasons: dict[str, str] = {}
-    if activation is not None and not activation.empty:
+    has_activation = activation is not None and not activation.empty
+    if has_activation:
         rows = activation
         if trade_date is not None and "trade_date" in rows:
             rows = rows[rows["trade_date"].astype(str).str[:10].eq(str(trade_date)[:10])]
         for row in rows.to_dict("records"):
             sid = str(row.get("strategy_id", ""))
-            multipliers[sid] = float(row.get("weight_multiplier", 0.0))
+            mult = float(row.get("weight_multiplier", 0.0))
+            if not math.isfinite(mult) or mult < 0.0:
+                raise ValueError(f"invalid weight_multiplier for {sid}: {mult}")
+            multipliers[sid] = mult
             reasons[sid] = str(row.get("reason_codes", ""))
     records = []
     for sid, decision in base.items():
-        multiplier = multipliers.get(sid, 1.0) if apply_activation else 1.0
+        if apply_activation and has_activation:
+            multiplier = multipliers.get(sid, 0.0)
+            default_reason = "missing_activation_fail_closed" if sid not in multipliers else ""
+        else:
+            multiplier = 1.0
+            default_reason = "activation_observed" if not apply_activation else ""
         effective = decision.base_weight * multiplier
         if decision.card_cap is not None:
             effective = min(effective, decision.card_cap)
@@ -88,9 +99,12 @@ def allocation_ledger(
             "run_state": decision.run_state,
             "enabled": decision.enabled,
             "weight_source": decision.weight_source,
-            "reason_codes": reasons.get(sid, "activation_observed" if not apply_activation else ""),
+            "reason_codes": reasons.get(sid, default_reason),
         })
     frame = pd.DataFrame(records)
     if not frame.empty:
-        frame["cash_weight"] = max(0.0, 1.0 - float(frame["effective_weight"].sum()))
+        total_eff = float(frame["effective_weight"].sum())
+        if total_eff > 1.000001:
+            raise ValueError("effective portfolio allocation exceeds one")
+        frame["cash_weight"] = max(0.0, 1.0 - total_eff)
     return frame

@@ -234,6 +234,7 @@ def build_etf_panic_sniper_targets(
             state["remaining"] = int(state["remaining"]) - 1
             if state["remaining"] <= 0:
                 expired.append(code)
+        expired_today = set(expired)
         for code in expired:
             del active_slots[code]
 
@@ -244,7 +245,7 @@ def build_etf_panic_sniper_targets(
         if gate_open and len(active_slots) < int(max_slots):
             cands: list[tuple[float, str]] = []
             for code in off_cols:
-                if code in active_slots:
+                if code in active_slots or code in expired_today:
                     continue
                 if not bool(indicators.panic_mask.at[sig_date, code]):
                     continue
@@ -253,7 +254,7 @@ def build_etf_panic_sniper_targets(
                     continue
                 if prem is not None and code in prem.columns:
                     p_val = prem.at[sig_date, code]
-                    if np.isfinite(p_val) and p_val > float(max_premium):
+                    if (not np.isfinite(p_val)) or p_val > float(max_premium):
                         continue
                 str_val = float(indicators.strength.at[sig_date, code])
                 if str_val > 0.0:

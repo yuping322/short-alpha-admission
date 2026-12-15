@@ -85,7 +85,7 @@ def cap_sparse_sleeve_weights(
     )
     sparse_cap = min(explicit_cap, default_cap) if explicit_cap is not None else default_cap
     max_sleeve_w_single = min(1.0, sparse_cap / float(sleeve_allocation))
-    cap_sleeve = np.where(date_counts.eq(1).to_numpy(), max_sleeve_w_single, max_sleeve_w_all)
+    cap_sleeve = np.where(date_counts.le(3).to_numpy(), max_sleeve_w_single, max_sleeve_w_all)
     out["target_weight"] = np.minimum(tw.to_numpy(dtype=float), cap_sleeve)
     return out
 
@@ -195,6 +195,9 @@ def concentrate_signals_for_capital(
             work["target_weight"] = kept_tw * (orig_total / kept_sum)
         else:
             work["target_weight"] = orig_total / float(len(work))
+        if max_single_stock_notional_cny is not None and float(max_single_stock_notional_cny) > 0.0:
+            max_tw = min(1.0, float(max_single_stock_notional_cny) / float(sleeve_budget_cny))
+            work["target_weight"] = pd.to_numeric(work["target_weight"], errors="coerce").clip(upper=max_tw)
         parts.append(work)
     return pd.concat(parts, ignore_index=True) if parts else signals.iloc[0:0].copy()
 

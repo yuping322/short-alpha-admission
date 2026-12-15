@@ -1437,7 +1437,7 @@ def run_paper_daily(
             raise ValueError("net account execution requires long-only signals")
         history_signal_count = int(len(signals_all))
         if run_state == "ACTIVE" and recent_stopped_pairs and not current_signals.empty:
-            blocked_codes = {code for sid, code in recent_stopped_pairs if sid == spec.strategy_id}
+            blocked_codes = {code for _, code in recent_stopped_pairs}
             if blocked_codes:
                 current_signals = current_signals[
                     ~current_signals["stock_code"].astype(str).isin(blocked_codes)
@@ -1454,6 +1454,7 @@ def run_paper_daily(
                 current_signals,
                 sleeve_allocation=float(weights[spec.strategy_id]),
                 top_n=card_top_n(card),
+                max_single_stock_weight=config.portfolio_risk.max_single_name_weight,
             )
             min_pos_cny = config.portfolio_risk.min_position_notional_cny
             if min_pos_cny is not None and float(min_pos_cny) > 0.0 and not current_signals.empty:
@@ -1644,6 +1645,7 @@ def run_paper_daily(
     risk_projection = pd.DataFrame()
     portfolio_targets = pd.DataFrame()
     netted_orders = pd.DataFrame()
+    locked_unsellable_codes: set[str] = set()
     if signal_frames:
         merged_signals = pd.concat(signal_frames, ignore_index=True)
         if config.portfolio_risk.max_industry_weight is not None:
@@ -1679,23 +1681,46 @@ def run_paper_daily(
             else pd.DataFrame()
         )
         if account_snapshot is not None and not open_portfolio_holdings.empty:
-            # Never allow a strategy to silently re-buy / INTERNAL_TRANSFER a stock
-            # that just triggered its own STOP_LOSS or TRAILING_STOP at today's close.
+            if not account_fills.empty and {"action", "stock_code", "reject_reason"}.issubset(account_fills.columns):
+                locked_fills = account_fills[
+                    account_fills["action"].eq("SELL")
+                    & account_fills["reject_reason"].fillna("").astype(str).isin({"LIMIT_DOWN_LOCKED", "SUSPENDED"})
+                ]
+                locked_unsellable_codes.update(locked_fills["stock_code"].dropna().astype(str))
+            due_codes = set(
+                open_portfolio_holdings.loc[open_portfolio_holdings["exit_due"].eq(True), "stock_code"]
+                .dropna().astype(str)
+            )
+            if due_codes and not prices.empty and "trade_date" in prices.columns:
+                today_bars = prices[
+                    prices["trade_date"].eq(pd.Timestamp(date))
+                    & prices["stock_code"].astype(str).isin(due_codes)
+                ]
+                for bar in today_bars.itertuples(index=False):
+                    vol = float(getattr(bar, "volume", 0.0) or 0.0)
+                    cl = float(getattr(bar, "close", np.nan))
+                    dl = float(getattr(bar, "down_limit", np.nan))
+                    if vol <= 0.0 or (np.isfinite(cl) and np.isfinite(dl) and dl > 0.0 and cl <= dl * 1.001):
+                        locked_unsellable_codes.add(str(bar.stock_code))
+            # Never allow any strategy to silently re-buy / INTERNAL_TRANSFER a stock
+            # that just triggered STOP_LOSS or TRAILING_STOP at today's close.
             if "exit_reason" in open_portfolio_holdings.columns:
                 stopped_today = open_portfolio_holdings[
                     open_portfolio_holdings["exit_due"].eq(True)
                     & open_portfolio_holdings["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})
                 ]
                 if not stopped_today.empty:
-                    stopped_keys = set(zip(stopped_today["strategy_id"].astype(str), stopped_today["stock_code"].astype(str)))
-                    keep_mask = [
-                        (str(sid), str(code)) not in stopped_keys
-                        for sid, code in zip(merged_signals["strategy_id"], merged_signals["stock_code"])
-                    ]
-                    merged_signals.loc[[not k for k in keep_mask], "target_weight"] = 0.0
-            # Unexpired positions occupy risk budget even when their strategy
-            # emits a new signal. Only request incremental shares beyond them.
-            carry_only_holdings = open_portfolio_holdings[~open_portfolio_holdings["exit_due"]].copy()
+                    stopped_codes = set(stopped_today["stock_code"].astype(str))
+                    merged_signals.loc[
+                        merged_signals["stock_code"].astype(str).isin(stopped_codes), "target_weight"
+                    ] = 0.0
+            # Unexpired or locked-unsellable positions occupy risk budget even when
+            # their strategy emits a new signal. Only request incremental shares beyond them.
+            keep_in_budget = (
+                ~open_portfolio_holdings["exit_due"]
+                | open_portfolio_holdings["stock_code"].astype(str).isin(locked_unsellable_codes)
+            )
+            carry_only_holdings = open_portfolio_holdings[keep_in_budget].copy()
             already_held = carry_only_holdings.groupby(["strategy_id", "stock_code"])["portfolio_weight"].sum()
             existing = pd.MultiIndex.from_frame(merged_signals[["strategy_id", "stock_code"]]).map(already_held)
             budget = merged_signals["strategy_id"].map(weights).replace(0, np.nan)
@@ -1780,6 +1805,7 @@ def run_paper_daily(
                 signal_date=date, entry_date=_next_trade_date(provider, pd.Timestamp(date)),
                 block_b_share=config.block_b_share, block_star_board=config.block_star_board,
                 min_order_notional_cny=config.portfolio_risk.min_order_notional_cny,
+                unsellable_codes=locked_unsellable_codes or None,
             )
             if order_frames:
                 order_frames[0] = order_frames[0].assign(

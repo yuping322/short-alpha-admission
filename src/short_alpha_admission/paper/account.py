@@ -37,10 +37,27 @@ def plan_account(
     *, equity: float, signal_date: str, entry_date: pd.Timestamp,
     block_b_share: bool, block_star_board: bool,
     min_order_notional_cny: float | None = None,
+    unsellable_codes: set[str] | None = None,
 ) -> pd.DataFrame:
+    stopped_codes = (
+        set(
+            holdings.loc[
+                holdings["exit_due"].eq(True)
+                & holdings["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"}),
+                "stock_code",
+            ].dropna().astype(str)
+        )
+        if (not holdings.empty and "exit_reason" in holdings.columns)
+        else set()
+    )
+    active_targets = (
+        targets[~targets["stock_code"].astype(str).isin(stopped_codes)]
+        if (stopped_codes and not targets.empty)
+        else targets
+    )
     surviving = holdings[~holdings["exit_due"]] if not holdings.empty else holdings
     desired = pd.concat([
-        targets,
+        active_targets,
         surviving[["stock_code", "industry", "portfolio_weight"]].rename(
             columns={"portfolio_weight": "feasible_weight"},
         ) if not surviving.empty else pd.DataFrame(),
@@ -50,6 +67,7 @@ def plan_account(
         signal_date=signal_date, planned_entry_date=entry_date,
         block_b_share=block_b_share, block_star_board=block_star_board,
         min_order_notional_cny=min_order_notional_cny,
+        unsellable_codes=unsellable_codes,
     )
     if orders.empty:
         return orders
@@ -58,11 +76,11 @@ def plan_account(
         orders["target_shares"].sub(orders["stock_code"].map(survivors).fillna(0))
         .fillna(0).clip(lower=0).astype(int)
     )
-    planned_codes = set(targets["stock_code"]) if not targets.empty else set()
+    planned_codes = set(active_targets["stock_code"]) if not active_targets.empty else set()
     orders.loc[
         ~orders["stock_code"].isin(planned_codes)
         | orders["action"].eq("BLOCKED")
-        | orders["reason"].eq("BELOW_MIN_ORDER_NOTIONAL"),
+        | orders["reason"].isin({"BELOW_MIN_ORDER_NOTIONAL", "UNSELLABLE_LOCKED"}),
         "add_shares",
     ] = 0
     orders["liquidate"] = orders["action"].eq("SELL") & orders["target_shares"].eq(0)
@@ -270,10 +288,13 @@ def settle_account(
         code = str(order.stock_code)
         current = holdings[holdings["stock_code"].eq(code)]
         exits = current[current["exit_due"].eq(True)].sort_values(["entry_date", "tranche_id"])
+        transferable_exits = exits[
+            ~exits["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})
+        ]
         buyers = allocations[allocations["stock_code"].eq(code)] if not allocations.empty else allocations
         requested_buy = int(getattr(order, "add_shares", 0))
         requested_exit = int(exits["shares"].sum())
-        internal = min(requested_buy, requested_exit)
+        internal = min(requested_buy, int(transferable_exits["shares"].sum()))
         executed = by_stock.get(code, {})
         close = float(marks.at[code, "close"]) if code in marks.index else math.nan
         can_enter = bool(executed.get("can_enter", False))
@@ -310,7 +331,7 @@ def settle_account(
                 if risk is not None:
                     headroom = _buy_headroom(
                         holdings, new_lots, risk, equity=opening_equity, stock_code=code, industry=order.industry,
-                        sleeve_budgets=sleeve_budgets or {}, buyers=buyers, exits=exits, internal=internal,
+                        sleeve_budgets=sleeve_budgets or {}, buyers=buyers, exits=transferable_exits, internal=internal,
                         execution_price=model_price,
                     )
                     allowed = int(headroom / buy_price)
@@ -331,7 +352,8 @@ def settle_account(
         exit_plan: list[tuple[int, pd.Series, int, int, float]] = []
         for idx, lot in exits.iterrows():
             sold = min(int(lot["shares"]), left_external)
-            transferred = min(int(lot["shares"]) - sold, left_internal)
+            is_stop = str(lot.get("exit_reason", "")) in {"STOP_LOSS", "TRAILING_STOP"}
+            transferred = 0 if is_stop else min(int(lot["shares"]) - sold, left_internal)
             if sold + transferred == 0:
                 continue
             value = sold * sell_price if sold else 0.0

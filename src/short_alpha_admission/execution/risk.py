@@ -154,19 +154,26 @@ def project_account_intents(
         if "industry" not in out.columns:
             raise ValueError("max_industry_weight requires point-in-time industry data")
         industry = out["industry"].astype("string").str.strip()
-        if industry.isna().any() or industry.eq("").any():
+        missing_ind = industry.isna() | industry.eq("")
+        if missing_ind.all():
             raise ValueError("max_industry_weight cannot be verified because industry data is missing")
-        by_industry = out.groupby(["signal_date", industry])["feasible_portfolio_weight"].transform("sum")
+        if missing_ind.any():
+            out.loc[missing_ind, "feasible_portfolio_weight"] = 0.0
+            out.loc[missing_ind, "risk_reason_codes"] = _append_reason(
+                out.loc[missing_ind, "risk_reason_codes"], "MISSING_INDUSTRY_BLOCKED"
+            )
+        valid_industry = industry.where(~missing_ind, "__MISSING_INDUSTRY__")
+        by_industry = out.groupby(["signal_date", valid_industry])["feasible_portfolio_weight"].transform("sum")
         remaining_industry = (
-            max_industry_weight - industry.map(existing_industry_map).fillna(0.0)
+            max_industry_weight - valid_industry.map(existing_industry_map).fillna(0.0)
         ).clip(lower=0.0)
         industry_scale = (
             remaining_industry / by_industry.replace(0, pd.NA)
         ).clip(lower=0.0, upper=1.0).fillna(1.0)
-        industry_mask = by_industry.gt(1e-12) & industry_scale.lt(1.0 - 1e-12)
+        industry_mask = (~missing_ind) & by_industry.gt(1e-12) & industry_scale.lt(1.0 - 1e-12)
         if industry_mask.any():
             breached_industries = out.loc[industry_mask].assign(
-                _industry=industry.loc[industry_mask]
+                _industry=valid_industry.loc[industry_mask]
             )[["signal_date", "_industry"]].drop_duplicates()
             industry_breaches = breached_industries.groupby("signal_date").size().astype(int).to_dict()
             out.loc[industry_mask, "feasible_portfolio_weight"] *= industry_scale.loc[industry_mask]
@@ -183,11 +190,21 @@ def project_account_intents(
             if metric not in out.columns:
                 raise ValueError(f"style_bucket_limits ({bucket_id}) requires point-in-time {metric} data")
             metric_vals = pd.to_numeric(out[metric], errors="coerce")
-            if metric_vals.isna().any() or (~metric_vals.map(math.isfinite)).any():
+            missing_metric = metric_vals.isna() | ~metric_vals.map(
+                lambda v: math.isfinite(v) if pd.notna(v) else False
+            )
+            if missing_metric.all():
                 raise ValueError(
                     f"style_bucket_limits ({bucket_id}) cannot be verified because {metric} data is missing"
                 )
-            mask = _style_bucket_mask(metric_vals, str(limit.operator), float(limit.threshold))
+            if missing_metric.any():
+                out.loc[missing_metric, "feasible_portfolio_weight"] = 0.0
+                out.loc[missing_metric, "risk_reason_codes"] = _append_reason(
+                    out.loc[missing_metric, "risk_reason_codes"], f"MISSING_STYLE_METRIC:{metric}"
+                )
+            mask = _style_bucket_mask(
+                metric_vals.fillna(0.0), str(limit.operator), float(limit.threshold)
+            ) & (~missing_metric)
             bucket_masks[bucket_id] = mask
             existing_bucket = existing_style_bucket_map.get(bucket_id, 0.0)
             remaining_bucket = max(0.0, float(limit.max_weight) - existing_bucket)
@@ -286,6 +303,25 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
                 stock_codes=codes,
             ),
         )
+        missing_codes = (
+            set(codes) - set(industry["stock_code"].dropna().astype(str))
+            if (industry is not None and not industry.empty and "stock_code" in industry.columns)
+            else set(codes)
+        )
+        if missing_codes:
+            try:
+                full_ind = provider.read(
+                    "industry_pit",
+                    DataRequest.build(
+                        start=None,
+                        end=str(dates.max().date()),
+                        stock_codes=codes,
+                    ),
+                )
+                if full_ind is not None and not full_ind.empty:
+                    industry = full_ind
+            except Exception:
+                pass
         if industry is None or industry.empty:
             raise ValueError("industry_pit is empty or missing required columns")
         ind = industry.copy()
@@ -321,7 +357,11 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
         )
         merged = merged.sort_values(order_col).drop(columns=[order_col])
         merged.index = holdings.index
-        merged["industry_data_issue"] = ""
+        ind_str = merged["industry"].astype("string").str.strip()
+        missing_ind = ind_str.isna() | ind_str.eq("")
+        merged["industry_data_issue"] = pd.Series("", index=merged.index, dtype="object").where(
+            ~missing_ind, "missing_industry_pit"
+        )
         out = merged
     except ModuleNotFoundError:
         raise
@@ -421,7 +461,17 @@ def attach_pit_style_metrics(
             out["vol20"] = pd.NA
             issues.append(f"vol20:{type(exc).__name__}:{exc}")
 
-    out["style_data_issue"] = ";".join(issues)
+    row_issues = pd.Series(";".join(issues), index=out.index, dtype="object")
+    for col in needed:
+        vals = pd.to_numeric(out[col], errors="coerce")
+        miss = vals.isna() | ~vals.map(lambda v: math.isfinite(v) if pd.notna(v) else False)
+        if miss.any():
+            tag = f"missing_style:{col}"
+            row_issues = row_issues.where(
+                ~miss,
+                row_issues.where(row_issues.eq(""), row_issues + ";") + tag,
+            )
+    out["style_data_issue"] = row_issues
     return out
 
 

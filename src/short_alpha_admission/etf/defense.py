@@ -37,6 +37,8 @@ def _premium(
 ) -> pd.DataFrame:
     result = pd.DataFrame(index=raw.index, columns=raw.columns, dtype=float)
     for code in nav["ts_code"].unique():
+        if code not in raw.columns:
+            continue
         observations = nav.loc[nav["ts_code"].eq(code)].copy()
         observations["unit_nav"] = observations["unit_nav"].where(observations["unit_nav"].gt(0))
         observations = observations.dropna(subset=["unit_nav", "ann_date", "nav_date"])
@@ -106,10 +108,22 @@ def load_market(source: Path) -> Market:
 
 def _risk_parity(returns: pd.DataFrame) -> pd.Series:
     """Solve the strictly convex risk-budgeting objective for equal contributions."""
-    covariance = returns.cov().to_numpy()
+    n = len(returns.columns)
+    if n == 0:
+        return pd.Series(dtype=float)
+    if n == 1:
+        return pd.Series([1.0], index=returns.columns, dtype=float)
+    covariance = returns.cov().to_numpy(dtype=float, copy=True)
+    covariance = np.where(np.isfinite(covariance), covariance, 0.0)
+    raw_diag = np.maximum(np.diag(covariance), 0.0)
+    max_var = float(raw_diag.max()) if raw_diag.size else 0.0
+    if not np.isfinite(max_var) or max_var <= 1e-18:
+        return pd.Series(np.full(n, 1.0 / n), index=returns.columns)
+    diag_floor = max(max_var * 1e-6, 1e-12)
+    np.fill_diagonal(covariance, np.maximum(raw_diag, diag_floor))
     covariance = 0.9 * covariance + 0.1 * np.diag(np.diag(covariance))
     covariance /= np.diag(covariance).max()
-    budget = np.full(len(covariance), 1 / len(covariance))
+    budget = np.full(n, 1.0 / n)
 
     diagonal = np.diag(covariance)
     weights = np.sqrt(budget / diagonal)
@@ -120,7 +134,8 @@ def _risk_parity(returns: pd.DataFrame) -> pd.Series:
             weights[i] = (np.sqrt(cross ** 2 + 4 * diagonal[i] * budget[i]) - cross) / (2 * diagonal[i])
         if np.max(np.abs(weights * (covariance @ weights) - budget)) < 1e-9:
             return pd.Series(weights / weights.sum(), index=returns.columns)
-    raise ValueError("equal risk contribution solve did not converge")
+    inv_vol = 1.0 / np.sqrt(np.maximum(diagonal, 1e-12))
+    return pd.Series(inv_vol / inv_vol.sum(), index=returns.columns)
 
 
 def _cap_weights(weights: pd.Series) -> pd.Series:
@@ -167,6 +182,10 @@ def build_targets(
         available = liquid & history_ok.loc[signal]
         premium_ok = market.premium.loc[signal, overseas].le(.03)
         available.loc[overseas] &= premium_ok
+        domestic = [c for c in available.index if c not in overseas and c in market.premium.columns]
+        if domestic:
+            dom_prem = market.premium.loc[signal, domestic]
+            available.loc[domestic] &= dom_prem.isna() | dom_prem.le(.03)
         reserves = [c for c, g in UNIVERSE.items() if g == "reserve" and available[c]]
         reserve = max(reserves, key=adv.loc[signal].get, default=CASH)
         qualifies = trend.loc[signal] if strategy == STRATEGIES[0] else (
