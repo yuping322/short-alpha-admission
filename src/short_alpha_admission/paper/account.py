@@ -183,6 +183,7 @@ def settle_account(
     prior_adj_col = pd.to_numeric(prior["adj_factor"], errors="coerce") if "adj_factor" in prior.columns else None
     flows: list[dict] = []
     split_ratios: dict[str, float] = {}
+    split_orig_shares: dict[str, int] = {}
     for idx, row in holdings.iterrows():
         mark_p = float(row["mark_price"])
         close_p = float(row["close"])
@@ -190,6 +191,11 @@ def settle_account(
         effective_close = close_p
         scode = str(row["stock_code"])
         adj_ret = math.nan
+        explicit_split = (
+            float(split_lookup.at[scode])
+            if (has_split_col and scode in split_lookup.index)
+            else math.nan
+        )
         if has_pct and scode in pct_lookup.index and mark_p > 0 and close_p > 0:
             pct_val = float(pct_lookup.at[scode])
             if np.isfinite(pct_val):
@@ -203,21 +209,20 @@ def settle_account(
                 adj_ret = (close_p * cur_adj) / (mark_p * prev_adj) - 1.0
         if np.isfinite(adj_ret) and mark_p > 0 and close_p > 0:
             raw_ret = close_p / mark_p - 1.0
-            if abs(raw_ret - adj_ret) > 1e-4:
+            if abs(raw_ret - adj_ret) > 1e-4 or (np.isfinite(explicit_split) and explicit_split > 1.0):
                 candidate_eff = mark_p * (1.0 + adj_ret)
                 if np.isfinite(candidate_eff) and candidate_eff > 0:
                     effective_close = candidate_eff
                     corp_factor = close_p / effective_close
-                    ratio = effective_close / close_p
-                    explicit_sr = float(split_lookup.at[scode]) if (has_split_col and scode in split_lookup.index) else math.nan
-                    is_split = (np.isfinite(explicit_sr) and explicit_sr > 1.0) or ratio >= 1.18
+                    ratio = explicit_split if (np.isfinite(explicit_split) and explicit_split > 1.0) else (effective_close / close_p)
+                    is_split = (np.isfinite(explicit_split) and explicit_split > 1.0) or ratio >= 1.18
                     if is_split:
-                        share_mult = explicit_sr if (np.isfinite(explicit_sr) and explicit_sr > 1.0) else ratio
-                        new_shares = max(orig_shares, int(round(orig_shares * share_mult)))
+                        new_shares = max(orig_shares, int(round(orig_shares * ratio)))
                         residual_cash = orig_shares * effective_close - new_shares * close_p
                         holdings.at[idx, "shares"] = new_shares
                         cash += residual_cash
-                        split_ratios[scode] = share_mult
+                        split_ratios[scode] = ratio
+                        split_orig_shares[scode] = split_orig_shares.get(scode, 0) + orig_shares
                     else:
                         # Cash dividend: credit per-share cash payout directly to cash.
                         corp_cash = orig_shares * (effective_close - close_p)
@@ -234,11 +239,16 @@ def settle_account(
     executions = []
     ready = orders[orders["action"].isin(["BUY", "SELL"])].copy() if not orders.empty else orders
     if split_ratios and not ready.empty:
-        # Adjust SELL share counts upward on stock-split days.
+        # On ex-date, SZSE bonus/transfer shares list on R+1 (sellable same day), while
+        # SSE bonus/transfer shares list on R+2 (not sellable until the next trading day).
         for ridx, orow in ready.iterrows():
             scode = str(orow["stock_code"])
             if orow["action"] == "SELL" and scode in split_ratios:
-                if bool(orow.get("liquidate", False)):
+                if scode.startswith("sh."):
+                    orig_cap = int(split_orig_shares.get(scode, 0))
+                    if orig_cap > 0:
+                        ready.at[ridx, "order_shares"] = min(int(orow["order_shares"]), orig_cap)
+                elif bool(orow.get("liquidate", False)):
                     ex_shares = int(holdings.loc[holdings["stock_code"].eq(scode) & holdings["exit_due"].eq(True), "shares"].sum())
                     if ex_shares > 0:
                         ready.at[ridx, "order_shares"] = ex_shares
@@ -270,7 +280,7 @@ def settle_account(
         # delta sizing is frozen. The execution model uses the recorded share count
         # and only applies the settlement day's market and liquidity constraints.
         exec_cfg = (
-            replace(config, block_static_st=False, block_b_share=False, block_star_board=False,
+            replace(config, block_static_st=False, block_b_share=False, block_star_board=False, block_bj_board=False,
                     min_amount_cny=0.0, max_open_gap=0.999999)
             if is_sell else config
         )
@@ -304,7 +314,8 @@ def settle_account(
             price_col = {"next_open": "open", "next_vwap": "vwap", "next_close": "close"}[config.entry_model]
             model_price = float(bar.get(price_col, math.nan))
             limit = float(bar.get("down_limit", math.nan))
-            if not (model_price > 0 and float(bar.get("volume", 0.0)) > 0 and model_price > limit * 1.001):
+            down_locked = np.isfinite(limit) and model_price <= limit + 0.005
+            if not (model_price > 0 and float(bar.get("volume", 0.0)) > 0 and not down_locked):
                 internal = 0
             if bool(bar.get("is_st_static", False)):
                 internal = 0
@@ -338,8 +349,10 @@ def settle_account(
                     if allowed < filled:
                         capacity_reason = "ACCOUNT_RISK_LIMIT"
                         filled = allowed
-                if code.startswith("sh.688"):
+                if code.startswith(("sh.688", "sh.689")):
                     buy_fill = filled if filled >= 200 else 0
+                elif code.startswith(("bj.43", "bj.83", "bj.87", "bj.88", "bj.92")):
+                    buy_fill = filled if filled >= config.lot_size else 0
                 else:
                     buy_fill = filled // config.lot_size * config.lot_size
 
@@ -363,6 +376,7 @@ def settle_account(
         total_sell_val = sum(item[4] for item in exit_plan)
         order_sell_fee = (
             max(total_sell_val * config.one_way_cost, float(config.min_commission_cny))
+            + total_sell_val * float(config.sell_stamp_duty_rate)
             if total_sell_val > 0.0
             else 0.0
         )

@@ -21,6 +21,7 @@ class ExecutionConfig:
     block_static_st: bool = True
     block_b_share: bool = False
     block_star_board: bool = False
+    block_bj_board: bool = False
     block_entry_suspended: bool = True
     block_entry_limit_locked: bool = True
     max_exit_delay: int = 5
@@ -39,6 +40,7 @@ class ExecutionConfig:
     trailing_stop_pct: float = 0.0
     ma_stop_window: int = 0
     min_commission_cny: float = 0.0
+    sell_stamp_duty_rate: float = 0.0
 
     def __post_init__(self) -> None:
         numeric_bounds = (
@@ -51,6 +53,7 @@ class ExecutionConfig:
             ("stop_loss_pct", self.stop_loss_pct, 0.0, 1.0),
             ("trailing_stop_pct", self.trailing_stop_pct, 0.0, 1.0),
             ("min_commission_cny", self.min_commission_cny, 0.0, None),
+            ("sell_stamp_duty_rate", self.sell_stamp_duty_rate, 0.0, 1.0),
         )
         for name, value, lower, upper in numeric_bounds:
             if not math.isfinite(value):
@@ -64,7 +67,7 @@ class ExecutionConfig:
                 raise ValueError(f"{name} must be <= {upper}")
             if name in {"stop_loss_pct", "trailing_stop_pct"} and value >= upper:
                 raise ValueError(f"{name} must be < {upper}")
-            if name in {"one_way_cost", "max_open_gap", "fixed_slippage_bps"} and value >= upper:
+            if name in {"one_way_cost", "max_open_gap", "fixed_slippage_bps", "sell_stamp_duty_rate"} and value >= upper:
                 raise ValueError(f"{name} must be < {upper}")
         if self.entry_model not in {"next_open", "next_vwap", "next_close"}:
             raise ValueError(f"unsupported entry model: {self.entry_model}")
@@ -82,9 +85,14 @@ class ExecutionConfig:
 
 def round_entry_shares(shares: pd.Series, stock_codes: pd.Series, lot_size: int) -> pd.Series:
     """Round a simulated entry to the exchange's minimum and increment."""
-    star = stock_codes.astype(str).str.fullmatch(r"sh\.688\d{3}")
+    codes = stock_codes.astype(str)
+    star = codes.str.fullmatch(r"sh\.68[89]\d{3}")
+    bse = codes.str.fullmatch(r"bj\.(?:43|83|87|88|92)\d{4}")
     whole_shares = np.floor(shares)
-    return (np.floor(shares / lot_size) * lot_size).where(
+    base = (np.floor(shares / lot_size) * lot_size).where(
+        ~bse, whole_shares.where(whole_shares.ge(lot_size), 0.0),
+    )
+    return base.where(
         ~star, whole_shares.where(whole_shares.ge(200), 0.0),
     )
 
@@ -184,11 +192,11 @@ def _next_bar(
     p["entry_is_suspended"] = p["entry_date"].isna() | (p["entry_volume"].notna() & p["entry_volume"].le(0))
     p["entry_limit_up_locked"] = (
         p["entry_up_limit"].notna()
-        & p["entry_open"].ge(p["entry_up_limit"] * 0.999)
+        & p["entry_open"].ge(p["entry_up_limit"] - 0.005)
     )
     p["entry_limit_down_locked"] = (
         p["entry_down_limit"].notna()
-        & p["entry_open"].le(p["entry_down_limit"] * 1.001)
+        & p["entry_open"].le(p["entry_down_limit"] + 0.005)
     )
     return p[["stock_code", "trade_date", *next_columns.values(), "signal_amount_cny", "signal_adv20_cny",
                "capacity_amount_cny", "open_gap", "entry_is_suspended", "entry_limit_up_locked", "entry_limit_down_locked",
@@ -258,8 +266,8 @@ def apply_execution(
         reject(out["entry_is_suspended"], "SUSPENDED")
     # Tradability must use the selected execution price, not only the opening
     # price. This matters for next_vwap and next_close at a locked limit.
-    selected_up_locked = out["entry_up_limit"].notna() & out["entry_price"].ge(out["entry_up_limit"] * 0.999)
-    selected_down_locked = out["entry_down_limit"].notna() & out["entry_price"].le(out["entry_down_limit"] * 1.001)
+    selected_up_locked = out["entry_up_limit"].notna() & out["entry_price"].ge(out["entry_up_limit"] - 0.005)
+    selected_down_locked = out["entry_down_limit"].notna() & out["entry_price"].le(out["entry_down_limit"] + 0.005)
     if config.block_entry_limit_locked:
         liquidation_order = out.get("action", pd.Series("", index=out.index)).eq("SELL")
         reject(selected_up_locked & ~liquidation_order, "LIMIT_UP_LOCKED")
@@ -272,7 +280,10 @@ def apply_execution(
         reject(stock_code.str.contains(r"\.(?:200|900)\d{3}", na=False), "B_SHARE")
     if config.block_star_board:
         stock_code = out["stock_code"].fillna("")
-        reject(stock_code.str.contains(r"\.688\d{3}", na=False), "STAR_BOARD")
+        reject(stock_code.str.contains(r"\.68[89]\d{3}", na=False), "STAR_BOARD")
+    if config.block_bj_board:
+        stock_code = out["stock_code"].fillna("")
+        reject(stock_code.str.match(r"^bj\.", na=False), "BJ_BOARD")
     # ── Direction-aware gap filter (方向二) ──
     if "side" in out.columns:
         _is_long = out["side"].str.lower() == "long"
@@ -353,13 +364,15 @@ def apply_execution(
     reject(out["filled_shares"].le(0), "ZERO_CAPACITY_LOT")
     out.loc[~out["can_enter"], ["filled_shares", "filled_notional", "filled_weight"]] = 0.0
     out["exit_model"] = config.exit_model
-    out["entry_cost"] = out["filled_weight"] * config.one_way_cost
-    out["exit_cost"] = out["filled_weight"] * config.one_way_cost
+    entry_fee_cny = out["filled_notional"] * config.one_way_cost
+    exit_comm_cny = out["filled_notional"] * config.one_way_cost
     if config.min_commission_cny > 0.0:
-        min_comm_w = float(config.min_commission_cny) / float(config.capital_base_cny)
-        active_fill = out["can_enter"] & out["filled_notional"].gt(0.0)
-        out["entry_cost"] = np.where(active_fill, np.maximum(out["entry_cost"], min_comm_w), out["entry_cost"])
-        out["exit_cost"] = np.where(active_fill, np.maximum(out["exit_cost"], min_comm_w), out["exit_cost"])
+        pos_fill = out["filled_notional"].gt(0.0)
+        entry_fee_cny = entry_fee_cny.where(~pos_fill, np.maximum(entry_fee_cny, config.min_commission_cny))
+        exit_comm_cny = exit_comm_cny.where(~pos_fill, np.maximum(exit_comm_cny, config.min_commission_cny))
+    exit_fee_cny = exit_comm_cny + out["filled_notional"] * config.sell_stamp_duty_rate
+    out["entry_cost"] = entry_fee_cny / config.capital_base_cny
+    out["exit_cost"] = exit_fee_cny / config.capital_base_cny
     if config.slippage_mode not in {"adv", "fixed", "none"}:
         raise ValueError(f"unsupported slippage mode: {config.slippage_mode}")
     if config.slippage_mode == "fixed":

@@ -20,9 +20,9 @@ def _exit_tradable(
     close = pd.to_numeric(pd.Series([bar.get("close")]), errors="coerce").iloc[0]
     if str(side).lower() == "short":
         up_limit = pd.to_numeric(pd.Series([bar.get("up_limit")]), errors="coerce").iloc[0]
-        return not (block_limit_down and pd.notna(up_limit) and pd.notna(close) and close >= up_limit * 0.999)
+        return not (block_limit_down and pd.notna(up_limit) and pd.notna(close) and close >= up_limit - 0.005)
     down_limit = pd.to_numeric(pd.Series([bar.get("down_limit")]), errors="coerce").iloc[0]
-    return not (block_limit_down and pd.notna(down_limit) and pd.notna(close) and close <= down_limit * 1.001)
+    return not (block_limit_down and pd.notna(down_limit) and pd.notna(close) and close <= down_limit + 0.005)
 
 
 def _check_stop_loss(
@@ -204,12 +204,12 @@ def _precompute_stock_sessions(
         def _ok_pair(px_vals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             ol = ok_base.copy()
             if dvals is not None:
-                bd = np.isfinite(dvals) & np.isfinite(px_vals) & (px_vals <= dvals * 1.001)
+                bd = np.isfinite(dvals) & np.isfinite(px_vals) & (px_vals <= dvals + 0.005)
                 if bd.any():
                     ol[idxs[bd]] = False
             os_ = ok_base.copy()
             if uvals is not None:
-                bu = np.isfinite(uvals) & np.isfinite(px_vals) & (px_vals >= uvals * 0.999)
+                bu = np.isfinite(uvals) & np.isfinite(px_vals) & (px_vals >= uvals - 0.005)
                 if bu.any():
                     os_[idxs[bu]] = False
             return ol, os_

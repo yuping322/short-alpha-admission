@@ -145,13 +145,14 @@ def concentrate_signals_for_capital(
                 px = price_map.get(str(code))
                 if px is None or px <= 0:
                     return True
-                min_lot = star_lot_size if str(code).startswith("sh.688") else lot_size
+                min_lot = star_lot_size if str(code).startswith(("sh.688", "sh.689")) else lot_size
                 # Strict 0.98 buffer prevents floor(slot_budget / px) < min_lot (LOT_TOO_SMALL)
                 return px * min_lot <= slot_budget * 0.98
 
             aff_mask = work["stock_code"].astype(str).map(_affordable)
-            if aff_mask.any():
-                work = work.loc[aff_mask].copy()
+            work = work.loc[aff_mask].copy()
+            if work.empty:
+                continue
         if len(work) > max_names:
             score_col = "score" if "score" in work.columns else "target_weight"
             work["_sort_score"] = pd.to_numeric(work[score_col], errors="coerce").fillna(-np.inf)
@@ -239,6 +240,7 @@ def plan_netted_delta_orders(
     lot_size: int = 100,
     block_b_share: bool = False,
     block_star_board: bool = False,
+    block_bj_board: bool = False,
     signal_date: pd.Timestamp | str | None = None,
     planned_entry_date: pd.Timestamp | str | None = None,
     weight_deadband: float = 0.0,
@@ -357,8 +359,9 @@ def plan_netted_delta_orders(
         d_notional = dw * cap
         px = px_map.get(code, np.nan)
         reason = ""
-        is_star = code.startswith("sh.688") and len(code) == 9
-        increment = 1 if is_star else lot
+        is_star = code.startswith(("sh.688", "sh.689")) and len(code) == 9
+        is_bse = code.startswith(("bj.43", "bj.83", "bj.87", "bj.88", "bj.92")) and len(code) == 9
+        increment = 1 if (is_star or is_bse) else lot
         minimum = 200 if is_star else lot
         if np.isfinite(px) and px > 0:
             t_shares = float(np.floor((t_notional / px + 1e-9) / increment) * increment)
@@ -377,7 +380,7 @@ def plan_netted_delta_orders(
                 action = "HOLD"
                 reason = "WITHIN_DEADBAND"
             else:
-                if tw <= 1e-12 and c_shares > 0:
+                if (tw <= 1e-12 or (t_shares <= 0 and c_shares < minimum)) and c_shares > 0:
                     # Full liquidation: sell entire held balance (including any odd lot).
                     d_shares = -c_shares
                 else:
@@ -412,16 +415,18 @@ def plan_netted_delta_orders(
                 action = "HOLD"
         if action == "BUY" and (
             (block_star_board and is_star)
+            or (block_bj_board and is_bse)
             or (block_b_share and code.split(".")[-1].startswith(("200", "900")))
         ):
-            action, reason = "BLOCKED", "STAR_BOARD" if is_star else "B_SHARE"
+            reason = "STAR_BOARD" if (block_star_board and is_star) else ("BJ_BOARD" if (block_bj_board and is_bse) else "B_SHARE")
+            action = "BLOCKED"
             order_shares = order_notional = 0.0
         min_ord_cny = (
             float(min_order_notional_cny)
             if (min_order_notional_cny is not None and float(min_order_notional_cny) > 0.0)
             else 0.0
         )
-        is_full_liquidation = action == "SELL" and tw <= 1e-12
+        is_full_liquidation = action == "SELL" and (tw <= 1e-12 or (np.isfinite(t_shares) and t_shares <= 0 and 0 < c_shares < minimum))
         if (
             min_ord_cny > 0.0
             and action in {"BUY", "SELL"}
@@ -578,6 +583,7 @@ def settle_netted_delta_orders(
             block_static_st=execution_config.block_static_st,
             block_b_share=execution_config.block_b_share,
             block_star_board=execution_config.block_star_board,
+            block_bj_board=execution_config.block_bj_board,
             block_entry_suspended=execution_config.block_entry_suspended,
             block_entry_limit_locked=execution_config.block_entry_limit_locked,
             max_exit_delay=execution_config.max_exit_delay,
@@ -592,6 +598,7 @@ def settle_netted_delta_orders(
             trailing_stop_pct=execution_config.trailing_stop_pct,
             ma_stop_window=execution_config.ma_stop_window,
             min_commission_cny=execution_config.min_commission_cny,
+            sell_stamp_duty_rate=execution_config.sell_stamp_duty_rate,
         )
         executed = apply_execution(unified_df, prices, account_exec_cfg, calendar=calendar)
         executed = apply_paper_fill_price_fn(executed, paper_slippage_bps)
@@ -610,7 +617,7 @@ def settle_netted_delta_orders(
         "capacity_notional", "capacity_shares",
         "can_enter", "reject_reason", "execution_status", "execution_config",
         "scenario_id", "one_way_cost", "participation_rate", "lot_size",
-        "stop_loss_pct", "trailing_stop_pct",
+        "stop_loss_pct", "trailing_stop_pct", "ma_stop_window",
         "share_fill_ratio", "fill_ratio", "notional_fill_ratio",
     )
     for _, row in work.iterrows():

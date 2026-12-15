@@ -164,6 +164,7 @@ class RunConfig:
     block_limit_locked: bool
     block_b_share: bool = True
     block_star_board: bool = True
+    block_bj_board: bool = False
     max_exit_delay: int = 5
     renormalize_after_reject: bool = False
     output_root: Path = Path("var/short_alpha_review/runs")

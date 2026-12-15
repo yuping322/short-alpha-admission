@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from short_alpha_admission.etf.defense import CASH, Market
-from short_alpha_admission.etf.sources import UNIVERSE
+from short_alpha_admission.etf.sources import PANIC_SNIPER_UNIVERSE, UNIVERSE
 
 SCHEMA_ETF_TARGET = "saa_etf_target/1.0"
 LOCAL_TZ = "Asia/Shanghai"
@@ -44,12 +44,22 @@ REASON_PREMIUM_TOO_HIGH = "ETF_PREMIUM_TOO_HIGH"
 REASON_UNAVAILABLE = "ETF_UNAVAILABLE"
 REASON_ADV_PARTICIPATION_CAPPED = "ETF_ADV_PARTICIPATION_CAPPED"
 
+_ALL_ETF_GROUPS: dict[str, str] = {**PANIC_SNIPER_UNIVERSE, **UNIVERSE}
 OVERSEAS_ETF_CODES: frozenset[str] = frozenset(
-    code for code, group in UNIVERSE.items() if group == "overseas"
+    code for code, group in _ALL_ETF_GROUPS.items() if group == "overseas"
 )
 RESERVE_ETF_CODES: frozenset[str] = frozenset(
-    code for code, group in UNIVERSE.items() if group == "reserve"
+    code for code, group in _ALL_ETF_GROUPS.items() if group == "reserve"
 )
+T0_ETF_GROUPS: frozenset[str] = frozenset({"overseas", "gold", "duration", "reserve"})
+T0_ETF_CODES: frozenset[str] = frozenset(
+    code for code, group in _ALL_ETF_GROUPS.items() if group in T0_ETF_GROUPS
+)
+
+
+def is_t0_etf(security_code: str) -> bool:
+    """Return True if the ETF belongs to an A-share T+0 eligible category."""
+    return str(security_code).strip().upper() in T0_ETF_CODES
 
 
 @dataclass(frozen=True)
@@ -772,6 +782,8 @@ def plan_etf_netted_delta_orders(
     reference_prices: Mapping[str, float] | pd.DataFrame | Market | None,
     lot_size: int = 100,
     effective_date: pd.Timestamp | str | None = None,
+    weight_deadband: float = 0.0,
+    min_order_notional_cny: float | None = None,
 ) -> pd.DataFrame:
     """Build unified, wash-trade-free 100-share board-lot netted delta ETF orders.
 
@@ -785,6 +797,14 @@ def plan_etf_netted_delta_orders(
     lot = int(lot_size)
     if lot <= 0:
         raise ValueError(f"lot_size must be positive, got {lot_size!r}")
+    deadband = float(weight_deadband)
+    if not np.isfinite(deadband) or deadband < 0.0:
+        raise ValueError(f"weight_deadband must be finite and non-negative, got {weight_deadband!r}")
+    min_ord_cny = (
+        float(min_order_notional_cny)
+        if (min_order_notional_cny is not None and float(min_order_notional_cny) > 0.0)
+        else 0.0
+    )
 
     columns = [
         "effective_date",
@@ -904,28 +924,45 @@ def plan_etf_netted_delta_orders(
         d_notional = dw * cap
         t_shares = float(np.floor((t_notional / px + 1e-9) / lot) * lot) if tw > 1e-12 else 0.0
 
-        if tw <= 1e-12 and c_shares > 0.0:
+        in_deadband = (
+            deadband > 0.0
+            and tw > 1e-12
+            and cw > 1e-12
+            and abs(dw) < deadband
+        )
+        if in_deadband:
+            t_shares = c_shares
+            d_shares = 0.0
+        elif tw <= 1e-12 and c_shares > 0.0:
             # Full liquidation sells entire held balance (including any odd lot).
             d_shares = -c_shares
         else:
             raw_delta = t_shares - c_shares
-            if raw_delta < 0.0:
-                # Partial sells in A-share ETFs must be whole board lots.
-                d_shares = -float(np.floor(abs(raw_delta) / lot) * lot)
-            else:
-                d_shares = raw_delta
+            d_shares = float(np.sign(raw_delta) * np.floor(abs(raw_delta) / lot) * lot)
 
         if d_shares > 0.0:
             action = "BUY"
         elif d_shares < 0.0:
             action = "SELL"
-        elif c_shares <= 0.0 and tw > 1e-12:
+        elif not in_deadband and c_shares <= 0.0 and tw > 1e-12:
             action = "LOT_TOO_SMALL"
         else:
             action = "HOLD"
 
         order_shares = abs(d_shares)
         order_notional = order_shares * px
+        is_full_liquidation = action == "SELL" and tw <= 1e-12
+        if (
+            min_ord_cny > 0.0
+            and action in {"BUY", "SELL"}
+            and not is_full_liquidation
+            and order_notional < min_ord_cny
+        ):
+            t_shares = c_shares
+            d_shares = 0.0
+            order_shares = 0.0
+            order_notional = 0.0
+            action = "HOLD"
         residual_notional = max(0.0, t_notional - (t_shares * px))
 
         rows.append(

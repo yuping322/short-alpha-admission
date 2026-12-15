@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.etf.execution import is_t0_etf
 from short_alpha_admission.etf.defense import CASH, STRATEGIES, VERSION, Market, backtest, build_targets, load_market
 from short_alpha_admission.etf.evidence import write_json
 from short_alpha_admission.etf.sources import UNIVERSE
@@ -264,6 +265,8 @@ def replay_dynamic_cash_sweep(
     )
     if sweep_code is None:
         raise ValueError(f"none of sweep_codes={sweep_codes} has complete close coverage on sessions")
+    if not is_t0_etf(sweep_code):
+        raise ValueError(f"dynamic cash sweep requires a T+0 eligible ETF, got {sweep_code!r}")
 
     stock = ledger.reindex(sessions)
     if stock[LEDGER_FIELDS].isna().any().any():
