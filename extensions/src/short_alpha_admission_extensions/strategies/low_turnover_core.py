@@ -215,18 +215,21 @@ def _build_low_turnover_sleeve(
 
     # PIT ST exclusion applied ONLY on the pre-filtered liquid universe (avoids
     # reading ~5,500 namechange files and keeps index aligned).
+    from short_alpha_admission.market_data import DataContractError
+
     try:
         st_df = data_provider.read("st_flags_pit", DataRequest.build(
             start=start, end=end, stock_codes=sorted(work["stock_code"].unique()),
         ))
-        if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
-            st_df = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
-            st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce")
-            st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
-            work = work.merge(st_df, on=["stock_code", "trade_date"], how="left")
-            work = work.loc[~work["is_st_pit"].fillna(False).astype(bool)].copy()
-    except Exception:
-        pass
+    except (DataContractError, KeyError, NotImplementedError):
+        st_df = None
+    if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
+        st_df = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
+        st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce")
+        st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
+        work = work.merge(st_df, on=["stock_code", "trade_date"], how="left")
+        default_st = not st_df["is_st_pit"].fillna(False).astype(bool).all()
+        work = work.loc[~work["is_st_pit"].fillna(default_st).astype(bool)].copy()
     if work.empty:
         return pd.DataFrame(), pd.DataFrame()
 

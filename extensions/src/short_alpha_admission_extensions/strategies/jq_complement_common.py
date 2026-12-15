@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from short_alpha_admission.contracts.signals import normalise_signals
-from short_alpha_admission.market_data import DataRequest
+from short_alpha_admission.market_data import DataContractError, DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
 from .industry_signals import attach_industry
@@ -297,7 +297,7 @@ def with_industry(panel: pd.DataFrame, provider: object, request: DataRequest) -
     """
     if panel.empty:
         return attach_industry(panel, provider, request)
-    events = read_dataset(provider, "industry_pit", DataRequest.build())
+    events = read_dataset(provider, "industry_pit", DataRequest.build(end=request.end))
     scoped = panel
     if not events.empty and "stock_code" in events.columns:
         classified = set(events["stock_code"].astype(str))
@@ -320,12 +320,32 @@ def mark_tradable_flags(panel: pd.DataFrame, provider: object) -> pd.DataFrame:
     out = panel.copy()
     out["excluded_board"] = excluded_board(out["stock_code"])
     codes = sorted(out["stock_code"].unique())
-    basic = read_dataset(provider, "stock_basic", DataRequest.build(stock_codes=codes))
-    st_codes: set[str] = set()
-    if not basic.empty and {"stock_code", "is_st_static"}.issubset(basic.columns):
-        flagged = basic["is_st_static"].fillna(False).astype(bool)
-        st_codes = set(basic.loc[flagged, "stock_code"].astype(str))
-    out["is_st"] = out["stock_code"].isin(st_codes)
+    used_pit_st = False
+    if not out.empty and "trade_date" in out.columns:
+        dates = pd.to_datetime(out["trade_date"], errors="coerce")
+        start_s = dates.min().strftime("%Y-%m-%d") if dates.notna().any() else None
+        end_s = dates.max().strftime("%Y-%m-%d") if dates.notna().any() else None
+        try:
+            st_pit = read_dataset(provider, "st_flags_pit", DataRequest.build(start=start_s, end=end_s, stock_codes=codes))
+        except (DataContractError, KeyError, NotImplementedError):
+            st_pit = pd.DataFrame()
+        if not st_pit.empty and {"stock_code", "trade_date", "is_st_pit"}.issubset(st_pit.columns):
+            st_map = st_pit[["stock_code", "trade_date", "is_st_pit"]].copy()
+            st_map["_st_dt"] = pd.to_datetime(st_map["trade_date"], errors="coerce").dt.normalize()
+            st_map = st_map.drop_duplicates(["stock_code", "_st_dt"], keep="last")
+            out["_st_dt"] = dates.dt.normalize()
+            out = out.merge(st_map[["stock_code", "_st_dt", "is_st_pit"]], on=["stock_code", "_st_dt"], how="left")
+            default_st = not st_map["is_st_pit"].fillna(False).astype(bool).all()
+            out["is_st"] = out["is_st_pit"].fillna(default_st).astype(bool)
+            out = out.drop(columns=["_st_dt", "is_st_pit"], errors="ignore")
+            used_pit_st = True
+    if not used_pit_st:
+        basic = read_dataset(provider, "stock_basic", DataRequest.build(stock_codes=codes))
+        st_codes: set[str] = set()
+        if not basic.empty and {"stock_code", "is_st_static"}.issubset(basic.columns):
+            flagged = basic["is_st_static"].fillna(False).astype(bool)
+            st_codes = set(basic.loc[flagged, "stock_code"].astype(str))
+        out["is_st"] = out["stock_code"].isin(st_codes)
     out["listed_sessions"] = out.groupby("stock_code").cumcount() + 1
     if "amount_cny" in out.columns:
         out["_amount"] = pd.to_numeric(out["amount_cny"], errors="coerce")

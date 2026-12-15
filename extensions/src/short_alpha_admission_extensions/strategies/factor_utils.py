@@ -35,7 +35,7 @@ def attach_adjusted_close(panel: pd.DataFrame) -> pd.DataFrame:
     c_ord = pd.to_numeric(order["close"], errors="coerce")
     pct_ret = pd.to_numeric(order["pct_change"], errors="coerce") / 100.0
     raw_ret = c_ord.groupby(order["stock_code"], sort=False).pct_change(fill_method=None)
-    ret = pct_ret.where(pct_ret.notna(), raw_ret)
+    ret = pct_ret if pct_ret.notna().any() else raw_ret
     is_first = order.groupby("stock_code", sort=False).cumcount().eq(0)
     step = (1.0 + ret.where(~is_first, 0.0).fillna(0.0)).clip(lower=1e-6)
     cum = step.groupby(order["stock_code"], sort=False).cumprod()
@@ -68,12 +68,12 @@ def filter_tradable_pit(
             out = out[vals.isna() | vals.gt(0.0)]
     if out.empty:
         return out
-    try:
-        from short_alpha_admission.market_data import DataRequest
+    from short_alpha_admission.market_data import DataContractError, DataRequest
 
+    try:
         codes = sorted(out["stock_code"].dropna().astype(str).unique().tolist())
         st_df = data_provider.read("st_flags_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
-    except Exception:
+    except (DataContractError, KeyError, NotImplementedError):
         st_df = None
     if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
         st = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
@@ -85,7 +85,8 @@ def filter_tradable_pit(
             on=["stock_code", "_st_dt"],
             how="left",
         )
-        out = out[~out["is_st_pit"].fillna(False).astype(bool)]
+        default_st = not st["is_st_pit"].fillna(False).astype(bool).all()
+        out = out[~out["is_st_pit"].fillna(default_st).astype(bool)]
         out = out.drop(columns=["_st_dt", "is_st_pit"], errors="ignore")
     return out.reset_index(drop=True)
 
@@ -488,6 +489,11 @@ def merge_pit_roe(
         df = df.dropna(subset=["stock_code", "pub_date"]).sort_values(["pub_date"])
 
     df = df.drop_duplicates(["stock_code", "pub_date"], keep="last")
+    if "stat_date" in df.columns and not df.empty:
+        df = df.sort_values(["stock_code", "pub_date", "stat_date"])
+        stat_ns = df["stat_date"].astype("int64")
+        cummax_stat = stat_ns.groupby(df["stock_code"], sort=False).cummax()
+        df = df.loc[stat_ns.ge(cummax_stat)].copy()
     left = panel.copy()
     left["trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce").astype("datetime64[ns]")
     merged = pd.merge_asof(

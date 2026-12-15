@@ -287,19 +287,22 @@ def build_sniper_panic_pcr_breadth(
     # Apply PIT ST exclusion on base tradable symbols before computing breadth & triggers
     cand_codes = sorted(panel.loc[base_tradable, "stock_code"].dropna().unique())
     if cand_codes:
+        from short_alpha_admission.market_data import DataContractError
+
         try:
             st_df = data_provider.read(
                 "st_flags_pit",
                 DataRequest.build(start=lookback_start, end=end, stock_codes=cand_codes),
             )
-            if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
-                st_df = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
-                st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce").astype("datetime64[ns]")
-                st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
-                panel = panel.merge(st_df, on=["stock_code", "trade_date"], how="left")
-                base_tradable = base_tradable & (~panel["is_st_pit"].fillna(False).astype(bool))
-        except Exception:
-            pass
+        except (DataContractError, KeyError, NotImplementedError):
+            st_df = None
+        if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
+            st_df = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
+            st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce").astype("datetime64[ns]")
+            st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
+            panel = panel.merge(st_df, on=["stock_code", "trade_date"], how="left")
+            default_st = not st_df["is_st_pit"].fillna(False).astype(bool).all()
+            base_tradable = base_tradable & (~panel["is_st_pit"].fillna(default_st).astype(bool))
 
     trigger_dates, used_pcr_fallback = _compute_trigger_dates(
         panel,

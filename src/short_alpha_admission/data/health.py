@@ -102,7 +102,10 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                 is_static = dataset_id in _STATIC_DATASETS
                 is_pit_asof = dataset_id in _PIT_ASOF_DATASETS
                 if is_static:
-                    status, reason = "PASS", "static_or_snapshot_source"
+                    if frame.empty:
+                        status, reason = "BLOCK", "static_source_empty"
+                    else:
+                        status, reason = "PASS", "static_or_snapshot_source"
                 elif is_event:
                     receipt = event_receipt(dataset_id)
                     receipt_date = str(receipt.get("trade_date", ""))[:10] if receipt else None
@@ -146,8 +149,11 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                         # is the intersection with the exact runtime universe.
                         covered = len(required_codes & available_codes)
                         coverage = covered / len(required_codes) if required_codes else 0.0
+                    fina_metrics = [c for c in ("roe_waa", "netprofit_yoy", "ocf_to_profit", "roe") if c in available.columns]
                     if not len(available):
                         status, reason = "BLOCK", "no_pit_rows_as_of_trade_date"
+                    elif dataset_id == "fina_indicator" and fina_metrics and not available[fina_metrics].notna().any().any():
+                        status, reason = "BLOCK", "fina_indicator_metrics_all_nan"
                     elif coverage < 0.90 if dataset_id == "universe_csi500_pit" else coverage < 0.95:
                         status, reason = "BLOCK", f"pit_coverage_below_threshold:{coverage:.3f}" if dataset_id == "universe_csi500_pit" else f"pit_coverage_below_95pct:{coverage:.3f}"
                     else:

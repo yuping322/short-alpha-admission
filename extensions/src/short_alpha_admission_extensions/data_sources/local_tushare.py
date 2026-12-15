@@ -691,12 +691,16 @@ class LocalTushareProvider:
             frame = frame.sort_values(["stock_code", "trade_date"])
             frame = frame.groupby("stock_code", as_index=False).tail(1).copy()
             frame["industry_source_trade_date"] = frame["trade_date"]
+            stale_mask = (target - frame["industry_source_trade_date"]).dt.days.gt(365)
+            issues: list[str] = []
+            if stale_mask.any():
+                issues.append("industry_membership_stale_over_365d")
+                frame = frame.loc[~stale_mask].copy()
             frame["trade_date"] = target
-            issues = ["industry_membership_carried_forward"] if (
-                frame["industry_source_trade_date"] < target
-            ).any() else []
+            if (frame["industry_source_trade_date"] < target).any():
+                issues.append("industry_membership_carried_forward")
             keep = ["stock_code", "trade_date", "industry_l2", "industry_source_trade_date"]
-            return frame[keep], paths, issues if not frame.empty else ["no_rows"]
+            return frame[keep], paths, issues if not frame.empty else (issues or ["no_rows"])
         # The vendor membership is effective until the next change. Base and
         # overlay artifacts can leave gaps between snapshots, so materialise
         # every requested open date from the latest snapshot known on or before
@@ -870,6 +874,12 @@ class LocalTushareProvider:
             frame = frame[frame["stock_code"].isin(set(request.stock_codes))]
         if frame.empty:
             return self._empty("gdhs_daily"), [path], ["no_rows"]
+        if "source_ann_date" in frame.columns:
+            future_ann = frame["source_ann_date"].notna() & frame["source_ann_date"].gt(frame["trade_date"])
+            if future_ann.any():
+                raise DataContractError(
+                    f"gdhs_daily PIT violation: {int(future_ann.sum())} rows have source_ann_date > trade_date"
+                )
         issues = ["announcement_date_pit", "forward_filled_between_announcements"]
         if frame.get("top10_herfindahl", pd.Series(dtype=float)).isna().all():
             issues.append("top10_pit_unavailable")
@@ -892,6 +902,12 @@ class LocalTushareProvider:
         if missing_pub:
             issues.append(f"missing_pub_date:{missing_pub}")
         frame = frame.dropna(subset=["pub_date"])
+        if "stat_date" in frame.columns:
+            frame["stat_date"] = pd.to_datetime(frame["stat_date"], errors="coerce")
+            invalid_pub = frame["stat_date"].notna() & frame["pub_date"].lt(frame["stat_date"])
+            if invalid_pub.any():
+                issues.append(f"pub_before_stat:{int(invalid_pub.sum())}")
+                frame = frame.loc[~invalid_pub].copy()
         if frame.empty:
             return self._empty("fina_indicator"), paths, issues or ["no_valid_pub_dates"]
         if request.start:

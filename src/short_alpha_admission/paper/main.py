@@ -29,6 +29,7 @@ from short_alpha_admission.paper.book import release_manifest, require_book
 from short_alpha_admission.paper.evidence import evidence_class_for_timestamp, session_artifact_issues
 from short_alpha_admission.artifacts.store import source_tree_hash
 from short_alpha_admission.contracts.signals import validate_signals
+from short_alpha_admission.data.pit import validate_known_at
 from short_alpha_admission.contracts.portfolio_release import (
     PortfolioApproval,
     PortfolioRelease,
@@ -957,6 +958,10 @@ def run_paper_session(
         signals = signals.copy()
         signals["entry_model"] = entry_model
         validate_signals(signals)
+        pit_violations = validate_known_at(signals)
+        if not pit_violations.empty and (pit_violations["severity"] == "ERROR").any():
+            rules = ",".join(sorted(pit_violations["rule_id"].astype(str).unique()))
+            raise RuntimeError(f"PIT violation in paper signals for {spec.strategy_id}: {rules}")
         state = states.get(spec.strategy_id, "ACTIVE")
         if state == "ACTIVE":
             signals = cap_sparse_sleeve_weights(

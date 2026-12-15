@@ -178,19 +178,22 @@ def build_csi500_ind_pv_val_20d(
     panel = _merge_pit_industry(panel, data_provider, lookback_start, end)
 
     # Apply PIT ST exclusion cleanly
+    from short_alpha_admission.market_data import DataContractError
+
     try:
         st_df = data_provider.read(
             "st_flags_pit",
             DataRequest.build(start=start, end=end, stock_codes=sorted(panel["stock_code"].unique())),
         )
-        if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
-            st_df = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
-            st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce").astype("datetime64[ns]")
-            st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
-            panel = panel.merge(st_df, on=["stock_code", "trade_date"], how="left")
-            panel = panel.loc[~panel["is_st_pit"].fillna(False).astype(bool)].copy()
-    except Exception:
-        pass
+    except (DataContractError, KeyError, NotImplementedError):
+        st_df = None
+    if st_df is not None and not st_df.empty and "is_st_pit" in st_df.columns:
+        st_df = st_df[["stock_code", "trade_date", "is_st_pit"]].copy()
+        st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce").astype("datetime64[ns]")
+        st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
+        panel = panel.merge(st_df, on=["stock_code", "trade_date"], how="left")
+        default_st = not st_df["is_st_pit"].fillna(False).astype(bool).all()
+        panel = panel.loc[~panel["is_st_pit"].fillna(default_st).astype(bool)].copy()
     if panel.empty:
         return pd.DataFrame(), prices
 

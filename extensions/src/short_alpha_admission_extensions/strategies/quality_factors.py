@@ -73,10 +73,16 @@ def merge_quality_into_panel(
             "fina_indicator contains duplicate stock/publication/report-period rows: "
             f"{int(exact_duplicates.sum())}"
         )
+    if fina["stat_date"].notna().any():
+        fina = fina.loc[fina["stat_date"].isna() | fina["pub_date"].ge(fina["stat_date"])].copy()
     fina = (
         fina.sort_values(["stock_code", "pub_date", "stat_date"], na_position="first")
         .drop_duplicates(["stock_code", "pub_date"], keep="last")
     )
+    if fina["stat_date"].notna().any():
+        stat_ns = fina["stat_date"].astype("int64")
+        cummax_stat = stat_ns.groupby(fina["stock_code"], sort=False).cummax()
+        fina = fina.loc[fina["stat_date"].isna() | stat_ns.ge(cummax_stat)].copy()
     fina["_pub_dt"] = pd.to_datetime(fina["pub_date"])
     panel["_trade_dt"] = pd.to_datetime(panel["trade_date"])
     # merge_asof requires identical datetime64 resolution on both sides;

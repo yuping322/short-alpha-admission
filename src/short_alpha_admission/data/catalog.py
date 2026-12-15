@@ -323,9 +323,15 @@ def verify_publish_time_assumption(
     tz = ZoneInfo(market_close_tz)
     fetch_local = fetch_dt.astimezone(tz)
 
-    # Estimate market close: the same day at market_close_hour local time
+    # Anchor market close to snapshot.date_max when available; fall back to fetch date otherwise.
+    anchor_date = fetch_local.date()
+    if snapshot.date_max:
+        try:
+            anchor_date = datetime.fromisoformat(str(snapshot.date_max)[:10]).date()
+        except ValueError:
+            pass
     close_dt = datetime(
-        fetch_local.year, fetch_local.month, fetch_local.day, market_close_hour, 0, 0, tzinfo=tz,
+        anchor_date.year, anchor_date.month, anchor_date.day, market_close_hour, 0, 0, tzinfo=tz,
     )
     result["market_close_ts"] = close_dt.isoformat()
 

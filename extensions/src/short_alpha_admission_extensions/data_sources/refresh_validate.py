@@ -52,10 +52,13 @@ def validate(dataset_id: str, frame: pd.DataFrame, trade_date: str) -> Validatio
     if not dates.eq(target).all():
         return Validation("BLOCK", "response_contains_wrong_trade_date", len(frame), 0)
     if dataset_id == "stock_daily":
-        if (pd.to_numeric(frame["close"], errors="coerce") <= 0).any() or (pd.to_numeric(frame["high"], errors="coerce") < pd.to_numeric(frame["low"], errors="coerce")).any():
+        ohlc = {c: pd.to_numeric(frame[c], errors="coerce") for c in ("open", "high", "low", "close") if c in frame}
+        if len(ohlc) < 4 or any(s.isna().any() for s in ohlc.values()) or (ohlc["close"] <= 0).any() or (ohlc["high"] < ohlc["low"]).any():
             return Validation("BLOCK", "invalid_ohlc", len(frame), frame["stock_code"].nunique())
     if dataset_id == "stk_limit":
-        if (pd.to_numeric(frame["up_limit"], errors="coerce") <= pd.to_numeric(frame["down_limit"], errors="coerce")).any():
+        up = pd.to_numeric(frame.get("up_limit"), errors="coerce")
+        down = pd.to_numeric(frame.get("down_limit"), errors="coerce")
+        if up.isna().any() or down.isna().any() or (up <= down).any():
             return Validation("BLOCK", "invalid_price_limits", len(frame), frame["stock_code"].nunique())
     if dataset_id in {"benchmark_csi1000", "benchmark_zz500"} and not pd.to_numeric(frame["daily_return"], errors="coerce").notna().all():
         return Validation("BLOCK", "invalid_benchmark_return", len(frame), 0)
