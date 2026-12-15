@@ -1257,6 +1257,10 @@ def run_paper_daily(
             if not signals_all.empty:
                 signals_all = signals_all.copy()
                 validate_signals(signals_all)
+                pit_violations = validate_known_at(signals_all)
+                if not pit_violations.empty and (pit_violations["severity"] == "ERROR").any():
+                    rules = ",".join(sorted(pit_violations["rule_id"].astype(str).unique()))
+                    raise RuntimeError(f"PIT violation in paper signals for {spec.strategy_id}: {rules}")
                 current_research = signals_all[signals_all["signal_date"].eq(pd.Timestamp(date))].copy()
                 if not current_research.empty:
                     current_research["evaluation_mode"] = evaluation_mode
@@ -1304,6 +1308,10 @@ def run_paper_daily(
         signals_all["entry_model"] = entry_model
         signals_all["run_state"] = run_state
         validate_signals(signals_all)
+        pit_violations = validate_known_at(signals_all)
+        if not pit_violations.empty and (pit_violations["severity"] == "ERROR").any():
+            rules = ",".join(sorted(pit_violations["rule_id"].astype(str).unique()))
+            raise RuntimeError(f"PIT violation in paper signals for {spec.strategy_id}: {rules}")
         current_signals = signals_all[signals_all["signal_date"].eq(pd.Timestamp(date))].copy()
         if account_execution and not current_signals["side"].eq("long").all():
             raise ValueError("net account execution requires long-only signals")

@@ -121,8 +121,8 @@ def test_a02_02_paper_main_imports_and_enforces_validate_known_at() -> None:
     import inspect
     from short_alpha_admission.paper import main as paper_main
 
-    src = inspect.getsource(paper_main)
-    assert "validate_known_at" in src
+    src = inspect.getsource(paper_main.run_paper_daily)
+    assert "validate_known_at(" in src
 
 
 # ---------------------------------------------------------------------------
