@@ -682,7 +682,7 @@ def _prior_open_holdings(
             out = out[out["run_state"].ne("SHADOW")].copy()
         if "exit_date" in out.columns:
             exit_ts = pd.to_datetime(out["exit_date"], errors="coerce")
-            out = out[exit_ts.isna() | exit_ts.ge(target)].copy()
+            out = out[exit_ts.isna() | exit_ts.gt(target)].copy()
         if out.empty:
             return pd.DataFrame()
         sleeve_ratio = (
@@ -1174,7 +1174,7 @@ def run_paper_daily(
             raise RuntimeError(f"regime check manifest is invalid: {regime_manifest}") from exc
     regime_manifest_hash = sha256_file(regime_manifest) if regime_manifest else None
     if account_execution and (
-        book_kind.upper() != "REHEARSAL" or not configured_entry_model or config.portfolio_risk.style_bucket_limits
+        book_kind.upper() not in {"REHEARSAL", "FORWARD"} or not configured_entry_model or config.portfolio_risk.style_bucket_limits
     ):
         raise ValueError("net account execution requires a rehearsal book with one execution model and standard risk limits")
     if require_data_release:
@@ -2099,13 +2099,17 @@ def enhance_daily_pnl(pnl: pd.DataFrame, executions: pd.DataFrame, capital_base:
     )
     grouped["model_entry_price"] = grouped["_model_notional"] / grouped["_shares"].replace(0, np.nan)
     grouped["paper_entry_price"] = grouped["_notional"] / grouped["_shares"].replace(0, np.nan)
-    grouped["paper_slippage_pnl_impact"] = (
-        (grouped["paper_entry_price"] - grouped["model_entry_price"]) * grouped["_shares"] / capital_base
-        if capital_base > 0 else 0.0
-    )
+    grouped["_slip_cny"] = (grouped["paper_entry_price"] - grouped["model_entry_price"]) * grouped["_shares"]
     grouped = grouped.rename(columns={"entry_date": "trade_date"})
-    pnl = pnl.merge(grouped[["strategy_id", "trade_date", "model_entry_price", "paper_entry_price", "paper_slippage_pnl_impact"]],
+    pnl = pnl.merge(grouped[["strategy_id", "trade_date", "model_entry_price", "paper_entry_price", "_slip_cny"]],
                     on=["strategy_id", "trade_date"], how="left")
+    denom = (
+        pd.to_numeric(pnl["capital_base_cny"], errors="coerce")
+        if "capital_base_cny" in pnl.columns else pd.Series(np.nan, index=pnl.index)
+    )
+    denom = denom.where(denom.gt(0), float(capital_base) if capital_base > 0 else np.nan)
+    pnl["paper_slippage_pnl_impact"] = pnl["_slip_cny"] / denom
+    pnl = pnl.drop(columns=["_slip_cny"])
     return pnl
 
 

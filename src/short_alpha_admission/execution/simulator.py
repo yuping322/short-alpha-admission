@@ -17,6 +17,7 @@ class ExecutionConfig:
     max_open_gap: float = 0.07
     participation_rate: float = 0.02
     entry_model: str = "next_vwap"
+    exit_model: str = "close"
     block_static_st: bool = True
     block_b_share: bool = False
     block_star_board: bool = False
@@ -67,6 +68,8 @@ class ExecutionConfig:
                 raise ValueError(f"{name} must be < {upper}")
         if self.entry_model not in {"next_open", "next_vwap", "next_close"}:
             raise ValueError(f"unsupported entry model: {self.entry_model}")
+        if self.exit_model not in {"close", "next_vwap", "next_open"}:
+            raise ValueError(f"unsupported exit model: {self.exit_model}")
         if self.slippage_mode not in {"adv", "fixed", "none"}:
             raise ValueError(f"unsupported slippage mode: {self.slippage_mode}")
         if isinstance(self.max_exit_delay, bool) or not isinstance(self.max_exit_delay, int) or self.max_exit_delay < 0:
@@ -349,8 +352,14 @@ def apply_execution(
     reject(out["requested_shares"].le(0), "LOT_TOO_SMALL")
     reject(out["filled_shares"].le(0), "ZERO_CAPACITY_LOT")
     out.loc[~out["can_enter"], ["filled_shares", "filled_notional", "filled_weight"]] = 0.0
+    out["exit_model"] = config.exit_model
     out["entry_cost"] = out["filled_weight"] * config.one_way_cost
     out["exit_cost"] = out["filled_weight"] * config.one_way_cost
+    if config.min_commission_cny > 0.0:
+        min_comm_w = float(config.min_commission_cny) / float(config.capital_base_cny)
+        active_fill = out["can_enter"] & out["filled_notional"].gt(0.0)
+        out["entry_cost"] = np.where(active_fill, np.maximum(out["entry_cost"], min_comm_w), out["entry_cost"])
+        out["exit_cost"] = np.where(active_fill, np.maximum(out["exit_cost"], min_comm_w), out["exit_cost"])
     if config.slippage_mode not in {"adv", "fixed", "none"}:
         raise ValueError(f"unsupported slippage mode: {config.slippage_mode}")
     if config.slippage_mode == "fixed":

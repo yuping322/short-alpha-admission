@@ -144,6 +144,7 @@ def run_due_session(
     portfolio_release_path: Path | None = None,
     portfolio_approval_path: Path | None = None,
     regime_check_dir: Path | None = None,
+    account_execution: bool = False,
 ) -> Path:
     contract = execution_contract(runtime, app)
     roster = [item.strategy_id for item in runtime.allocations if item.enabled]
@@ -159,6 +160,7 @@ def run_due_session(
         max_open_gap=contract["max_open_gap"],
         participation_rate=contract["participation_rate"],
         book_kind="FORWARD", activation_policy=activation_policy,
+        account_execution=account_execution,
         regime_check_dir=(
             regime_check_dir
             or canonical_output_root(project_root) / "regime_checks" / f"trade_date={trade_date}"

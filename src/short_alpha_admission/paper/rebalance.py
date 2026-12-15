@@ -358,11 +358,11 @@ def plan_netted_delta_orders(
         increment = 1 if is_star else lot
         minimum = 200 if is_star else lot
         if np.isfinite(px) and px > 0:
-            t_shares = float(np.floor(t_notional / px / increment) * increment)
+            t_shares = float(np.floor((t_notional / px + 1e-9) / increment) * increment)
             if code in current_shares_explicit:
                 c_shares = float(current_shares_explicit[code])
             else:
-                c_shares = float(np.floor(c_notional / px / increment) * increment)
+                c_shares = float(np.floor((c_notional / px + 1e-9) / increment) * increment)
             if is_locked_unsellable:
                 t_shares = c_shares
                 d_shares = 0.0
@@ -571,6 +571,7 @@ def settle_netted_delta_orders(
             max_open_gap=execution_config.max_open_gap,
             participation_rate=execution_config.participation_rate,
             entry_model=execution_config.entry_model,
+            exit_model=execution_config.exit_model,
             block_static_st=execution_config.block_static_st,
             block_b_share=execution_config.block_b_share,
             block_star_board=execution_config.block_star_board,
@@ -586,6 +587,8 @@ def settle_netted_delta_orders(
             apply_slippage=execution_config.apply_slippage,
             stop_loss_pct=execution_config.stop_loss_pct,
             trailing_stop_pct=execution_config.trailing_stop_pct,
+            ma_stop_window=execution_config.ma_stop_window,
+            min_commission_cny=execution_config.min_commission_cny,
         )
         executed = apply_execution(unified_df, prices, account_exec_cfg, calendar=calendar)
         executed = apply_paper_fill_price_fn(executed, paper_slippage_bps)

@@ -142,7 +142,18 @@ def _precompute_stock_sessions(
         return {}
     work["_sidx"] = work["_sidx"].astype(np.int64)
     work["_close"] = pd.to_numeric(work.get("close"), errors="coerce")
+    work["_open"] = pd.to_numeric(work["open"], errors="coerce") if "open" in work.columns else work["_close"]
     has_vol = "volume" in work.columns
+    has_amt = "amount_cny" in work.columns or "amount" in work.columns
+    if "vwap" in work.columns:
+        work["_vwap"] = pd.to_numeric(work["vwap"], errors="coerce").fillna(work["_close"])
+    elif has_amt and has_vol:
+        amt_col = "amount_cny" if "amount_cny" in work.columns else "amount"
+        amt_s = pd.to_numeric(work[amt_col], errors="coerce")
+        vol_s = pd.to_numeric(work["volume"], errors="coerce").replace(0.0, np.nan)
+        work["_vwap"] = (amt_s / vol_s).fillna(work["_close"])
+    else:
+        work["_vwap"] = work["_close"]
     if has_vol:
         work["_vol"] = pd.to_numeric(work["volume"], errors="coerce")
     has_down = "down_limit" in work.columns
@@ -158,12 +169,18 @@ def _precompute_stock_sessions(
     if has_pct:
         work["_pct"] = pd.to_numeric(work["pct_change"], errors="coerce")
 
-    aligned: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+    aligned: dict[str, tuple] = {}
     for code, grp in work.groupby("stock_code", sort=False):
         idxs = grp["_sidx"].to_numpy(dtype=np.int64)
         raw_close = np.full(n_sessions, np.nan, dtype=np.float64)
         cvals = grp["_close"].to_numpy(dtype=np.float64)
         raw_close[idxs] = cvals
+        raw_vwap = np.full(n_sessions, np.nan, dtype=np.float64)
+        vpx = grp["_vwap"].to_numpy(dtype=np.float64)
+        raw_vwap[idxs] = vpx
+        raw_open = np.full(n_sessions, np.nan, dtype=np.float64)
+        opx = grp["_open"].to_numpy(dtype=np.float64)
+        raw_open[idxs] = opx
 
         adj_arr = np.full(n_sessions, np.nan, dtype=np.float64)
         if has_adj:
@@ -181,21 +198,31 @@ def _precompute_stock_sessions(
             if bad_vol.any():
                 ok_base[idxs[bad_vol]] = False
 
-        ok_long = ok_base.copy()
-        if block_exit_limit_down and has_down:
-            dvals = grp["_down"].to_numpy(dtype=np.float64)
-            bad_down = np.isfinite(dvals) & np.isfinite(cvals) & (cvals <= dvals * 1.001)
-            if bad_down.any():
-                ok_long[idxs[bad_down]] = False
+        dvals = grp["_down"].to_numpy(dtype=np.float64) if (block_exit_limit_down and has_down) else None
+        uvals = grp["_up"].to_numpy(dtype=np.float64) if (block_exit_limit_down and has_up) else None
 
-        ok_short = ok_base.copy()
-        if block_exit_limit_down and has_up:
-            uvals = grp["_up"].to_numpy(dtype=np.float64)
-            bad_up = np.isfinite(uvals) & np.isfinite(cvals) & (cvals >= uvals * 0.999)
-            if bad_up.any():
-                ok_short[idxs[bad_up]] = False
+        def _ok_pair(px_vals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            ol = ok_base.copy()
+            if dvals is not None:
+                bd = np.isfinite(dvals) & np.isfinite(px_vals) & (px_vals <= dvals * 1.001)
+                if bd.any():
+                    ol[idxs[bd]] = False
+            os_ = ok_base.copy()
+            if uvals is not None:
+                bu = np.isfinite(uvals) & np.isfinite(px_vals) & (px_vals >= uvals * 0.999)
+                if bu.any():
+                    os_[idxs[bu]] = False
+            return ol, os_
 
-        aligned[str(code)] = (raw_close, ok_long, ok_short, adj_arr, pct_arr)
+        ok_long, ok_short = _ok_pair(cvals)
+        ok_long_vwap, ok_short_vwap = _ok_pair(vpx)
+        ok_long_open, ok_short_open = _ok_pair(opx)
+        exit_models = {
+            "close": (raw_close, ok_long, ok_short),
+            "next_vwap": (raw_vwap, ok_long_vwap, ok_short_vwap),
+            "next_open": (raw_open, ok_long_open, ok_short_open),
+        }
+        aligned[str(code)] = (raw_close, ok_long, ok_short, adj_arr, pct_arr, exit_models)
     return aligned
 
 
@@ -247,13 +274,14 @@ def daily_pnl(
     has_exit_cost = "exit_cost" in tradable.columns
     has_scenario = "scenario_id" in tradable.columns
     has_cap = "capital_base_cny" in tradable.columns
+    has_exit_model = "exit_model" in tradable.columns
 
     for sequence, order in enumerate(tradable.itertuples(index=False), start=1):
         code = str(order.stock_code)
         stock_data = stock_sessions.get(code)
         if stock_data is None:
             continue
-        raw_close, ok_long, ok_short, adj_arr, pct_arr = stock_data
+        raw_close, ok_long, ok_short, adj_arr, pct_arr, exit_models = stock_data
         entry_dt = pd.Timestamp(order.entry_date).normalize()
         start_idx = int(np.searchsorted(session_arr, entry_dt.to_datetime64(), side="left"))
         rem_len = n_sessions - start_idx
@@ -262,7 +290,9 @@ def daily_pnl(
 
         entry_price = float(order.entry_price)
         side = str(getattr(order, "side", "long")).lower() if has_side else "long"
-        ok_arr = ok_short if side == "short" else ok_long
+        order_exit_model = str(getattr(order, "exit_model", "close") or "close") if has_exit_model else "close"
+        exit_px_arr, ok_long_eff, ok_short_eff = exit_models.get(order_exit_model, exit_models["close"])
+        ok_arr = ok_short_eff if side == "short" else ok_long_eff
 
         # China A-share T+1 rule: shares bought on entry_date (bar 0) cannot
         # exit on the same session; earliest legal scheduled exit is bar 1.
@@ -426,6 +456,7 @@ def daily_pnl(
         entry_cost_val = entry_cost_rate * filled_w
         exit_cost_val = exit_cost_rate * filled_w
 
+        cum_mult = 1.0
         for day_index in range(final_ledger_index + 1):
             spos = start_idx + day_index
             rc = raw_close[spos]
@@ -435,17 +466,26 @@ def daily_pnl(
                 ffill_c = float(rc)
             close = ffill_c
             is_exit = day_index == exit_bar_index and not pending_exit
+            bar_px = rc
+            if is_exit and order_exit_model != "close":
+                epx = exit_px_arr[spos]
+                if epx == epx:
+                    bar_px = epx
+                    close = float(epx)
 
             if day_index == 0:
                 price_return = close / previous_price - 1.0 if previous_price else np.nan
             else:
-                price_return = _bar_adjusted_return(rc, previous_price, adj_cur, last_adj, pct_cur)
+                price_return = _bar_adjusted_return(bar_px, previous_price, adj_cur, last_adj, pct_cur)
             gross_return = -price_return if is_short else price_return
+            mtm_start = cum_mult
+            if np.isfinite(gross_return):
+                cum_mult = max(0.0, cum_mult * (1.0 + gross_return))
             previous_price = close
             if adj_cur == adj_cur and adj_cur > 0.0:
                 last_adj = float(adj_cur)
             e_cost = entry_cost_val if day_index == 0 else 0.0
-            x_cost = exit_cost_val if not_open_end and is_exit else 0.0
+            x_cost = exit_cost_val * cum_mult if not_open_end and is_exit else 0.0
             gross_contrib = gross_return * filled_w
 
             holdings.append(
@@ -470,6 +510,7 @@ def daily_pnl(
                     "scenario_id": scenario_id,
                     "capital_base_cny": cap_base,
                     "gross_contribution": gross_contrib,
+                    "_mtm_start": mtm_start,
                     "entry_cost": e_cost,
                     "exit_cost": x_cost,
                     "net_contribution": gross_contrib - e_cost - x_cost,
@@ -588,35 +629,50 @@ def daily_pnl(
     # Keep scenarios independent: each scenario is a separate counterfactual
     # ledger with its own capital budget.  Merging them here would double-count
     # weights across scenarios and falsely trip the one-capital-unit guard.
-    for (sid, version, scenario_id, trade_date), group in ledger.groupby(
-        ["strategy_id", "strategy_version", "scenario_id", "trade_date"]
+    for (sid, version, scenario_id), scope_df in ledger.groupby(
+        ["strategy_id", "strategy_version", "scenario_id"], sort=True
     ):
-        capital_usage = float(group["weight"].sum())
-        if capital_usage > 1.000001:
-            raise ValueError(f"capital scaling failed for {sid}/{version} on {trade_date.date()}: {capital_usage:.6f}")
-        rows.append(
-            {
-                "strategy_id": sid,
-                "strategy_version": version,
-                "scenario_id": str(scenario_id),
-                "trade_date": trade_date,
-                "gross_return": float(group["gross_contribution"].sum()),
-                "entry_cost_return": float(group["entry_cost"].sum()),
-                "exit_cost_return": float(group["exit_cost"].sum()),
-                "net_return": float(group["net_contribution"].sum()),
-                "benchmark_return": np.nan,
-                "net_excess": np.nan,
-                "capital_usage": capital_usage,
-                "cash_weight": 1.0 - capital_usage,
-                "active_positions": int(group["stock_code"].nunique()),
-                "active_tranches": int(group["tranche_id"].nunique()),
-                "capital_scale_factor": float(group["capital_scale_factor"].min()),
-                "requested_notional": float(group.get("entry_requested_notional", pd.Series(dtype=float)).sum()),
-                "filled_notional": float(group.get("entry_filled_notional", pd.Series(dtype=float)).sum()),
-                "exit_filled_notional": float(group.get("exit_filled_notional", pd.Series(dtype=float)).sum()),
-                "capital_base_cny": float(group.get("capital_base_cny", pd.Series([1.0])).max()),
-            }
-        )
+        g_nav = 1.0
+        entry_nav: dict[object, float] = {}
+        for trade_date, group in scope_df.groupby("trade_date", sort=True):
+            capital_usage = float(group["weight"].sum())
+            if capital_usage > 1.000001:
+                raise ValueError(f"capital scaling failed for {sid}/{version} on {trade_date.date()}: {capital_usage:.6f}")
+            for tid in group["tranche_id"]:
+                if tid not in entry_nav:
+                    entry_nav[tid] = g_nav
+            nav_ratio = group["tranche_id"].map(entry_nav).to_numpy(dtype=np.float64) / g_nav
+            mtm_start_arr = group["_mtm_start"].to_numpy(dtype=np.float64)
+            day_gross = float((group["gross_contribution"].to_numpy(dtype=np.float64) * nav_ratio * mtm_start_arr).sum())
+            day_entry_cost = float(group["entry_cost"].sum())
+            day_exit_cost = float((group["exit_cost"].to_numpy(dtype=np.float64) * nav_ratio).sum())
+            day_net = day_gross - day_entry_cost - day_exit_cost
+            if np.isfinite(day_gross):
+                g_nav = max(1e-12, g_nav * (1.0 + day_gross))
+            rows.append(
+                {
+                    "strategy_id": sid,
+                    "strategy_version": version,
+                    "scenario_id": str(scenario_id),
+                    "trade_date": trade_date,
+                    "gross_return": day_gross,
+                    "entry_cost_return": day_entry_cost,
+                    "exit_cost_return": day_exit_cost,
+                    "net_return": day_net,
+                    "benchmark_return": np.nan,
+                    "net_excess": np.nan,
+                    "capital_usage": capital_usage,
+                    "cash_weight": 1.0 - capital_usage,
+                    "active_positions": int(group["stock_code"].nunique()),
+                    "active_tranches": int(group["tranche_id"].nunique()),
+                    "capital_scale_factor": float(group["capital_scale_factor"].min()),
+                    "requested_notional": float(group.get("entry_requested_notional", pd.Series(dtype=float)).sum()),
+                    "filled_notional": float(group.get("entry_filled_notional", pd.Series(dtype=float)).sum()),
+                    "exit_filled_notional": float(group.get("exit_filled_notional", pd.Series(dtype=float)).sum()),
+                    "capital_base_cny": float(group.get("capital_base_cny", pd.Series([1.0])).max()),
+                }
+            )
+    ledger = ledger.drop(columns=["_mtm_start"])
     daily = pd.DataFrame(rows).sort_values(
         ["strategy_id", "strategy_version", "scenario_id", "trade_date"]
     ).reset_index(drop=True)

@@ -292,7 +292,7 @@ def replay_dynamic_cash_sweep(
         target_sweep = max(0.0, usable_cash - buffer_cny)
         trade_delta = target_sweep - etf_nav
         fee = abs(trade_delta) * cost_rate
-        etf_nav = max(0.0, target_sweep)
+        etf_nav = max(0.0, target_sweep - fee)
         cum_extra_pnl -= fee
 
         combined_equity = float(stock.at[day, "equity_cny"]) + cum_extra_pnl

@@ -33,6 +33,7 @@ LOCAL_TZ = "Asia/Shanghai"
 # Stable fail-closed feasibility reason codes (ADR-0001)
 REASON_MISSING_MARKET_DATA = "ETF_MISSING_MARKET_DATA"
 REASON_SUSPENDED = "ETF_SUSPENDED"
+REASON_LIMIT_UP_LOCKED = "LIMIT_UP_LOCKED"
 REASON_POLICY_BLOCKED = "ETF_POLICY_BLOCKED"
 REASON_INSUFFICIENT_HISTORY = "ETF_INSUFFICIENT_HISTORY"
 REASON_INVALID_PRICE = "ETF_INVALID_PRICE"
@@ -444,6 +445,7 @@ def _extract_market_facts(
                 "history_ok": bool(row["history_ok"]) if "history_ok" in row and row["history_ok"] is not None else True,
                 "available": bool(row["available"]) if "available" in row and row["available"] is not None else True,
                 "is_overseas": bool(row["is_overseas"]) if "is_overseas" in row and row["is_overseas"] is not None else None,
+                "up_limit": float(row["up_limit"]) if "up_limit" in row and row["up_limit"] is not None else np.nan,
             }
         return facts, has_any_price
 
@@ -475,6 +477,7 @@ def _extract_market_facts(
         adv_col = next((c for c in ("adv20_cny", "adv_cny", "adv20") if c in df.columns), None)
         prem_col = next((c for c in ("premium", "premium_guard") if c in df.columns), None)
         susp_col = next((c for c in ("is_suspended", "suspended") if c in df.columns), None)
+        up_col = next((c for c in ("up_limit", "upper_limit") if c in df.columns), None)
 
         facts = {}
         for code, grp in df.groupby(df[code_col].astype(str), sort=True):
@@ -506,6 +509,7 @@ def _extract_market_facts(
                 "history_ok": bool(grp["history_ok"].fillna(False).astype(bool).all()) if "history_ok" in grp.columns else True,
                 "available": bool(grp["available"].fillna(False).astype(bool).all()) if "available" in grp.columns else True,
                 "is_overseas": bool(grp["is_overseas"].fillna(False).astype(bool).any()) if "is_overseas" in grp.columns else None,
+                "up_limit": float(pd.to_numeric(grp[up_col], errors="coerce").min()) if up_col is not None else np.nan,
             }
         return facts, price_col is not None
 
@@ -663,6 +667,9 @@ def project_etf_feasibility(
 
         if bool(info.get("is_suspended", False)):
             reasons.append(REASON_SUSPENDED)
+        up_lim = float(info.get("up_limit", np.nan))
+        if np.isfinite(up_lim) and up_lim > 0.0 and np.isfinite(px) and px >= up_lim * 0.999:
+            reasons.append(REASON_LIMIT_UP_LOCKED)
         if not bool(info.get("policy_allowed", True)):
             reasons.append(REASON_POLICY_BLOCKED)
         if not bool(info.get("history_ok", True)):
@@ -895,13 +902,18 @@ def plan_etf_netted_delta_orders(
         dw = tw - cw
         t_notional = tw * cap
         d_notional = dw * cap
-        t_shares = float(np.floor((t_notional / px) / lot) * lot) if tw > 1e-12 else 0.0
+        t_shares = float(np.floor((t_notional / px + 1e-9) / lot) * lot) if tw > 1e-12 else 0.0
 
         if tw <= 1e-12 and c_shares > 0.0:
             # Full liquidation sells entire held balance (including any odd lot).
             d_shares = -c_shares
         else:
-            d_shares = t_shares - c_shares
+            raw_delta = t_shares - c_shares
+            if raw_delta < 0.0:
+                # Partial sells in A-share ETFs must be whole board lots.
+                d_shares = -float(np.floor(abs(raw_delta) / lot) * lot)
+            else:
+                d_shares = raw_delta
 
         if d_shares > 0.0:
             action = "BUY"

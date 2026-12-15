@@ -71,6 +71,12 @@ def paper_deviation_attribution(
                     )
                 else:
                     model_return = paper_return
+            if pd.isna(model_return) and pd.notna(paper_return):
+                raw_slip_est = row.get("paper_slippage_pnl_impact", np.nan)
+                model_return = (
+                    float(paper_return) + float(raw_slip_est)
+                    if pd.notna(raw_slip_est) else float(paper_return)
+                )
 
             total_gap = (paper_return - model_return) if not (np.isnan(paper_return) or np.isnan(model_return)) else np.nan
             raw_slippage = row.get("paper_slippage_pnl_impact", np.nan)

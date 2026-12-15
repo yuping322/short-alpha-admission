@@ -152,39 +152,60 @@ def settle_account(
     holdings["capital_base_cny"] = pd.to_numeric(holdings["capital_base_cny"])
     has_pct = "pct_change" in marks.columns if not marks.empty else False
     pct_lookup = pd.to_numeric(marks["pct_change"], errors="coerce") if has_pct else pd.Series(dtype=float)
+    has_adj = "adj_factor" in marks.columns if not marks.empty else False
+    adj_lookup = pd.to_numeric(marks["adj_factor"], errors="coerce") if has_adj else pd.Series(dtype=float)
+    has_split_col = "split_ratio" in marks.columns if not marks.empty else False
+    split_lookup = pd.to_numeric(marks["split_ratio"], errors="coerce") if has_split_col else pd.Series(dtype=float)
+    prev_adj_by_code: dict[str, float] = {}
+    if has_adj and not prices.empty and "adj_factor" in prices.columns:
+        prior_bars = prices.loc[prices["trade_date"].lt(today)].sort_values("trade_date")
+        if not prior_bars.empty:
+            last_adj = pd.to_numeric(prior_bars.groupby("stock_code")["adj_factor"].last(), errors="coerce")
+            prev_adj_by_code = {str(k): float(v) for k, v in last_adj.items() if np.isfinite(v) and v > 0}
+    prior_adj_col = pd.to_numeric(prior["adj_factor"], errors="coerce") if "adj_factor" in prior.columns else None
     flows: list[dict] = []
-    split_codes: set[str] = set()
+    split_ratios: dict[str, float] = {}
     for idx, row in holdings.iterrows():
         mark_p = float(row["mark_price"])
         close_p = float(row["close"])
         orig_shares = int(row["shares"])
         effective_close = close_p
-        if has_pct and row["stock_code"] in pct_lookup.index and mark_p > 0 and close_p > 0:
-            pct_val = float(pct_lookup.at[row["stock_code"]])
+        scode = str(row["stock_code"])
+        adj_ret = math.nan
+        if has_pct and scode in pct_lookup.index and mark_p > 0 and close_p > 0:
+            pct_val = float(pct_lookup.at[scode])
             if np.isfinite(pct_val):
                 adj_ret = pct_val / 100.0
-                raw_ret = close_p / mark_p - 1.0
-                if abs(raw_ret - adj_ret) > 0.003:
-                    candidate_eff = mark_p * (1.0 + adj_ret)
-                    if np.isfinite(candidate_eff) and candidate_eff > 0:
-                        effective_close = candidate_eff
-                        corp_factor = close_p / effective_close
-                        ratio = effective_close / close_p
-                        if ratio >= 1.18:
-                            # Stock split / bonus share issue (e.g., 10-for-2..10-for-10):
-                            # preserve stock exposure via split-adjusted share count and credit
-                            # any fractional rounding residual to cash.
-                            new_shares = max(orig_shares, int(round(orig_shares * ratio)))
-                            residual_cash = orig_shares * effective_close - new_shares * close_p
-                            holdings.at[idx, "shares"] = new_shares
-                            cash += residual_cash
-                            split_codes.add(str(row["stock_code"]))
-                        else:
-                            # Cash dividend: credit per-share cash payout directly to cash.
-                            corp_cash = orig_shares * (effective_close - close_p)
-                            cash += corp_cash
-                        holdings.at[idx, "entry_price"] = float(row["entry_price"]) * corp_factor
-                        holdings.at[idx, "peak_close"] = float(row["peak_close"]) * corp_factor
+        if not np.isfinite(adj_ret) and has_adj and scode in adj_lookup.index and mark_p > 0 and close_p > 0:
+            cur_adj = float(adj_lookup.at[scode])
+            prev_adj = prev_adj_by_code.get(scode, math.nan)
+            if not np.isfinite(prev_adj) and prior_adj_col is not None and idx in prior_adj_col.index:
+                prev_adj = float(prior_adj_col.at[idx])
+            if np.isfinite(cur_adj) and cur_adj > 0 and np.isfinite(prev_adj) and prev_adj > 0:
+                adj_ret = (close_p * cur_adj) / (mark_p * prev_adj) - 1.0
+        if np.isfinite(adj_ret) and mark_p > 0 and close_p > 0:
+            raw_ret = close_p / mark_p - 1.0
+            if abs(raw_ret - adj_ret) > 1e-4:
+                candidate_eff = mark_p * (1.0 + adj_ret)
+                if np.isfinite(candidate_eff) and candidate_eff > 0:
+                    effective_close = candidate_eff
+                    corp_factor = close_p / effective_close
+                    ratio = effective_close / close_p
+                    explicit_sr = float(split_lookup.at[scode]) if (has_split_col and scode in split_lookup.index) else math.nan
+                    is_split = (np.isfinite(explicit_sr) and explicit_sr > 1.0) or ratio >= 1.18
+                    if is_split:
+                        share_mult = explicit_sr if (np.isfinite(explicit_sr) and explicit_sr > 1.0) else ratio
+                        new_shares = max(orig_shares, int(round(orig_shares * share_mult)))
+                        residual_cash = orig_shares * effective_close - new_shares * close_p
+                        holdings.at[idx, "shares"] = new_shares
+                        cash += residual_cash
+                        split_ratios[scode] = share_mult
+                    else:
+                        # Cash dividend: credit per-share cash payout directly to cash.
+                        corp_cash = orig_shares * (effective_close - close_p)
+                        cash += corp_cash
+                    holdings.at[idx, "entry_price"] = float(row["entry_price"]) * corp_factor
+                    holdings.at[idx, "peak_close"] = float(row["peak_close"]) * corp_factor
         flows.append({
             "strategy_id": row["strategy_id"], "strategy_version": row["strategy_version"],
             "capital_base_cny": row["capital_base_cny"],
@@ -194,14 +215,20 @@ def settle_account(
 
     executions = []
     ready = orders[orders["action"].isin(["BUY", "SELL"])].copy() if not orders.empty else orders
-    if split_codes and not ready.empty:
-        # Adjust full-liquidation SELL share counts upward on stock-split days.
+    if split_ratios and not ready.empty:
+        # Adjust SELL share counts upward on stock-split days.
         for ridx, orow in ready.iterrows():
             scode = str(orow["stock_code"])
-            if orow["action"] == "SELL" and scode in split_codes and bool(orow.get("liquidate", False)):
-                ex_shares = int(holdings.loc[holdings["stock_code"].eq(scode) & holdings["exit_due"].eq(True), "shares"].sum())
-                if ex_shares > 0:
-                    ready.at[ridx, "order_shares"] = ex_shares
+            if orow["action"] == "SELL" and scode in split_ratios:
+                if bool(orow.get("liquidate", False)):
+                    ex_shares = int(holdings.loc[holdings["stock_code"].eq(scode) & holdings["exit_due"].eq(True), "shares"].sum())
+                    if ex_shares > 0:
+                        ready.at[ridx, "order_shares"] = ex_shares
+                else:
+                    held = int(holdings.loc[holdings["stock_code"].eq(scode), "shares"].sum())
+                    scaled = min(held, int(round(float(orow["order_shares"]) * split_ratios[scode])))
+                    if scaled > 0:
+                        ready.at[ridx, "order_shares"] = scaled
     # Sales release cash before the proportional allocation of cash to buys.
     for action in ("SELL", "BUY"):
         if ready.empty:
