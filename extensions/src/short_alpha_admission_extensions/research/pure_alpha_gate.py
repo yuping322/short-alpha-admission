@@ -126,7 +126,8 @@ def factor_alpha(returns: pd.Series, factors: pd.DataFrame | None, lags: int = 5
     passed = bool(
         sample_gain
         and fit["alpha_annual"] > 0
-        and (fit["r2"] < 0.35 or fit["alpha_t"] > 1.8)
+        and fit["r2"] < 0.35
+        and fit["alpha_t"] > 1.8
     )
     reason = "ok" if passed else "net return, alpha, R², or alpha t missed the line"
     return {"pass": passed, "reason": reason, "sample_gain": sample_gain, **fit}
@@ -183,8 +184,9 @@ def residual_dispersion(
         corrs[str(name)] = float(pair["c"].corr(pair["e"]))
     if not corrs:
         return {"pass": False, "reason": "no engine cleared the common-day minimum", "mean": np.nan, "max": np.nan}
-    mean = float(np.mean(list(corrs.values())))
-    maximum = float(np.max(list(corrs.values())))
+    abs_corrs = [abs(v) for v in corrs.values()]
+    mean = float(np.mean(abs_corrs))
+    maximum = float(np.max(abs_corrs))
     passed = bool(mean < 0.25 and maximum < 0.45)
     return {
         "pass": passed,

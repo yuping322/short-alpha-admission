@@ -46,12 +46,23 @@ def capacity_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> pd
         if not isinstance(keys, tuple):
             keys = (keys,)
         row = dict(zip(group_cols, keys))
+        filled_notional = float(group["filled_notional"].fillna(0).sum())
+        requested_notional = (
+            float(group["requested_notional"].fillna(0).sum())
+            if "requested_notional" in group.columns
+            else 0.0
+        )
+        weighted_fill = (
+            filled_notional / requested_notional
+            if requested_notional > 0
+            else float(group["fill_ratio"].fillna(0).mean())
+        )
         row.update({
             "strategy_count": 1,
             "signal_count": int(len(group)),
             "tradable_rate": float(group["can_enter"].mean()),
-            "fill_ratio": float(group["fill_ratio"].fillna(0).mean()),
-            "filled_notional": float(group["filled_notional"].sum()),
+            "fill_ratio": weighted_fill,
+            "filled_notional": filled_notional,
             "evidence_status": "ok" if len(group) > 0 else "insufficient_sample",
         })
         rows.append(row)

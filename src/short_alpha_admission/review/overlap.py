@@ -186,7 +186,9 @@ def holding_overlap(holdings: pd.DataFrame) -> pd.DataFrame:
                 left_codes = set(left_map)
                 right_codes = set(right_map)
                 union = left_codes | right_codes
-                values.append(len(left_codes & right_codes) / len(union) if union else 0.0)
+                if not union:
+                    continue
+                values.append(len(left_codes & right_codes) / len(union))
                 weights.append(sum(min(left_map.get(code, 0.0), right_map.get(code, 0.0))
                                   for code in left_codes & right_codes))
             rows.append({"left_strategy_id": left, "right_strategy_id": right,

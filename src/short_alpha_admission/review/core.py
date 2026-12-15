@@ -16,10 +16,10 @@ def metrics(values: pd.Series) -> dict[str, float]:
     if values.empty:
         return {"n_days": 0, "mean": np.nan, "ann_return": np.nan, "sharpe": np.nan,
                 "max_drawdown": np.nan, "win_rate": np.nan, "total_return": np.nan}
-    std = values.std(ddof=0)
+    std = values.std(ddof=1) if values.size > 1 else np.nan
     return {"n_days": int(values.size), "mean": float(values.mean()),
             "ann_return": float(values.mean() * 252),
-            "sharpe": float(values.mean() / std * math.sqrt(252)) if std else np.nan,
+            "sharpe": float(values.mean() / std * math.sqrt(252)) if pd.notna(std) and std > 0 else np.nan,
             "max_drawdown": max_drawdown(values), "win_rate": float((values > 0).mean()),
             "total_return": float((1 + values).prod() - 1)}
 

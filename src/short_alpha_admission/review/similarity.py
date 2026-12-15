@@ -110,6 +110,7 @@ def build_alpha_similarity_board(
     families = family_map or {}
 
     ret_wide = pd.DataFrame()
+    active_wide = pd.DataFrame()
     if daily_returns is not None and not daily_returns.empty:
         if {"strategy_id", "trade_date"}.issubset(daily_returns.columns):
             val_col = "net_return" if "net_return" in daily_returns.columns else "return"
@@ -118,6 +119,15 @@ def build_alpha_similarity_board(
             ret_wide = tmp.pivot_table(
                 index="trade_date", columns="strategy_id", values=val_col, aggfunc="mean",
             )
+            exp_cols = [c for c in ("active_positions", "capital_usage") if c in tmp.columns]
+            if exp_cols:
+                active_wide = pd.DataFrame(False, index=ret_wide.index, columns=ret_wide.columns)
+                for col in exp_cols:
+                    act = tmp.pivot_table(
+                        index="trade_date", columns="strategy_id", values=col, aggfunc="max",
+                    ).reindex(index=ret_wide.index, columns=ret_wide.columns)
+                    active_wide |= act.fillna(0.0).gt(0.0)
+                active_wide |= ret_wide.notna() & ret_wide.ne(0.0)
         else:
             ret_wide = daily_returns.copy()
             ret_wide.index = pd.to_datetime(ret_wide.index, errors="coerce").normalize()
@@ -200,6 +210,11 @@ def build_alpha_similarity_board(
             common_ret_days = 0
             if a in ret_wide.columns and b in ret_wide.columns:
                 pair_ret = ret_wide[[a, b]].dropna()
+                if not active_wide.empty and a in active_wide.columns and b in active_wide.columns:
+                    both_act = active_wide.loc[pair_ret.index, a] & active_wide.loc[pair_ret.index, b]
+                    pair_ret = pair_ret.loc[both_act]
+                else:
+                    pair_ret = pair_ret.loc[(pair_ret[a] != 0.0) | (pair_ret[b] != 0.0)]
                 common_ret_days = int(len(pair_ret))
                 if common_ret_days >= 5 and pair_ret[a].std() > 0 and pair_ret[b].std() > 0:
                     raw_corr = float(pair_ret[a].corr(pair_ret[b]))
@@ -223,7 +238,7 @@ def build_alpha_similarity_board(
                         if denom > 1e-12:
                             residual_corr = float(np.dot(ea, eb) / denom)
                     s_idx = [d for d in pair_ret.index if d in stress_dates]
-                    if len(s_idx) >= 3:
+                    if len(s_idx) >= 5:
                         sa_s, sb_s = pair_ret.loc[s_idx, a], pair_ret.loc[s_idx, b]
                         if sa_s.std() > 0 and sb_s.std() > 0:
                             stress_corr = float(sa_s.corr(sb_s))

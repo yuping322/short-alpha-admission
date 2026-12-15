@@ -116,8 +116,13 @@ def combination_board(
         row = {"comparison": "leave_one_out", "removed_strategy_id": removed,
                "candidate_strategy_id": "", "candidate_weight": 0.0,
                "cash_weight": 1.0 - sum(remaining.values())}
+        rem_portfolio = (
+            _portfolio(daily[daily.strategy_id.isin(remaining)], remaining)
+            if remaining
+            else pd.DataFrame({"trade_date": base["trade_date"], "net_return": 0.0, "capital_usage": 0.0})
+        )
         row.update(_row_with_deltas(
-            _portfolio(daily[daily.strategy_id.isin(remaining)], remaining), base,
+            rem_portfolio, base,
             base_metrics, base_max_dd, _crash_overlap(daily, remaining), base_crash_overlap,
         ))
         rows.append(row)

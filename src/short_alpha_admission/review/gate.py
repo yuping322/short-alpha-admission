@@ -83,10 +83,12 @@ def gate_board(
             ret_values = p_ret.to_numpy(dtype=float)
             on_values = on_mask.to_numpy(dtype=bool)
             valid_ret = ~np.isnan(ret_values)
+            valid_on_days = int((on_values & valid_ret).sum()) if len(ret_values) > 0 else 0
+            valid_off_days = int((~on_values & valid_ret).sum()) if len(ret_values) > 0 else 0
             fp = int((on_values & valid_ret & (ret_values <= 0)).sum()) if len(ret_values) > 0 else 0
             fn = int((~on_values & valid_ret & (ret_values > 0)).sum()) if len(ret_values) > 0 else 0
-            fpr = fp / on_days if on_days > 0 else np.nan
-            fnr = fn / off_days if off_days > 0 else np.nan
+            fpr = fp / valid_on_days if valid_on_days > 0 else np.nan
+            fnr = fn / valid_off_days if valid_off_days > 0 else np.nan
 
             rows.append(
                 {
@@ -104,7 +106,7 @@ def gate_board(
                     "false_negative_rate": fnr,
                     "yearly_on_minus_off": on_minus_off,
                     "counterfactual_status": "observational_on_off",
-                    "evidence_status": "ok",
+                    "evidence_status": "ok" if min(valid_on_days, valid_off_days) >= 20 else "small_sample",
                 }
             )
 
@@ -221,7 +223,7 @@ def activation_gate_board(strategy_daily: pd.DataFrame, activation_daily: pd.Dat
             "gate_mode": str(group["gate_mode"].dropna().iloc[0]) if "gate_mode" in group and group["gate_mode"].notna().any() else "recorded_activation",
             "policy_version": str(group["policy_version"].dropna().iloc[0]) if "policy_version" in group and group["policy_version"].notna().any() else "",
             "counterfactual_status": "same_days_neutral_vs_policy",
-            "evidence_status": "ok" if len(group) >= 20 else "small_sample",
+            "evidence_status": "ok" if (len(group) >= 20 and (len(on) == 0 or len(off) == 0 or min(len(on), len(off)) >= 5)) else "small_sample",
         })
     return pd.DataFrame(rows)
 
@@ -278,6 +280,8 @@ def gate_evidence_status_board(
     *,
     policy_frozen_before: str | None = None,
     forward_paper_days: int | dict[str, int] = 0,
+    min_lockbox_days: int = 20,
+    min_forward_days: int = 60,
 ) -> pd.DataFrame:
     """Declare whether an activation policy has independent evidence.
 
@@ -315,9 +319,11 @@ def gate_evidence_status_board(
         mode = str(group["gate_mode"].dropna().iloc[0]) if "gate_mode" in group and group["gate_mode"].notna().any() else "unknown"
         frozen = str(policy_frozen_before or "")
         frozen_date = pd.to_datetime(frozen, errors="coerce") if frozen else pd.NaT
-        frozen_ok = pd.notna(frozen_date) and frozen_date < group["trade_date"].min()
-        has_lockbox = int(counts.get("lockbox", 0)) > 0
-        has_forward = strategy_forward_days > 0
+        lockbox_dates = group.loc[group["period_label"].eq("lockbox"), "trade_date"]
+        eval_start = lockbox_dates.min() if not lockbox_dates.empty else group["trade_date"].min()
+        frozen_ok = pd.notna(frozen_date) and frozen_date < eval_start
+        has_lockbox = int(counts.get("lockbox", 0)) >= int(min_lockbox_days)
+        has_forward = strategy_forward_days >= int(min_forward_days)
         independent = frozen_ok and has_lockbox and has_forward and mode not in {"research_counterfactual", "unknown"}
         if mode == "research_counterfactual":
             reason = "research_counterfactual policy; no independent frozen holdout"

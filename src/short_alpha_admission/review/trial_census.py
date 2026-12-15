@@ -1,6 +1,41 @@
 from __future__ import annotations
 
+import math
+
 import pandas as pd
+
+
+def deflated_sharpe_ratio(
+    observed_sharpe: float,
+    n_obs: int,
+    n_trials: int,
+    skew: float = 0.0,
+    kurtosis: float = 3.0,
+) -> float:
+    """Compute Bailey & Lopez de Prado (2014) Deflated Sharpe Ratio probability."""
+    if n_obs <= 1 or n_trials < 1 or not math.isfinite(observed_sharpe):
+        return float("nan")
+    sr = observed_sharpe / math.sqrt(252.0)
+    if n_trials <= 1:
+        sr_star = 0.0
+    else:
+        euler_gamma = 0.5772156649015329
+        # Approximate E[max_N Z] for N independent standard normals
+        def _inv_norm_approx(p: float) -> float:
+            # Acklam/Beasley-Springer rational approximation for upper tail p in (0.5, 1)
+            q = 1.0 - p
+            t = math.sqrt(-2.0 * math.log(max(q, 1e-15)))
+            return t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (
+                1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t
+            )
+        z1 = _inv_norm_approx(1.0 - 1.0 / n_trials)
+        z2 = _inv_norm_approx(1.0 - 1.0 / (n_trials * math.e))
+        sr_star = ((1.0 - euler_gamma) * z1 + euler_gamma * z2) / math.sqrt(max(n_obs - 1, 1))
+    denom_inner = 1.0 - skew * sr + ((kurtosis - 1.0) / 4.0) * sr * sr
+    if denom_inner <= 0.0:
+        return float("nan")
+    z = (sr - sr_star) * math.sqrt(n_obs - 1) / math.sqrt(denom_inner)
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
 def trial_census(cards, signal_frames: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
@@ -26,18 +61,31 @@ def trial_census(cards, signal_frames: dict[str, pd.DataFrame] | None = None) ->
     detail_frames = []
     for card in cards:
         evidence = card.raw.get("evidence", {})
+        status = evidence.get("trial_census_status", "missing")
+        tested = evidence.get("tested_variants")
+        dsr_ready = (
+            status in {"populated", "complete"}
+            and isinstance(tested, (int, float))
+            and not isinstance(tested, bool)
+            and math.isfinite(tested)
+            and tested >= 1
+        )
         rows.append({
             "strategy_id": card.strategy_id,
             "strategy_version": card.version,
             "experiment_family": evidence.get("experiment_family"),
             "final_experiment_id": evidence.get("final_experiment_id"),
-            "trial_census_status": evidence.get("trial_census_status", "missing"),
-            "tested_variants": evidence.get("tested_variants"),
+            "trial_census_status": status,
+            "tested_variants": tested,
             "selection_count": evidence.get("selection_count"),
-            "dsr_status": "UNAVAILABLE",
+            "dsr_status": "READY" if dsr_ready else "UNAVAILABLE",
             "pbo_status": "UNAVAILABLE",
             "fdr_status": "UNAVAILABLE",
-            "reason": "trial census is required before multiple-testing corrections",
+            "reason": (
+                "trial census populated; DSR ready for evaluation"
+                if dsr_ready
+                else "trial census is required before multiple-testing corrections"
+            ),
         })
         if signal_frames is not None and card.strategy_id in signal_frames:
             sig = signal_frames[card.strategy_id]

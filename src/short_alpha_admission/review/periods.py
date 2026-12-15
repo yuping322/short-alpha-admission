@@ -23,6 +23,7 @@ def period_board(daily: pd.DataFrame, periods) -> pd.DataFrame:
         row = dict(zip(group_cols, keys))
         row.update(metrics(group["net_return"]))
         row.update({
+            "active_days": int(group["is_active"].sum()) if "is_active" in group else int((group["active_positions"] > 0).sum()),
             "active_day_rate": float(group["is_active"].mean()) if "is_active" in group else float((group["active_positions"] > 0).mean()),
             "avg_capital_usage": float(group["capital_usage"].mean()),
             "max_capital_usage": float(group["capital_usage"].max()),

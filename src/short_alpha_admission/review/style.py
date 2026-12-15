@@ -34,6 +34,20 @@ def style_attribution(holdings: pd.DataFrame, prices: pd.DataFrame | None = None
                 )
             else:
                 row[col] = np.nan
+        ind_col = next((c for c in ("industry", "industry_l1", "sw_l1") if c in group.columns), None)
+        if ind_col is not None:
+            ind_valid = group[ind_col].notna() & weight.gt(0)
+            ind_w = weight.loc[ind_valid].groupby(group.loc[ind_valid, ind_col].astype(str)).sum()
+            total_ind_w = float(ind_w.sum())
+            if total_ind_w > 0:
+                shares = ind_w / total_ind_w
+                row["top_industry"] = str(shares.idxmax())
+                row["top_industry_weight"] = float(shares.max())
+                row["industry_hhi"] = float((shares * shares).sum())
+            else:
+                row["top_industry"] = ""
+                row["top_industry_weight"] = np.nan
+                row["industry_hhi"] = np.nan
         if all(pd.isna(row[col]) for col in candidates):
             row["exposure_status"] = "UNAVAILABLE"
         rows.append(row)

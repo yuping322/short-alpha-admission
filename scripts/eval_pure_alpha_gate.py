@@ -40,6 +40,8 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     returns = _indexed(args.returns)
+    if args.stress_returns is None and args.stress_bps > args.cost_bps:
+        raise ValueError("--stress-returns is required when --stress-bps exceeds --cost-bps")
     stress = _indexed(args.stress_returns) if args.stress_returns else returns
     engines = _indexed(args.engines)
     benchmarks = _indexed(args.benchmarks)

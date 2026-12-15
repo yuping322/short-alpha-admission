@@ -4,6 +4,8 @@ import math
 
 import pandas as pd
 
+from short_alpha_admission.review.trial_census import deflated_sharpe_ratio
+
 
 def _rows(frame: pd.DataFrame | None, strategy_id: str) -> pd.DataFrame:
     if frame is None or frame.empty or "strategy_id" not in frame:
@@ -17,11 +19,22 @@ def _period_metrics_ready(frame: pd.DataFrame) -> bool:
     if frame.empty or not required.issubset(frame.columns):
         return False
     values = pd.to_numeric(frame.iloc[0][list(required)], errors="coerce")
-    return bool(
+    if not (
         values.notna().all()
         and values.map(lambda value: math.isfinite(float(value))).all()
-        and float(values["n_days"]) >= 2
-    )
+        and float(values["n_days"]) >= 60
+    ):
+        return False
+    row0 = frame.iloc[0]
+    if "active_days" in frame.columns:
+        active_days = pd.to_numeric(row0["active_days"], errors="coerce")
+        if pd.notna(active_days) and float(active_days) < 20:
+            return False
+    elif "active_day_rate" in frame.columns:
+        active_rate = pd.to_numeric(row0["active_day_rate"], errors="coerce")
+        if pd.notna(active_rate) and float(values["n_days"]) * float(active_rate) < 20:
+            return False
+    return True
 
 
 def decision_table(
@@ -83,6 +96,18 @@ def decision_table(
         if trial_status not in {"populated", "complete"}:
             reasons.append("trial_census_incomplete")
             decision = "Watch" if decision == "Promote" else decision
+        elif "tested_variants" in eng and not eng.empty:
+            raw_trials = pd.to_numeric(eng["tested_variants"].iloc[0], errors="coerce")
+            if pd.notna(raw_trials) and math.isfinite(float(raw_trials)) and int(raw_trials) > 1 and _period_metrics_ready(lockbox):
+                n_trials = int(raw_trials)
+                dsr = deflated_sharpe_ratio(
+                    float(lockbox["sharpe"].iloc[0]),
+                    int(lockbox["n_days"].iloc[0]),
+                    n_trials,
+                )
+                if not math.isfinite(dsr) or dsr < 0.95:
+                    reasons.append("dsr_multiple_testing_failed")
+                    decision = "Watch" if decision == "Promote" else decision
 
         combo = combo_marginal if combo_marginal is not None else pd.DataFrame()
         combo_rows = combo[combo.get("candidate_strategy_id", pd.Series(dtype=object)).eq(sid)] if not combo.empty else pd.DataFrame()
@@ -92,7 +117,7 @@ def decision_table(
         else:
             passing_combo = combo_rows[
                 combo_rows.get("delta_total_return_vs_base", pd.Series(index=combo_rows.index, dtype=float)).gt(0)
-                & combo_rows.get("delta_sharpe_vs_base", pd.Series(index=combo_rows.index, dtype=float)).gt(0)
+                & combo_rows.get("delta_sharpe_vs_base", pd.Series(index=combo_rows.index, dtype=float)).ge(0.05)
                 & combo_rows.get("delta_max_drawdown", pd.Series(index=combo_rows.index, dtype=float)).ge(-0.02)
             ]
             if combo_rows.get("evidence_status", pd.Series(dtype=object)).eq("not_applicable_observation_only").any():
@@ -119,14 +144,30 @@ def decision_table(
             elif "evidence_status" in overlap_rows and overlap_rows["evidence_status"].eq("insufficient_sample").all():
                 reasons.append("overlap_evidence_insufficient")
                 decision = "Watch" if decision == "Promote" else decision
-            elif "same_experiment_family" in overlap_rows.columns and "family_variant_corr" in overlap_rows.columns:
-                high_same_family = overlap_rows[
-                    overlap_rows["same_experiment_family"].fillna(False).astype(bool)
-                    & overlap_rows["right_strategy_id"].ne(overlap_rows["left_strategy_id"])
-                    & pd.to_numeric(overlap_rows["family_variant_corr"], errors="coerce").ge(0.90)
+            else:
+                non_self = overlap_rows[
+                    overlap_rows["right_strategy_id"].ne(overlap_rows["left_strategy_id"])
                 ]
-                if not high_same_family.empty:
-                    reasons.append("same_family_overlap_high")
+                if "same_experiment_family" in non_self.columns and "family_variant_corr" in non_self.columns:
+                    high_same_family = non_self[
+                        non_self["same_experiment_family"].fillna(False).astype(bool)
+                        & pd.to_numeric(non_self["family_variant_corr"], errors="coerce").ge(0.90)
+                    ]
+                    if not high_same_family.empty:
+                        reasons.append("same_family_overlap_high")
+                        decision = "Watch" if decision == "Promote" else decision
+                high_cross_corr = (
+                    pd.to_numeric(non_self["pnl_corr"], errors="coerce").ge(0.75)
+                    if "pnl_corr" in non_self.columns
+                    else pd.Series(False, index=non_self.index)
+                )
+                high_crash = (
+                    pd.to_numeric(non_self["same_crash_jaccard"], errors="coerce").ge(0.50)
+                    if "same_crash_jaccard" in non_self.columns
+                    else pd.Series(False, index=non_self.index)
+                )
+                if not non_self[high_cross_corr | high_crash].empty:
+                    reasons.append("cross_strategy_overlap_high")
                     decision = "Watch" if decision == "Promote" else decision
 
         capacity_rows = _rows(capacity, sid)
