@@ -37,28 +37,31 @@ def _generate_all(output_dir: Path) -> dict[str, pd.DataFrame]:
     np.random.seed(42)
 
     # ── Synthetic data matching test fixtures ──
-    dates = pd.date_range("2024-01-01", periods=120, freq="B")
+    dates = pd.date_range("2024-01-01", periods=260, freq="B")
     sids = [f"strat_{i}" for i in range(8)]
 
     # daily_pnl
     rows = []
     for sid in sids:
         returns = np.random.randn(len(dates)) * 0.01
-        positions = np.random.randint(5, 15, len(dates))
-        cap_usage = np.random.uniform(0.3, 0.9, len(dates))
+        positions = np.random.randint(0, 15, len(dates))
+        cap_usage = np.where(positions > 0, np.random.uniform(0.3, 0.9, len(dates)), 0.0)
         for i, d in enumerate(dates):
+            active = bool(positions[i] > 0)
+            net_r = float(returns[i]) if active else 0.0
+            cost_drag = 0.0015 if active else 0.0
             rows.append({
                 "strategy_id": sid,
                 "strategy_version": "v1",
                 "trade_date": d,
-                "net_return": returns[i],
-                "gross_return": returns[i] * 1.02,
+                "net_return": net_r,
+                "gross_return": net_r + cost_drag,
                 "scenario_id": "primary",
-                "active_positions": positions[i],
-                "capital_usage": cap_usage[i],
-                "net_excess": returns[i] * 0.95,
-                "full_benchmark_excess": returns[i] * 0.98,
-                "is_active": True,
+                "active_positions": int(positions[i]),
+                "capital_usage": float(cap_usage[i]),
+                "net_excess": net_r * 0.95,
+                "full_benchmark_excess": net_r * 0.98,
+                "is_active": active,
             })
     daily_pnl = pd.DataFrame(rows)
 
@@ -90,19 +93,30 @@ def _generate_all(output_dir: Path) -> dict[str, pd.DataFrame]:
         for d in dates:
             n_signals = np.random.randint(3, 10)
             for _ in range(n_signals):
+                can_enter = bool(np.random.random() > 0.2)
+                req_notional = float(np.random.uniform(1e5, 1e7))
+                fill_ratio = float(np.random.uniform(0.5, 1.0)) if can_enter else 0.0
+                filled_notional = req_notional * fill_ratio
+                gap_draw = float(np.random.random())
+                if gap_draw < 0.03:
+                    open_gap = -0.10
+                elif gap_draw > 0.97:
+                    open_gap = 0.10
+                else:
+                    open_gap = float(np.random.uniform(-0.02, 0.02))
                 exec_rows.append({
                     "strategy_id": sid,
                     "strategy_version": "v1",
                     "scenario_id": "primary",
                     "signal_date": d,
                     "stock_code": f"sz.{str(np.random.randint(1, 1001)).zfill(6)}",
-                    "can_enter": np.random.random() > 0.2,
-                    "fill_ratio": np.random.uniform(0.5, 1.0),
-                    "requested_notional": np.random.uniform(1e5, 1e7),
-                    "filled_notional": np.random.uniform(1e4, 1e7),
-                    "open_gap": np.random.uniform(-0.005, 0.01),
-                    "entry_price": np.random.uniform(8.0, 50.0),
-                    "reject_reason": "" if np.random.random() > 0.2 else "insufficient_liquidity",
+                    "can_enter": can_enter,
+                    "fill_ratio": fill_ratio,
+                    "requested_notional": req_notional,
+                    "filled_notional": filled_notional,
+                    "open_gap": open_gap,
+                    "entry_price": float(np.random.uniform(8.0, 50.0)),
+                    "reject_reason": "" if can_enter else "insufficient_liquidity",
                     "participation_rate": 0.02,
                 })
     executions = pd.DataFrame(exec_rows)

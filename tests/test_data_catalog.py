@@ -225,6 +225,7 @@ class TestCheckFreshness:
         result = check_freshness(provider, trade_date=today)
         warns = result[result["status"] == "WARN"]
         assert len(warns) >= 1
+        assert "daily_basic" in set(warns["logical_source"])
 
     def test_block_on_missing_source(self):
         today = "2025-06-15"

@@ -194,12 +194,33 @@ class TestBuildCgoDisposition:
 
     def test_no_limit_locked_names_selected(self, mock_provider, project_root):
         """A stock priced exactly at up_limit on the signal date must never be selected."""
-        signals, daily = build_cgo_disposition(
+        baseline, _ = build_cgo_disposition(
             project_root, "2024-06-01", "2024-10-01", data_provider=mock_provider,
         )
-        # Synthetic fixture has no limit-locked names by construction; this
-        # asserts the filter doesn't crash/empty the whole board.
+        assert not baseline.empty
+        target_row = baseline.iloc[0]
+        locked_code = str(target_row["stock_code"])
+        locked_date = pd.Timestamp(target_row["signal_date"])
+
+        orig_read = mock_provider.read
+
+        def _locked_read(dataset_id: str, request: DataRequest) -> pd.DataFrame:
+            df = orig_read(dataset_id, request)
+            if dataset_id == "stk_limit" and not df.empty:
+                px = orig_read("stock_daily", request)[["stock_code", "trade_date", "close"]]
+                merged = df.merge(px, on=["stock_code", "trade_date"], how="left")
+                mask = merged["stock_code"].eq(locked_code) & pd.to_datetime(merged["trade_date"]).eq(locked_date)
+                merged.loc[mask, "up_limit"] = merged.loc[mask, "close"]
+                return merged.drop(columns=["close"])
+            return df
+
+        mock_provider.read = _locked_read
+        signals, _ = build_cgo_disposition(
+            project_root, "2024-06-01", "2024-10-01", data_provider=mock_provider,
+        )
         assert not signals.empty
+        day_sigs = signals[pd.to_datetime(signals["signal_date"]).eq(locked_date)]
+        assert locked_code not in set(day_sigs["stock_code"])
 
 
 class TestPITCompliance:

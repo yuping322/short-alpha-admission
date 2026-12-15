@@ -611,3 +611,6 @@ class TestV8LowBetaFilter:
             data_provider=provider,
         )
         # The beta filter still runs using returns derived from close.
+        assert not daily.empty
+        assert not signals.empty
+        assert signals.groupby("signal_date")["target_weight"].sum().between(0.99, 1.01).all()

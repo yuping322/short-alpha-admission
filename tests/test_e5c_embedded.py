@@ -719,6 +719,8 @@ class TestBuildE5c:
             data_provider=mock_provider, variant="industry_neutral",
         )
         assert not signals.empty, "industry_neutral signals should not be empty"
+        assert not observations.empty
+        assert signals.groupby("signal_date")["target_weight"].sum().between(0.99, 1.01).all()
 
     def test_regime_routing(self, mock_provider: MarketDataProvider) -> None:
         signals_stress, _ = build_e5c(
@@ -1557,6 +1559,8 @@ class TestNewVariants:
             variant="s2_multisource",
         )
         assert not signals.empty
+        assert signals["e5c_variant"].eq("s2_multisource").all()
+        assert signals.groupby("signal_date")["target_weight"].sum().between(0.99, 1.01).all()
 
     def test_industry_neutral_in_regime_mapping(self) -> None:
         """REPAIR_WINDOW → e5c_lowvol_pure (recovery: pure low-vol gate, defensive)."""
