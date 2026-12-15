@@ -59,6 +59,17 @@ def test_independent_candidates_run_through_shared_execution(tmp_path, monkeypat
         _write(data, f"tushare/namechange/{code.replace('.', '_')}.parquet", [
             {"name": "样本", "start_date": "2000-01-01", "end_date": None, "ann_date": "2000-01-01"},
         ])
+        _write(data, f"tushare/fina_indicator/{code.replace('.', '_')}.parquet", [
+            {"stock_code": code, "pub_date": "2024-10-25", "stat_date": "2024-09-30", "roe": 12.0, "roe_waa": 12.0, "netprofit_yoy": 15.0, "ocf_to_profit": 1.1},
+            {"stock_code": code, "pub_date": "2025-04-25", "stat_date": "2025-03-31", "roe": 12.5, "roe_waa": 12.5, "netprofit_yoy": 18.0, "ocf_to_profit": 1.2},
+        ])
+    _write(data, "tushare/daily_basic/all_daily_basic.parquet", panel[["stock_code", "trade_date"]].assign(
+        pe_ttm=15.0,
+        pb=2.0,
+        circ_mv=1_000_000.0,
+        total_mv=1_200_000.0,
+        turnover_rate_f=2.0,
+    ))
 
     source = tmp_path / "raw_fund"
     roster = []

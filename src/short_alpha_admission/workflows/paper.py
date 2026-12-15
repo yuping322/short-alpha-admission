@@ -163,8 +163,8 @@ def run_due_session(
         min_amount_cny=contract["min_amount_cny"],
         max_open_gap=contract["max_open_gap"],
         participation_rate=contract["participation_rate"],
-        min_active_fill_ratio=contract["min_active_fill_ratio"],
-        max_active_lot_too_small_ratio=contract["max_active_lot_too_small_ratio"],
+        min_active_fill_ratio=contract.get("min_active_fill_ratio", 0.30),
+        max_active_lot_too_small_ratio=contract.get("max_active_lot_too_small_ratio", 0.05),
         book_kind=book_kind, activation_policy=activation_policy,
         account_execution=account_execution,
         regime_check_dir=(
