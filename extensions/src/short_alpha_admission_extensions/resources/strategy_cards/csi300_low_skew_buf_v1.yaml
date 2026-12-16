@@ -1,0 +1,76 @@
+schema_version: strategy_card/1.1
+strategy_id: csi300_low_skew_buf_v1
+version: v1
+display_name: 沪深300低偏度（排名缓冲版）
+status: research
+hypothesis:
+  economic_logic: 每月在沪深300 PIT 成分股中选取过去60个交易日日收益偏度最低的股票（避开彩票型右尾），配合 2.5 倍因果排名缓冲（Top 20 买入、跌出 Top 50 卖出）降低换手。
+  expected_edge: 无缓冲原版在 2024-03 至 2026-12 扣费累计 +17.0%（回撤 -16.8%，2026 仅 -2.6%）；在 v0.1.40 中作为影子观察储备。
+  falsification: 排名缓冲版在严格口径下无法压低换手或持续跑输大盘。
+signal_definition:
+  beta: csi300_low_skew_buf
+  alpha: low_skew_buf
+  selection: 沪深300低偏度 Top20/Exit50 缓冲
+  side: long
+  hold_days: 20
+  rebalance: monthly_buffered
+  overlay_semantics: none
+parameters:
+  hold_days: 20
+  top_n: 20
+  exit_rank: 50
+regime:
+  expected:
+  - neutral_rotation
+  forbidden:
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: short_alpha_admission
+  external_evidence_id: jq_admissible_complement_replay_20261210::csi300_low_skew_buf
+  experiment_family: csi300_low_skew_buf
+  final_experiment_id: csi300_low_skew_buf_v1
+  trial_census_status: populated
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.10
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: CANDIDATE
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-16 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi300_buffered.py::build_csi300_low_skew_buf
+  notes: v0.1.40 影子观察池大盘低偏度储备策略。

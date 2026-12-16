@@ -209,6 +209,116 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return allocated + observed
     if profile_id == "forward_paper_daily_v9":
         return deepcopy(_FORMAL_STRATEGIES)
+    if profile_id == "live_pure_equity_v0140":
+        return [
+            # Active 5-engine pure-equity orthogonal core (v0.1.40-slim5, total 90% + 10% cash, NO ETF):
+            # - De-duplicated via real ZZ800 correlation audit: removes redundant high-corr/high-turnover
+            #   sleeves (true_sue_v1, val_lowvol_liquid_20d_v1, cgo_disposition_v1_d15, industry_composite)
+            #   into 0% shadow observers while strictly obeying every existing strategy card cap.
+            # - 50% CSI300 buffered large-cap anchor (25% low-beta + 25% cash-earnings-yield),
+            #   15% CSI500 industry-neutral PV/value, 15% buffered structure repair, 10% panic sniper.
+            # - Completely isolated from v0.1.38.2 (live_low_turnover_v1) and v0.1.39 (live_low_turnover_50w_v1).
+            {
+                "strategy_id": "csi300_low_beta_buf_v1",
+                "version": "v1",
+                "allocation": 0.25,
+                "enabled": True,
+                "family_id": "csi300_low_beta_buf",
+            },
+            {
+                "strategy_id": "csi300_cash_earnings_yield_buf_v1",
+                "version": "v1",
+                "allocation": 0.25,
+                "enabled": True,
+                "family_id": "csi300_cash_yield_buf",
+            },
+            {
+                "strategy_id": "csi500_ind_pv_val_20d_v1",
+                "version": "v1",
+                "allocation": 0.15,
+                "enabled": True,
+                "family_id": "csi500_industry_neutral_pv_value",
+            },
+            {
+                "strategy_id": "structure_repair_buf_v1",
+                "version": "v1",
+                "allocation": 0.15,
+                "enabled": True,
+                "family_id": "moneyflow_repair",
+            },
+            {
+                "strategy_id": "sniper_panic_pcr_breadth_v1",
+                "version": "v1",
+                "allocation": 0.10,
+                "enabled": True,
+                "family_id": "sniper_panic_event",
+            },
+            # Shadow observers (weight=0): tracked for forward OOS without diluting live capital
+            {
+                "strategy_id": "true_sue_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "true_earnings_surprise",
+            },
+            {
+                "strategy_id": "val_lowvol_liquid_20d_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "low_turnover_value_lowvol",
+            },
+            {
+                "strategy_id": "cgo_disposition_v1_d15",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "behavioral_disposition",
+            },
+            {
+                "strategy_id": "industry_composite_rotation_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "industry_composite",
+            },
+            {
+                "strategy_id": "csi300_low_skew_buf_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "csi300_low_skew_buf",
+            },
+            {
+                "strategy_id": "ind_neutral_quality_cashflow_20d_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "ind_neutral_quality_cashflow",
+            },
+            {
+                "strategy_id": "ind_neutral_val_lowvol_20d_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "ind_neutral_value_lowvol",
+            },
+            {
+                "strategy_id": "quality_cashflow_lowvol_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "fundamental_quality_cashflow",
+            },
+        ]
     if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1"}:
         return [
             # Active 10-engine diversified core (v0.1.39, total 70% + 30% cash):
@@ -396,7 +506,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "run_id": profile_id,
         "start": (
             "2024-03-01"
-            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", _JQ_COMPLEMENT_PROFILE}
+            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", _JQ_COMPLEMENT_PROFILE}
             else "2021-01-01"
         ),
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
@@ -422,7 +532,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
         execution["block_star_board"] = False
-    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1"} or qcf_admission:
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140"} or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
@@ -435,9 +545,21 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             one_way_costs=[0.002, 0.0025], primary_scenario="next_vwap_20bp_2pct",
             stop_loss_pct=0.0, trailing_stop_pct=0.0,
         )
-    if profile_id == "live_low_turnover_50w_v1":
+    if profile_id == "live_pure_equity_v0140":
         execution["min_commission_cny"] = 5.0
         portfolio_block: dict[str, Any] = {
+            "capital_base_cny": 1_000_000,
+            "risk_limits": {
+                "max_total_weight": 0.90,
+                "max_single_name_weight": 0.05,
+                "max_industry_weight": 0.25,
+                "min_position_notional_cny": 15_000.0,
+                "min_order_notional_cny": 5_000.0,
+            },
+        }
+    elif profile_id == "live_low_turnover_50w_v1":
+        execution["min_commission_cny"] = 5.0
+        portfolio_block = {
             "capital_base_cny": 500_000,
             "risk_limits": {
                 "max_total_weight": 0.80,
@@ -592,7 +714,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140",
             "v3_plus_csi300_research",
             _JQ_COMPLEMENT_PROFILE,
             QCF_ADMISSION_PROFILE,

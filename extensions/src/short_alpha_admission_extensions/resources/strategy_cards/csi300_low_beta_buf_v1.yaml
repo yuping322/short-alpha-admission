@@ -1,0 +1,77 @@
+schema_version: strategy_card/1.1
+strategy_id: csi300_low_beta_buf_v1
+version: v1
+display_name: 沪深300低贝塔（排名缓冲版）
+status: candidate
+hypothesis:
+  economic_logic: 每月在沪深300 PIT 成分股中用过去120个交易日收益对流通市值加权指数回归，选取贝塔最低的股票，并引入 2.5 倍因果排名缓冲（Top 20 买入、跌出 Top 50 卖出），以极低换手提供熊市防御锚。
+  expected_edge: 无缓冲原版在 2024-03 至 2026-12 扣费累计 +13.1%，且为 2026 熊市唯一正收益纯多头策略（+4.2%，同期沪深300 -18.7%）；加入 Top20/50 缓冲后显著压降换手摩擦。
+  falsification: 排名缓冲版在相同严格 PIT 与成本口径下无法压低换手或丧失 2026 下跌防御特征。
+signal_definition:
+  beta: csi300_low_beta_buf
+  alpha: low_beta_buf
+  selection: 沪深300低贝塔 Top20/Exit50 缓冲
+  side: long
+  hold_days: 20
+  rebalance: monthly_buffered
+  overlay_semantics: none
+parameters:
+  hold_days: 20
+  top_n: 20
+  exit_rank: 50
+regime:
+  expected:
+  - bear_defense
+  - neutral_rotation
+  forbidden:
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: short_alpha_admission
+  external_evidence_id: jq_admissible_complement_replay_20261210::csi300_low_beta_buf
+  experiment_family: csi300_low_beta_buf
+  final_experiment_id: csi300_low_beta_buf_v1
+  trial_census_status: populated
+  research_period:
+  - 2024-03-01
+  - 2024-06-30
+  validation_period:
+  - 2024-03-01
+  - 2024-06-30
+  lockbox_period:
+  - 2024-07-01
+  - 2026-12-31
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.25
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: CANDIDATE
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-16 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi300_buffered.py::build_csi300_low_beta_buf
+  notes: v0.1.40 纯股票熊市防御锚，采用严格因果 Top20/Exit50 排名缓冲。
