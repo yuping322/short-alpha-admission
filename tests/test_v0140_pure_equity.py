@@ -325,3 +325,38 @@ def test_daily_paper_v0140_has_separate_state_and_no_etf():
     saved = [step["with"]["key"] for step in steps if "cache/save" in step.get("uses", "")]
     assert len(saved) == 2 and all("v0140-" in key for key in saved)
     assert len(workflow[True]["schedule"]) == 3
+
+
+def test_v0140_month_start_generates_account_orders_without_promoting_unified_research(tmp_path, monkeypatch):
+    from short_alpha_admission.paper import main
+
+    profile = "live_pure_equity_v0140"
+    cfg = ConfigCatalog.run_config(profile, project_root=PROJECT_ROOT)
+    names = [CASH_CSI_BUF_ID, LOW_BETA_BUF_ID, LOW_SKEW_BUF_ID]
+    registry = build_registry(PROJECT_ROOT)
+    assert all(registry[name].metadata["evaluation_mode"] == "factor_research" for name in names)
+    assert "rehearsal_profile" not in registry[LOW_SKEW_BUF_ID].metadata
+    unified = ConfigCatalog.run_config("unified_portfolio_v1", project_root=PROJECT_ROOT)
+    assert {a.strategy_id for a in unified.allocations if a.disabled_reason == "research_only"} >= set(names)
+
+    data = _make_synthetic_csi300_datasets(n_stocks=50)
+    day = "2024-12-02"
+    data["trade_calendar"] = pd.DataFrame({"trade_date": pd.bdate_range(day, periods=10), "is_open": 1})
+    data["industry_pit"] = data["stock_daily"][["stock_code", "trade_date"]].copy()
+    data["industry_pit"]["industry_l2"] = data["industry_pit"]["stock_code"].str[-1]
+    provider = _SyntheticProvider(data)
+    provider.snapshot = lambda: {}
+    monkeypatch.setattr(main, "local_provider_from_config", lambda *_: provider)
+    monkeypatch.setattr(main, "_source_health", lambda *_: pd.DataFrame())
+    session = main.run_paper_daily(
+        root=tmp_path, project_root=PROJECT_ROOT, strategy_ids=names, config=cfg, config_id=profile,
+        history_start="2024-08-01", trade_date=day, output_root=tmp_path, run_id=profile,
+        capital_base_cny=cfg.capital_base_cny, account_execution=True, book_kind="REHEARSAL",
+    )
+    status = pd.read_csv(session / "strategy_status.csv").set_index("strategy_id")
+    assert status.loc[LOW_SKEW_BUF_ID, "status"] == "OBSERVATION_ONLY"
+    for name in [CASH_CSI_BUF_ID, LOW_BETA_BUF_ID]:
+        assert status.loc[name, "status"] == "READY", status.loc[name, "reason"]
+        assert status.loc[name, "planned_order_count"] > 0
+    assert set(pd.read_parquet(session / "planned_orders.parquet")["strategy_id"]) == set(names[:2])
+    assert (pd.read_parquet(session / "netted_orders.parquet")["action"] == "BUY").any()

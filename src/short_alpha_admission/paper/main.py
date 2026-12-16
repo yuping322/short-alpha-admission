@@ -1235,6 +1235,14 @@ def run_paper_daily(
                                     "planned_order_count": 0, "zero_signal_reason_code": "builder_error"})
             continue
         evaluation_mode = str(spec.metadata.get("evaluation_mode", "portfolio_candidate"))
+        if (
+            evaluation_mode == "factor_research"
+            and book_kind.upper() == "REHEARSAL"
+            and account_execution and run_state == "ACTIVE"
+            and portfolio_release is None
+            and spec.metadata.get("rehearsal_profile") == config.run_id == config_id
+        ):
+            evaluation_mode = "portfolio_candidate"
         if not signals_all.empty:
             _validate_builder_contract(signals_all, spec)
         if observations is not None and not observations.empty:

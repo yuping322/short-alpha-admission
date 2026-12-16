@@ -1121,6 +1121,11 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
                 "source_quality": "external_unverified",
                 "family": family,
                 "evaluation_mode": "factor_research",
+                # Keep unified inventory and FORWARD research-only. Only these
+                # two capped sleeves participate in the 40 rehearsal account.
+                **({"rehearsal_profile": "live_pure_equity_v0140"} if strategy_id in {
+                    csi300_buffered.LOW_BETA_BUF_ID, csi300_buffered.CASH_CSI_BUF_ID,
+                } else {}),
                 "known_at_policy": "T_after_close",
             },
             uses_market_data_provider=True,
