@@ -7,6 +7,12 @@ on:
     - cron: '37 12 * * 1-5'
     # 2) Backup safety net: UTC 13:31 Mon-Fri == Asia/Shanghai 21:31 Mon-Fri (auto-skips if primary succeeded)
     - cron: '31 13 * * 1-5'
+  # Manual catch-up when workflow_dispatch is unavailable to the automation token:
+  # bump `.github/triggers/run-paper-v0139` on main to start a full refresh+settle run.
+  push:
+    branches: [main]
+    paths:
+      - '.github/triggers/run-paper-v0139'
   workflow_dispatch:
     inputs:
       trade_date:
@@ -50,7 +56,8 @@ jobs:
       - name: Checkout paper runtime code (main until v0.1.39.1)
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_ref || 'main' }}
+          # workflow_dispatch may override; push/schedule default to this commit / main tip
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.code_ref || 'main') || github.sha }}
 
       - name: Restore isolated v0.1.39 (50w) paper ledger and ETF state cache
         uses: actions/cache/restore@v4

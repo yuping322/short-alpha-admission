@@ -1,0 +1,6 @@
+# Bump this file on main to trigger Daily Paper Simulation (v0.1.39).
+# Catch-up requested: recover missing sessions through 2026-12-15 after settle-window fix.
+triggered_at: 2026-12-16T03:55:00Z
+reason: post-merge catch-up for live_low_turnover_50w_v0139
+target_settle_hint: 2026-12-15
+code_ref: main
