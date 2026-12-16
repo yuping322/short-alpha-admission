@@ -57,19 +57,49 @@ jobs:
           restore-keys: |
             saa-paper-state-v1-
 
+      - name: Resolve after-close-safe settle date
+        id: settle
+        run: |
+          if [ -n "${{ inputs.trade_date }}" ]; then
+            echo "date=${{ inputs.trade_date }}" >> "$GITHUB_OUTPUT"
+            echo "clamped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TODAY=$(TZ=Asia/Shanghai date +%F)
+          HOUR=$(TZ=Asia/Shanghai date +%H)
+          # Mirror T_AFTER_CLOSE_POLICY: before 20:00 CST, only prior sessions are publishable.
+          # Walk back across weekends so Monday early runs settle Friday, not Sunday.
+          # Protects the pinned v0.1.38.2 tag when GitHub schedule fires early.
+          if [ "$HOUR" -lt 20 ]; then
+            SAFE=$TODAY
+            for _ in 1 2 3 4; do
+              SAFE=$(TZ=Asia/Shanghai date -d "${SAFE} -1 day" +%F)
+              DOW=$(TZ=Asia/Shanghai date -d "${SAFE}" +%u)
+              if [ "$DOW" -le 5 ]; then
+                break
+              fi
+            done
+            echo "Before 20:00 Asia/Shanghai; clamping settle date from ${TODAY} to ${SAFE}"
+            echo "date=${SAFE}" >> "$GITHUB_OUTPUT"
+            echo "clamped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "date=${TODAY}" >> "$GITHUB_OUTPUT"
+            echo "clamped=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check if today's scheduled run already completed
         id: already_ran
         if: github.event_name == 'schedule'
         run: |
-          TODAY=$(TZ=Asia/Shanghai date +%F)
+          SETTLE="${{ steps.settle.outputs.date }}"
           BOOK="${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}"
-          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TODAY}/paper_report.html"
+          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${SETTLE}/paper_report.html"
           if [ -f "$REPORT" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             {
-              echo "## ✅ 例行补漏巡检跳过（${TODAY}）"
+              echo "## ✅ 例行补漏巡检跳过（${SETTLE}）"
               echo ""
-              echo "- 今日（\`${TODAY}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已由首轮定时任务生成完毕，本次补漏巡检无需重复执行。"
+              echo "- 结算日（\`${SETTLE}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已生成完毕，本次巡检无需重复执行。"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -139,9 +169,7 @@ jobs:
           SAA_PROJECT_ROOT: ${{ github.workspace }}
         run: |
           args=(--profile live_low_turnover_v1 --book "${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}")
-          if [ -n "${{ inputs.trade_date }}" ]; then
-            args+=(--date "${{ inputs.trade_date }}")
-          fi
+          args+=(--date "${{ steps.settle.outputs.date }}")
           if [ "${{ inputs.skip_refresh }}" = "true" ]; then
             args+=(--skip-refresh)
           fi
