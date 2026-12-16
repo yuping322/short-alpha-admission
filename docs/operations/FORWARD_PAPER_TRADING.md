@@ -85,9 +85,17 @@ short-alpha-admission etf compare-book \
 
 行情可使用 `etf fetch` 冻结的快照，或 `saa_etf_adjusted_prices/1.0` 清单加 `adjusted_bars.parquet` 和 `trade_calendar.parquet`。调整后行情列为 `ts_code,trade_date,open_adj,close_adj,amount_cny`，交易日历列为 `trade_date`，两个文件均需在清单中提供 SHA-256。连续份额和日线开盘近似适用于研究，正式执行仍需按手数、实际费用、限价和成交时段验证。[首轮历史检查](../archive/research/UNIFIED_ETF_BOOK_COMPARISON_20261210.md)
 
+## GitHub 例行模拟盘
+
+38 和 39 的定时任务均检出触发时的 `main` 提交，版本号标识账本。38 的 `live_low_turnover_v1_rehearsal` 延续原记账方式，39 的 `live_low_turnover_50w_v0139` 按账户净额股数结算。两条线均为 `REHEARSAL`，不向券商下单，补跑结果不能当作当日冻结的前瞻证据。
+
+工作日北京时间 38 在 20:23、21:17、22:05 调度，39 在 20:37、21:31、22:11 调度。20:00 前只处理之前的交易日。遇到日历缺口时先核对上交所日历，无法确认则阻断，不写休市标记。每次检查以摘要中的结算日和 `state.json` 的 `last_trade_date` 为准。
+
+日报上传后才生成发布校验记录并备份账本。缓存过旧或失效时从 `paper-state-v0138` 或 `paper-state-v0139` 恢复，两者均不可用时停止。手动补跑使用对应工作流的默认账本和 `main`，其他实验使用独立账本名。仓库公开，Release 和运行产物不得包含真实账户资料或凭证。
+
 ## GitHub 候选模拟盘
 
-`Daily Paper Candidate` 在 `main` 使用独立的 `live_low_turnover_v1_candidate` 账本、行情缓存和产物。现行 `daily_paper.yml` 检出 `v0.1.38.2` 运行稳定账本。这一版会先补齐账本里缺掉的开市日，再记当天。
+`Daily Paper Candidate` 在 `main` 使用独立的 `live_low_turnover_v1_candidate` 账本、行情缓存和产物。
 
 首次启动用手动入口勾选 `initialize`，并配置专用 `PAPER_CANDIDATE_TUSHARE_TOKEN`。如供应商限制出口 IP，可将 `PAPER_CANDIDATE_RUNNER` 指向具备获准固定出口的 Linux runner。手动连续验证后，可设置 `PAPER_CANDIDATE_SCHEDULE=true` 启用候选任务的北京时间工作日 20:26 和 21:20 两轮调度。
 

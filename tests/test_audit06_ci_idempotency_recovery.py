@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -94,8 +96,12 @@ def test_a06_01_shadow_pnl_does_not_contaminate_sealed_session_manifest(tmp_path
     assert not [i for i in session_artifact_issues(session_dir, manifest, require_forward_context=False) if i.get("reason") == "unhashed_session_artifacts"]
 
 
+@pytest.mark.parametrize(("book_id", "netted"), [
+    (ci_runner.STABLE_BOOK, False),
+    ("live_low_turnover_50w_v0139", True),
+])
 def test_a06_02_missed_session_recovery_runs_after_refresh_without_same_day_release_gate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, book_id: str, netted: bool,
 ) -> None:
     """A06-02: Missed-session catch-up must run after calendar/data refresh and not require same-day release."""
     data_root = tmp_path / "data"
@@ -108,7 +114,7 @@ def test_a06_02_missed_session_recovery_runs_after_refresh_without_same_day_rele
         {"trade_date": "2026-12-03", "is_open": 1},
     ]).to_parquet(cal_dir / "all.parquet", index=False)
 
-    book_id = "test_ci_book"
+    monkeypatch.setenv("SAA_ALLOW_STABLE_REHEARSAL_BOOK", "1")
     book_dir = state_root / "short_alpha_review" / "paper" / book_id
     prev_session = book_dir / "sessions" / "trade_date=2026-12-01"
     prev_session.mkdir(parents=True)
@@ -117,6 +123,7 @@ def test_a06_02_missed_session_recovery_runs_after_refresh_without_same_day_rele
         "trade_date": "2026-12-01",
         "book_kind": "REHEARSAL",
         "history_start": "2026-01-01",
+        **({"account_execution": "netted_shares_v1"} if netted else {}),
     })
 
     monkeypatch.setenv("SAA_PROJECT_ROOT", str(tmp_path))
@@ -166,6 +173,7 @@ def test_a06_02_missed_session_recovery_runs_after_refresh_without_same_day_rele
     )
 
     def _fake_run_paper_daily(**kw):
+        assert kw["account_execution"] is netted
         td = kw["trade_date"]
         req_rel = kw.get("require_data_release", False)
         call_log.append(("run_paper_daily", td, req_rel))
@@ -257,7 +265,8 @@ def test_a06_03_v0139_workflow_uses_real_ledger_files_not_book_json() -> None:
     assert "book.json" not in wf
     assert "account.json" not in wf
     assert "sessions/trade_date=*/shadow_daily_pnl.parquet" not in wf
-    assert "var/short_alpha_review/paper/${BOOK}/state.json" in wf
+    helper = (PROJECT_ROOT / ".github/scripts/paper_ledger.sh").read_text(encoding="utf-8")
+    assert "paper_ledger.sh" in wf and "state.json" in helper
     assert "var/short_alpha_review/paper/*/state.json" in wf
     assert "Provisional after-close settle date" in wf
     assert "Refine settle date with SSE trade calendar" in wf
@@ -314,6 +323,10 @@ def test_a06_03b_workflow_settle_resolver_clamps_holidays_and_before_close(tmp_p
     date, note = resolver.resolve("2026-12-16", calendar_path=calendar_path, now=holiday_night, explicit=False)
     assert date == "2026-12-15"
     assert "after_close_holiday_clamp" in note
+
+    # Year rollover: no row for the requested date must reach the remote calendar lookup.
+    new_year = datetime(2027, 1, 4, 21, 0, tzinfo=resolver.SHANGHAI)
+    assert resolver.resolve("2027-01-04", calendar_path=calendar_path, now=new_year) == ("2027-01-04", "after_close")
 
     kept, note = resolver.resolve("2026-12-16", calendar_path=calendar_path, now=early, explicit=True)
     assert kept == "2026-12-16"
@@ -434,3 +447,81 @@ def test_a06_07_commit_staged_publications_rolls_back_on_mid_batch_failure(
     assert int(pd.read_parquet(a_target).iloc[0]["v"]) == 1
     assert int(pd.read_parquet(b_target).iloc[0]["v"]) == 2
     assert not list((data_root / "sub").glob("*.bak.*"))
+
+
+def test_missing_or_invalid_calendar_never_records_holiday(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SAA_PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setenv("SAA_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("SAA_STATE_ROOT", str(tmp_path / "var"))
+    args = ["--date", "2027-01-04", "--skip-refresh"]
+    assert ci_runner.main(args) == 2
+    cal = tmp_path / "data/tushare/trade_cal/all.parquet"
+    cal.parent.mkdir(parents=True)
+    pd.DataFrame({"trade_date": ["2027-01-04"], "is_open": [None]}).to_parquet(cal)
+    with pytest.raises(RuntimeError, match="invalid or conflicting"):
+        ci_runner.main(args)
+    assert not list(tmp_path.rglob("*.done"))
+    pd.DataFrame({"trade_date": ["2027-01-04"], "is_open": [0]}).to_parquet(cal)
+    assert ci_runner.main(args) == 0
+    assert len(list(tmp_path.rglob("2027-01-04.done"))) == 1
+
+
+@pytest.mark.skipif(not all(shutil.which(tool) for tool in ("bash", "jq", "sha256sum", "tar")), reason="runner tools")
+def test_paper_release_round_trip_and_skip_guard(tmp_path: Path) -> None:
+    # Use the workflow's actual shell code, with only GitHub storage stubbed.
+    helper = PROJECT_ROOT / ".github/scripts/paper_ledger.sh"
+    gh = tmp_path / "gh"
+    gh.write_text("""#!/usr/bin/env bash
+set -eu
+case "$2" in
+  download) cp release.tar.gz "${!#}/$LEDGER_ASSET" ;;
+  view) echo "${REMOTE_DAY:-}" ;;
+  upload) cp "${4%#*}" release.tar.gz ;;
+  *) exit 1 ;;
+esac
+""")
+    gh.chmod(0o755)
+    day = "2026-12-15"
+    name = ci_runner.STABLE_BOOK
+    env = dict(os.environ, BOOK=name, DEFAULT_BOOK=name, PROFILE=ci_runner.DEFAULT_PROFILE,
+               RUNNER_TEMP=str(tmp_path), GITHUB_REPOSITORY="example/test",
+               GITHUB_STEP_SUMMARY=str(tmp_path / "summary"), GITHUB_OUTPUT=str(tmp_path / "output"),
+               LEDGER_TAG="test", LEDGER_ASSET="test.tar.gz", PATH=f"{tmp_path}:{os.environ['PATH']}")
+
+    def run(command: str, *, check: bool = True) -> int:
+        return subprocess.run(["bash", str(helper), command, day], env=env, cwd=tmp_path, check=check).returncode
+
+    assert run("restore", check=False) != 0
+    book = tmp_path / "var/short_alpha_review/paper" / name
+    session = book / f"sessions/trade_date={day}"
+    session.mkdir(parents=True)
+    write_json(book / "state.json", {"last_trade_date": day})
+    write_json(session / "manifest.json", {
+        "trade_date": day, "status": "COMPLETE", "book_kind": "REHEARSAL",
+        "run_id": name, "runtime_config_id": ci_runner.DEFAULT_PROFILE,
+    })
+    (session / "paper_report.html").write_text("report")
+    (session / "portfolio_daily_pnl.parquet").write_bytes(b"test")
+    run("restore")
+    run("check")
+    output = tmp_path / "output"
+    assert output.read_text().endswith("skip=false\n")
+    assert run("backup", check=False) != 0
+    (tmp_path / "var/daily_reports").mkdir()
+    (tmp_path / f"var/daily_reports/daily_report_{day}.md").write_text("daily")
+    run("backup")
+    env["REMOTE_DAY"] = day
+    old = "2026-12-14"
+    session.rename(book / f"sessions/trade_date={old}")
+    previous = book / f"sessions/trade_date={old}/manifest.json"
+    write_json(previous, {**json.loads(previous.read_text()), "trade_date": old})
+    write_json(book / "state.json", {"last_trade_date": old})
+    run("restore")
+    assert json.loads((book / "state.json").read_text())["last_trade_date"] == day
+    shutil.rmtree(book)
+    run("restore")
+    run("check")
+    assert output.read_text().endswith("skip=true\n")
+    (session / "paper_report.html").write_text("damaged")
+    run("check")
+    assert output.read_text().endswith("skip=false\n")

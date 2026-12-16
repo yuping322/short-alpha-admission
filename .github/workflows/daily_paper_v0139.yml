@@ -54,46 +54,56 @@ jobs:
   daily-paper-v0139:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    env:
+      DEFAULT_BOOK: live_low_turnover_50w_v0139
+      BOOK: ${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}
+      PROFILE: ${{ inputs.profile_id || 'live_low_turnover_50w_v1' }}
+      LEDGER_TAG: paper-state-v0139
+      LEDGER_ASSET: saa_paper_state_v0139_50w.tar.gz
     steps:
-      - name: Checkout paper runtime code
-        uses: actions/checkout@v4
+      - name: Checkout workflow helpers
+        uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.code_ref || 'main') || github.sha }}
+          ref: ${{ github.sha }}
+      - name: Preserve workflow helpers for manual runtime overrides
+        env:
+          TRADE_DATE: ${{ inputs.trade_date }}
+        run: |
+          [[ "$BOOK" =~ ^[a-zA-Z0-9_-]+$ ]]
+          [[ -z "$TRADE_DATE" || "$TRADE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          if [[ "$BOOK" == "$DEFAULT_BOOK" && "$PROFILE" != "live_low_turnover_50w_v1" ]]; then
+            echo "::error::Use a separate book for a different profile."
+            exit 1
+          fi
+          cp .github/scripts/{paper_ledger.sh,resolve_paper_settle_date.py} "$RUNNER_TEMP/"
+      - name: Checkout manual runtime override
+        if: github.event_name == 'workflow_dispatch' && inputs.code_ref != '' && inputs.code_ref != 'main'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.code_ref }}
 
       - name: Restore isolated v0.1.39 (50w) paper ledger and ETF state cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             var/short_alpha_review/paper
             var/etf_defense
-          key: saa-paper-state-v0139-50w-${{ github.run_id }}
+          key: ${{ env.BOOK == env.DEFAULT_BOOK && 'saa-paper-state-v0139-50w-' || format('saa-custom-v0139-{0}-', env.BOOK) }}${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            saa-paper-state-v0139-50w-
+            ${{ env.BOOK == env.DEFAULT_BOOK && 'saa-paper-state-v0139-50w-' || format('saa-custom-v0139-{0}-', env.BOOK) }}
 
-      - name: Fallback restore v0.1.39 ledger from permanent GitHub Release (holiday cache-eviction guard)
+      - name: Verify ledger or recover from permanent release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
-          if [ ! -f "var/short_alpha_review/paper/${BOOK}/state.json" ] && [ ! -f "var/short_alpha_review/paper/${BOOK}/book_config.json" ]; then
-            if gh release view paper-state-v0139 -R "${{ github.repository }}" >/dev/null 2>&1; then
-              echo "Cache missed or evicted; restoring ${BOOK} ledger from permanent release paper-state-v0139..."
-              gh release download paper-state-v0139 -R "${{ github.repository }}" -p "saa_paper_state_v0139_50w.tar.gz" -D /tmp --clobber || true
-              if [ -f /tmp/saa_paper_state_v0139_50w.tar.gz ]; then
-                tar -xzf /tmp/saa_paper_state_v0139_50w.tar.gz -C .
-                rm -f /tmp/saa_paper_state_v0139_50w.tar.gz
-                echo "Restored ledger snapshot from paper-state-v0139."
-              fi
-            else
-              echo "No paper-state-v0139 backup release yet; starting fresh 500k CNY ledger."
-            fi
-          fi
+        run: bash "$RUNNER_TEMP/paper_ledger.sh" restore
 
       - name: Provisional after-close settle date
         id: settle_probe
+        env:
+          INPUT_DATE: ${{ inputs.trade_date }}
         run: |
-          if [ -n "${{ inputs.trade_date }}" ]; then
-            echo "date=${{ inputs.trade_date }}" >> "$GITHUB_OUTPUT"
+          if [ -n "$INPUT_DATE" ]; then
+            echo "date=$INPUT_DATE" >> "$GITHUB_OUTPUT"
             echo "explicit=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -119,28 +129,11 @@ jobs:
         id: already_ran
         if: github.event_name == 'schedule'
         run: |
-          SETTLE="${{ steps.settle_probe.outputs.date }}"
-          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
-          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${SETTLE}/paper_report.html"
-          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${SETTLE}.done"
-          if [ -f "$REPORT" ] || [ -f "$HOLIDAY" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            {
-              echo "## ✅ v0.1.39 例行补漏巡检跳过（${SETTLE}）"
-              echo ""
-              if [ -f "$HOLIDAY" ]; then
-                echo "- 结算日（\`${SETTLE}\`）A 股休市，已确认并跳过，本次补漏巡检无需重复执行。"
-              else
-                echo "- 结算日（\`${SETTLE}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已生成完毕，本次补漏巡检无需重复执行。"
-              fi
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+          bash "$RUNNER_TEMP/paper_ledger.sh" check "${{ steps.settle_probe.outputs.date }}"
 
       - name: Setup Python 3.12
         if: steps.already_ran.outputs.skip != 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -171,10 +164,10 @@ jobs:
 
       - name: Restore incremental market data cache (isolated save, warm-starts from shared data cache)
         if: steps.already_ran.outputs.skip != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: data
-          key: saa-data-v0139-${{ github.run_id }}
+          key: saa-data-v0139-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             saa-data-v0139-
             saa-data-v1-
@@ -202,100 +195,48 @@ jobs:
           REQUESTED: ${{ steps.settle_probe.outputs.date }}
           EXPLICIT: ${{ steps.settle_probe.outputs.explicit }}
         run: |
-          if [ -f .github/scripts/resolve_paper_settle_date.py ]; then
-            extra=()
-            if [ "$EXPLICIT" = "true" ]; then
-              extra+=(--explicit)
-            fi
-            python .github/scripts/resolve_paper_settle_date.py --requested "$REQUESTED" "${extra[@]}"
-          else
-            echo "date=${REQUESTED}" >> "$GITHUB_OUTPUT"
-            echo "note=resolver_missing_keep_provisional" >> "$GITHUB_OUTPUT"
-          fi
+          extra=()
+          if [ "$EXPLICIT" = "true" ]; then extra+=(--explicit); fi
+          python "$RUNNER_TEMP/resolve_paper_settle_date.py" --requested "$REQUESTED" "${extra[@]}"
+
+      - name: Check refined date before settling
+        id: refined
+        if: github.event_name == 'schedule' && steps.already_ran.outputs.skip != 'true'
+        run: bash "$RUNNER_TEMP/paper_ledger.sh" check "${{ steps.settle.outputs.date }}"
 
       - name: Run daily incremental refresh and v0.1.39 paper simulation
         id: run_paper
-        if: steps.already_ran.outputs.skip != 'true'
+        if: steps.already_ran.outputs.skip != 'true' && steps.refined.outputs.skip != 'true'
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           SAA_PROJECT_ROOT: ${{ github.workspace }}
         run: |
-          PROFILE="${{ inputs.profile_id || 'live_low_turnover_50w_v1' }}"
-          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
           TARGET_DATE="${{ steps.settle.outputs.date }}"
-          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TARGET_DATE}/paper_report.html"
-          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${TARGET_DATE}.done"
-          # Re-check after SSE refine: provisional weekday may clamp onto an already-settled open day.
-          if [ "${{ github.event_name }}" = "schedule" ] && { [ -f "$REPORT" ] || [ -f "$HOLIDAY" ]; }; then
-            echo "Refined settle date ${TARGET_DATE} already complete; skipping paper run."
-            if [ -f "$HOLIDAY" ]; then
-              echo "is_holiday=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "is_holiday=false" >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-          args=(--profile "${PROFILE}" --book "${BOOK}" --date "${TARGET_DATE}")
+          args=(--profile "$PROFILE" --book "$BOOK" --date "$TARGET_DATE")
           if [ "${{ inputs.skip_refresh }}" = "true" ]; then
             args+=(--skip-refresh)
           fi
           python scripts/run_daily_paper_ci.py "${args[@]}"
-          if [ -f "var/short_alpha_review/paper/${BOOK}/holidays/${TARGET_DATE}.done" ]; then
+          if [ -f "var/short_alpha_review/paper/${BOOK}/holidays/${TARGET_DATE}.done" ] && [ ! -d "var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TARGET_DATE}" ]; then
             echo "is_holiday=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_holiday=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Save incremental market data cache (always on trading days, preserves resumable progress)
-        if: always() && steps.already_ran.outputs.skip != 'true' && steps.run_paper.outputs.is_holiday != 'true'
-        uses: actions/cache/save@v4
+        if: always() && (steps.run_paper.outcome == 'success' || steps.run_paper.outcome == 'failure') && steps.run_paper.outputs.is_holiday != 'true' && env.BOOK == env.DEFAULT_BOOK
+        uses: actions/cache/save@v5
         with:
           path: data
-          key: saa-data-v0139-${{ github.run_id }}
-
-      - name: Save isolated v0.1.39 (50w) paper ledger and ETF state cache
-        if: always() && steps.already_ran.outputs.skip != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            var/short_alpha_review/paper
-            var/etf_defense
-          key: saa-paper-state-v0139-50w-${{ github.run_id }}
-
-      - name: Backup v0.1.39 (50w) ledger snapshot to permanent GitHub Release
-        if: success() && steps.already_ran.outputs.skip != 'true' && steps.run_paper.outputs.is_holiday != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
-          if [ -d "var/short_alpha_review/paper/${BOOK}" ]; then
-            paths=("var/short_alpha_review/paper/${BOOK}")
-            if [ -d "var/etf_defense" ]; then
-              paths+=("var/etf_defense")
-            fi
-            tar -czf /tmp/saa_paper_state_v0139_50w.tar.gz "${paths[@]}"
-            if ! gh release view paper-state-v0139 -R "${{ github.repository }}" >/dev/null 2>&1; then
-              gh release create paper-state-v0139 \
-                -R "${{ github.repository }}" \
-                --target main \
-                --prerelease \
-                --title "v0.1.39 Paper Ledger Backup (500k CNY)" \
-                --notes "Rolling automated permanent backup of the v0.1.39 500k CNY paper ledger and ETF state (protects against GitHub Actions 7-day cache eviction during long holidays)."
-            fi
-            gh release upload paper-state-v0139 /tmp/saa_paper_state_v0139_50w.tar.gz \
-              -R "${{ github.repository }}" \
-              --clobber
-            rm -f /tmp/saa_paper_state_v0139_50w.tar.gz
-            echo "Uploaded permanent ledger backup to release paper-state-v0139."
-          fi
+          key: saa-data-v0139-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload v0.1.39 daily report and full paper ledger artifacts
-        if: always() && steps.already_ran.outputs.skip != 'true'
-        uses: actions/upload-artifact@v4
+        if: always() && (steps.run_paper.outcome == 'success' || steps.run_paper.outcome == 'failure')
+        uses: actions/upload-artifact@v6
         with:
-          name: daily-paper-v0139-report-${{ github.run_id }}
+          name: daily-paper-v0139-report-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 90
-          if-no-files-found: ignore
+          if-no-files-found: error
           path: |
             var/daily_reports/
             var/short_alpha_review/paper/*/state.json
@@ -310,3 +251,18 @@ jobs:
             var/short_alpha_review/paper/*/sessions/trade_date=*/daily_pnl.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/research_signals.parquet
             var/short_alpha_review/paper/*/sessions/trade_date=*/manifest.json
+
+      - name: Back up published rehearsal to GitHub Release
+        if: success() && steps.run_paper.outcome == 'success' && steps.run_paper.outputs.is_holiday != 'true' && env.BOOK == env.DEFAULT_BOOK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$RUNNER_TEMP/paper_ledger.sh" backup "${{ steps.settle.outputs.date }}"
+
+      - name: Save isolated v0.1.39 (50w) paper ledger and ETF state cache
+        if: success() && steps.run_paper.outcome == 'success'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            var/short_alpha_review/paper
+            var/etf_defense
+          key: ${{ env.BOOK == env.DEFAULT_BOOK && 'saa-paper-state-v0139-50w-' || format('saa-custom-v0139-{0}-', env.BOOK) }}${{ github.run_id }}-${{ github.run_attempt }}

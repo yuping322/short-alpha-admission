@@ -22,11 +22,14 @@ def _last_open_on_or_before(calendar_path: Path, trade_date: str) -> str | None:
     if not calendar_path.is_file():
         return None
     calendar = pd.read_parquet(calendar_path, columns=["trade_date", "is_open"])
-    days = pd.to_datetime(
-        calendar.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1), "trade_date"],
-        errors="coerce",
-    ).dropna()
-    dates = days.dt.strftime("%Y-%m-%d")
+    days = pd.to_datetime(calendar["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    flags = pd.to_numeric(calendar["is_open"], errors="coerce")
+    requested_flags = flags[days.eq(trade_date)]
+    # No row (e.g. an expired year-end cache) is not evidence of a holiday.
+    # Keep the requested date so the runner can query and extend the calendar.
+    if requested_flags.empty or not requested_flags.eq(0).all():
+        return None
+    dates = days[flags.eq(1)]
     eligible = dates[dates.le(trade_date)]
     if eligible.empty:
         return None

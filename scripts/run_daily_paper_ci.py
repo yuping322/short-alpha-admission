@@ -48,6 +48,8 @@ from short_alpha_admission.workflows.paper import (
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_PROFILE = "live_low_turnover_v1"
 DEFAULT_REHEARSAL_BOOK = "live_low_turnover_v1_candidate"
+STABLE_BOOK = "live_low_turnover_v1_rehearsal"
+UNKNOWN_CALENDAR = "交易日历缺失且无法校验，停止结算"
 
 STRATEGY_LABELS: dict[str, str] = {
     "val_lowvol_liquid_20d_v1": "全A价值低波",
@@ -155,6 +157,13 @@ def resolve_settle_trade_date(
     return safe, note
 
 
+def _open_flag(values: pd.Series) -> bool:
+    flags = pd.to_numeric(values, errors="coerce")
+    if not flags.isin([0, 1]).all() or flags.nunique() != 1:
+        raise ValueError("invalid or conflicting SSE is_open values")
+    return bool(flags.iloc[0])
+
+
 def check_a_share_trading_day(
     trade_date: str,
     data_root: Path,
@@ -173,7 +182,7 @@ def check_a_share_trading_day(
             cal["trade_date"] = pd.to_datetime(cal["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
             hit = cal.loc[cal["trade_date"] == trade_date]
             if not hit.empty:
-                is_open = int(pd.to_numeric(hit["is_open"], errors="coerce").fillna(0).iloc[-1]) == 1
+                is_open = _open_flag(hit["is_open"])
                 return is_open, ("SSE 交易日（本地日历）" if is_open else "A 股法定节假日休市（本地日历）")
         except Exception as exc:
             raise RuntimeError(f"failed to read local trade calendar {cal_path}: {exc}") from exc
@@ -183,16 +192,18 @@ def check_a_share_trading_day(
         try:
             import tushare as ts_sdk
 
-            pro = ts_sdk.pro_api(token)
+            pro = ts_sdk.pro_api(token, timeout=60)
             ymd = trade_date.replace("-", "")
             cal = pro.trade_cal(exchange="SSE", start_date=ymd, end_date=ymd, fields="cal_date,is_open")
             if cal is not None and not cal.empty:
-                is_open = int(cal["is_open"].iloc[-1]) == 1
+                if not cal["cal_date"].astype(str).eq(ymd).all():
+                    raise ValueError("SSE returned a different calendar date")
+                is_open = _open_flag(cal["is_open"])
                 return is_open, ("SSE 交易日（Tushare 实时日历）" if is_open else "A 股法定节假日休市（Tushare 实时日历）")
         except Exception as exc:
             raise RuntimeError(f"failed to query remote trade calendar for {trade_date}: {exc}") from exc
 
-    return False, "交易日历缺失且无法校验，按休市/阻断处理（fail-closed）"
+    return False, UNKNOWN_CALENDAR
 
 
 def ensure_trade_calendar_bootstrapped(data_root: Path, *, trade_date: str) -> Path:
@@ -219,14 +230,20 @@ def ensure_trade_calendar_bootstrapped(data_root: Path, *, trade_date: str) -> P
     )
     if raw is None or raw.empty:
         raise RuntimeError("Tushare trade_cal returned empty response during cold-start bootstrap")
+    flags = pd.to_numeric(raw["is_open"], errors="coerce")
+    if not flags.isin([0, 1]).all() or raw["cal_date"].duplicated().any():
+        raise RuntimeError("invalid SSE trade calendar during bootstrap")
     frame = pd.DataFrame({
         "exchange": raw["exchange"].astype(str),
         "trade_date": pd.to_datetime(raw["cal_date"], format="%Y%m%d", errors="coerce").dt.strftime("%Y-%m-%d"),
-        "is_open": pd.to_numeric(raw["is_open"], errors="coerce").fillna(0).astype("int64"),
+        "is_open": flags.astype("int64"),
         "pretrade_date": pd.to_datetime(raw["pretrade_date"], format="%Y%m%d", errors="coerce").dt.strftime(
             "%Y-%m-%d"
         ),
     }).dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
+    opens = frame.loc[frame["is_open"].eq(1), "trade_date"]
+    if trade_date not in set(opens) or not opens.gt(trade_date).any():
+        raise RuntimeError(f"SSE calendar must cover {trade_date} and a subsequent open day")
     atomic_write_parquet(frame, cal_path)
     return cal_path
 
@@ -1286,9 +1303,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--portfolio-approval", default="", help="Optional FPE portfolio_approval.json")
     parser.add_argument("--export-runtime-context", action="store_true", help="Force export runtime context")
     args = parser.parse_args(argv)
-    if args.book == "live_low_turnover_v1_rehearsal" and os.environ.get("SAA_ALLOW_STABLE_REHEARSAL_BOOK", "").strip() != "1":
+    if args.book == STABLE_BOOK and os.environ.get("SAA_ALLOW_STABLE_REHEARSAL_BOOK", "").strip() != "1":
         parser.error(
-            "the stable rehearsal book is reserved for the pinned daily_paper workflow; "
+            "the stable rehearsal book is reserved for the daily_paper workflow; "
             "set SAA_ALLOW_STABLE_REHEARSAL_BOOK=1 to override"
         )
     if not args.book or not all(character.isascii() and (character.isalnum() or character in "_-") for character in args.book):
@@ -1321,7 +1338,7 @@ def main(argv: list[str] | None = None) -> int:
         app.paths.data_root,
         allow_remote_lookup=not args.skip_refresh,
     )
-    if cal_reason.endswith("按交易日继续）"):
+    if cal_reason == UNKNOWN_CALENDAR:
         _write_step_summary(f"无法确认 {trade_date} 的交易日历，请检查 SSE 日历覆盖和 Tushare 访问。")
         return 2
     if not is_open:
@@ -1351,6 +1368,14 @@ def main(argv: list[str] | None = None) -> int:
     release_path = Path(release_text).expanduser().resolve() if release_text else None
     approval_path = Path(approval_text).expanduser().resolve() if approval_text else None
 
+    # The existing 38 book predates netted shares and has no opening cash
+    # balance. Keep its original execution model for gap days and today's run.
+    account_execution = args.book != STABLE_BOOK
+    if args.book == STABLE_BOOK and previous_receipts:
+        mode = previous_manifest.get("account_execution")
+        if mode not in (None, "netted_shares_v1"):
+            raise RuntimeError(f"Unknown rehearsal accounting mode: {mode}")
+        account_execution = mode == "netted_shares_v1"
     run_session = partial(
         run_paper_daily,
         root=project,
@@ -1368,7 +1393,7 @@ def main(argv: list[str] | None = None) -> int:
         participation_rate=contract["participation_rate"],
         book_kind="REHEARSAL",
         activation_policy=activation,
-        account_execution=True,
+        account_execution=account_execution,
         code_revision=os.environ.get("GITHUB_SHA"),
     )
     refresh_status = "SKIPPED"
@@ -1604,7 +1629,7 @@ def main(argv: list[str] | None = None) -> int:
         _write_step_summary(
             f"ETF defense channel degraded (`{etf_status}`); paper session `{trade_date}` remains COMPLETE."
         )
-        print(f"WARNING: ETF status {etf_status}; paper session COMPLETE — exiting 0")
+        print(f"::warning::ETF status {etf_status}; paper session COMPLETE — exiting 0")
     return 0
 
 
