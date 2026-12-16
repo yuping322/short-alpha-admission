@@ -30,9 +30,9 @@ on:
         default: 'live_low_turnover_50w_v1'
         type: string
       code_ref:
-        description: 'Git tag/branch to run (defaults to stable tag v0.1.39)'
+        description: 'Git tag/branch to run (main until v0.1.39.1 patch tag is cut; includes settle-window + gap-refresh recovery fixes)'
         required: false
-        default: 'v0.1.39'
+        default: 'main'
         type: string
 
 concurrency:
@@ -47,10 +47,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout stable release tag (v0.1.39)
+      - name: Checkout paper runtime code (main until v0.1.39.1)
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_ref || 'v0.1.39' }}
+          ref: ${{ inputs.code_ref || 'main' }}
 
       - name: Restore isolated v0.1.39 (50w) paper ledger and ETF state cache
         uses: actions/cache/restore@v4
@@ -81,23 +81,50 @@ jobs:
             fi
           fi
 
+      - name: Resolve after-close-safe settle date
+        id: settle
+        run: |
+          if [ -n "${{ inputs.trade_date }}" ]; then
+            echo "date=${{ inputs.trade_date }}" >> "$GITHUB_OUTPUT"
+            echo "clamped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TODAY=$(TZ=Asia/Shanghai date +%F)
+          HOUR=$(TZ=Asia/Shanghai date +%H)
+          if [ "$HOUR" -lt 20 ]; then
+            SAFE=$TODAY
+            for _ in 1 2 3 4; do
+              SAFE=$(TZ=Asia/Shanghai date -d "${SAFE} -1 day" +%F)
+              DOW=$(TZ=Asia/Shanghai date -d "${SAFE}" +%u)
+              if [ "$DOW" -le 5 ]; then
+                break
+              fi
+            done
+            echo "Before 20:00 Asia/Shanghai; clamping settle date from ${TODAY} to ${SAFE}"
+            echo "date=${SAFE}" >> "$GITHUB_OUTPUT"
+            echo "clamped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "date=${TODAY}" >> "$GITHUB_OUTPUT"
+            echo "clamped=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check if today's scheduled run already completed
         id: already_ran
         if: github.event_name == 'schedule'
         run: |
-          TODAY=$(TZ=Asia/Shanghai date +%F)
+          SETTLE="${{ steps.settle.outputs.date }}"
           BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
-          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TODAY}/paper_report.html"
-          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${TODAY}.done"
+          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${SETTLE}/paper_report.html"
+          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${SETTLE}.done"
           if [ -f "$REPORT" ] || [ -f "$HOLIDAY" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             {
-              echo "## ✅ v0.1.39 例行补漏巡检跳过（${TODAY}）"
+              echo "## ✅ v0.1.39 例行补漏巡检跳过（${SETTLE}）"
               echo ""
               if [ -f "$HOLIDAY" ]; then
-                echo "- 今日（\`${TODAY}\`）A 股休市，已由首轮定时任务确认并跳过，本次补漏巡检无需重复执行。"
+                echo "- 结算日（\`${SETTLE}\`）A 股休市，已确认并跳过，本次补漏巡检无需重复执行。"
               else
-                echo "- 今日（\`${TODAY}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已由首轮定时任务生成完毕，本次补漏巡检无需重复执行。"
+                echo "- 结算日（\`${SETTLE}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已生成完毕，本次补漏巡检无需重复执行。"
               fi
             } >> "$GITHUB_STEP_SUMMARY"
           else
@@ -171,14 +198,8 @@ jobs:
         run: |
           PROFILE="${{ inputs.profile_id || 'live_low_turnover_50w_v1' }}"
           BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
-          TARGET_DATE="${{ inputs.trade_date }}"
-          if [ -z "$TARGET_DATE" ]; then
-            TARGET_DATE=$(TZ=Asia/Shanghai date +%F)
-          fi
-          args=(--profile "${PROFILE}" --book "${BOOK}")
-          if [ -n "${{ inputs.trade_date }}" ]; then
-            args+=(--date "${{ inputs.trade_date }}")
-          fi
+          TARGET_DATE="${{ steps.settle.outputs.date }}"
+          args=(--profile "${PROFILE}" --book "${BOOK}" --date "${TARGET_DATE}")
           if [ "${{ inputs.skip_refresh }}" = "true" ]; then
             args+=(--skip-refresh)
           fi

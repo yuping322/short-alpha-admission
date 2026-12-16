@@ -90,6 +90,71 @@ def shanghai_today_iso() -> str:
     return datetime.now(SHANGHAI_TZ).date().isoformat()
 
 
+def shanghai_now() -> datetime:
+    return datetime.now(SHANGHAI_TZ)
+
+
+def after_close_cutoff_passed(*, now: datetime | None = None) -> bool:
+    """True once Asia/Shanghai local time clears the 20:00 T_AFTER_CLOSE_POLICY cutoff."""
+    current = now or shanghai_now()
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=SHANGHAI_TZ)
+    else:
+        current = current.astimezone(SHANGHAI_TZ)
+    return current.hour >= 20
+
+
+def last_exchange_open_on_or_before(calendar_path: Path, trade_date: str) -> str:
+    """Return the latest SSE open date on or before ``trade_date``."""
+    if not calendar_path.is_file():
+        raise FileNotFoundError(f"trade calendar is missing: {calendar_path}")
+    calendar = pd.read_parquet(calendar_path, columns=["trade_date", "is_open"])
+    days = pd.to_datetime(
+        calendar.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1), "trade_date"],
+        errors="coerce",
+    ).dropna()
+    dates = days.dt.strftime("%Y-%m-%d")
+    eligible = dates[dates.le(trade_date)]
+    if eligible.empty:
+        raise RuntimeError(f"no exchange-open date on or before {trade_date}")
+    return str(eligible.max())
+
+
+def resolve_settle_trade_date(
+    requested: str,
+    *,
+    calendar_path: Path | None = None,
+    now: datetime | None = None,
+    date_explicit: bool = False,
+) -> tuple[str, str | None]:
+    """Clamp an implicit "today" settle date to the last after-close-safe open session.
+
+    Explicit ``--date`` overrides keep the caller-selected session. Scheduled /
+    default runs before 20:00 Asia/Shanghai must not settle Shanghai "today":
+    refresh publishes only through T-1 under ``T_AFTER_CLOSE_POLICY``, and
+    paper preflight then fails with ``no_rows_for_trade_date`` /
+    ``fina_indicator_raw_refresh_stale``.
+    """
+    current = now or shanghai_now()
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=SHANGHAI_TZ)
+    else:
+        current = current.astimezone(SHANGHAI_TZ)
+    today = current.date().isoformat()
+    if date_explicit or requested != today or after_close_cutoff_passed(now=current):
+        return requested, None
+    provisional = (pd.Timestamp(current.date()) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    if calendar_path is not None and calendar_path.is_file():
+        safe = last_exchange_open_on_or_before(calendar_path, provisional)
+    else:
+        safe = provisional
+    note = (
+        f"before 20:00 Asia/Shanghai T_AFTER_CLOSE_POLICY cutoff; "
+        f"clamping settle date from {requested} to {safe}"
+    )
+    return safe, note
+
+
 def check_a_share_trading_day(
     trade_date: str,
     data_root: Path,
@@ -173,12 +238,41 @@ def missed_exchange_sessions(book: Path, trade_date: str, calendar_path: Path) -
     )
     if not completed or completed[-1] >= trade_date:
         return []
+    if not calendar_path.is_file():
+        raise RuntimeError(f"trade calendar missing ({calendar_path}); cannot recover {trade_date}")
     calendar = pd.read_parquet(calendar_path, columns=["trade_date", "is_open"])
     days = pd.to_datetime(calendar.loc[pd.to_numeric(calendar["is_open"], errors="coerce").eq(1), "trade_date"])
     dates = days.dt.strftime("%Y-%m-%d")
-    if trade_date not in dates.values:
+    if trade_date not in set(dates):
         raise RuntimeError(f"Missing official exchange calendar coverage for {trade_date}")
     return sorted(set(dates[dates.gt(completed[-1]) & dates.lt(trade_date)]))
+
+
+def replay_missed_rehearsal_sessions(
+    *,
+    book: Path,
+    trade_date: str,
+    calendar_path: Path,
+    refresh_day,
+    run_day,
+) -> list[str]:
+    """Refresh and settle each missed open day before the requested session.
+
+    REHEARSAL catch-up must not depend on a durable same-day DATA_READY release:
+    GitHub Actions only caches ``data/`` and the paper ledger, so release receipts
+    from prior runs are ephemeral. Refresh each gap day first, then settle it.
+    """
+    missing = missed_exchange_sessions(book, trade_date, calendar_path)
+    accepted = {"COMPLETE", "DATA_READY", "SKIPPED"}
+    for day in missing:
+        status = str(refresh_day(day))
+        if status not in accepted:
+            raise RuntimeError(f"gap refresh failed for {day}: {status}")
+        print(f"Recovering verified paper session {day}")
+        session_dir = Path(run_day(day))
+        if session_dir.parent.name != "sessions":
+            raise RuntimeError(f"Paper recovery did not complete for {day}")
+    return missing
 
 
 def _ts_to_stock_code(ts_code: str) -> str:
@@ -1199,12 +1293,22 @@ def main(argv: list[str] | None = None) -> int:
 
     project = project_root()
     app, _ = resolve_app_config([])
+    date_explicit = bool(args.date.strip())
     trade_date = args.date.strip() or shanghai_today_iso()
     try:
         if datetime.strptime(trade_date, "%Y-%m-%d").date().isoformat() != trade_date:
             raise ValueError
     except ValueError:
         parser.error("--date must be in YYYY-MM-DD format")
+    calendar_path = app.paths.data_root / "tushare" / "trade_cal" / "all.parquet"
+    trade_date, settle_note = resolve_settle_trade_date(
+        trade_date,
+        calendar_path=calendar_path,
+        date_explicit=date_explicit,
+    )
+    if settle_note:
+        print(json.dumps({"stage": "settle_window", "status": "CLAMPED", "detail": settle_note}, ensure_ascii=False))
+        _write_step_summary(f"收盘后结算窗口未到点，已将结算日钳制到 `{trade_date}`（{settle_note}）。")
     state_root = canonical_output_root(project).parent
     book_dir = canonical_output_root(project) / "paper" / args.book
     committed_session = book_dir / "sessions" / f"trade_date={trade_date}"
@@ -1335,15 +1439,39 @@ def main(argv: list[str] | None = None) -> int:
         effective_history_start = max(str(runtime.start)[:10], backfill_start)
 
     if previous_receipts and not committed_session.is_dir() and not (release_path or approval_path):
-        for missing in missed_exchange_sessions(
-            book_dir, trade_date, app.paths.data_root / "tushare" / "trade_cal" / "all.parquet",
-        ):
-            print(f"Recovering verified paper session {missing}")
-            recovered = run_session(
-                trade_date=missing, history_start=effective_history_start, require_data_release=False,
+        def refresh_rehearsal_day(day: str) -> str:
+            if args.skip_refresh:
+                return "SKIPPED"
+            gap_refresh = run_refresh(date=day, profile_ids=[args.profile], app=app)
+            gap_status = str(gap_refresh.get("status", "UNKNOWN"))
+            print(
+                json.dumps(
+                    {
+                        "stage": "data_refresh",
+                        "status": gap_status,
+                        "trade_date": day,
+                        "recovery": True,
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                )
             )
-            if recovered.parent.name != "sessions":
-                raise RuntimeError(f"Paper recovery did not complete for {missing}")
+            return gap_status
+
+        def run_rehearsal_day(day: str) -> Path:
+            return run_session(
+                trade_date=day,
+                history_start=effective_history_start,
+                require_data_release=False,
+            )
+
+        replay_missed_rehearsal_sessions(
+            book=book_dir,
+            trade_date=trade_date,
+            calendar_path=calendar_path,
+            refresh_day=refresh_rehearsal_day,
+            run_day=run_rehearsal_day,
+        )
 
     etf_status = "SKIPPED"
     etf_base_dir = state_root / "etf_defense"

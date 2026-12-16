@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -197,7 +198,14 @@ def test_a06_02_missed_session_recovery_runs_after_refresh_without_same_day_rele
     ])
     assert rc == 0
 
-    refresh_idx = next(i for i, item in enumerate(call_log) if item[0] == "run_refresh")
+    today_refresh_idx = next(
+        i for i, item in enumerate(call_log)
+        if item[0] == "run_refresh" and item[1] == "2026-12-03"
+    )
+    gap_refresh_idx = next(
+        i for i, item in enumerate(call_log)
+        if item[0] == "run_refresh" and item[1] == "2026-12-02"
+    )
     catchup_idx = next(
         i for i, item in enumerate(call_log)
         if item[0] == "run_paper_daily" and item[1] == "2026-12-02"
@@ -206,8 +214,41 @@ def test_a06_02_missed_session_recovery_runs_after_refresh_without_same_day_rele
         i for i, item in enumerate(call_log)
         if item[0] == "run_paper_daily" and item[1] == "2026-12-03"
     )
-    assert refresh_idx < catchup_idx < today_idx
+    assert today_refresh_idx < gap_refresh_idx < catchup_idx < today_idx
     assert call_log[catchup_idx][2] is False
+
+
+def test_a06_02b_settle_date_clamps_before_after_close_cutoff(tmp_path: Path) -> None:
+    """Implicit today must clamp to the prior exchange-open day before 20:00 Asia/Shanghai."""
+    cal_dir = tmp_path / "tushare" / "trade_cal"
+    cal_dir.mkdir(parents=True)
+    pd.DataFrame([
+        {"trade_date": "2026-12-12", "is_open": 1},
+        {"trade_date": "2026-12-13", "is_open": 0},
+        {"trade_date": "2026-12-14", "is_open": 0},
+        {"trade_date": "2026-12-15", "is_open": 1},
+    ]).to_parquet(cal_dir / "all.parquet", index=False)
+    calendar_path = cal_dir / "all.parquet"
+
+    early = datetime(2026, 12, 15, 18, 11, tzinfo=ci_runner.SHANGHAI_TZ)
+    clamped, note = ci_runner.resolve_settle_trade_date(
+        "2026-12-15", calendar_path=calendar_path, now=early, date_explicit=False,
+    )
+    assert clamped == "2026-12-12"
+    assert note and "clamping settle date" in note
+
+    late = datetime(2026, 12, 15, 20, 23, tzinfo=ci_runner.SHANGHAI_TZ)
+    kept, note_late = ci_runner.resolve_settle_trade_date(
+        "2026-12-15", calendar_path=calendar_path, now=late, date_explicit=False,
+    )
+    assert kept == "2026-12-15"
+    assert note_late is None
+
+    explicit, note_explicit = ci_runner.resolve_settle_trade_date(
+        "2026-12-15", calendar_path=calendar_path, now=early, date_explicit=True,
+    )
+    assert explicit == "2026-12-15"
+    assert note_explicit is None
 
 
 def test_a06_03_v0139_workflow_uses_real_ledger_files_not_book_json() -> None:
@@ -218,6 +259,14 @@ def test_a06_03_v0139_workflow_uses_real_ledger_files_not_book_json() -> None:
     assert "sessions/trade_date=*/shadow_daily_pnl.parquet" not in wf
     assert "var/short_alpha_review/paper/${BOOK}/state.json" in wf
     assert "var/short_alpha_review/paper/*/state.json" in wf
+    assert "Resolve after-close-safe settle date" in wf
+    assert "steps.settle.outputs.date" in wf
+    # Temporary: run recovery fixes from main until v0.1.39.1 is cut.
+    assert "default: 'main'" in wf
+
+    wf38 = (PROJECT_ROOT / ".github" / "workflows" / "daily_paper.yml").read_text(encoding="utf-8")
+    assert "Resolve after-close-safe settle date" in wf38
+    assert "steps.settle.outputs.date" in wf38
 
 
 def test_a06_05_stale_staging_does_not_deadlock_release_or_prepare_run(
