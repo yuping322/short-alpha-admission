@@ -259,14 +259,74 @@ def test_a06_03_v0139_workflow_uses_real_ledger_files_not_book_json() -> None:
     assert "sessions/trade_date=*/shadow_daily_pnl.parquet" not in wf
     assert "var/short_alpha_review/paper/${BOOK}/state.json" in wf
     assert "var/short_alpha_review/paper/*/state.json" in wf
-    assert "Resolve after-close-safe settle date" in wf
+    assert "Provisional after-close settle date" in wf
+    assert "Refine settle date with SSE trade calendar" in wf
     assert "steps.settle.outputs.date" in wf
+    assert "resolve_paper_settle_date.py" in wf
+    assert "cron: '11 14 * * 1-5'" in wf
+    assert "paper-state-v0139" in wf
     # Temporary: run recovery fixes from main until v0.1.39.1 is cut.
     assert "default: 'main'" in wf
 
     wf38 = (PROJECT_ROOT / ".github" / "workflows" / "daily_paper.yml").read_text(encoding="utf-8")
-    assert "Resolve after-close-safe settle date" in wf38
+    assert "Provisional after-close settle date" in wf38
+    assert "Refine settle date with SSE trade calendar" in wf38
     assert "steps.settle.outputs.date" in wf38
+    assert "resolve_paper_settle_date.py" in wf38
+    assert "cron: '5 14 * * 1-5'" in wf38
+    assert "SAA_ALLOW_STABLE_REHEARSAL_BOOK" in wf38
+    assert "paper-state-v0138" in wf38
+    # Schedule must track main tip so settle/gap fixes stay active without waiting for a new tag.
+    assert "github.sha" in wf38
+
+
+def test_a06_03b_workflow_settle_resolver_clamps_holidays_and_before_close(tmp_path: Path) -> None:
+    """Workflow settle helper must honor SSE holidays and the 20:00 after-close cutoff."""
+    from importlib.machinery import SourceFileLoader
+
+    resolver = SourceFileLoader(
+        "resolve_paper_settle_date",
+        str(PROJECT_ROOT / ".github" / "scripts" / "resolve_paper_settle_date.py"),
+    ).load_module()
+
+    cal_dir = tmp_path / "tushare" / "trade_cal"
+    cal_dir.mkdir(parents=True)
+    pd.DataFrame([
+        {"trade_date": "2026-12-12", "is_open": 1},
+        {"trade_date": "2026-12-13", "is_open": 0},
+        {"trade_date": "2026-12-14", "is_open": 0},
+        {"trade_date": "2026-12-15", "is_open": 1},
+        {"trade_date": "2026-12-16", "is_open": 0},
+    ]).to_parquet(cal_dir / "all.parquet", index=False)
+    calendar_path = cal_dir / "all.parquet"
+
+    early = datetime(2026, 12, 15, 18, 11, tzinfo=resolver.SHANGHAI)
+    date, note = resolver.resolve("2026-12-15", calendar_path=calendar_path, now=early, explicit=False)
+    assert date == "2026-12-12"
+    assert "before_close_clamp" in note
+
+    late = datetime(2026, 12, 15, 20, 23, tzinfo=resolver.SHANGHAI)
+    date, note = resolver.resolve("2026-12-15", calendar_path=calendar_path, now=late, explicit=False)
+    assert date == "2026-12-15"
+    assert note == "after_close"
+
+    holiday_night = datetime(2026, 12, 16, 21, 0, tzinfo=resolver.SHANGHAI)
+    date, note = resolver.resolve("2026-12-16", calendar_path=calendar_path, now=holiday_night, explicit=False)
+    assert date == "2026-12-15"
+    assert "after_close_holiday_clamp" in note
+
+    kept, note = resolver.resolve("2026-12-16", calendar_path=calendar_path, now=early, explicit=True)
+    assert kept == "2026-12-16"
+    assert note == "explicit"
+
+
+def test_a06_03c_etf_warn_does_not_fail_complete_paper_session() -> None:
+    """COMPLETE paper sessions must exit 0 even when ETF defense reports WARN."""
+    source = (PROJECT_ROOT / "scripts" / "run_daily_paper_ci.py").read_text(encoding="utf-8")
+    assert 'return 3 if etf_status.startswith("WARN") else 0' not in source
+    assert 'etf_status.startswith(("WARN", "DEGRADED"))' in source
+    assert "paper session COMPLETE — exiting 0" in source
+    assert 'SAA_ALLOW_STABLE_REHEARSAL_BOOK' in source
 
 
 def test_a06_05_stale_staging_does_not_deadlock_release_or_prepare_run(

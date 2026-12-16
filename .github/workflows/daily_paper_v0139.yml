@@ -2,11 +2,13 @@ name: Daily Paper Simulation (v0.1.39)
 
 on:
   schedule:
-    # Off-peak minutes staggered from v0.1.38.1 (20:23 / 21:17) to avoid Tushare API bursts:
-    # 1) Primary: UTC 12:37 Mon-Fri == Asia/Shanghai 20:37 Mon-Fri (clears 20:00 T_AFTER_CLOSE_POLICY cutoff)
+    # Off-peak minutes staggered from v0.1.38 to avoid Tushare API bursts:
+    # 1) Primary: UTC 12:37 Mon-Fri == Asia/Shanghai 20:37 Mon-Fri
     - cron: '37 12 * * 1-5'
-    # 2) Backup safety net: UTC 13:31 Mon-Fri == Asia/Shanghai 21:31 Mon-Fri (auto-skips if primary succeeded)
+    # 2) Backup safety net: UTC 13:31 Mon-Fri == Asia/Shanghai 21:31 Mon-Fri
     - cron: '31 13 * * 1-5'
+    # 3) Late safety net: UTC 14:11 Mon-Fri == Asia/Shanghai 22:11 Mon-Fri
+    - cron: '11 14 * * 1-5'
   # Manual catch-up when workflow_dispatch is unavailable to the automation token:
   # bump `.github/triggers/run-paper-v0139` on main to start a full refresh+settle run.
   push:
@@ -36,7 +38,7 @@ on:
         default: 'live_low_turnover_50w_v1'
         type: string
       code_ref:
-        description: 'Git tag/branch to run (main until v0.1.39.1 patch tag is cut; includes settle-window + gap-refresh recovery fixes)'
+        description: 'Git tag/branch for manual runs (schedule/push always use the triggering main SHA)'
         required: false
         default: 'main'
         type: string
@@ -51,12 +53,11 @@ permissions:
 jobs:
   daily-paper-v0139:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
-      - name: Checkout paper runtime code (main until v0.1.39.1)
+      - name: Checkout paper runtime code
         uses: actions/checkout@v4
         with:
-          # workflow_dispatch may override; push/schedule default to this commit / main tip
           ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.code_ref || 'main') || github.sha }}
 
       - name: Restore isolated v0.1.39 (50w) paper ledger and ETF state cache
@@ -88,12 +89,12 @@ jobs:
             fi
           fi
 
-      - name: Resolve after-close-safe settle date
-        id: settle
+      - name: Provisional after-close settle date
+        id: settle_probe
         run: |
           if [ -n "${{ inputs.trade_date }}" ]; then
             echo "date=${{ inputs.trade_date }}" >> "$GITHUB_OUTPUT"
-            echo "clamped=false" >> "$GITHUB_OUTPUT"
+            echo "explicit=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           TODAY=$(TZ=Asia/Shanghai date +%F)
@@ -107,19 +108,18 @@ jobs:
                 break
               fi
             done
-            echo "Before 20:00 Asia/Shanghai; clamping settle date from ${TODAY} to ${SAFE}"
+            echo "Before 20:00 Asia/Shanghai; provisional settle date ${SAFE}"
             echo "date=${SAFE}" >> "$GITHUB_OUTPUT"
-            echo "clamped=true" >> "$GITHUB_OUTPUT"
           else
             echo "date=${TODAY}" >> "$GITHUB_OUTPUT"
-            echo "clamped=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "explicit=false" >> "$GITHUB_OUTPUT"
 
-      - name: Check if today's scheduled run already completed
+      - name: Check if settle date already completed
         id: already_ran
         if: github.event_name == 'schedule'
         run: |
-          SETTLE="${{ steps.settle.outputs.date }}"
+          SETTLE="${{ steps.settle_probe.outputs.date }}"
           BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
           REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${SETTLE}/paper_report.html"
           HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${SETTLE}.done"
@@ -144,7 +144,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Safe secret-existence checks via $GITHUB_OUTPUT (never reference secrets.* directly in step `if:`)
       - name: Check required secrets
         id: secret_check
         if: steps.already_ran.outputs.skip != 'true'
@@ -196,6 +195,24 @@ jobs:
             fi
           fi
 
+      - name: Refine settle date with SSE trade calendar
+        id: settle
+        if: steps.already_ran.outputs.skip != 'true'
+        env:
+          REQUESTED: ${{ steps.settle_probe.outputs.date }}
+          EXPLICIT: ${{ steps.settle_probe.outputs.explicit }}
+        run: |
+          if [ -f .github/scripts/resolve_paper_settle_date.py ]; then
+            extra=()
+            if [ "$EXPLICIT" = "true" ]; then
+              extra+=(--explicit)
+            fi
+            python .github/scripts/resolve_paper_settle_date.py --requested "$REQUESTED" "${extra[@]}"
+          else
+            echo "date=${REQUESTED}" >> "$GITHUB_OUTPUT"
+            echo "note=resolver_missing_keep_provisional" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run daily incremental refresh and v0.1.39 paper simulation
         id: run_paper
         if: steps.already_ran.outputs.skip != 'true'
@@ -206,6 +223,18 @@ jobs:
           PROFILE="${{ inputs.profile_id || 'live_low_turnover_50w_v1' }}"
           BOOK="${{ inputs.book_id || 'live_low_turnover_50w_v0139' }}"
           TARGET_DATE="${{ steps.settle.outputs.date }}"
+          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TARGET_DATE}/paper_report.html"
+          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${TARGET_DATE}.done"
+          # Re-check after SSE refine: provisional weekday may clamp onto an already-settled open day.
+          if [ "${{ github.event_name }}" = "schedule" ] && { [ -f "$REPORT" ] || [ -f "$HOLIDAY" ]; }; then
+            echo "Refined settle date ${TARGET_DATE} already complete; skipping paper run."
+            if [ -f "$HOLIDAY" ]; then
+              echo "is_holiday=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "is_holiday=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
           args=(--profile "${PROFILE}" --book "${BOOK}" --date "${TARGET_DATE}")
           if [ "${{ inputs.skip_refresh }}" = "true" ]; then
             args+=(--skip-refresh)

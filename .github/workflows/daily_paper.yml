@@ -7,6 +7,9 @@ on:
     - cron: '23 12 * * 1-5'
     # 2) Backup safety net: UTC 13:17 Mon-Fri == Asia/Shanghai 21:17 Mon-Fri (auto-skips in ~10s if primary succeeded)
     - cron: '17 13 * * 1-5'
+    # 3) Late safety net: UTC 14:05 Mon-Fri == Asia/Shanghai 22:05 Mon-Fri
+    #    Covers delayed/early cron fires that only settled T-1 before the 20:00 cutoff.
+    - cron: '5 14 * * 1-5'
   workflow_dispatch:
     inputs:
       trade_date:
@@ -25,7 +28,7 @@ on:
         default: 'live_low_turnover_v1_rehearsal'
         type: string
       code_ref:
-        description: 'Git tag/branch to run (defaults to stable tag v0.1.38.2 so main experiments never break daily paper)'
+        description: 'Git tag/branch for manual runs (schedule always uses main tip so settle/gap fixes stay active)'
         required: false
         default: 'v0.1.38.2'
         type: string
@@ -35,17 +38,19 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   daily-paper:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - name: Checkout stable release tag
+      - name: Checkout paper runtime code
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_ref || 'v0.1.38.2' }}
+          # Schedule/push must run main-tip fixes (settle window, gap refresh, holiday markers).
+          # Manual dispatch may still pin an older tag via code_ref.
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.code_ref || 'v0.1.38.2') || github.sha }}
 
       - name: Restore paper simulation ledger and ETF state cache
         uses: actions/cache/restore@v4
@@ -57,19 +62,35 @@ jobs:
           restore-keys: |
             saa-paper-state-v1-
 
-      - name: Resolve after-close-safe settle date
-        id: settle
+      - name: Fallback restore v0.1.38 ledger from permanent GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BOOK="${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}"
+          if [ ! -f "var/short_alpha_review/paper/${BOOK}/state.json" ] && [ ! -f "var/short_alpha_review/paper/${BOOK}/book_config.json" ]; then
+            if gh release view paper-state-v0138 -R "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "Cache missed or evicted; restoring ${BOOK} ledger from permanent release paper-state-v0138..."
+              gh release download paper-state-v0138 -R "${{ github.repository }}" -p "saa_paper_state_v0138.tar.gz" -D /tmp --clobber || true
+              if [ -f /tmp/saa_paper_state_v0138.tar.gz ]; then
+                tar -xzf /tmp/saa_paper_state_v0138.tar.gz -C .
+                rm -f /tmp/saa_paper_state_v0138.tar.gz
+                echo "Restored ledger snapshot from paper-state-v0138."
+              fi
+            else
+              echo "No paper-state-v0138 backup release yet; continuing with cache-only ledger."
+            fi
+          fi
+
+      - name: Provisional after-close settle date
+        id: settle_probe
         run: |
           if [ -n "${{ inputs.trade_date }}" ]; then
             echo "date=${{ inputs.trade_date }}" >> "$GITHUB_OUTPUT"
-            echo "clamped=false" >> "$GITHUB_OUTPUT"
+            echo "explicit=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           TODAY=$(TZ=Asia/Shanghai date +%F)
           HOUR=$(TZ=Asia/Shanghai date +%H)
-          # Mirror T_AFTER_CLOSE_POLICY: before 20:00 CST, only prior sessions are publishable.
-          # Walk back across weekends so Monday early runs settle Friday, not Sunday.
-          # Protects the pinned v0.1.38.2 tag when GitHub schedule fires early.
           if [ "$HOUR" -lt 20 ]; then
             SAFE=$TODAY
             for _ in 1 2 3 4; do
@@ -79,27 +100,31 @@ jobs:
                 break
               fi
             done
-            echo "Before 20:00 Asia/Shanghai; clamping settle date from ${TODAY} to ${SAFE}"
+            echo "Before 20:00 Asia/Shanghai; provisional settle date ${SAFE}"
             echo "date=${SAFE}" >> "$GITHUB_OUTPUT"
-            echo "clamped=true" >> "$GITHUB_OUTPUT"
           else
             echo "date=${TODAY}" >> "$GITHUB_OUTPUT"
-            echo "clamped=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "explicit=false" >> "$GITHUB_OUTPUT"
 
-      - name: Check if today's scheduled run already completed
+      - name: Check if settle date already completed
         id: already_ran
         if: github.event_name == 'schedule'
         run: |
-          SETTLE="${{ steps.settle.outputs.date }}"
+          SETTLE="${{ steps.settle_probe.outputs.date }}"
           BOOK="${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}"
           REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${SETTLE}/paper_report.html"
-          if [ -f "$REPORT" ]; then
+          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${SETTLE}.done"
+          if [ -f "$REPORT" ] || [ -f "$HOLIDAY" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             {
               echo "## ✅ 例行补漏巡检跳过（${SETTLE}）"
               echo ""
-              echo "- 结算日（\`${SETTLE}\`）账本 \`${BOOK}\` 的模拟盘报告（\`paper_report.html\`）已生成完毕，本次巡检无需重复执行。"
+              if [ -f "$HOLIDAY" ]; then
+                echo "- 结算日（\`${SETTLE}\`）A 股休市，已确认并跳过。"
+              else
+                echo "- 结算日（\`${SETTLE}\`）账本 \`${BOOK}\` 的模拟盘报告已生成完毕。"
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -111,7 +136,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Safe secret-existence checks via $GITHUB_OUTPUT (never reference secrets.* directly in step `if:`)
       - name: Check required secrets
         id: secret_check
         if: steps.already_ran.outputs.skip != 'true'
@@ -158,25 +182,63 @@ jobs:
               tar -xzf /tmp/saa_data_seed.tar.gz -C .
               rm -f /tmp/saa_data_seed.tar.gz
             else
-              echo "No data-seed-v1 release found; proceeding with self-contained 210d Tushare cold-start bootstrap."
+              echo "No data-seed-v1 release found; proceeding with self-contained Tushare cold-start bootstrap."
             fi
           fi
 
+      - name: Refine settle date with SSE trade calendar
+        id: settle
+        if: steps.already_ran.outputs.skip != 'true'
+        env:
+          REQUESTED: ${{ steps.settle_probe.outputs.date }}
+          EXPLICIT: ${{ steps.settle_probe.outputs.explicit }}
+        run: |
+          if [ -f .github/scripts/resolve_paper_settle_date.py ]; then
+            extra=()
+            if [ "$EXPLICIT" = "true" ]; then
+              extra+=(--explicit)
+            fi
+            python .github/scripts/resolve_paper_settle_date.py --requested "$REQUESTED" "${extra[@]}"
+          else
+            echo "date=${REQUESTED}" >> "$GITHUB_OUTPUT"
+            echo "note=resolver_missing_keep_provisional" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run daily incremental refresh and live_low_turnover_v1 paper simulation
+        id: run_paper
         if: steps.already_ran.outputs.skip != 'true'
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           SAA_PROJECT_ROOT: ${{ github.workspace }}
+          SAA_ALLOW_STABLE_REHEARSAL_BOOK: '1'
         run: |
-          args=(--profile live_low_turnover_v1 --book "${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}")
-          args+=(--date "${{ steps.settle.outputs.date }}")
+          BOOK="${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}"
+          TARGET_DATE="${{ steps.settle.outputs.date }}"
+          REPORT="var/short_alpha_review/paper/${BOOK}/sessions/trade_date=${TARGET_DATE}/paper_report.html"
+          HOLIDAY="var/short_alpha_review/paper/${BOOK}/holidays/${TARGET_DATE}.done"
+          # Re-check after SSE refine: provisional weekday may clamp onto an already-settled open day.
+          if [ "${{ github.event_name }}" = "schedule" ] && { [ -f "$REPORT" ] || [ -f "$HOLIDAY" ]; }; then
+            echo "Refined settle date ${TARGET_DATE} already complete; skipping paper run."
+            if [ -f "$HOLIDAY" ]; then
+              echo "is_holiday=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "is_holiday=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          args=(--profile live_low_turnover_v1 --book "${BOOK}" --date "${TARGET_DATE}")
           if [ "${{ inputs.skip_refresh }}" = "true" ]; then
             args+=(--skip-refresh)
           fi
           python scripts/run_daily_paper_ci.py "${args[@]}"
+          if [ -f "var/short_alpha_review/paper/${BOOK}/holidays/${TARGET_DATE}.done" ]; then
+            echo "is_holiday=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_holiday=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Save incremental market data cache (always, preserves resumable progress)
-        if: always() && steps.already_ran.outputs.skip != 'true'
+        if: always() && steps.already_ran.outputs.skip != 'true' && steps.run_paper.outputs.is_holiday != 'true'
         uses: actions/cache/save@v4
         with:
           path: data
@@ -190,6 +252,33 @@ jobs:
             var/short_alpha_review/paper
             var/etf_defense
           key: saa-paper-state-v1-${{ github.run_id }}
+
+      - name: Backup v0.1.38 ledger snapshot to permanent GitHub Release
+        if: success() && steps.already_ran.outputs.skip != 'true' && steps.run_paper.outputs.is_holiday != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BOOK="${{ inputs.book_id || 'live_low_turnover_v1_rehearsal' }}"
+          if [ -d "var/short_alpha_review/paper/${BOOK}" ]; then
+            paths=("var/short_alpha_review/paper/${BOOK}")
+            if [ -d "var/etf_defense" ]; then
+              paths+=("var/etf_defense")
+            fi
+            tar -czf /tmp/saa_paper_state_v0138.tar.gz "${paths[@]}"
+            if ! gh release view paper-state-v0138 -R "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release create paper-state-v0138 \
+                -R "${{ github.repository }}" \
+                --target main \
+                --prerelease \
+                --title "v0.1.38 Paper Ledger Backup" \
+                --notes "Rolling automated permanent backup of the live_low_turnover_v1_rehearsal ledger and ETF state."
+            fi
+            gh release upload paper-state-v0138 /tmp/saa_paper_state_v0138.tar.gz \
+              -R "${{ github.repository }}" \
+              --clobber
+            rm -f /tmp/saa_paper_state_v0138.tar.gz
+            echo "Uploaded permanent ledger backup to release paper-state-v0138."
+          fi
 
       - name: Upload daily report and paper session artifacts
         if: always() && steps.already_ran.outputs.skip != 'true'
