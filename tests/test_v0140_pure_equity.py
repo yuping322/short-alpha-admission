@@ -283,3 +283,45 @@ def test_true_sue_pit_single_quarter_decomposition() -> None:
     # 2024 Q1 surprise = 0.35 - 0.20 = +0.15 > 0; 2024 Q2 standalone = 0.80 - 0.35 = 0.45 vs 2023 Q2 (0.30) => +0.15 > 0
     q2_2024 = out.loc[out["pub_date"] == pd.Timestamp("2024-08-25"), "sue_raw"].iloc[0]
     assert np.isfinite(q2_2024) and q2_2024 > 0.0
+
+
+def test_daily_paper_bootstraps_csi300_only_for_pure_equity(tmp_path, monkeypatch):
+    import sys
+    import time
+    from types import SimpleNamespace
+
+    from scripts.run_daily_paper_ci import ensure_index_weights_bootstrapped
+
+    calls = []
+
+    def index_weight(*, index_code, start_date, end_date):
+        calls.append(index_code)
+        return pd.DataFrame([{"trade_date": end_date, "con_code": "600000.SH", "weight": 1.0}])
+
+    monkeypatch.setenv("TUSHARE_TOKEN", "fixture")
+    monkeypatch.setitem(sys.modules, "tushare", SimpleNamespace(
+        pro_api=lambda *args, **kwargs: SimpleNamespace(index_weight=index_weight),
+    ))
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    ensure_index_weights_bootstrapped(tmp_path, "2026-12-16")
+    assert set(calls) == {"000852.SH", "000905.SH"}
+    calls.clear()
+    ensure_index_weights_bootstrapped(tmp_path, "2026-12-16", include_csi300=True)
+    assert set(calls) == {"000300.SH"}
+    data = pd.read_parquet(tmp_path / "tushare/index_weight/csi300_pit.parquet")
+    assert data["snapshot_date"].max() == pd.Timestamp("2026-11-30")
+    assert set(data["stock_code"]) == {"sh.600000"}
+    assert data["weight"].eq(0.01).all()
+
+
+def test_daily_paper_v0140_has_separate_state_and_no_etf():
+    workflow = yaml.safe_load((PROJECT_ROOT / ".github/workflows/daily_paper_v0140.yml").read_text())
+    job = workflow["jobs"]["daily-paper-v0140"]
+    assert job["env"]["BOOK"] == job["env"]["PROFILE"] == "live_pure_equity_v0140"
+    assert job["env"]["LEDGER_TAG"] == "paper-state-v0140"
+    steps = job["steps"]
+    run = next(step["run"] for step in steps if step.get("id") == "paper")
+    assert '--profile "$PROFILE" --book "$BOOK"' in run and "--skip-etf" in run
+    saved = [step["with"]["key"] for step in steps if "cache/save" in step.get("uses", "")]
+    assert len(saved) == 2 and all("v0140-" in key for key in saved)
+    assert len(workflow[True]["schedule"]) == 3

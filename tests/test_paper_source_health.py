@@ -220,3 +220,28 @@ def test_optional_data_source_warns_instead_of_blocking_when_missing_or_error():
     by_ds_err = health_err.set_index("dataset_id")
     assert by_ds_err.loc["fina_indicator", "status"] == "WARN"
     assert by_ds_err.loc["fina_indicator", "reason"] == "optional_source_unavailable:read_error:RuntimeError"
+
+
+def test_csi300_uses_latest_asof_snapshot_with_its_own_coverage():
+    class Card:
+        strategy_id = "csi300_low_beta_buf_v1"
+        data_sources = [{"logical_name": "universe_csi300_pit"}]
+
+    class Provider(_Provider):
+        def read(self, dataset_id, request):
+            assert dataset_id == "universe_csi300_pit"
+            return pd.concat([
+                pd.DataFrame({
+                    "stock_code": [f"sh.{600000 + i}" for i in range(n)],
+                    "snapshot_date": pd.Timestamp(snapshot),
+                })
+                for snapshot, n in [("2026-10-30", 300), ("2026-11-30", 280), ("2026-12-31", 300)]
+            ], ignore_index=True)
+
+    def check(day):
+        return _source_health(Provider(), [Card()], day).iloc[0]
+
+    assert check("2026-10-29")["status"] == "BLOCK"
+    assert check("2026-11-10")["reason"] == "pit_asof_coverage:1.000"
+    assert check("2026-12-16")["status"] == "BLOCK"
+    assert check("2027-02-15")["reason"] == "csi300_snapshot_missing_or_stale"

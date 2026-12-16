@@ -48,10 +48,14 @@ from short_alpha_admission.workflows.paper import (
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_PROFILE = "live_low_turnover_v1"
 DEFAULT_REHEARSAL_BOOK = "live_low_turnover_v1_candidate"
+PURE_EQUITY_PROFILE = "live_pure_equity_v0140"
 STABLE_BOOK = "live_low_turnover_v1_rehearsal"
 UNKNOWN_CALENDAR = "交易日历缺失且无法校验，停止结算"
 
 STRATEGY_LABELS: dict[str, str] = {
+    "csi300_low_beta_buf_v1": "沪深300低贝塔缓冲",
+    "csi300_cash_earnings_yield_buf_v1": "沪深300现金盈利收益率缓冲",
+    "csi300_low_skew_buf_v1": "沪深300低偏度缓冲",
     "val_lowvol_liquid_20d_v1": "全A价值低波",
     "sniper_panic_pcr_breadth_v1": "恐慌PCR宽度狙击",
     "sue_pead_v1": "财报超预期PEAD",
@@ -305,8 +309,9 @@ def ensure_index_weights_bootstrapped(
     trade_date: str,
     *,
     lookback_months: int = 18,
+    include_csi300: bool = False,
 ) -> None:
-    """Ensure ``csi1000_pit.parquet`` and ``csi500_pit.parquet`` exist and cover >=420d."""
+    """Bootstrap monthly PIT index snapshots required by this profile."""
     out_dir = data_root / "tushare" / "index_weight"
     out_dir.mkdir(parents=True, exist_ok=True)
     target = pd.Timestamp(trade_date)
@@ -318,6 +323,8 @@ def ensure_index_weights_bootstrapped(
         ("000852.SH", out_dir / "csi1000_pit.parquet"),
         ("000905.SH", out_dir / "csi500_pit.parquet"),
     )
+    if include_csi300:
+        specs += (("000300.SH", out_dir / "csi300_pit.parquet"),)
     need_fetch: list[tuple[str, Path]] = []
     for index_code, path in specs:
         if not path.is_file():
@@ -339,7 +346,7 @@ def ensure_index_weights_bootstrapped(
     import tushare as ts_sdk
 
     pro = ts_sdk.pro_api(token, timeout=60)
-    months = pd.date_range(end=target, periods=lookback_months, freq="ME")
+    months = pd.date_range(end=target, periods=lookback_months, freq=pd.offsets.MonthEnd())
     for index_code, path in need_fetch:
         chunks: list[pd.DataFrame] = []
         if path.is_file():
@@ -878,7 +885,7 @@ def render_daily_report_markdown(
         f"**数据刷新**：`{refresh_status}` ｜ **无权益 ETF 通道**：`{etf_status}`",
         "",
     ]
-    if monthly_rebalance_due:
+    if monthly_rebalance_due and profile_id != PURE_EQUITY_PROFILE:
         ctx_note = f"（已导出 `{runtime_context_path.name}`）" if runtime_context_path else ""
         lines.append(
             f"> 📅 **月度 FPE 调权提醒**：今日为本月第 1 个交易日{ctx_note}，建议结合 "
@@ -1412,7 +1419,9 @@ def main(argv: list[str] | None = None) -> int:
             _write_step_summary(err_msg)
             return 2
         ensure_trade_calendar_bootstrapped(app.paths.data_root, trade_date=trade_date)
-        ensure_index_weights_bootstrapped(app.paths.data_root, trade_date)
+        ensure_index_weights_bootstrapped(
+            app.paths.data_root, trade_date, include_csi300=args.profile == PURE_EQUITY_PROFILE,
+        )
 
         backfill_start = os.environ.get("SAA_BACKFILL_START_DATE", "").strip() or (app.refresh.backfill_start or "")
         if not backfill_start:
@@ -1505,7 +1514,7 @@ def main(argv: list[str] | None = None) -> int:
     etf_base_dir = state_root / "etf_defense"
     etf_targets = pd.DataFrame()
     etf_out_dir = None
-    if not args.skip_etf:
+    if not args.skip_etf and args.profile != PURE_EQUITY_PROFILE:
         token = os.environ.get("TUSHARE_TOKEN", "").strip()
         etf_targets, etf_status, etf_out_dir = refresh_etf_snapshot(
             root=etf_base_dir, trade_date=trade_date, token=token, refresh=not args.skip_refresh,

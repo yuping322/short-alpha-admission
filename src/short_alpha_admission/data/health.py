@@ -20,6 +20,7 @@ _PIT_ASOF_DATASETS = {
     "fina_indicator": "pub_date",
     "universe_csi1000_pit": "snapshot_date",
     "universe_csi500_pit": "snapshot_date",
+    "universe_csi300_pit": "snapshot_date",
 }
 
 
@@ -128,7 +129,7 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                     else:
                         publish_dates = pd.to_datetime(frame[date_column], errors="coerce")
                         available = frame.loc[publish_dates.le(as_of)].copy()
-                        if dataset_id in {"universe_csi1000_pit", "universe_csi500_pit"} and not available.empty:
+                        if date_column == "snapshot_date" and not available.empty:
                             latest = pd.to_datetime(available[date_column], errors="coerce").max()
                             available = available.loc[
                                 pd.to_datetime(available[date_column], errors="coerce").eq(latest)
@@ -138,7 +139,9 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                         for code in available.get("stock_code", pd.Series(dtype=str)).dropna()
                         if normalize_stock_code(code)
                     }
-                    if dataset_id == "universe_csi500_pit":
+                    if dataset_id == "universe_csi300_pit":
+                        coverage = min(1.0, len(available_codes) / 300.0)
+                    elif dataset_id == "universe_csi500_pit":
                         coverage = min(1.0, len(available_codes) / 500.0)
                     else:
                         required_codes = {
@@ -152,6 +155,10 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                     fina_metrics = [c for c in ("roe_waa", "netprofit_yoy", "ocf_to_profit", "roe") if c in available.columns]
                     if not len(available):
                         status, reason = "BLOCK", "no_pit_rows_as_of_trade_date"
+                    elif dataset_id == "universe_csi300_pit" and (
+                        date_column not in available or (as_of - latest).days > 40
+                    ):
+                        status, reason = "BLOCK", "csi300_snapshot_missing_or_stale"
                     elif dataset_id == "fina_indicator" and fina_metrics and not available[fina_metrics].notna().any().any():
                         status, reason = "BLOCK", "fina_indicator_metrics_all_nan"
                     elif coverage < 0.90 if dataset_id == "universe_csi500_pit" else coverage < 0.95:

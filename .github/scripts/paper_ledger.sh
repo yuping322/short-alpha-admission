@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by the two existing rehearsal books. Never initialize either on a miss.
+# Shared by scheduled rehearsal books. Never initialize either on a miss.
 set -euo pipefail
 [[ "$BOOK" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
 book="var/short_alpha_review/paper/$BOOK"
