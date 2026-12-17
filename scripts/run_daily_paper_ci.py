@@ -1036,9 +1036,13 @@ def render_daily_report_markdown(
             if pnl_info is not None and pd.notna(pnl_info["capital_usage"]):
                 pos_label += f" / 策略资金使用 {pnl_info['capital_usage']:.2%}"
             ret_txt = f"**{pnl_info['net_return'] * 100:+.2f}%**" if pnl_info is not None and pd.notna(pnl_info["net_return"]) else "-"
-            top3 = strat_to_stocks.get(sid, [])[:3]
+            top3 = strat_to_stocks.get(sid, [])[:3] if sig_n > 0 else []
             top3_txt = "、".join(_stock_label(c) for c in top3) if top3 else "-"
             reason = "" if pd.isna(row.get("reason")) else str(row.get("reason"))
+            if st == "OBSERVATION_ONLY":
+                alerts.append(f"已分配权重的策略 `{sid}` 处于仅观察模式，不能生成模拟订单")
+            if reason == "rebalance_not_due:monthly":
+                reason = "今日不触发月度调仓"
             if sid in {"sniper_panic_pcr_breadth_v1", "panic_rebound_v1"} and sig_n > 0:
                 reason = f"🔥 触发恐慌信号! {reason}".strip()
             lines.append(
@@ -1067,7 +1071,7 @@ def render_daily_report_markdown(
                     if cum_r is not None and pd.notna(cum_r) and days_n > 0
                     else "-"
                 )
-                top3 = strat_to_stocks.get(sid, [])[:3]
+                top3 = strat_to_stocks.get(sid, [])[:3] if sig_n > 0 else []
                 top3_txt = "、".join(_stock_label(c) for c in top3) if top3 else "-"
                 reason = "" if pd.isna(row.get("reason")) else str(row.get("reason"))
                 shadow_lines.append(
@@ -1094,7 +1098,7 @@ def render_daily_report_markdown(
     lines.append("")
 
     # 2. Industry Distribution Top 10
-    lines.append("## 2. 持仓行业分布 Top 10")
+    lines.append("## 2. 次日目标持仓行业分布 Top 10")
     if not active_pt.empty and "industry" in active_pt.columns:
         ind_summary = (
             active_pt.groupby("industry", as_index=False)
@@ -1113,7 +1117,7 @@ def render_daily_report_markdown(
                 f"| {idx} | {r['industry']} | {int(r['count'])} | **{w_val * 100:.2f}%** | `{_fmt_bar(w_val, max_w)}` |"
             )
     else:
-        lines.append("- 当前空仓或无行业数据。")
+        lines.append("- 次日无目标持仓或缺少行业数据。")
     lines.append("")
 
     # 3. Next-day Netted Orders (Buy & Sell Top 15 + Collapsible Full List)
@@ -1138,6 +1142,14 @@ def render_daily_report_markdown(
                 f" ｜ 维持 {ords['_act'].eq('HOLD').sum()} 行，"
                 f"不足最小申报数量 {ords['_act'].eq('LOT_TOO_SMALL').sum()} 行{ordered_turnover}"
             )
+            if pd.notna(equity) and equity > 0 and latest.get("trade_date") == trade_date:
+                lines.append(
+                    f"- 按参考价和申报股数估算，买单占收盘净资产 **{buys['_abs_n'].sum() / equity:.2%}**，"
+                    f"卖单占 **{sells['_abs_n'].sum() / equity:.2%}**。实际模拟成交以次日结算为准。"
+                )
+            too_small = ords.loc[ords["_act"].eq("LOT_TOO_SMALL"), "stock_code"]
+            if not too_small.empty:
+                lines.append("- 未达最小申报数量，未下单的标的包括 " + "、".join(_stock_label(c) for c in too_small.head(10)))
             lines.append("")
 
             def _render_order_table(df_sub: pd.DataFrame, title: str, limit: int) -> None:

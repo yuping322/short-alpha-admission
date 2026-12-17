@@ -170,7 +170,7 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
     assert "511360.SH` 短融ETF" in md
     assert "🔥 触发恐慌信号!" in md
     assert "+1.25%" in md
-    assert "## 2. 持仓行业分布 Top 10" in md
+    assert "## 2. 次日目标持仓行业分布 Top 10" in md
     assert "## 3. 次日净额调仓单" in md
     assert "## 4. 当前目标持仓股票" in md
     assert "## 5. 近期累计净值走势 & 成交拦截审计" in md
@@ -313,3 +313,29 @@ def test_etf_refresh_prunes_old_snapshots(tmp_path: Path, monkeypatch) -> None:
     assert len(snaps) == 2
 
 
+
+
+def test_report_distinguishes_research_carry_and_rounded_orders(tmp_path: Path) -> None:
+    day = "2026-12-16"
+    session = tmp_path / "sessions" / f"trade_date={day}"
+    session.mkdir(parents=True)
+    pd.DataFrame([{"trade_date": day, "net_return": 0.0, "equity_cny": 1_000_000, "cash_cny": 1_000_000}]).to_parquet(
+        session / "portfolio_daily_pnl.parquet",
+    )
+    pd.DataFrame([{"strategy_id": "monthly", "run_state": "ACTIVE", "status": "OBSERVATION_ONLY",
+                   "current_signal_count": 0}]).to_csv(session / "strategy_status.csv", index=False)
+    pd.DataFrame([{"strategy_id": "monthly", "signal_date": "2026-12-01", "stock_code": "sh.600001"}]).to_parquet(
+        session / "research_signals.parquet",
+    )
+    pd.DataFrame([
+        {"action": "BUY", "stock_code": "sh.600002", "order_notional": 14900, "delta_weight": 0.015},
+        {"action": "LOT_TOO_SMALL", "stock_code": "sh.600563", "order_notional": 0, "delta_weight": 0.0108},
+    ]).to_parquet(session / "netted_orders.parquet")
+    md = render_daily_report_markdown(
+        trade_date=day, profile_id="live_pure_equity_v0140", book_id="test", book_kind="REHEARSAL",
+        session_dir=session, refresh_status="COMPLETE",
+    )
+    assert "sh.600001" not in md
+    assert "仅观察模式" in md
+    assert "买入 **1** 笔" in md and "买单占收盘净资产 **1.49%**" in md
+    assert "未下单的标的包括 `sh.600563`" in md
