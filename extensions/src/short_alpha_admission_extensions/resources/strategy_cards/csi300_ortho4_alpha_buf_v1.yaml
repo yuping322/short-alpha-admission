@@ -1,0 +1,81 @@
+schema_version: strategy_card/1.1
+strategy_id: csi300_ortho4_alpha_buf_v1
+version: v1
+display_name: 沪深300四柱正交真Alpha缓冲策略
+status: research
+hypothesis:
+  economic_logic: 在沪深300可交易成分股中，等权合成四个正交的第一梯队纯日频Alpha因子：低120日流动性Beta(-liquidity_liq_beta_120)、低10日成交额波动(prod_amt_std)、低120日收益偏度(-skewness_120)与高20日高低价相关性(talib_CORREL_20)。月频调仓并采用Top20/Exit50因果排名缓冲机制控制换手。
+  expected_edge: 四个支柱横跨流动性敏感度、成交额稳定性、尾部偏度厌恶与日内波幅结构四条低相关维度，均为100%纯日频无季报滞后因子，与现有SAA估值/低波/事件引擎低相关。
+  falsification: 若四柱合成因子在严格next_vwap+15bp+5bp印花税执行口径下无法跑赢沪深300基准或与现有低波/低偏度策略日收益相关性高于0.85，则证伪。
+signal_definition:
+  beta: csi300
+  alpha: ortho4_liqbeta_amtstd_skew_correl
+  selection: 沪深300四柱正交真Alpha Top20/Exit50缓冲
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  top_n: 20
+  exit_rank: 50
+  hold_days: 20
+  liq_beta_window: 120
+  amt_std_window: 10
+  skew_window: 120
+  correl_window: 20
+regime:
+  expected:
+  - neutral_rotation
+  - slow_bull
+  forbidden:
+  - systematic_selloff
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: analysis_v2_factor_evaluation_v3
+  external_evidence_id: hs300_ortho4_synthesis_202612
+  experiment_family: csi300_ortho4_alpha_research
+  final_experiment_id: csi300_ortho4_alpha_buf_v1
+  trial_census_status: missing
+  research_period:
+  - 2023-01-01
+  - 2025-11-30
+  validation_period:
+  - 2025-12-01
+  - 2026-12-11
+  lockbox_period:
+  - 2026-12-12
+  - 2027-12-31
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.02
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - missing_trial_census
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-16 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi300_ortho4_alpha_buf.py::build_csi300_ortho4_alpha_buf
+  notes: 首次按SAA标准迁入的四柱正交真Alpha缓冲候选，初始研究观察权重为0，待完整trial census与准入评审后进入预算分配。

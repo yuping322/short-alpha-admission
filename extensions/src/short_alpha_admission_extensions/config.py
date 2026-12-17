@@ -7,7 +7,7 @@ from typing import Any
 from short_alpha_admission.config import RunConfig, config_from_mapping
 
 from .registry import build_registry
-from .strategies import rfscore7_pb10
+from .strategies import csi300_defensive_ortho_buf, csi300_ortho4_alpha_buf, csi500_pv_val_ortho_buf, rfscore7_pb10
 from .strategies.ind_neutral_quality_cashflow_20d import (
     ADMISSION_PROFILE as QCF_ADMISSION_PROFILE,
     FAMILY as QCF_FAMILY,
@@ -37,6 +37,8 @@ _INDEPENDENT_PROFILES = {
     "independent_alpha_research": tuple(INDEPENDENT_STRATEGIES),
     **{f"{kind}_research": (kind,) for kind in INDEPENDENT_STRATEGIES},
 }
+_ORTHO4_PROFILE = "csi300_ortho4_alpha_research"
+_ORTHO_TRACKS_PROFILE = "ortho_multifactor_tracks_research"
 _JQ_COMPLEMENT_PROFILE = "jq_complement_v1"
 _JQ_COMPLEMENT_ROWS = (
     ("industry_session_split_v1", "industry_session_split"),
@@ -455,6 +457,34 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "family_id": "industry_relative_pb",
             },
         ]
+    if profile_id == _ORTHO4_PROFILE:
+        return [{
+            "strategy_id": csi300_ortho4_alpha_buf.STRATEGY_ID,
+            "version": csi300_ortho4_alpha_buf.STRATEGY_VERSION,
+            "allocation": 0.0,
+            "enabled": True,
+            "observe_when_zero": True,
+            "family_id": csi300_ortho4_alpha_buf.FAMILY,
+        }]
+    if profile_id == _ORTHO_TRACKS_PROFILE:
+        return [
+            {
+                "strategy_id": csi300_defensive_ortho_buf.STRATEGY_ID,
+                "version": csi300_defensive_ortho_buf.STRATEGY_VERSION,
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": csi300_defensive_ortho_buf.FAMILY,
+            },
+            {
+                "strategy_id": csi500_pv_val_ortho_buf.STRATEGY_ID,
+                "version": csi500_pv_val_ortho_buf.STRATEGY_VERSION,
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": csi500_pv_val_ortho_buf.FAMILY,
+            },
+        ]
     if profile_id == _JQ_COMPLEMENT_PROFILE:
         return [
             {
@@ -716,6 +746,8 @@ class ConfigCatalog:
             "paper_roster_v1", "unified_portfolio_v1",
             "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140",
             "v3_plus_csi300_research",
+            _ORTHO4_PROFILE,
+            _ORTHO_TRACKS_PROFILE,
             _JQ_COMPLEMENT_PROFILE,
             QCF_ADMISSION_PROFILE,
             *_RFSCORE_PROFILES,

@@ -1,0 +1,84 @@
+schema_version: strategy_card/1.1
+strategy_id: csi500_pv_val_ortho_buf_v1
+version: v1
+display_name: 中证500中周期量价稳态与估值结构正交多因子
+status: research
+hypothesis:
+  economic_logic: 在中证500可交易成分股中，对五个中周期正交因子（prod_amt_std、talib_CORREL_20、-idiosyncratic_skewness_60、val_pb_amt_corr、prod_pv_anomaly_std）进行3日EMA平滑、MAD去极值及申万一级行业+对数市值双中性化，相关性惩罚加权合成，双周固定日历节点换仓并叠加Top25/Exit60缓冲与单行业<=20%上限。
+  expected_edge: 中盘股截面量价与估值稳态离散度显著高于大盘，3日EMA+Top25/Exit60缓冲有效压制双周换手，与SAA大盘红利/低波引擎天然低相关。
+  falsification: 若在完整5-8年PIT历史与SAA next_vwap+15bp+5bp执行口径下净超额无法覆盖2x费率或与现有CSI500引擎日收益相关>0.65，则证伪。
+signal_definition:
+  beta: csi500
+  alpha: midfreq_pv_val_amtstd_correl_idioskew_pbamt
+  selection: 中证500中周期量价估值正交多因子 Top25/Exit60 行业限权
+  side: long
+  hold_days: 10
+  rebalance: biweekly
+  overlay_semantics: none
+parameters:
+  top_n: 25
+  exit_rank: 60
+  hold_days: 10
+  ema_span: 3
+  neut_mode: dual
+  combine_method: corr_penalized
+  weight_scheme: equal
+  max_industry_weight: 0.20
+  max_single_weight: 0.06
+regime:
+  expected:
+  - neutral_rotation
+  - midcap_expansion
+  forbidden:
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi500_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: analysis_v2_factor_evaluation_v3
+  external_evidence_id: track_b_midfreq_pv_val_202612
+  experiment_family: ortho_multifactor_tracks_research
+  final_experiment_id: csi500_pv_val_ortho_buf_v1
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-12-31
+  lockbox_period:
+  - 2025-01-01
+  - 2026-12-31
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - pending_5y_pit_lockbox_verification
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-16 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi500_pv_val_ortho_buf.py::build_csi500_pv_val_ortho_buf
+  notes: 轨道B中周期中盘多因子策略，已完成12M真实ZZ800跨池消融，待本地5-8年PIT三道关卡复验后进入准入评审。

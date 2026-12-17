@@ -65,6 +65,9 @@ from .gross_profitability import build_gross_profitability
 from .hs300_temperature_switch import build_hs300_temperature_switch
 from .size_style_switch import build_size_style_switch
 from .csi300_low_turnover import build_csi300_low_turnover
+from .csi300_ortho4_alpha_buf import build_csi300_ortho4_alpha_buf
+from .csi300_defensive_ortho_buf import build_csi300_defensive_ortho_buf
+from .csi500_pv_val_ortho_buf import build_csi500_pv_val_ortho_buf
 from .jq_more import (
     build_cash_earnings_yield,
     build_csi300_cash_earnings_yield,
@@ -78,3 +81,5 @@ from .jq_more import (
     build_piotroski_like,
 )
 from .small_cap_pv_gdhs_v2 import build_small_cap_pv_gdhs_v2
+
+from .defensive_crowding_filter import apply_defensive_crowding_filter, compute_crowding_risk_panel

@@ -105,10 +105,16 @@ from .strategies import (
    build_hs300_temperature_switch,
    build_size_style_switch,
    build_csi300_low_turnover,
+   build_csi300_ortho4_alpha_buf,
+   build_csi300_defensive_ortho_buf,
+   build_csi500_pv_val_ortho_buf,
 )
 from .strategies import (
     breadth_gated_small_cap,
     csi300_low_turnover,
+    csi300_ortho4_alpha_buf,
+    csi300_defensive_ortho_buf,
+    csi500_pv_val_ortho_buf,
     gross_profitability,
     hs300_temperature_switch,
     csi300_buffered,
@@ -1105,6 +1111,9 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         (hs300_temperature_switch.STRATEGY_ID, build_hs300_temperature_switch, hs300_temperature_switch.HOLD_DAYS, "hs300_temperature"),
         (size_style_switch.STRATEGY_ID, build_size_style_switch, size_style_switch.HOLD_DAYS, "size_style_switch"),
         (csi300_low_turnover.STRATEGY_ID, build_csi300_low_turnover, csi300_low_turnover.HOLD_DAYS, "csi300_low_turnover"),
+        (csi300_ortho4_alpha_buf.STRATEGY_ID, build_csi300_ortho4_alpha_buf, csi300_ortho4_alpha_buf.HOLD_DAYS, csi300_ortho4_alpha_buf.FAMILY),
+        (csi300_defensive_ortho_buf.STRATEGY_ID, build_csi300_defensive_ortho_buf, csi300_defensive_ortho_buf.HOLD_DAYS, csi300_defensive_ortho_buf.FAMILY),
+        (csi500_pv_val_ortho_buf.STRATEGY_ID, build_csi500_pv_val_ortho_buf, csi500_pv_val_ortho_buf.HOLD_DAYS, csi500_pv_val_ortho_buf.FAMILY),
         *((strategy_id, builder, jq_more.HOLD_DAYS, family) for strategy_id, builder, family in jq_more.SPECS),
         *((strategy_id, builder, csi300_buffered.HOLD_DAYS, family) for strategy_id, builder, family in csi300_buffered.SPECS),
     ):

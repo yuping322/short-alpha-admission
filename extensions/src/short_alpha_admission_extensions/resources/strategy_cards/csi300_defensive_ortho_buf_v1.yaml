@@ -1,0 +1,83 @@
+schema_version: strategy_card/1.1
+strategy_id: csi300_defensive_ortho_buf_v1
+version: v1
+display_name: 沪深300慢周期防御结构与现金流正交多因子
+status: research
+hypothesis:
+  economic_logic: 在沪深300可交易成分股中，对四个低换手慢周期正交因子（低120日自由流通流动性Beta、低120日收益偏度、低20日隔夜跳空风险、严格PIT现金流质量）执行MAD去极值与申万一级行业+对数市值双中性化后合成，采用Top20/Exit50因果排名缓冲、单行业权重<=20%上限与反波动率加权。
+  expected_edge: 四大慢周期支柱横跨流动性敏感度、尾部偏度、隔夜跳空与经营现金流四条正交维度，换手低、抗2x-3x滑点能力强，与现有SAA大盘动量/事件引擎低相关。
+  falsification: 若在完整5-8年PIT历史与SAA next_vwap+15bp+5bp执行口径下净夏普低于基准或与现有SAA单引擎相关性>0.65，则证伪。
+signal_definition:
+  beta: csi300
+  alpha: defensive_ortho_liqbeta_skew_jump_cf
+  selection: 沪深300慢周期防御正交多因子 Top20/Exit50 行业限权
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  top_n: 20
+  exit_rank: 50
+  hold_days: 20
+  neut_mode: dual
+  weight_scheme: inv_vol
+  max_industry_weight: 0.20
+  max_single_weight: 0.08
+regime:
+  expected:
+  - neutral_rotation
+  - slow_bull
+  - defensive_bear
+  forbidden:
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: analysis_v2_factor_evaluation_v3
+  external_evidence_id: track_a_defensive_ortho_202612
+  experiment_family: ortho_multifactor_tracks_research
+  final_experiment_id: csi300_defensive_ortho_buf_v1
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-01-01
+  - 2022-12-31
+  validation_period:
+  - 2023-01-01
+  - 2024-12-31
+  lockbox_period:
+  - 2025-01-01
+  - 2026-12-31
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.08
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - pending_5y_pit_lockbox_verification
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-16 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi300_defensive_ortho_buf.py::build_csi300_defensive_ortho_buf
+  notes: 轨道A慢周期防御多因子策略，已完成12M真实ZZ800跨池消融，待本地5-8年PIT三道关卡复验后进入准入评审。
