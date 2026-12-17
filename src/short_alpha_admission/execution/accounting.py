@@ -268,13 +268,11 @@ def daily_pnl(
     has_side = "side" in tradable.columns
     has_stop = "stop_loss_pct" in tradable.columns
     has_trail = "trailing_stop_pct" in tradable.columns
-    has_ma_stop = "ma_stop_window" in tradable.columns
     ma_cache: dict[tuple[str, int], np.ndarray] = {}
     has_tranche_id = "tranche_id" in tradable.columns
     has_exit_cost = "exit_cost" in tradable.columns
     has_scenario = "scenario_id" in tradable.columns
     has_cap = "capital_base_cny" in tradable.columns
-    has_exit_model = "exit_model" in tradable.columns
 
     for sequence, order in enumerate(tradable.itertuples(index=False), start=1):
         code = str(order.stock_code)
@@ -290,7 +288,10 @@ def daily_pnl(
 
         entry_price = float(order.entry_price)
         side = str(getattr(order, "side", "long")).lower() if has_side else "long"
-        order_exit_model = str(getattr(order, "exit_model", "close") or "close") if has_exit_model else "close"
+        # Concatenating historical and new fills creates nulls on older rows.
+        # Preserve their original close exit and absence of a moving-average stop.
+        model = getattr(order, "exit_model", None)
+        order_exit_model = "close" if pd.isna(model) else str(model or "close")
         exit_px_arr, ok_long_eff, ok_short_eff = exit_models.get(order_exit_model, exit_models["close"])
         ok_arr = ok_short_eff if side == "short" else ok_long_eff
 
@@ -328,7 +329,8 @@ def daily_pnl(
 
         stop_loss_pct = float(getattr(order, "stop_loss_pct", 0.0)) if has_stop else 0.0
         trailing_stop_pct = float(getattr(order, "trailing_stop_pct", 0.0)) if has_trail else 0.0
-        ma_stop_window = int(getattr(order, "ma_stop_window", 0)) if has_ma_stop else 0
+        window = getattr(order, "ma_stop_window", None)
+        ma_stop_window = 0 if pd.isna(window) else int(window)
 
         tranche_id = (
             str(order.tranche_id)

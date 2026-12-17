@@ -271,3 +271,30 @@ def test_apply_execution_tranche_divisor_avoids_lot_too_small():
     ex_cyclical = apply_execution(signals, prices, cfg)
     assert bool(ex_cyclical.loc[0, "can_enter"]) is True
     assert ex_cyclical.loc[0, "filled_shares"] == 1200.0
+
+
+@pytest.mark.parametrize("missing", [float("nan"), pd.NA, None])
+def test_legacy_fills_keep_close_exit_without_new_ma_stop(missing):
+    """38 appends new fills to immutable rows written before MA stops and exit models."""
+    dates = pd.bdate_range("2026-12-14", periods=4)
+    base = {
+        "strategy_id": "s", "strategy_version": "v1", "scenario_id": "paper",
+        "stock_code": "sh.600000", "signal_date": dates[0] - pd.Timedelta(days=3),
+        "entry_date": dates[0], "hold_days": 4, "can_enter": True,
+        "filled_weight": 0.1, "requested_notional": 1000.0, "filled_notional": 1000.0,
+        "entry_price": 10.0, "entry_cost": 0.0, "exit_cost": 0.0,
+    }
+    prices = pd.DataFrame({
+        "stock_code": base["stock_code"], "trade_date": dates,
+        "open": [10.0, 10.0, 9.5, 10.5], "close": [10.0, 9.0, 9.0, 11.0], "volume": 100000,
+    })
+    old = dict(base, tranche_id="old", ma_stop_window=missing, exit_model=missing)
+    new = dict(base, tranche_id="new", ma_stop_window=2, exit_model="next_open")
+    mixed = pd.DataFrame([old, new])
+    expected = pd.DataFrame([dict(old, ma_stop_window=0, exit_model="close"), new])
+    daily, positions = daily_pnl(mixed, prices)
+    expected_daily, expected_positions = daily_pnl(expected, prices)
+    pd.testing.assert_frame_equal(daily, expected_daily)
+    pd.testing.assert_frame_equal(positions, expected_positions)
+    assert positions.groupby("tranche_id").exit_status.first().to_dict() == {"old": "scheduled", "new": "ma2_stop"}
+    assert pd.isna(mixed.loc[0, "ma_stop_window"])
