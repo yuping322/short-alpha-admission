@@ -7,7 +7,7 @@ from typing import Any
 from short_alpha_admission.config import RunConfig, config_from_mapping
 
 from .registry import build_registry
-from .strategies import csi300_defensive_ortho_buf, csi300_ortho4_alpha_buf, csi500_pv_val_ortho_buf, rfscore7_pb10
+from .strategies import csi300_defensive_ortho_buf, csi300_ortho4_alpha_buf, csi500_pv_val_ortho_buf, l3a_div_roe_trend_buf, rfscore7_pb10
 from .strategies.ind_neutral_quality_cashflow_20d import (
     ADMISSION_PROFILE as QCF_ADMISSION_PROFILE,
     FAMILY as QCF_FAMILY,
@@ -39,6 +39,7 @@ _INDEPENDENT_PROFILES = {
 }
 _ORTHO4_PROFILE = "csi300_ortho4_alpha_research"
 _ORTHO_TRACKS_PROFILE = "ortho_multifactor_tracks_research"
+_L3A_PROFILE = "l3a_div_roe_trend_research"
 _JQ_COMPLEMENT_PROFILE = "jq_complement_v1"
 _JQ_COMPLEMENT_ROWS = (
     ("industry_session_split_v1", "industry_session_split"),
@@ -496,6 +497,15 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
                 "family_id": csi500_pv_val_ortho_buf.FAMILY,
             },
         ]
+    if profile_id == _L3A_PROFILE:
+        return [{
+            "strategy_id": l3a_div_roe_trend_buf.STRATEGY_ID,
+            "version": l3a_div_roe_trend_buf.STRATEGY_VERSION,
+            "allocation": 0.0,
+            "enabled": True,
+            "observe_when_zero": True,
+            "family_id": l3a_div_roe_trend_buf.FAMILY,
+        }]
     if profile_id == _JQ_COMPLEMENT_PROFILE:
         return [
             {
@@ -771,6 +781,7 @@ class ConfigCatalog:
             "v3_plus_csi300_research",
             _ORTHO4_PROFILE,
             _ORTHO_TRACKS_PROFILE,
+            _L3A_PROFILE,
             _JQ_COMPLEMENT_PROFILE,
             QCF_ADMISSION_PROFILE,
             *_RFSCORE_PROFILES,

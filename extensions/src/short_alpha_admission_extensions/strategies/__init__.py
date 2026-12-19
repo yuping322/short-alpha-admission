@@ -68,6 +68,7 @@ from .csi300_low_turnover import build_csi300_low_turnover
 from .csi300_ortho4_alpha_buf import build_csi300_ortho4_alpha_buf
 from .csi300_defensive_ortho_buf import build_csi300_defensive_ortho_buf
 from .csi500_pv_val_ortho_buf import build_csi500_pv_val_ortho_buf
+from .l3a_div_roe_trend_buf import build_l3a_div_roe_trend_buf
 from .jq_more import (
     build_cash_earnings_yield,
     build_csi300_cash_earnings_yield,

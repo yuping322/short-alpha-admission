@@ -111,6 +111,7 @@ from .strategies import (
    build_csi300_ortho4_alpha_buf,
    build_csi300_defensive_ortho_buf,
    build_csi500_pv_val_ortho_buf,
+   build_l3a_div_roe_trend_buf,
 )
 from .strategies import (
     breadth_gated_small_cap,
@@ -119,6 +120,7 @@ from .strategies import (
     csi300_defensive_ortho_buf,
     csi500_pv_val_ortho_buf,
     lowfreq_capwt_core,
+    l3a_div_roe_trend_buf,
     gross_profitability,
     hs300_temperature_switch,
     csi300_buffered,
@@ -1118,6 +1120,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         (csi300_ortho4_alpha_buf.STRATEGY_ID, build_csi300_ortho4_alpha_buf, csi300_ortho4_alpha_buf.HOLD_DAYS, csi300_ortho4_alpha_buf.FAMILY),
         (csi300_defensive_ortho_buf.STRATEGY_ID, build_csi300_defensive_ortho_buf, csi300_defensive_ortho_buf.HOLD_DAYS, csi300_defensive_ortho_buf.FAMILY),
         (csi500_pv_val_ortho_buf.STRATEGY_ID, build_csi500_pv_val_ortho_buf, csi500_pv_val_ortho_buf.HOLD_DAYS, csi500_pv_val_ortho_buf.FAMILY),
+        (l3a_div_roe_trend_buf.STRATEGY_ID, build_l3a_div_roe_trend_buf, l3a_div_roe_trend_buf.HOLD_DAYS, l3a_div_roe_trend_buf.FAMILY),
         *((strategy_id, builder, jq_more.HOLD_DAYS, family) for strategy_id, builder, family in jq_more.SPECS),
         *((strategy_id, builder, csi300_buffered.HOLD_DAYS, family) for strategy_id, builder, family in csi300_buffered.SPECS),
     ):
