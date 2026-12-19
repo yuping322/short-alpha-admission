@@ -23,7 +23,7 @@ from .jq_more import (
     _slice,
     _wide,
 )
-from .strategy_utils import select_with_rank_buffer
+from .strategy_utils import assign_capped_weights, select_with_rank_buffer
 
 CASH_CSI_BUF_ID = "csi300_cash_earnings_yield_buf_v1"
 LOW_BETA_BUF_ID = "csi300_low_beta_buf_v1"
@@ -59,6 +59,36 @@ def _buffered_select(
     if picked.empty:
         return pd.DataFrame()
     return picked.reset_index(drop=True)
+
+def _apply_optional_weights(
+    selected: pd.DataFrame,
+    panel: pd.DataFrame,
+    *,
+    weighting_mode: str,
+    max_single_weight: float,
+    max_industry_weight: float,
+) -> pd.DataFrame:
+    if selected.empty or weighting_mode == "equal":
+        return selected
+    meta_cols = [c for c in ("circ_mv_cny", "industry_l2") if c in panel.columns]
+    if not meta_cols:
+        return selected
+    meta = panel[["trade_date", "stock_code", *meta_cols]].drop_duplicates(["trade_date", "stock_code"])
+    merged = selected.merge(meta, on=["trade_date", "stock_code"], how="left")
+    parts: list[pd.DataFrame] = []
+    for _, grp in merged.groupby("trade_date", sort=True):
+        day = grp.copy()
+        day["target_weight"] = assign_capped_weights(
+            day,
+            mode=weighting_mode,
+            mv_col="circ_mv_cny",
+            industry_col="industry_l2",
+            max_single_weight=max_single_weight,
+            max_industry_weight=max_industry_weight,
+        )
+        parts.append(day)
+    return pd.concat(parts, ignore_index=True) if parts else selected
+
 
 
 def _cash_scored_panel(panel: pd.DataFrame, fina: pd.DataFrame, start: str) -> pd.DataFrame:
@@ -141,15 +171,22 @@ def build_csi300_cash_earnings_yield_buf(
     top_n: int = DEFAULT_TOP_N,
     exit_rank: int = DEFAULT_EXIT_RANK,
     min_names: int = DEFAULT_MIN_NAMES,
+    weighting_mode: str = "equal",
+    max_single_weight: float = 0.06,
+    max_industry_weight: float = 0.20,
     **kwargs,
 ):
     del root, kwargs
-    panel, _history, _request = _load(data_provider, start, end, pool="csi300", lookback=40, with_sw=False)
+    panel, _history, _request = _load(data_provider, start, end, pool="csi300", lookback=40, with_sw=(weighting_mode != "equal"))
     if panel.empty:
         return _emit(panel, data_provider, CASH_CSI_BUF_ID, ["stock_daily"], "static_st", "cash_earnings_yield_buf", "csi300")
     scored = _cash_scored_panel(panel, _fina(data_provider, end), start)
     selected = _buffered_select(scored, top_n=top_n, exit_rank=exit_rank, min_names=min_names)
-    return _emit(
+    selected = _apply_optional_weights(
+        selected, panel, weighting_mode=weighting_mode,
+        max_single_weight=max_single_weight, max_industry_weight=max_industry_weight,
+    )
+    signals, daily = _emit(
         selected,
         data_provider,
         CASH_CSI_BUF_ID,
@@ -158,6 +195,13 @@ def build_csi300_cash_earnings_yield_buf(
         "cash_earnings_yield_buf",
         "csi300",
     )
+    if weighting_mode != "equal" and not signals.empty and "target_weight" in selected.columns:
+        wmap = selected.set_index(["trade_date", "stock_code"])["target_weight"]
+        signals["target_weight"] = [
+            float(wmap.get((pd.Timestamp(d), str(c)), w))
+            for d, c, w in zip(signals["signal_date"], signals["stock_code"], signals["target_weight"])
+        ]
+    return signals, daily
 
 
 def build_csi300_low_beta_buf(
@@ -169,15 +213,22 @@ def build_csi300_low_beta_buf(
     top_n: int = DEFAULT_TOP_N,
     exit_rank: int = DEFAULT_EXIT_RANK,
     min_names: int = DEFAULT_MIN_NAMES,
+    weighting_mode: str = "equal",
+    max_single_weight: float = 0.06,
+    max_industry_weight: float = 0.20,
     **kwargs,
 ):
     del root, kwargs
-    panel, _history, _request = _load(data_provider, start, end, pool="csi300", lookback=280, with_sw=False)
+    panel, _history, _request = _load(data_provider, start, end, pool="csi300", lookback=280, with_sw=(weighting_mode != "equal"))
     if panel.empty:
         return _emit(panel, data_provider, LOW_BETA_BUF_ID, ["stock_daily"], "static_st", "low_beta_buf", "csi300")
     scored = _risk_scored_panel(panel, start, kind="beta")
     selected = _buffered_select(scored, top_n=top_n, exit_rank=exit_rank, min_names=min_names)
-    return _emit(
+    selected = _apply_optional_weights(
+        selected, panel, weighting_mode=weighting_mode,
+        max_single_weight=max_single_weight, max_industry_weight=max_industry_weight,
+    )
+    signals, daily = _emit(
         selected,
         data_provider,
         LOW_BETA_BUF_ID,
@@ -186,6 +237,13 @@ def build_csi300_low_beta_buf(
         "low_beta_buf",
         "csi300",
     )
+    if weighting_mode != "equal" and not signals.empty and "target_weight" in selected.columns:
+        wmap = selected.set_index(["trade_date", "stock_code"])["target_weight"]
+        signals["target_weight"] = [
+            float(wmap.get((pd.Timestamp(d), str(c)), w))
+            for d, c, w in zip(signals["signal_date"], signals["stock_code"], signals["target_weight"])
+        ]
+    return signals, daily
 
 
 def build_csi300_low_skew_buf(

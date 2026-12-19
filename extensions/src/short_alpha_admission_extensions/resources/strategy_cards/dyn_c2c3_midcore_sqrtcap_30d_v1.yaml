@@ -1,0 +1,85 @@
+schema_version: strategy_card/1.1
+strategy_id: dyn_c2c3_midcore_sqrtcap_30d_v1
+version: v1
+display_name: 动态中盘均衡簇纯低频卫星（30日2倍缓冲）
+status: candidate
+hypothesis:
+  economic_logic: 按季度基于过去120日收益SVD+确定性KMeans（K=5）将中证1800划分为5个波动/贝塔动态簇，锁定中盘均衡簇C2+C3，剔除高换手噪音因子后采用低方差+高股息+估值复合+低换手波动打分，每30交易日Top30/Exit60缓冲并开方市值加权（单股<=6%、行业<=20%）。
+  expected_edge: 与大盘低波防守簇持仓重叠度0.0%、超额相关性0.73；2023-07至2026-12纯样本外年化+9.02%（跑赢市值基准+4.36%），2025成长市贡献+7.3%，定位为低相关Shadow观察与可选卫星仓位。
+  falsification: 与现有中证500量价估值引擎相关性过高（>0.80）或换手摩擦无法覆盖2025风格补位收益。
+signal_definition:
+  beta: dyn_c2c3_sqrtcap
+  alpha: midcore_var_dv_val_tstd
+  selection: 动态中盘簇C2+C3 Top30/Exit60 缓冲开方市值加权
+  side: long
+  hold_days: 30
+  rebalance: every_30_sessions_buffered
+  overlay_semantics: none
+parameters:
+  hold_days: 30
+  top_n: 30
+  exit_rank: 60
+  adv_min_cny: 30000000
+  weighting_mode: sqrt_circ_mv
+  max_single_weight: 0.06
+  max_industry_weight: 0.20
+regime:
+  expected:
+  - neutral_rotation
+  - midcap_growth_recovery
+  forbidden:
+  - liquidity_stress
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: universe_csi500_pit
+    known_at: T_after_close
+  - logical_name: universe_csi1000_pit
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks: []
+evidence:
+  external_project: factor-evaluation
+  external_evidence_id: slim_capwt_frozen_oos_20261218::E4_DynC2C3_CardB_SqrtCap_Buf2x_Ind20
+  experiment_family: lowfreq_capwt_satellite
+  final_experiment_id: dyn_c2c3_midcore_sqrtcap_30d_v1
+  trial_census_status: populated
+  research_period:
+  - 2018-01-01
+  - 2022-12-31
+  validation_period:
+  - 2018-01-01
+  - 2022-12-31
+  lockbox_period:
+  - 2023-07-03
+  - 2026-12-16
+expected_defects: []
+risk_budget:
+  max_portfolio_weight: 0.15
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: CANDIDATE
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-18 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/lowfreq_capwt_core.py::build_dyn_c2c3_midcore_sqrtcap_30d
+  notes: 剔除prod_vwap_vol_combo后的纯低频动态中盘卫星（E4），默认作为Shadow观察器入池。

@@ -1,0 +1,84 @@
+schema_version: strategy_card/1.1
+strategy_id: zz800_core4_sqrtcap_30d_v1
+version: v1
+display_name: 中证800四因子低频开方市值核心（30日2倍缓冲）
+status: candidate
+hypothesis:
+  economic_logic: 在中证800 PIT成分股内（剔除ST/科创/北交所及20日均成交额低于3000万元标的），以等权横截面Z-score合成高股息率（dv_ttm）、低换手（20日均换手率）、低换手波动（10日换手率标准差）与低方差（120日收益方差）四因子，每30个交易日按Top35/Exit70因果排名缓冲调仓，并采用开方流通市值加权（单股<=6%、行业<=20%）。
+  expected_edge: 2023-07至2026-12纯样本外（2x真实A股摩擦+严格20%行业上限）年化+12.99%，跑赢ZZ1800市值基准+8.33%（IR 0.45），夏普0.84、最大回撤-10.39%、卡玛1.25、年换手294%，4/4统计周期全正，100x同口径随机安慰剂p=0.000。
+  falsification: 在SAA原生next_vwap会计口径与20%行业硬上限下，无法跑赢现有沪深300等权底座或换手率显著高于400%。
+signal_definition:
+  beta: zz800_sqrtcap
+  alpha: core4_div_lowto_tstd_lowvar
+  selection: 中证800四因子 Top35/Exit70 缓冲开方市值加权
+  side: long
+  hold_days: 30
+  rebalance: every_30_sessions_buffered
+  overlay_semantics: none
+parameters:
+  hold_days: 30
+  top_n: 35
+  exit_rank: 70
+  adv_min_cny: 30000000
+  weighting_mode: sqrt_circ_mv
+  max_single_weight: 0.06
+  max_industry_weight: 0.20
+regime:
+  expected:
+  - bear_defense
+  - neutral_rotation
+  - value_quality_cycle
+  forbidden:
+  - extreme_smallcap_bubble
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: universe_csi500_pit
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks: []
+evidence:
+  external_project: factor-evaluation
+  external_evidence_id: saa_v0141_ab_real_oos_20261218::New_E5_ZZ800_Core4_SqrtCap_Ind20_30d
+  experiment_family: lowfreq_capwt_core
+  final_experiment_id: zz800_core4_sqrtcap_30d_v1
+  trial_census_status: populated
+  research_period:
+  - 2018-01-01
+  - 2022-12-31
+  validation_period:
+  - 2018-01-01
+  - 2022-12-31
+  lockbox_period:
+  - 2023-07-03
+  - 2026-12-16
+expected_defects: []
+risk_budget:
+  max_portfolio_weight: 0.30
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: CANDIDATE
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-18 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/lowfreq_capwt_core.py::build_zz800_core4_sqrtcap_30d
+  notes: 经9年真PIT与2023-2026纯样本外红队法医审计冻结的中证800低频核心引擎（E5）。

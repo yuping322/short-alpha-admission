@@ -83,3 +83,9 @@ from .jq_more import (
 from .small_cap_pv_gdhs_v2 import build_small_cap_pv_gdhs_v2
 
 from .defensive_crowding_filter import apply_defensive_crowding_filter, compute_crowding_risk_panel
+
+from .lowfreq_capwt_core import (
+    build_dyn_c2c3_midcore_sqrtcap_30d,
+    build_zz1800_div_lowto_capwt_30d,
+    build_zz800_core4_sqrtcap_30d,
+)

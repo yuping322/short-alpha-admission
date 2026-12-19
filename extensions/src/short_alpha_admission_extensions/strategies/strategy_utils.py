@@ -1,4 +1,4 @@
-"""Shared strategy-level scheduling and market-gate primitives."""
+"""Shared strategy-level scheduling, market-gate, and weighting primitives."""
 from __future__ import annotations
 
 import numpy as np
@@ -61,9 +61,6 @@ def industry_market_gate(
         pcr[["trade_date", "pcr_z20"]], on="trade_date", how="left", validate="one_to_one",
     )
     requested = market.loc[market["trade_date"].ge(requested_start)].copy()
-    # A missing/constant PCR window has no evidence to open the gate. Current
-    # signal-date availability is enforced separately by source_health, while
-    # historical holes remain closed rather than invalidating later sessions.
     requested["market_trend_recovery"] = requested["market_trend_recovery"].fillna(False)
     return requested.reset_index(drop=True)
 
@@ -79,6 +76,16 @@ def biweekly_rebalance_mask(trade_dates: pd.Series) -> pd.Series:
     return frame["trade_date"].eq(first_per_week) & frame["even"]
 
 
+def every_n_sessions_mask(trade_dates: pd.Series, *, step: int = 30) -> pd.Series:
+    """Strictly causal rebalance mask firing every ``step`` unique trading sessions."""
+    if step <= 0:
+        raise ValueError(f"step must be positive, got {step}")
+    dates = pd.to_datetime(trade_dates)
+    unique_dates = pd.Index(sorted(dates.dropna().unique()))
+    rebalance_days = set(unique_dates[::step])
+    return dates.isin(rebalance_days)
+
+
 def select_with_rank_buffer(
     panel: pd.DataFrame,
     *,
@@ -86,13 +93,7 @@ def select_with_rank_buffer(
     exit_rank: int | None = None,
     score_col: str = "score",
 ) -> pd.DataFrame:
-    """Strictly causal rank-buffer selection that curbs unnecessary portfolio churn.
-
-    On each trade date (chronologically):
-      1. Rank eligible stocks descending by ``score_col`` (tie-broken by ``stock_code``).
-      2. Retain previously held stocks still present with ``rank <= exit_rank``.
-      3. Fill remaining slots up to ``top_n`` from the highest-ranked new candidates.
-    """
+    """Strictly causal rank-buffer selection that curbs unnecessary portfolio churn."""
     if panel.empty or top_n <= 0:
         return panel.iloc[0:0].copy()
     keep_cutoff = max(top_n, exit_rank if exit_rank is not None else int(round(top_n * 2.5)))
@@ -121,9 +122,95 @@ def select_with_rank_buffer(
     return pd.concat(selected_parts, ignore_index=False) if selected_parts else panel.iloc[0:0].copy()
 
 
+def assign_capped_weights(
+    day_df: pd.DataFrame,
+    *,
+    mode: str = "sqrt_circ_mv",
+    mv_col: str = "circ_mv_cny",
+    industry_col: str = "industry_l2",
+    max_single_weight: float = 0.06,
+    max_industry_weight: float = 0.20,
+    max_iter: int = 30,
+) -> pd.Series:
+    """Compute portfolio-level weights with hard single-name and industry caps."""
+    if day_df.empty:
+        return pd.Series(dtype=float, index=day_df.index)
+    if mode not in {"equal", "sqrt_circ_mv", "circ_mv"}:
+        raise ValueError(f"unsupported weighting mode: {mode}")
+    n = len(day_df)
+    if mode == "equal" or mv_col not in day_df.columns:
+        raw = np.ones(n, dtype=float)
+    else:
+        mv = pd.to_numeric(day_df[mv_col], errors="coerce").to_numpy(dtype=float)
+        valid = np.isfinite(mv) & (mv > 0)
+        if not valid.any():
+            raw = np.ones(n, dtype=float)
+        else:
+            fill_val = float(np.nanmedian(mv[valid]))
+            mv = np.where(valid, mv, fill_val)
+            raw = np.sqrt(mv) if mode == "sqrt_circ_mv" else mv
+
+    w = raw / float(raw.sum())
+    has_ind = industry_col in day_df.columns
+    inds = day_df[industry_col].fillna("UNKNOWN").astype(str).to_numpy() if has_ind else None
+
+    single_cap = float(max_single_weight) if max_single_weight and max_single_weight > 0 else 1.0
+    ind_cap = float(max_industry_weight) if max_industry_weight and max_industry_weight > 0 else 1.0
+
+    if inds is not None:
+        max_feasible = sum(min(ind_cap, int(np.sum(inds == ind)) * single_cap) for ind in np.unique(inds))
+        target_total = min(1.0, max_feasible)
+    else:
+        target_total = min(1.0, n * single_cap)
+
+    for _ in range(max_iter):
+        changed = False
+        if (w > single_cap + 1e-12).any():
+            w = np.minimum(w, single_cap)
+            changed = True
+        if inds is not None:
+            for ind in np.unique(inds):
+                m = inds == ind
+                s = float(w[m].sum())
+                if s > ind_cap + 1e-12:
+                    w[m] *= ind_cap / s
+                    changed = True
+        slack = target_total - float(w.sum())
+        if slack > 1e-10:
+            eligible = w < single_cap - 1e-12
+            if inds is not None:
+                for ind in np.unique(inds):
+                    m = inds == ind
+                    if float(w[m].sum()) >= ind_cap - 1e-12:
+                        eligible[m] = False
+            if eligible.any():
+                elig_sum = float(w[eligible].sum())
+                if elig_sum > 1e-12:
+                    w[eligible] += slack * (w[eligible] / elig_sum)
+                else:
+                    w[eligible] += slack / float(eligible.sum())
+                changed = True
+        if not changed:
+            break
+
+    w = np.minimum(w, single_cap)
+    if inds is not None:
+        for ind in np.unique(inds):
+            m = inds == ind
+            s = float(w[m].sum())
+            if s > ind_cap:
+                w[m] *= ind_cap / s
+    total = float(w.sum())
+    if total > 1.0:
+        w /= total
+    return pd.Series(w, index=day_df.index, dtype=float)
+
+
 __all__ = [
+    "assign_capped_weights",
     "biweekly_rebalance_mask",
     "calendar_lookback_date",
+    "every_n_sessions_mask",
     "industry_market_gate",
     "select_with_rank_buffer",
     "weekly_rebalance_mask",

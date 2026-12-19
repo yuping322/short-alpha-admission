@@ -71,6 +71,9 @@ from .strategies import (
    build_micro_cap_core_v2,
     build_micro_cap_core_v3,
     build_small_cap_pv_gdhs_v2,
+   build_zz800_core4_sqrtcap_30d,
+   build_zz1800_div_lowto_capwt_30d,
+   build_dyn_c2c3_midcore_sqrtcap_30d,
    build_s5_top2pct,
    build_limit_up_continuation,
    build_broken_board_reversal,
@@ -115,6 +118,7 @@ from .strategies import (
     csi300_ortho4_alpha_buf,
     csi300_defensive_ortho_buf,
     csi500_pv_val_ortho_buf,
+    lowfreq_capwt_core,
     gross_profitability,
     hs300_temperature_switch,
     csi300_buffered,
@@ -1199,6 +1203,48 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "known_at_policy": "T_after_close",
         },
     )
+
+    for _sid, _builder, _fam, _track, _ev in (
+        (
+            lowfreq_capwt_core.E5_ID,
+            build_zz800_core4_sqrtcap_30d,
+            "lowfreq_capwt_core",
+            "lowfreq_capwt_core_e5",
+            "ZZ800 Core4 SqrtCap 30d 2x-Buf Ind20: Pure OOS 2023-07..2026-12 CAGR +12.99%, ExCapWt +8.33% (IR 0.45), SR 0.84, MDD -10.39%, Calmar 1.25, TO 294%, 4/4 positive, MC p=0.000.",
+        ),
+        (
+            lowfreq_capwt_core.E1_ID,
+            build_zz1800_div_lowto_capwt_30d,
+            "lowfreq_capwt_core",
+            "lowfreq_capwt_core_e1",
+            "ZZ1800 Div+LowTO CapWt 30d 2x-Buf Ind20: Pure OOS 2023-07..2026-12 CAGR +12.04%, ExCapWt +7.38% (IR 0.42), SR 0.69, MDD -14.54%, TO 324%, 4/4 positive, MC p=0.000.",
+        ),
+        (
+            lowfreq_capwt_core.E4_ID,
+            build_dyn_c2c3_midcore_sqrtcap_30d,
+            "lowfreq_capwt_satellite",
+            "lowfreq_capwt_satellite_e4",
+            "Dyn C2+C3 MidCore SqrtCap 30d 2x-Buf Ind20 (pure low-freq): Pure OOS CAGR +9.02%, ExCapWt +4.36%, 0% overlap with C1, 2025 +7.3%, MC p=0.000.",
+        ),
+    ):
+        registry[_sid] = StrategySpec(
+            strategy_id=_sid,
+            version=lowfreq_capwt_core.VERSION,
+            builder=_adapt(_builder),
+            card_path=cards / f"{_sid}.yaml",
+            role="Window",
+            default_weight=0.0,
+            entry_model="next_vwap",
+            hold_days=lowfreq_capwt_core.HOLD_DAYS,
+            uses_market_data_provider=True,
+            metadata={
+                "family": _fam,
+                "track": _track,
+                "source_quality": "local_contract_v1",
+                "known_at_policy": "T_after_close",
+                "research_evidence": _ev,
+            },
+        )
 
     # Mark superseded legacy Track-C variants & frozen Track-A (lhb / daily limit-up) strategies
     _TRACK_C_SUPERSEDED: dict[str, str] = {

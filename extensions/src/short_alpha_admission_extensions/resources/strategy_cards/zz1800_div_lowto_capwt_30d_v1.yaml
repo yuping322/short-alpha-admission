@@ -1,0 +1,86 @@
+schema_version: strategy_card/1.1
+strategy_id: zz1800_div_lowto_capwt_30d_v1
+version: v1
+display_name: 中证1800高股息低换手市值加权核心（30日2倍缓冲）
+status: candidate
+hypothesis:
+  economic_logic: 在中证1800 PIT成分股内（20日均成交额>=3000万），仅用高股息率（dv_ttm）与低换手率（20日均换手）两个极简防过拟合因子打分，每30个交易日按Top40/Exit80因果排名缓冲调仓，并采用流通市值加权（单股<=6%、行业<=20%）。
+  expected_edge: 2023-07至2026-12纯样本外（2x真实摩擦+严格20%行业上限）年化+12.04%，跑赢ZZ1800市值基准+7.38%（IR 0.42），夏普0.69、最大回撤-14.54%、年换手324%、4/4统计周期全正，100x同口径随机安慰剂p=0.000。
+  falsification: 在SAA原生口径下无法跑赢沪深300/中证1800市值加权基准或出现单一行业暴露超限。
+signal_definition:
+  beta: zz1800_capwt
+  alpha: div_lowto_2f
+  selection: 中证1800高股息低换手 Top40/Exit80 缓冲市值加权
+  side: long
+  hold_days: 30
+  rebalance: every_30_sessions_buffered
+  overlay_semantics: none
+parameters:
+  hold_days: 30
+  top_n: 40
+  exit_rank: 80
+  adv_min_cny: 30000000
+  weighting_mode: circ_mv
+  max_single_weight: 0.06
+  max_industry_weight: 0.20
+regime:
+  expected:
+  - bear_defense
+  - neutral_rotation
+  - value_quality_cycle
+  forbidden:
+  - extreme_smallcap_bubble
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: universe_csi300_pit
+    known_at: T_after_close
+  - logical_name: universe_csi500_pit
+    known_at: T_after_close
+  - logical_name: universe_csi1000_pit
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks: []
+evidence:
+  external_project: factor-evaluation
+  external_evidence_id: saa_v0141_ab_real_oos_20261218::New_E1_ZZ1800_DivLowTO_CapWt_Ind20_30d
+  experiment_family: lowfreq_capwt_core
+  final_experiment_id: zz1800_div_lowto_capwt_30d_v1
+  trial_census_status: populated
+  research_period:
+  - 2018-01-01
+  - 2022-12-31
+  validation_period:
+  - 2018-01-01
+  - 2022-12-31
+  lockbox_period:
+  - 2023-07-03
+  - 2026-12-16
+expected_defects: []
+risk_budget:
+  max_portfolio_weight: 0.30
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: CANDIDATE
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-18 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/lowfreq_capwt_core.py::build_zz1800_div_lowto_capwt_30d
+  notes: 极简双因子防过拟合基线升级版（E1），4/4统计周期全正且严格20%行业上限。
