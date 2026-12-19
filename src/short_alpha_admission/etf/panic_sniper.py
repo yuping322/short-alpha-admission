@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from short_alpha_admission.etf.defense import CASH
+from short_alpha_admission.etf.overnight_c2 import select_trend_ma60_cash_park
 from short_alpha_admission.etf.sources import PANIC_SNIPER_CASH_PARK, PANIC_SNIPER_UNIVERSE
 
 
@@ -182,6 +183,7 @@ def build_etf_panic_sniper_targets(
     min_adv20_cny: float = DEFAULT_MIN_ADV20_CNY,
     max_premium: float = DEFAULT_MAX_PREMIUM,
     cash_park_codes: tuple[str, ...] = PANIC_SNIPER_CASH_PARK,
+    cash_park_mode: str = "static",
     offensive_codes: tuple[str, ...] | list[str] | None = None,
     include_live_tail: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -291,7 +293,10 @@ def build_etf_panic_sniper_targets(
             })
 
         idle_weight = max(0.0, 1.0 - total_active)
-        park_code = _select_cash_park_code(sig_date, c, adv20, cash_park_codes, float(min_adv20_cny))
+        if cash_park_mode == "trend_ma60":
+            park_code = select_trend_ma60_cash_park(sig_date, c)
+        else:
+            park_code = _select_cash_park_code(sig_date, c, adv20, cash_park_codes, float(min_adv20_cny))
         if idle_weight > 1e-9:
             target_rows.append({
                 "signal_date": sig_date,

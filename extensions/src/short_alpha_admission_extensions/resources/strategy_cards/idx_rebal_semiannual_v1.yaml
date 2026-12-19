@@ -1,0 +1,51 @@
+schema_version: strategy_card/1.1
+strategy_id: idx_rebal_semiannual_v1
+version: v1
+display_name: 指数半年度调样被动资金套利(Engine 8)
+status: research
+hypothesis:
+  economic_logic: 中证1000(000852)与沪深300(000300)每年6月与12月半年度调样公告后、生效日前存在确定的指数基金被动建仓资金流；筛选中证1000高流动性(Top15 ADV20)与沪深300低前涨幅(Low-Pre20)新纳入标的，持有10个交易日并在生效日反转前离场。
+  expected_edge: 在非调样月份零稀释的前提下，在14期(2020-2026)半年度窗口取得显著正超额(中证1000净超额+1.54%、t=3.22、胜率85.7%；沪深300 Low-Pre20净超额+4.48%、胜率78.6%)。
+  falsification: 在严格公告日PIT口径与双边摩擦下，半年度窗口净超额转负或生效日前发生系统性提前抢跑失效。
+signal_definition:
+  beta: csi1000_csi300_additions
+  alpha: idx_rebal_semiannual_v1
+  selection: 仅在6月/12月调样公告日触发；中证1000按滞后20日成交额选Top15，沪深300按滞后20日涨幅选低涨幅50%，剔除ST与流动性不足标的。
+  side: long
+  hold_days: 10
+  rebalance: semi_annual_event_window
+  overlay_semantics: none
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: index_rebalance_announcements_pit
+    known_at: T_after_close
+  - logical_name: stock_daily
+    known_at: T_after_close
+  - logical_name: st_flags_pit
+    known_at: T_after_close
+  point_in_time_risks:
+  - 严格以中证指数公司正式调样公告日(T收盘后)为信号日，杜绝使用生效日倒推造成的前视偏差。
+evidence:
+  external_project: "Master 7+1 Orthogonal Portfolio (Engine 8)"
+  experiment_family: index_rebalance_passive_flow
+  final_experiment_id: idx_rebal_semiannual_v1
+  trial_census_status: verified_redteam_2020_2026
+expected_defects:
+- semi_annual_event_sparse_windows
+risk_budget:
+  max_portfolio_weight: 0.15
+  max_single_name_weight: 0.05
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-18 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/idx_rebal_semiannual.py::build_idx_rebal_semiannual

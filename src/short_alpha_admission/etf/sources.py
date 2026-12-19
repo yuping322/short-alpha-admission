@@ -63,6 +63,8 @@ PANIC_SNIPER_UNIVERSE = {
     "513050.SH": "overseas",
     "518880.SH": "gold",
     "511010.SH": "duration",
+    "511260.SH": "duration",
+    "511360.SH": "reserve",
 }
 PANIC_SNIPER_CASH_PARK = ("511880.SH", "511010.SH", "511360.SH")
 PANIC_SNIPER_FIELDS = {

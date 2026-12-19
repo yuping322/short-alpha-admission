@@ -1,0 +1,51 @@
+schema_version: strategy_card/1.1
+strategy_id: etf_us_overnight_panic_c2_v1
+version: v1
+display_name: 美股隔夜恐慌->创业板159915单日反转(C2·含高开熔断)
+status: research
+hypothesis:
+  economic_logic: 美股隔夜突发恐慌(SPY单日跌幅<=-2%或VIX单日飙升>=+15%)会引发A股高贝塔成长标的(创业板ETF 159915)早盘情绪化低开过度反应；在09:25集合竞价确认未大幅高开(open_gap<=+1.0%)的前提下严格因果承接，持有1个交易日于T+1开盘兑现均值回归，空仓日停泊国债/短融底座。
+  expected_edge: 跨时区隔夜情绪与A股本土恐慌(B1/B2)及微盘股低相关，9/9年份跑赢债基底座(MC p=0.0030)，且09:25高开熔断阻断节后涨停追高极端回撤。
+  falsification: 扣除双边摩擦后在样本外无法跑赢同口径债基底座，或与B1_ETF_PanicSniper日度相关性超过0.40。
+signal_definition:
+  beta: chinext_159915_etf
+  alpha: etf_us_overnight_panic_c2_v1
+  selection: T日盘前严格对齐T-1美股收盘数据(最大容忍5个自然日，超时fail-closed)，触发SPY_ret1<=-2%或VIX_ret1>=+15%且09:25竞价涨幅<=+1.0%时买入159915.SZ持有1个交易日，其余交易日停泊Trend-Gated MA60(511260/511360)或511010。
+  side: long
+  hold_days: 1
+  rebalance: daily_event_trigger
+  overlay_semantics: none
+execution:
+  decision_time: T_pre_open
+  entry_model: next_open
+  max_participation: 0.05
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: etf_daily
+    known_at: T_after_close
+  - logical_name: us_spy_daily_pit
+    known_at: T_pre_open
+  - logical_name: cboe_vix_daily_pit
+    known_at: T_pre_open
+  point_in_time_risks:
+  - 使用严格向后merge_asof(allow_exact_matches=False)，且09:25竞价高开过滤仅使用当日开盘价与前收盘价，零未来泄露。
+evidence:
+  external_project: "Master 7+1 Orthogonal Portfolio (Round 3 C2)"
+  experiment_family: cross_timezone_overnight_panic_mr
+  final_experiment_id: etf_us_overnight_panic_c2_v1
+  trial_census_status: verified_redteam_2018_2026
+expected_defects:
+- etf_sleeve_cross_timezone_overnight
+risk_budget:
+  max_portfolio_weight: 0.25
+  max_single_name_weight: 0.25
+  max_industry_weight: 0.25
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-18 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/etf_us_overnight_panic_c2.py::build_etf_us_overnight_panic_c2

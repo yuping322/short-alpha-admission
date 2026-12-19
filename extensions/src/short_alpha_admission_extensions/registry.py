@@ -71,9 +71,11 @@ from .strategies import (
    build_micro_cap_core_v2,
     build_micro_cap_core_v3,
     build_small_cap_pv_gdhs_v2,
-   build_zz800_core4_sqrtcap_30d,
-   build_zz1800_div_lowto_capwt_30d,
-   build_dyn_c2c3_midcore_sqrtcap_30d,
+    build_zz800_core4_sqrtcap_30d,
+    build_zz1800_div_lowto_capwt_30d,
+    build_dyn_c2c3_midcore_sqrtcap_30d,
+    build_idx_rebal_semiannual,
+    build_etf_us_overnight_panic_c2,
    build_s5_top2pct,
    build_limit_up_continuation,
    build_broken_board_reversal,
@@ -1248,6 +1250,41 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
                 "research_evidence": _ev,
             },
         )
+
+    registry["idx_rebal_semiannual_v1"] = StrategySpec(
+        strategy_id="idx_rebal_semiannual_v1",
+        version="v1",
+        builder=_adapt(build_idx_rebal_semiannual),
+        card_path=cards / "idx_rebal_semiannual_v1.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_open",
+        hold_days=10,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "index_rebalance_passive_flow",
+            "track": "track_event_rebalance",
+            "source_quality": "pit_announcement_verified",
+            "known_at_policy": "T_after_close",
+        },
+    )
+    registry["etf_us_overnight_panic_c2_v1"] = StrategySpec(
+        strategy_id="etf_us_overnight_panic_c2_v1",
+        version="v1",
+        builder=_adapt(build_etf_us_overnight_panic_c2),
+        card_path=cards / "etf_us_overnight_panic_c2_v1.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_open",
+        hold_days=1,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "cross_timezone_overnight_panic_mr",
+            "track": "track_a_ultra_short",
+            "source_quality": "pit_cross_timezone_verified",
+            "known_at_policy": "T_pre_open",
+        },
+    )
 
     # Mark superseded legacy Track-C variants & frozen Track-A (lhb / daily limit-up) strategies
     _TRACK_C_SUPERSEDED: dict[str, str] = {
