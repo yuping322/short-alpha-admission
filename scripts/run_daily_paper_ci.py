@@ -39,6 +39,7 @@ from short_alpha_admission.paper.book import release_manifest
 from short_alpha_admission.paper.evidence import session_artifact_issues
 from short_alpha_admission.execution.small_cap_adapter import SmallCapConfig
 from short_alpha_admission.paper.main import run_paper_daily
+from short_alpha_admission.paper.reconcile import summarize_paper_deviation
 from short_alpha_admission.plugins.configs import policy, run_config
 from short_alpha_admission.workflows.data_refresh import run_refresh
 from short_alpha_admission.workflows.paper import (
@@ -58,6 +59,7 @@ PURE_EQUITY_PROFILES = frozenset({
     "live_pure_equity_v0142",
     "live_pure_equity_v0143",
     "live_attack_v0100",
+    "live_attack_v0200_cand",
 })
 STABLE_BOOK = "live_low_turnover_v1_rehearsal"
 UNKNOWN_CALENDAR = "交易日历缺失且无法校验，停止结算"
@@ -74,6 +76,8 @@ STRATEGY_LABELS: dict[str, str] = {
     "industry_composite_rotation_v1": "申万行业轮动",
     "small_val_lowvol_rev_20d_v1": "小盘价值低波反转",
     "true_sue_v1": "真季度EPS盈余惊喜PEAD",
+    "right_trend_quality_mom_20d_v1": "右侧趋势质量动量20d",
+    "alpha_governor_cluster_v9": "AGv9动态聚类纯股",
     "micro_cap_core_v3": "微盘核心v3",
     "alpha_governor_fortress_v8": "AGv8多池治理纯股堡垒",
     "zz1800_div_lowto_capwt_30d_v1": "中证1800高股息低换手市值加权",
@@ -1390,6 +1394,50 @@ def build_small_cap_config_from_args(args: argparse.Namespace) -> SmallCapConfig
     )
 
 
+
+
+def _compute_paper_deviation_summary(session_dir: Path, book_dir: Path) -> pd.DataFrame:
+    """Compute paper-vs-model deviation summary if attribution parquet is present."""
+    candidates = [
+        session_dir / "deviation_attribution.parquet",
+        book_dir / "deviation_attribution.parquet",
+        session_dir / "paper_deviation.parquet",
+        book_dir / "paper_deviation.parquet",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                raw = pd.read_parquet(cand)
+                return summarize_paper_deviation(raw)
+            except Exception:
+                return pd.DataFrame()
+    return pd.DataFrame()
+
+
+def _render_paper_deviation_section(dev_summary: pd.DataFrame) -> str:
+    """Render concise Markdown section for paper-vs-backtest deviation monitoring."""
+    if dev_summary is None or dev_summary.empty:
+        return ""
+    lines = [
+        "",
+        "## 模拟盘 vs 回测偏差监控 (Paper Reconcile)",
+        "",
+        "| 策略 | 样本日数 | 累计偏差 | 年化漂移 | 未解释偏差均值 | 状态 | 原因 |",
+        "| :--- | ---: | ---: | ---: | ---: | :---: | :--- |",
+    ]
+    for _, row in dev_summary.iterrows():
+        passed = bool(row.get("paper_drift_passed", True))
+        badge = "PASS" if passed else "WATCH"
+        cum_gap = float(row.get("cum_gap", 0.0))
+        ann_drift = float(row.get("ann_drift", 0.0))
+        unexp = float(row.get("mean_abs_unexplained", 0.0))
+        lines.append(
+            f"| `{row.get('strategy_id', '')}` | {int(row.get('n_sessions', 0))} | "
+            f"{cum_gap:+.4f} | {ann_drift:+.2%} | {unexp:.4f} | **{badge}** | `{row.get('reason', '')}` |"
+        )
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Daily CI runner for live_low_turnover_v1 paper simulation")
     parser.add_argument("--date", default="", help="Trade date YYYY-MM-DD (defaults to Asia/Shanghai today)")
@@ -1547,6 +1595,15 @@ def main(argv: list[str] | None = None) -> int:
                 backfill_start = required_depth_start
         if backfill_start:
             app = replace(app, refresh=replace(app.refresh, backfill_start=backfill_start))
+        ortho_status = refresh_orthogonal_inputs(
+            app.paths.data_root,
+            roster=roster,
+            trade_date=trade_date,
+            token=os.environ.get("TUSHARE_TOKEN", "").strip() or None,
+            refresh=True,
+        )
+        if ortho_status.get("c2_status") != "NOT_USED" or ortho_status.get("engine8_status") != "NOT_USED":
+            print(json.dumps({"stage": "orthogonal_inputs", **ortho_status}, ensure_ascii=False))
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
         refresh_status = str(refresh_res.get("status", "UNKNOWN"))
         print(
@@ -1618,15 +1675,6 @@ def main(argv: list[str] | None = None) -> int:
         etf_targets, etf_status, etf_out_dir = refresh_etf_snapshot(
             root=etf_base_dir, trade_date=trade_date, token=token, refresh=not args.skip_refresh,
         )
-    ortho_status = refresh_orthogonal_inputs(
-        app.paths.data_root,
-        roster=roster,
-        trade_date=trade_date,
-        token=os.environ.get("TUSHARE_TOKEN", "").strip() or None,
-        refresh=not args.skip_refresh,
-    )
-    if ortho_status.get("c2_status") != "NOT_USED" or ortho_status.get("engine8_status") != "NOT_USED":
-        print(json.dumps({"stage": "orthogonal_inputs", **ortho_status}, ensure_ascii=False))
     if committed_session.is_dir():
         session_dir = committed_session
         manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -1706,6 +1754,10 @@ def main(argv: list[str] | None = None) -> int:
         allocation_weights=alloc_weights,
         shadow_pnl=stock_shadow_pnl,
     )
+    dev_summary = _compute_paper_deviation_summary(session_dir, session_dir.parent.parent)
+    if not dev_summary.empty:
+        dev_summary.to_csv(reports_dir / f"paper_deviation_summary_{trade_date}.csv", index=False, encoding="utf-8-sig")
+        report_md = report_md + _render_paper_deviation_section(dev_summary)
     (reports_dir / f"daily_report_{trade_date}.md").write_text(report_md, encoding="utf-8")
     if etf_out_dir is not None:
         copyfile(etf_out_dir / "etf_targets.parquet", reports_dir / f"etf_targets_{trade_date}.parquet")

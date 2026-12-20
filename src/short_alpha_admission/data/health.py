@@ -15,7 +15,8 @@ from short_alpha_admission.market_data.contracts import canonical_dataset_id
 
 
 _STATIC_DATASETS = {"stock_basic", "universe_csi1000"}
-_EVENT_DATASETS = {"lhb_detail_summary"}
+_EVENT_DATASETS = {"lhb_detail_summary", "index_rebalance_announcements_pit"}
+_CROSS_TIMEZONE_PREOPEN_DATASETS = {"us_spy_daily_pit", "cboe_vix_daily_pit"}
 _PIT_ASOF_DATASETS = {
     "fina_indicator": "pub_date",
     "universe_csi1000_pit": "snapshot_date",
@@ -87,7 +88,10 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                 continue
             request_start = (
                 (as_of - pd.Timedelta(days=550)).strftime("%Y-%m-%d")
-                if dataset_id in _PIT_ASOF_DATASETS else date
+                if dataset_id in _PIT_ASOF_DATASETS else (
+                    (as_of - pd.Timedelta(days=10)).strftime("%Y-%m-%d")
+                    if dataset_id in _CROSS_TIMEZONE_PREOPEN_DATASETS else date
+                )
             )
             request = DataRequest.build(
                 start=request_start,
@@ -122,6 +126,15 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                             "event_source_current_receipt_and_rows"
                             if status == "PASS" else "event_source_receipt_but_rows_stale"
                         )
+                elif dataset_id in _CROSS_TIMEZONE_PREOPEN_DATASETS:
+                    if frame.empty or "trade_date" not in frame.columns:
+                        status, reason = "BLOCK", "cross_timezone_preopen_empty"
+                    else:
+                        max_date = pd.to_datetime(frame["trade_date"], errors="coerce").max()
+                        if pd.isna(max_date) or (as_of - max_date).days > 5:
+                            status, reason = "BLOCK", "cross_timezone_preopen_stale"
+                        else:
+                            status, reason = "PASS", "cross_timezone_preopen_fresh"
                 elif is_pit_asof:
                     date_column = _PIT_ASOF_DATASETS[dataset_id]
                     if frame.empty or date_column not in frame.columns:
@@ -250,6 +263,7 @@ def validate_required_columns(
     min_non_null_rate: float = 0.80,
     sparse_min_non_null_rate: float = 0.50,
     column_min_non_null: dict[str, float] | None = None,
+    exempt_mask: dict[str, pd.Series] | None = None,
 ) -> tuple[str, str] | None:
     """Block silent column drops, excessive NaNs, or all-zero numeric fallbacks.
 
@@ -261,11 +275,17 @@ def validate_required_columns(
     if frame is None or frame.empty:
         return "BLOCK", f"required_column_empty_frame:{required_columns[0]}"
     overrides = column_min_non_null or {}
+    exemptions = exempt_mask or {}
     for col in required_columns:
         if col not in frame.columns:
             return "BLOCK", f"required_column_missing:{col}"
         series = frame[col]
-        non_null_rate = float(series.notna().mean())
+        if col in exemptions and exemptions[col] is not None:
+            mask = exemptions[col].reindex(frame.index, fill_value=False).astype(bool)
+            effective = series.loc[~mask]
+            non_null_rate = float(effective.notna().mean()) if not effective.empty else 1.0
+        else:
+            non_null_rate = float(series.notna().mean())
         threshold = overrides.get(
             col,
             sparse_min_non_null_rate if col in _SPARSE_FUNDAMENTAL_COLUMNS else min_non_null_rate,
@@ -326,4 +346,97 @@ def scan_unadjusted_price_jumps(
     return pd.DataFrame(issues, columns=cols)
 
 
-__all__ = ["scan_unadjusted_price_jumps", "source_health", "validate_required_columns"]
+
+
+def validate_stock_daily_contract(
+    frame: pd.DataFrame,
+    *,
+    required_fields: tuple[str, ...] = (
+        "stock_code",
+        "trade_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "change_pct",
+    ),
+    min_non_null_rate: float = 0.99,
+) -> dict[str, object]:
+    """Validate ``stock_daily`` contract while exempting legitimate IPO/first-trade rows.
+
+    Early NEEQ/BSE migration or IPO first-trading-day bars (e.g. ``920xxx.BJ``) legitimately
+    have ``pre_close=NaN`` (or ``<= 0``), which makes ``change_pct=NaN``. Such rows are
+    counted under ``exempted_first_trade_rows`` instead of triggering a false contract failure.
+    Any ``change_pct`` null on a bar with valid ``pre_close > 0`` (or non-first bar) still fails.
+    """
+    if frame is None or frame.empty:
+        return {
+            "status": "BLOCK",
+            "reason": "stock_daily_empty_frame",
+            "exempted_first_trade_rows": 0,
+            "invalid_change_pct_nulls": 0,
+        }
+
+    code_col = "stock_code" if "stock_code" in frame.columns else ("ts_code" if "ts_code" in frame.columns else None)
+    date_col = "trade_date" if "trade_date" in frame.columns else None
+    missing = [c for c in required_fields if c not in frame.columns and not (c == "stock_code" and code_col is not None)]
+    if missing:
+        return {
+            "status": "BLOCK",
+            "reason": f"required_field_missing:{missing[0]}",
+            "exempted_first_trade_rows": 0,
+            "invalid_change_pct_nulls": 0,
+        }
+
+    exempt_first = pd.Series(False, index=frame.index, dtype=bool)
+    if "pre_close" in frame.columns:
+        pre_close_num = pd.to_numeric(frame["pre_close"], errors="coerce")
+        exempt_first = exempt_first | pre_close_num.isna() | (pre_close_num <= 0.0)
+    elif code_col is not None and date_col is not None:
+        ordered = frame.sort_values([code_col, date_col])
+        first_idx = ordered.groupby(code_col, sort=False).head(1).index
+        exempt_first.loc[first_idx] = True
+
+    invalid_chg_nulls = 0
+    exempted_count = 0
+    if "change_pct" in frame.columns:
+        chg_null = pd.to_numeric(frame["change_pct"], errors="coerce").isna()
+        exempted_count = int((chg_null & exempt_first).sum())
+        invalid_chg_nulls = int((chg_null & ~exempt_first).sum())
+        if invalid_chg_nulls > 0:
+            return {
+                "status": "BLOCK",
+                "reason": f"change_pct_null_with_valid_pre_close:{invalid_chg_nulls}",
+                "exempted_first_trade_rows": exempted_count,
+                "invalid_change_pct_nulls": invalid_chg_nulls,
+            }
+
+    check_cols = [code_col if c == "stock_code" and code_col else c for c in required_fields]
+    exempt_map = {"change_pct": exempt_first} if "change_pct" in frame.columns else None
+    err = validate_required_columns(
+        frame,
+        check_cols,
+        min_non_null_rate=min_non_null_rate,
+        exempt_mask=exempt_map,
+    )
+    if err is not None:
+        return {
+            "status": err[0],
+            "reason": err[1],
+            "exempted_first_trade_rows": exempted_count,
+            "invalid_change_pct_nulls": invalid_chg_nulls,
+        }
+    return {
+        "status": "PASS",
+        "reason": "ok_with_first_trade_exemptions" if exempted_count > 0 else "ok",
+        "exempted_first_trade_rows": exempted_count,
+        "invalid_change_pct_nulls": 0,
+    }
+
+
+__all__ = [
+    "scan_unadjusted_price_jumps",
+    "source_health",
+    "validate_required_columns",
+    "validate_stock_daily_contract",
+]

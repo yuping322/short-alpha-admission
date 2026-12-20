@@ -231,6 +231,24 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             {"strategy_id": "idx_rebal_semiannual_v1", "version": "v1", "allocation": 0.10, "enabled": True, "family_id": "idx_rebal_semiannual"},
             {"strategy_id": "sniper_panic_pcr_breadth_v1", "version": "v1", "allocation": 0.05, "enabled": True, "family_id": "sniper_panic_event"},
         ]
+    if profile_id == "live_attack_v0200_cand":
+        return [
+            # Active 6-engine atk_v0200 candidate (90% stock + 10% cash, 0 ETF, 100% card-cap compliant,
+            # zero overlap with v0.1.42 defensive anchors; adds right-side trend momentum + true-PIT PEAD):
+            {"strategy_id": "csi500_micro_brar_gate_30d_v1", "version": "v1", "allocation": 0.20, "enabled": True, "family_id": "csi500_micro_brar"},
+            {"strategy_id": "small_val_lowvol_rev_20d_v1", "version": "v1", "allocation": 0.20, "enabled": True, "family_id": "small_cap_low_turnover"},
+            {"strategy_id": "right_trend_quality_mom_20d_v1", "version": "v1", "allocation": 0.20, "enabled": True, "family_id": "right_trend_quality_momentum"},
+            {"strategy_id": "true_sue_v1", "version": "v1", "allocation": 0.15, "enabled": True, "family_id": "true_earnings_surprise"},
+            {"strategy_id": "sniper_panic_pcr_breadth_v1", "version": "v1", "allocation": 0.10, "enabled": True, "family_id": "sniper_panic_event"},
+            {"strategy_id": "structure_repair_buf_v1", "version": "v1", "allocation": 0.05, "enabled": True, "family_id": "moneyflow_repair"},
+            # Shadow observers (weight=0): cluster_v9 ready for 1-for-1 swap after local admission unlock
+            {"strategy_id": "alpha_governor_cluster_v9", "version": "v9", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "alpha_governor_cluster_v9"},
+            {"strategy_id": "alpha_governor_fortress_v8", "version": "v8", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "alpha_governor_fortress"},
+            {"strategy_id": "idx_rebal_semiannual_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "idx_rebal_semiannual"},
+            {"strategy_id": "etf_us_overnight_panic_c2_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "etf_us_overnight_panic_c2"},
+            {"strategy_id": "csi500_ind_pv_val_20d_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "csi500_industry_neutral_pv_value"},
+            {"strategy_id": "micro_cap_core_v3", "version": "v3", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "micro_cap_core"},
+        ]
     if profile_id == "live_attack_v0100":
         return [
             # Active 5-engine offensive pure-equity line (atk_v0100, 90% stock + 10% cash, 0 ETF,
@@ -740,7 +758,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "run_id": profile_id,
         "start": (
             "2024-03-01"
-            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", _JQ_COMPLEMENT_PROFILE}
+            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", _JQ_COMPLEMENT_PROFILE}
             else "2021-01-01"
         ),
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
@@ -766,7 +784,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
         execution["block_star_board"] = False
-    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100"} or qcf_admission:
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand"} or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
@@ -791,7 +809,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
                 "min_order_notional_cny": 5_000.0,
             },
         }
-    elif profile_id == "live_attack_v0100":
+    elif profile_id in {"live_attack_v0100", "live_attack_v0200_cand"}:
         execution["min_commission_cny"] = 5.0
         portfolio_block: dict[str, Any] = {
             "capital_base_cny": 1_000_000,
@@ -972,7 +990,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand",
             "v3_plus_csi300_research",
             _ORTHO4_PROFILE,
             _ORTHO_TRACKS_PROFILE,

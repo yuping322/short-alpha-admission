@@ -94,9 +94,10 @@ def capacity_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> pd
 def evaluate_capital_tier_execution(
     tier_results: dict[str, tuple[pd.DataFrame, pd.DataFrame]],
     *,
-    min_fill_ratio: float = 0.50,
-    max_lot_too_small_rate: float = 0.30,
-    min_avg_capital_usage: float = 0.25,
+    gate_profile: str | object | None = None,
+    min_fill_ratio: float | None = None,
+    max_lot_too_small_rate: float | None = None,
+    min_avg_capital_usage: float | None = None,
 ) -> pd.DataFrame:
     """Evaluate per-strategy execution penetration across capital tiers (e.g. 50w / 100w / 10M).
 
@@ -107,6 +108,22 @@ def evaluate_capital_tier_execution(
         to ``(executions, daily)`` DataFrames produced by ``apply_execution`` /
         ``daily_pnl``.
     """
+    if gate_profile is not None:
+        from short_alpha_admission.review.gate_profiles import load_gate_profile
+
+        prof = load_gate_profile(gate_profile)
+        min_fill_ratio = prof.min_fill_ratio if min_fill_ratio is None else float(min_fill_ratio)
+        max_lot_too_small_rate = (
+            prof.max_lot_too_small_rate if max_lot_too_small_rate is None else float(max_lot_too_small_rate)
+        )
+        min_avg_capital_usage = (
+            prof.min_avg_capital_usage if min_avg_capital_usage is None else float(min_avg_capital_usage)
+        )
+    else:
+        min_fill_ratio = 0.50 if min_fill_ratio is None else float(min_fill_ratio)
+        max_lot_too_small_rate = 0.30 if max_lot_too_small_rate is None else float(max_lot_too_small_rate)
+        min_avg_capital_usage = 0.25 if min_avg_capital_usage is None else float(min_avg_capital_usage)
+
     cols = [
         "strategy_id",
         "capital_tier",

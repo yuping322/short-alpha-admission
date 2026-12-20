@@ -194,3 +194,46 @@ def test_new_github_workflows_are_valid_yaml() -> None:
             job = next(iter(doc["jobs"].values()))
             assert job["env"]["PROFILE"] == profile
             assert job["env"]["BOOK"] == profile
+
+
+def test_source_health_passes_for_c2_and_engine8_on_regular_trade_date(tmp_path: Path) -> None:
+    """Regression test: verify_release/source_health must NOT return BLOCK for C2 or sparse Engine 8."""
+    from short_alpha_admission.data.health import source_health
+    from short_alpha_admission.config.card_loader import load_card
+
+    data_root = tmp_path / "data"
+    c2_dir = c2_inputs_dir(data_root)
+    c2_dir.mkdir(parents=True, exist_ok=True)
+
+    # A-share trade date 2026-12-18; latest US close is T-1 = 2026-12-17
+    dates = pd.bdate_range("2026-12-01", "2026-12-18")
+    pd.DataFrame({
+        "trade_date": dates,
+        "159915.SZ": np.linspace(2.3, 2.4, len(dates)),
+        "511260.SH": np.linspace(136.0, 137.1, len(dates)),
+        "511360.SH": np.linspace(110.0, 110.2, len(dates)),
+    }).to_parquet(c2_dir / "etf_closes.parquet", index=False)
+
+    us_dates = pd.bdate_range("2026-12-01", "2026-12-17")
+    pd.DataFrame({
+        "trade_date": us_dates,
+        "SPY": np.linspace(590.0, 600.0, len(us_dates)),
+        "VIX": np.linspace(14.0, 15.0, len(us_dates)),
+    }).to_parquet(c2_dir / "us_macro.parquet", index=False)
+
+    provider = LocalTushareProvider(tmp_path)
+    c2_card = load_card(CARDS_DIR / "etf_us_overnight_panic_c2_v1.yaml")
+    e8_card = load_card(CARDS_DIR / "idx_rebal_semiannual_v1.yaml")
+
+    health = source_health(provider, [c2_card, e8_card], "2026-12-18", event_missing_status="WARN")
+    ortho_rows = health[health["dataset_id"].isin({
+        "etf_daily", "us_spy_daily_pit", "cboe_vix_daily_pit", "index_rebalance_announcements_pit",
+    })]
+    assert len(ortho_rows) == 4
+    assert not ortho_rows["status"].eq("BLOCK").any(), f"Unexpected BLOCK in orthogonal health: {ortho_rows.to_dict()}"
+    # C2 datasets must PASS; sparse Engine 8 on a non-announcement day must WARN (not BLOCK)
+    by_ds = dict(zip(ortho_rows["dataset_id"], ortho_rows["status"]))
+    assert by_ds["etf_daily"] == "PASS"
+    assert by_ds["us_spy_daily_pit"] == "PASS"
+    assert by_ds["cboe_vix_daily_pit"] == "PASS"
+    assert by_ds["index_rebalance_announcements_pit"] == "WARN"

@@ -28,6 +28,7 @@ data:
     known_at: T_after_close
   - logical_name: st_flags_pit
     known_at: T_after_close
+    coverage_universe: stock_daily
   point_in_time_risks:
   - 严格以中证指数公司正式调样公告日(T收盘后)为信号日，杜绝使用生效日倒推造成的前视偏差。
 evidence:

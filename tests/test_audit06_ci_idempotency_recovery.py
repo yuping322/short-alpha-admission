@@ -487,6 +487,8 @@ esac
                RUNNER_TEMP=str(tmp_path), GITHUB_REPOSITORY="example/test",
                GITHUB_STEP_SUMMARY=str(tmp_path / "summary"), GITHUB_OUTPUT=str(tmp_path / "output"),
                LEDGER_TAG="test", LEDGER_ASSET="test.tar.gz", PATH=f"{tmp_path}:{os.environ['PATH']}")
+    env.pop("BASH_ENV", None)
+    env.pop("ENV", None)
 
     def run(command: str, *, check: bool = True) -> int:
         return subprocess.run(["bash", str(helper), command, day], env=env, cwd=tmp_path, check=check).returncode

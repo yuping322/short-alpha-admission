@@ -738,6 +738,8 @@ def build_alpha_governor_cluster_v9(
             signals.loc[valid_m, "target_weight"] = mapped.loc[valid_m]
             denom = signals.groupby("signal_date")["target_weight"].transform("sum").replace(0.0, np.nan)
             signals["target_weight"] = (signals["target_weight"] / denom).fillna(signals["target_weight"])
+    if not signals.empty:
+        signals["tranche_divisor"] = 1
     return signals, meta
 
 

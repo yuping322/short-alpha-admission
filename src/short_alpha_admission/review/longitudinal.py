@@ -501,3 +501,88 @@ def classify_alpha_decay(
             }
         )
     return pd.DataFrame(rows, columns=cols)
+
+
+def build_monthly_alpha_decay_report(
+    daily: pd.DataFrame,
+    *,
+    paper_deviation_board: pd.DataFrame | None = None,
+    return_col: str = "net_excess",
+    watch_days: int = 252,
+    retire_days: int = 504,
+) -> pd.DataFrame:
+    """Build a monthly rolling alpha-decay & lifecycle action board per strategy.
+
+    Combines trailing 3m/6m/12m/24m performance with optional ``paper_deviation_board``
+    to emit lifecycle actions: ``KEEP``, ``DOWNWEIGHT_50PCT``, or ``RETIRE_REVIEW``.
+    """
+    cols = [
+        "strategy_id",
+        "as_of_month",
+        "n_days",
+        "trailing_3m_return",
+        "trailing_6m_return",
+        "trailing_12m_return",
+        "trailing_24m_return",
+        "decay_status",
+        "paper_drift_passed",
+        "lifecycle_action",
+    ]
+    if daily is None or daily.empty or "strategy_id" not in daily.columns or "trade_date" not in daily.columns:
+        return pd.DataFrame(columns=cols)
+
+    frame = daily.copy()
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+    frame = frame.dropna(subset=["trade_date"]).sort_values(["strategy_id", "trade_date"])
+    if frame.empty:
+        return pd.DataFrame(columns=cols)
+    col = return_col if return_col in frame.columns else "net_return"
+
+    drift_map: dict[str, bool] = {}
+    if (
+        paper_deviation_board is not None
+        and not paper_deviation_board.empty
+        and {"strategy_id", "paper_drift_passed"}.issubset(paper_deviation_board.columns)
+    ):
+        for _, drow in paper_deviation_board.iterrows():
+            drift_map[str(drow["strategy_id"])] = bool(drow["paper_drift_passed"])
+
+    frame["_ym"] = frame["trade_date"].dt.to_period("M").astype(str)
+    rows: list[dict[str, object]] = []
+    for sid, grp in frame.groupby("strategy_id", sort=True):
+        sid_str = str(sid)
+        grp = grp.sort_values("trade_date")
+        months = sorted(grp["_ym"].unique())
+        paper_ok = drift_map.get(sid_str, True)
+        for ym in months:
+            sub = grp[grp["_ym"] <= ym]
+            ser = pd.to_numeric(sub[col], errors="coerce").dropna()
+            n_days = int(len(ser))
+            r3 = float((1.0 + ser.tail(63)).prod() - 1.0) if n_days >= 63 else float("nan")
+            r6 = float((1.0 + ser.tail(126)).prod() - 1.0) if n_days >= 126 else float("nan")
+            r12 = float((1.0 + ser.tail(watch_days)).prod() - 1.0) if n_days >= watch_days else float("nan")
+            r24 = float((1.0 + ser.tail(retire_days)).prod() - 1.0) if n_days >= retire_days else float("nan")
+            if n_days >= retire_days and r24 < 0.0 and r12 < 0.0:
+                status = "RETIRE_CANDIDATE"
+                action = "RETIRE_REVIEW"
+            elif (n_days >= watch_days and r12 < 0.0) or not paper_ok:
+                status = "WATCH_DOWNWEIGHT"
+                action = "DOWNWEIGHT_50PCT"
+            else:
+                status = "ACTIVE"
+                action = "KEEP"
+            rows.append(
+                {
+                    "strategy_id": sid_str,
+                    "as_of_month": ym,
+                    "n_days": n_days,
+                    "trailing_3m_return": r3,
+                    "trailing_6m_return": r6,
+                    "trailing_12m_return": r12,
+                    "trailing_24m_return": r24,
+                    "decay_status": status,
+                    "paper_drift_passed": paper_ok,
+                    "lifecycle_action": action,
+                }
+            )
+    return pd.DataFrame(rows, columns=cols)

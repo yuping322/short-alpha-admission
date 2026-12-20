@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pandas as pd
+
+from short_alpha_admission.review.gate_profiles import EvaluationGateProfile, load_gate_profile
+from short_alpha_admission.review.ledger import record_evaluation_trials
 
 from short_alpha_admission.review.trial_census import deflated_sharpe_ratio
 
@@ -67,17 +71,57 @@ def decision_table(
     capital_tier_board: pd.DataFrame | None = None,
     execution_summary: pd.DataFrame | None = None,
     strict_gates: bool = False,
-    max_annual_turnover: float = 24.0,
-    max_concentration: float = 0.60,
-    max_untradable_weight_pct: float = 0.02,
-    min_stress_2x_retention: float = 0.50,
-    min_stress_open_retention: float = 0.65,
+    gate_profile: str | EvaluationGateProfile | None = None,
+    trial_ledger_path: str | Path | None = None,
+    experiment_family: str = "default",
+    max_annual_turnover: float | None = None,
+    max_concentration: float | None = None,
+    max_untradable_weight_pct: float | None = None,
+    min_stress_2x_retention: float | None = None,
+    min_stress_open_retention: float | None = None,
 ) -> pd.DataFrame:
     """Create a fail-closed admission view from already-generated evidence.
 
     This function intentionally never recomputes prices or edits allocation /
     production eligibility. Missing evidence is a Watch, not an implicit pass.
     """
+    resolved_profile = load_gate_profile(gate_profile) if gate_profile is not None else None
+    max_annual_turnover = (
+        float(max_annual_turnover)
+        if max_annual_turnover is not None
+        else (resolved_profile.max_annual_turnover if resolved_profile is not None else 24.0)
+    )
+    max_concentration = (
+        float(max_concentration)
+        if max_concentration is not None
+        else (resolved_profile.max_concentration if resolved_profile is not None else 0.60)
+    )
+    max_untradable_weight_pct = (
+        float(max_untradable_weight_pct)
+        if max_untradable_weight_pct is not None
+        else (resolved_profile.max_untradable_weight_pct if resolved_profile is not None else 0.02)
+    )
+    min_stress_2x_retention = (
+        float(min_stress_2x_retention)
+        if min_stress_2x_retention is not None
+        else (resolved_profile.min_stress_2x_retention if resolved_profile is not None else 0.50)
+    )
+    min_stress_open_retention = (
+        float(min_stress_open_retention)
+        if min_stress_open_retention is not None
+        else (resolved_profile.min_stress_open_retention if resolved_profile is not None else 0.65)
+    )
+
+    ledger_chain_valid: bool | None = None
+    ledger_family_count: int | None = None
+    if trial_ledger_path is not None:
+        ledger_chain_valid, fam_counts = record_evaluation_trials(
+            trial_ledger_path,
+            experiment_family=experiment_family,
+            period_board=period_board,
+        )
+        ledger_family_count = int(fam_counts.get(experiment_family, 0))
+
     rows = []
     ids = set(strategy_board.get("strategy_id", pd.Series(dtype=object))) | set(
         engineering.get("strategy_id", pd.Series(dtype=object))
@@ -346,19 +390,27 @@ def decision_table(
                 reasons.append("capital_tier_execution_failed")
                 decision = "Watch" if decision == "Promote" else decision
 
+        if ledger_chain_valid is False:
+            reasons.append("trial_ledger_tampered")
+            decision = "DataBlocked"
+
         violations = _rows(risk_violations, sid)
         if not violations.empty:
             reasons.append("risk_budget_violation")
             decision = "DataBlocked"
-        rows.append(
-            {
-                "strategy_id": sid,
-                "strategy_version": row.get("strategy_version"),
-                "engineering_status": eng_status,
-                "data_status": data_status,
-                "trial_census_status": trial_status,
-                "admission_decision": decision,
-                "decision_reason": ";".join(dict.fromkeys(reasons)),
-            }
-        )
+        entry = {
+            "strategy_id": sid,
+            "strategy_version": row.get("strategy_version"),
+            "engineering_status": eng_status,
+            "data_status": data_status,
+            "trial_census_status": trial_status,
+            "admission_decision": decision,
+            "decision_reason": ";".join(dict.fromkeys(reasons)),
+        }
+        if resolved_profile is not None:
+            entry["gate_profile"] = resolved_profile.profile_id
+        if ledger_family_count is not None:
+            entry["ledger_trial_count"] = ledger_family_count
+            entry["ledger_chain_valid"] = bool(ledger_chain_valid)
+        rows.append(entry)
     return pd.DataFrame(rows)

@@ -1,0 +1,59 @@
+schema_version: strategy_card/1.1
+strategy_id: right_trend_quality_mom_20d_v1
+version: v1
+display_name: 右侧趋势质量动量（20日缓冲开方市值）
+status: candidate
+hypothesis:
+  economic_logic: 在中证800可交易股票池（20日均成交额>=3000万、剔除ST与亏损股）中，采用严格因果右侧趋势三因子合成（45% 120日跳过近5日风险调整动量 + 35% 120日新高接近度且20日涨幅<=35%防追高 + 20% 20日上涨放量确认），每20个交易日按Top25/Exit75缓冲调仓并采用开方流通市值加权（单票<=6%、行业<=20%、tranche_divisor=1）。
+  expected_edge: 专门补齐 live_attack_v0100 偏左侧超跌/反转的结构短板，在单边成长与主升浪行情中提供正交右侧弹性，且通过盈利底线与防追高门控压低题材崩盘风险。
+  falsification: 在SAA严格PIT与next_vwap+15bp/5bp印花税口径下，与现有左侧修复/微观结构引擎日度超额相关性超过0.60，或在单边成长牛市段无法跑赢中证800基准。
+signal_definition:
+  beta: zz800_sqrtcap_right_trend
+  alpha: right_trend_sharpe_mom_quality
+  selection: 中证800 EP>0 & ret20<=35% 右侧风险调整动量+新高接近度+放量确认 Top25/Exit75 20日缓冲开方市值
+  side: long
+  hold_days: 20
+  rebalance: every_20_sessions_buffered
+  overlay_semantics: none
+parameters:
+  pool: zz800
+  hold_days: 20
+  top_n: 25
+  exit_rank: 75
+  adv_min_cny: 30000000
+  max_ret20: 0.35
+  max_single_weight: 0.06
+  max_industry_weight: 0.20
+regime:
+  expected:
+  - bull_trend
+  - growth_expansion
+  - neutral_rotation
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+risk_budget:
+  max_portfolio_weight: 0.20
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []

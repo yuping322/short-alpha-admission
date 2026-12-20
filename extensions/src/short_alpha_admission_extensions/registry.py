@@ -82,6 +82,7 @@ from .strategies import (
     build_alpha_governor_fortress_v8,
     build_alpha_governor_multiasset_3sleeve_v8,
     build_alpha_governor_cluster_v9,
+    build_right_trend_quality_mom_20d,
    build_s5_top2pct,
    build_limit_up_continuation,
    build_broken_board_reversal,
@@ -138,6 +139,7 @@ from .strategies import (
     alpha_governor_fortress_v8,
     alpha_governor_multiasset_3sleeve_v8,
     alpha_governor_cluster_v9,
+    right_trend_quality_mom_20d,
 )
 from .strategies.ind_neutral_quality_cashflow_20d import (
     DEFAULT_HOLD_DAYS as QCF_HOLD_DAYS,
@@ -1481,6 +1483,26 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
                 "Tot +142.99%, CAGR +11.59%, SR 0.742, MDD -20.13%, Calmar 0.576, TO 2.92x; "
                 "3xCost SR 0.633, T+2 Delay SR 0.744."
             ),
+        },
+    )
+
+
+    # Right-side trend quality momentum 20d buffered offensive engine (atk_v0200 Gap #1)
+    registry[right_trend_quality_mom_20d.STRATEGY_ID] = StrategySpec(
+        strategy_id=right_trend_quality_mom_20d.STRATEGY_ID,
+        version=right_trend_quality_mom_20d.VERSION,
+        builder=_adapt(build_right_trend_quality_mom_20d),
+        card_path=cards / f"{right_trend_quality_mom_20d.STRATEGY_ID}.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=right_trend_quality_mom_20d.HOLD_DAYS,
+        uses_market_data_provider=True,
+        metadata={
+            "family": right_trend_quality_mom_20d.FAMILY,
+            "track": "atk_v0200_right_trend",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
         },
     )
 

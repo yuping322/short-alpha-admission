@@ -299,6 +299,10 @@ class LocalTushareProvider:
            "rfscore7_pmi": lambda req: self._research_market("rfscore7_pmi", "pub_date", req),
            "fund_position_disclosures": self._fund_disclosures,
            "ah_share_comparison": self._ah_share_comparison,
+           "etf_daily": self._etf_daily,
+           "us_spy_daily_pit": self._us_spy_daily_pit,
+           "cboe_vix_daily_pit": self._cboe_vix_daily_pit,
+           "index_rebalance_announcements_pit": self._index_rebalance_announcements_pit,
        }
         if canonical not in dispatch:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
@@ -1108,3 +1112,44 @@ class LocalTushareProvider:
         from short_alpha_admission.etf.overnight_c2_data import load_index_rebalance_events_from_root
 
         return load_index_rebalance_events_from_root(self.data_root, start=start, end=end)
+
+    def _etf_daily(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        from short_alpha_admission.etf.overnight_c2_data import c2_inputs_dir
+
+        path = c2_inputs_dir(self.data_root) / "etf_closes.parquet"
+        if not path.is_file():
+            return self._empty("etf_daily"), [], ["source_missing"]
+        raw = pd.read_parquet(path)
+        frame = self._date_filter(raw, request)
+        issues = ["no_rows"] if frame.empty else []
+        return frame, [path], issues
+
+    def _us_macro_col(self, dataset_id: str, col: str, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        from short_alpha_admission.etf.overnight_c2_data import c2_inputs_dir
+
+        path = c2_inputs_dir(self.data_root) / "us_macro.parquet"
+        if not path.is_file():
+            return self._empty(dataset_id), [], ["source_missing"]
+        raw = pd.read_parquet(path)
+        if col not in raw.columns:
+            return self._empty(dataset_id), [path], ["no_rows"]
+        sub = raw[["trade_date", col]].dropna(subset=[col])
+        frame = self._date_filter(sub, request)
+        issues = ["no_rows"] if frame.empty else []
+        return frame, [path], issues
+
+    def _us_spy_daily_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        return self._us_macro_col("us_spy_daily_pit", "SPY", request)
+
+    def _cboe_vix_daily_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        return self._us_macro_col("cboe_vix_daily_pit", "VIX", request)
+
+    def _index_rebalance_announcements_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        from short_alpha_admission.etf.overnight_c2_data import engine8_events_path, load_index_rebalance_events_from_root
+
+        path = engine8_events_path(self.data_root)
+        ev = load_index_rebalance_events_from_root(self.data_root, start=request.start, end=request.end)
+        if ev.empty:
+            return self._empty("index_rebalance_announcements_pit"), ([path] if path.is_file() else []), []
+        frame = self._date_filter(ev, request)
+        return frame, ([path] if path.is_file() else []), []

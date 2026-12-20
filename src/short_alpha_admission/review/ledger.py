@@ -111,4 +111,51 @@ class TrialLedger:
         return {fam: len(keys) for fam, keys in seen.items()}
 
 
-__all__ = ["TrialLedger"]
+
+
+def record_evaluation_trials(
+    ledger_path: str | Path,
+    *,
+    experiment_family: str,
+    period_board: Any,
+    config_hashes: dict[str, str] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> tuple[bool, dict[str, int]]:
+    """Append lockbox trial outcomes from a period_board into TrialLedger and verify chain.
+
+    Returns ``(chain_valid, family_counts)``.
+    """
+    ledger = TrialLedger(ledger_path)
+    if not ledger.verify_chain():
+        return False, ledger.count_by_family()
+    hashes = config_hashes or {}
+    if period_board is not None and not getattr(period_board, "empty", True):
+        if "strategy_id" in period_board.columns:
+            lockbox = (
+                period_board[period_board["period_label"].eq("lockbox")]
+                if "period_label" in period_board.columns
+                else period_board
+            )
+            source_df = lockbox if not lockbox.empty else period_board
+            for sid, grp in source_df.groupby("strategy_id", sort=True):
+                sid_str = str(sid)
+                sharpe_val = None
+                if "sharpe" in grp.columns:
+                    raw_val = grp["sharpe"].iloc[0]
+                    if raw_val == raw_val:  # not NaN
+                        sharpe_val = float(raw_val)
+                cfg_hash = hashes.get(sid_str)
+                if not cfg_hash:
+                    ver = str(grp["strategy_version"].iloc[0]) if "strategy_version" in grp.columns else "v0"
+                    cfg_hash = hashlib.sha256(f"{experiment_family}:{sid_str}:{ver}".encode("utf-8")).hexdigest()[:16]
+                ledger.append(
+                    experiment_family=experiment_family,
+                    strategy_id=sid_str,
+                    config_hash=cfg_hash,
+                    lockbox_sharpe=sharpe_val,
+                    metadata=metadata,
+                )
+    return ledger.verify_chain(), ledger.count_by_family()
+
+
+__all__ = ["TrialLedger", "record_evaluation_trials"]
