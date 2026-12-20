@@ -1,0 +1,93 @@
+"""Record verified quiet days from the CSI issuer's dated public notice index.
+
+The list is not a constituent file. A rebalance notice requires the normal
+dated event import and its own publication evidence before orders are allowed.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import time
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+from short_alpha_admission.infrastructure.files import atomic_write_text
+from short_alpha_admission.refresh.receipts import append_receipt, receipt_file_lock, receipt_for
+
+URL = "https://www.csindex.com.cn/csindex-home/announcement/queryAnnouncementByVo"
+DATASET = "index_rebalance_announcements_pit"
+
+
+def _fetch() -> bytes:
+    query = {"lang": "cn", "classlist": [], "indexlist": [], "related_topics": [], "typelist": [],
+             "page": {"desc": "", "key": "", "page": 1, "rows": 50}}
+    request = Request(URL, data=json.dumps(query).encode(), headers={
+        "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SAA-Paper/1.0)",
+    })
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=20) as response:
+                return response.read()
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+    raise RuntimeError("CSI notice request failed")
+
+
+def _quiet_day(raw: bytes, day: str) -> bool:
+    payload = json.loads(raw)
+    rows = payload["data"]
+    if (payload.get("success") is not True or str(payload.get("code")) != "200"
+            or payload.get("currentPage") != 1 or not rows
+            or len(rows) != min(payload["total"], payload["pageSize"])):
+        raise ValueError("Incomplete CSI notice page")
+    dates = [date.fromisoformat(row["publishDate"]) for row in rows]
+    if dates != sorted(dates, reverse=True) or dates[-1] >= date.fromisoformat(day):
+        raise ValueError("CSI notice page does not cover the requested session")
+    for row in rows:
+        if not row.get("id") or not row.get("title") or not row.get("noticeType"):
+            raise ValueError("Malformed CSI notice")
+        if row["publishDate"] != day:
+            continue
+        title = row["title"]
+        relevant = any(key in title for key in ("沪深300", "中证1000", "000300", "000852"))
+        if (relevant or (row["theme"] == "指数调样" and "定期调整" in title)
+                or ("样本" in title and "调整" in title and "等指数" in title)):
+            return False
+    return True
+
+
+def check_index_notices(root: Path, day: str) -> str:
+    """Never attest an event file using the absence of an announcement."""
+    ledger = root / "source_publish_times.json"
+    with receipt_file_lock(ledger):
+        receipts = json.loads(ledger.read_text()) if ledger.exists() else {}
+        existing = receipt_for(receipts, DATASET, day)
+    if existing and existing.get("status") == "PASS":
+        return "RECEIPT_EXISTS"
+    now = datetime.now(timezone.utc)
+    local = now.astimezone(ZoneInfo("Asia/Shanghai"))
+    if day > local.date().isoformat() or (day == local.date().isoformat() and local.hour < 20):
+        raise ValueError("CSI checks require a completed after-close session")
+    raw = _fetch()
+    digest = hashlib.sha256(raw).hexdigest()
+    evidence = root / "orthogonal" / "notices" / day / f"{digest}.json"
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(evidence, raw.decode("utf-8"))
+    if not _quiet_day(raw, day):
+        return "ANNOUNCEMENT_REQUIRES_IMPORT"
+    receipt = {
+        "trade_date": day, "published_at": now.isoformat(), "source_id": URL,
+        "status": "PASS", "row_count": 0, "symbol_count": 0, "attempt_id": digest,
+        "artifact_sha256": digest, "published_artifacts": [str(evidence.relative_to(root))],
+    }
+    with receipt_file_lock(ledger):
+        receipts = json.loads(ledger.read_text()) if ledger.exists() else {}
+        existing = receipt_for(receipts, DATASET, day)
+        if existing and existing.get("status") == "PASS":
+            return "RECEIPT_EXISTS"
+        atomic_write_text(ledger, json.dumps(append_receipt(receipts, DATASET, receipt), ensure_ascii=False))
+    return "CHECKED_NO_EVENTS"

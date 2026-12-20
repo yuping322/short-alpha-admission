@@ -316,7 +316,7 @@ def build_csi500_micro_brar_gate_30d(
     weighting_mode: str = "sqrt_circ_mv",
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build strictly causal CSI 500 Microstructure + BR-AR + Landmine Pre-Gate signals."""
-    codes, history = universe_codes(data_provider, "universe_csi500_pit", start, end)
+    codes, history = universe_codes(data_provider, "csi500", start, end)
     if not codes:
         return pd.DataFrame(), pd.DataFrame()
 

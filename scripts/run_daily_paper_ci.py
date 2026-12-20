@@ -31,7 +31,7 @@ from short_alpha_admission.contracts.fpe_context import export_strategy_runtime_
 from short_alpha_admission.config.runtime import config_sha256
 from short_alpha_admission.etf.evidence import PNL as ETF_PNL_FILE
 from short_alpha_admission.etf.research import run_research as run_etf_research
-from short_alpha_admission.etf.overnight_c2_data import refresh_orthogonal_inputs
+from short_alpha_admission.etf.overnight_c2_data import check_engine8_day, refresh_orthogonal_inputs
 from short_alpha_admission.etf.sources import acquire as acquire_etf_sources
 from short_alpha_admission.infrastructure.files import atomic_write_parquet
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
@@ -1614,8 +1614,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if ortho_status.get("c2_status") != "NOT_USED" or ortho_status.get("engine8_status") != "NOT_USED":
             print(json.dumps({"stage": "orthogonal_inputs", **ortho_status}, ensure_ascii=False))
-            if ortho_status.get("engine8_status") == "EMPTY_NO_EVENTS_FILE":
-                print("::warning::Engine 8 缺少有效指数调整事件文件，无法生成该策略的订单。")
+            if ortho_status.get("engine8_status") not in {"NOT_USED", "CHECKED_NO_EVENTS", "RECEIPT_EXISTS"}:
+                print("::warning::Engine 8 公告数据待核验，须通过当日数据凭证检查。")
             _write_step_summary(
                 f"正交数据 · C2 `{ortho_status['c2_status']}` · Engine 8 `{ortho_status['engine8_status']}`\n\n"
             )
@@ -1650,6 +1650,8 @@ def main(argv: list[str] | None = None) -> int:
         def refresh_rehearsal_day(day: str) -> str:
             if args.skip_refresh:
                 return "SKIPPED"
+            if "idx_rebal_semiannual_v1" in roster:
+                print(f"Engine 8 {day} {check_engine8_day(app.paths.data_root, day)}")
             gap_refresh = run_refresh(date=day, profile_ids=[args.profile], app=app)
             gap_status = str(gap_refresh.get("status", "UNKNOWN"))
             print(

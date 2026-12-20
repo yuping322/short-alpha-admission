@@ -125,7 +125,8 @@ class _SyntheticPITProvider:
 
     def universe_history(self, pool: str, start: str, end: str | None = None) -> pd.DataFrame:
         del start, end
-        return self._tables[pool].copy()
+        assert pool == "csi500"
+        return self._tables["universe_csi500_pit"].copy()
 
     def known_at(self, datasets: list[str], trade_dates: pd.Series) -> pd.Series:
         del datasets

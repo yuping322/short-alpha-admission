@@ -117,6 +117,9 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                     receipt_status = str(receipt.get("status", "")) if receipt else ""
                     if receipt_date != date or receipt_status not in {"PASS", "WARN"}:
                         status, reason = event_missing_status, "event_source_unconfirmed_or_stale"
+                    elif (dataset_id == "index_rebalance_announcements_pit"
+                          and receipt.get("row_count") == 0 and not frame.empty):
+                        status, reason = "BLOCK", "event_rows_conflict_with_empty_receipt"
                     elif frame.empty:
                         status, reason = "PASS", "event_source_checked_no_rows"
                     else:

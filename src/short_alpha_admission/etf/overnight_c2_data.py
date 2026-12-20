@@ -274,5 +274,20 @@ def refresh_orthogonal_inputs(
         ev = load_index_rebalance_events_from_root(data_root)
         summary["engine8_status"] = f"READY({len(ev)}_rows)" if not ev.empty else "EMPTY_NO_EVENTS_FILE"
         summary["engine8_path"] = str(engine8_events_path(data_root))
+        if refresh:
+            summary["engine8_status"] = check_engine8_day(data_root, trade_date)
 
     return summary
+
+
+def check_engine8_day(data_root: Path, trade_date: str) -> str:
+    from short_alpha_admission.refresh.index_notices import check_index_notices
+
+    events = load_index_rebalance_events_from_root(data_root, end=trade_date)
+    if not events.empty and events["trade_date"].eq(pd.Timestamp(trade_date)).any():
+        return "EVENT_ROWS_REQUIRE_RECEIPT"
+    try:
+        return check_index_notices(data_root, trade_date)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # No receipt on failure. The normal allocated-source preflight stays strict.
+        return f"NOTICE_CHECK_FAILED({type(exc).__name__})"
