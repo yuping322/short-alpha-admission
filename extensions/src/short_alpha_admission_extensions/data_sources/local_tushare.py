@@ -1073,3 +1073,38 @@ class LocalTushareProvider:
         )
         uct = contract_for(dataset_id).unit_contract if dataset_id else ''
         self._records.append(ReadRecord(dataset_id, asdict(request), tuple(str(path) for path in paths), len(frame), date_min, date_max, status, tuple(issues), unit_contract=uct))
+
+    def load_overnight_c2_inputs(
+        self,
+        *,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+        """Load cached ``(etf_closes, spy_close, vix_close)`` for ``etf_us_overnight_panic_c2_v1``."""
+        from short_alpha_admission.etf.overnight_c2_data import load_overnight_c2_inputs_from_root
+
+        closes, _opens, spy, vix = load_overnight_c2_inputs_from_root(self.data_root, start=start, end=end)
+        return closes, spy, vix
+
+    def load_overnight_c2_opens(
+        self,
+        *,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> pd.DataFrame | None:
+        """Load cached ``etf_opens`` for C2 09:25 GapGuard evaluation."""
+        from short_alpha_admission.etf.overnight_c2_data import load_overnight_c2_inputs_from_root
+
+        _closes, opens, _spy, _vix = load_overnight_c2_inputs_from_root(self.data_root, start=start, end=end)
+        return opens
+
+    def load_index_rebalance_events(
+        self,
+        *,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> pd.DataFrame:
+        """Load normalized semi-annual CSI 1000 / CSI 300 rebalance events for ``idx_rebal_semiannual_v1``."""
+        from short_alpha_admission.etf.overnight_c2_data import load_index_rebalance_events_from_root
+
+        return load_index_rebalance_events_from_root(self.data_root, start=start, end=end)

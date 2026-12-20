@@ -217,6 +217,20 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
         return allocated + observed
     if profile_id == "forward_paper_daily_v9":
         return deepcopy(_FORMAL_STRATEGIES)
+    if profile_id == "live_ortho_hybrid_v0143":
+        return [
+            # v0.1.43 Orthogonal Hybrid (6 active engines, 90% deployed + 10% cash: 70% v0.1.42 core+E8 + 20% C2 ETF).
+            # Medium-term verified (strict-causal ZZ800 + 7Y/9Y real bear regimes):
+            # - Adding Engine 8 (10%) + C2_GapGuard (20%) onto v0.1.42 slim4 lifts 14M SR +0.923 -> +1.394,
+            #   cuts MDD -9.89% -> -6.67%, lifts 2026-05..12 OOS SR +0.747 -> +1.078, Bootstrap P(SR>42)=98.2%
+            #   (99.2% even with 0% bond park).
+            {"strategy_id": "zz1800_div_lowto_capwt_30d_v1", "version": "v1", "allocation": 0.25, "enabled": True, "family_id": "lowfreq_capwt_core"},
+            {"strategy_id": "etf_us_overnight_panic_c2_v1", "version": "v1", "allocation": 0.20, "enabled": True, "family_id": "etf_us_overnight_panic_c2"},
+            {"strategy_id": "csi300_low_beta_buf_v1", "version": "v1", "allocation": 0.15, "enabled": True, "family_id": "csi300_low_beta_buf"},
+            {"strategy_id": "l3a_div_roe_trend_buf_v1", "version": "v1", "allocation": 0.15, "enabled": True, "family_id": "l3a_div_roe_trend"},
+            {"strategy_id": "idx_rebal_semiannual_v1", "version": "v1", "allocation": 0.10, "enabled": True, "family_id": "idx_rebal_semiannual"},
+            {"strategy_id": "sniper_panic_pcr_breadth_v1", "version": "v1", "allocation": 0.05, "enabled": True, "family_id": "sniper_panic_event"},
+        ]
     if profile_id == "live_pure_equity_v0142":
         return [
             # Active 4-engine routine-ready pure-equity core (v0.1.42-slim4, 90% stock + 10% cash, 100% card-cap compliant):
@@ -707,7 +721,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "run_id": profile_id,
         "start": (
             "2024-03-01"
-            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", _JQ_COMPLEMENT_PROFILE}
+            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", _JQ_COMPLEMENT_PROFILE}
             else "2021-01-01"
         ),
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
@@ -733,7 +747,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
         execution["block_star_board"] = False
-    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143"} or qcf_admission:
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143"} or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
@@ -746,7 +760,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             one_way_costs=[0.002, 0.0025], primary_scenario="next_vwap_20bp_2pct",
             stop_loss_pct=0.0, trailing_stop_pct=0.0,
         )
-    if profile_id in {"live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0142", "live_pure_equity_v0143"}:
+    if profile_id in {"live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143"}:
         execution["min_commission_cny"] = 5.0
         portfolio_block: dict[str, Any] = {
             "capital_base_cny": 1_000_000,
@@ -927,7 +941,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143",
             "v3_plus_csi300_research",
             _ORTHO4_PROFILE,
             _ORTHO_TRACKS_PROFILE,

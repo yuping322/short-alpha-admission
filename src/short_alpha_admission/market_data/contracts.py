@@ -203,6 +203,34 @@ CONTRACTS: dict[str, DatasetContract] = {
         "is_st_pit=boolean PIT ST flag from namechange history",
         "PASS",
     ),
+    "etf_daily": DatasetContract(
+        "etf_daily", "market_data/1.0", ("trade_date",),
+        ("trade_date",),
+        "T_AFTER_CLOSE_POLICY",
+        "close/open=CNY ETF price per share for orthogonal ETF sleeves",
+        "PASS",
+    ),
+    "us_spy_daily_pit": DatasetContract(
+        "us_spy_daily_pit", "market_data/1.0", ("trade_date",),
+        ("trade_date", "SPY"),
+        "T_AFTER_CLOSE_POLICY",
+        "SPY=USD prior-day US close strictly before A-share open",
+        "PASS",
+    ),
+    "cboe_vix_daily_pit": DatasetContract(
+        "cboe_vix_daily_pit", "market_data/1.0", ("trade_date",),
+        ("trade_date", "VIX"),
+        "T_AFTER_CLOSE_POLICY",
+        "VIX=CBOE VIX prior-day US close strictly before A-share open",
+        "PASS",
+    ),
+    "index_rebalance_announcements_pit": DatasetContract(
+        "index_rebalance_announcements_pit", "market_data/1.0", ("trade_date", "index_code", "stock_code"),
+        ("trade_date", "index_code", "stock_code"),
+        "T_AFTER_CLOSE_POLICY",
+        "CSI 1000 / CSI 300 semi-annual rebalance announcement PIT events",
+        "PASS",
+    ),
 }
 
 

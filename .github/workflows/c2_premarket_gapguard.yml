@@ -1,0 +1,55 @@
+name: C2 Pre-Market 09:26 GapGuard Check (v0.1.41-B & v0.1.43)
+
+on:
+  schedule:
+    # Shanghai weekdays 09:26 CST (01:26 UTC), right after A-share 09:25 call auction open.
+    - cron: '26 1 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      trade_date:
+        description: 'Optional A-share trade date (YYYY-MM-DD; defaults to Asia/Shanghai today)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c2-premarket-gapguard
+  cancel-in-progress: false
+
+jobs:
+  c2-gapguard:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install lightweight dependencies
+        run: |
+          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14'
+          python -m pip install --no-deps -e . -e ./extensions
+
+      - name: Run C2 09:25 GapGuard & MA60 Bond-Park Check
+        env:
+          REQ_DATE: ${{ inputs.trade_date }}
+        run: |
+          extra=()
+          if [[ -n "$REQ_DATE" ]]; then extra+=(--date "$REQ_DATE"); fi
+          python scripts/run_c2_premarket_gapguard.py \
+            "${extra[@]}" \
+            --output-json var/c2_premarket/c2_decision.json \
+            --output-md var/c2_premarket/c2_decision.md
+
+      - name: Upload C2 Pre-Market Decision Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: c2-premarket-gapguard-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: error
+          path: var/c2_premarket/

@@ -1,0 +1,161 @@
+name: Daily Paper Simulation (v0.1.43 ortho hybrid)
+
+on:
+  schedule:
+    # Shanghai weekdays 20:59, 21:55 and 22:37, staggered from 38/39/40/41-B/42.
+    - cron: '59 12 * * 1-5'
+    - cron: '55 13 * * 1-5'
+    - cron: '37 14 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      initialize:
+        description: 'First run only, initialize the 1M CNY v0.1.43 orthogonal hybrid rehearsal'
+        type: boolean
+        default: false
+      trade_date:
+        description: 'Optional historical open date (YYYY-MM-DD)'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-paper-v0143
+  cancel-in-progress: false
+
+jobs:
+  daily-paper-v0143:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DEFAULT_BOOK: live_ortho_hybrid_v0143
+      BOOK: live_ortho_hybrid_v0143
+      PROFILE: live_ortho_hybrid_v0143
+      LEDGER_TAG: paper-state-v0143
+      LEDGER_ASSET: saa_paper_state_v0143.tar.gz
+      SAA_PROJECT_ROOT: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Restore the isolated v0.1.43 ledger
+        id: ledger
+        uses: actions/cache/restore@v5
+        with:
+          path: var/short_alpha_review/paper/live_ortho_hybrid_v0143
+          key: saa-paper-state-v0143-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: saa-paper-state-v0143-
+
+      - name: Verify ledger or explicitly initialize once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INITIALIZE: ${{ inputs.initialize }}
+        run: |
+          if [[ "$INITIALIZE" == true ]]; then
+            tag=$(git ls-remote --tags origin "refs/tags/$LEDGER_TAG")
+            if [[ -n "$tag" || -e "var/short_alpha_review/paper/$BOOK" ]]; then
+              echo "::error::The v0.1.43 ledger already exists. Rerun without initialize."
+              exit 1
+            fi
+          else
+            bash .github/scripts/paper_ledger.sh restore
+          fi
+
+      - name: Check provisional after-close date
+        id: probe
+        env:
+          REQUESTED: ${{ inputs.trade_date }}
+        run: |
+          export TZ=Asia/Shanghai
+          latest=$(date +%F)
+          if [ "$(date +%H)" -lt 20 ]; then latest=$(date -d yesterday +%F); fi
+          if [[ -n "$REQUESTED" ]]; then
+            [[ "$REQUESTED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$REQUESTED" < "$(date -d "$latest +1 day" +%F)" ]]
+            [[ "$(date -d "$REQUESTED" +%F)" == "$REQUESTED" ]]
+          else
+            while [ "$(date -d "$latest" +%u)" -gt 5 ]; do latest=$(date -d "$latest -1 day" +%F); done
+          fi
+          echo "date=${REQUESTED:-$latest}" >> "$GITHUB_OUTPUT"
+          bash .github/scripts/paper_ledger.sh check "${REQUESTED:-$latest}"
+
+      - uses: actions/setup-python@v6
+        if: steps.probe.outputs.skip != 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Install public paper dependencies
+        if: steps.probe.outputs.skip != 'true'
+        run: |
+          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
+          python -m pip install --no-deps -e . -e ./extensions
+
+      - name: Restore market data, warm-starting from 42, 41-B, 39 or 38 only on a miss
+        if: steps.probe.outputs.skip != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: data
+          key: saa-data-v0143-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            saa-data-v0143-
+            saa-data-v0142-
+            saa-data-v0141-b-
+            saa-data-v0139-
+            saa-data-v1-
+
+      - name: Resolve the SSE settlement date and verify publication
+        id: settle
+        if: steps.probe.outputs.skip != 'true'
+        env:
+          REQUESTED: ${{ steps.probe.outputs.date }}
+          EXPLICIT: ${{ inputs.trade_date != '' }}
+        run: |
+          extra=()
+          if [[ "$EXPLICIT" == true ]]; then extra+=(--explicit); fi
+          python .github/scripts/resolve_paper_settle_date.py --requested "$REQUESTED" "${extra[@]}"
+          day=$(sed -n 's/^date=//p' "$GITHUB_OUTPUT")
+          bash .github/scripts/paper_ledger.sh check "$day"
+
+      - name: Refresh data (incl. C2/Engine8 orthogonal inputs) and settle v0.1.43
+        id: paper
+        if: steps.settle.outputs.skip == 'false'
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          DAY: ${{ steps.settle.outputs.date }}
+        run: |
+          python scripts/run_daily_paper_ci.py --profile "$PROFILE" --book "$BOOK" --date "$DAY" --skip-etf
+          if [[ -s "var/short_alpha_review/paper/$BOOK/holidays/$DAY.done" ]]; then
+            echo "holiday=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save resumable market data separately
+        if: always() && (steps.paper.outcome == 'success' || steps.paper.outcome == 'failure') && steps.paper.outputs.holiday != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: data
+          key: saa-data-v0143-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload daily report and session evidence
+        if: steps.paper.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: daily-paper-v0143-report-${{ steps.settle.outputs.date }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            var/daily_reports/
+            var/short_alpha_review/paper/live_ortho_hybrid_v0143/state.json
+            var/short_alpha_review/paper/live_ortho_hybrid_v0143/sessions/trade_date=${{ steps.settle.outputs.date }}/
+
+      - name: Back up published rehearsal to GitHub Release
+        if: steps.paper.outcome == 'success' && steps.paper.outputs.holiday != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/paper_ledger.sh backup "${{ steps.settle.outputs.date }}"
+
+      - name: Save published ledger cache
+        if: steps.paper.outcome == 'success' && steps.paper.outputs.holiday != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: var/short_alpha_review/paper/live_ortho_hybrid_v0143
+          key: saa-paper-state-v0143-${{ github.run_id }}-${{ github.run_attempt }}

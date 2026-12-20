@@ -116,7 +116,11 @@ def _prepare_panel(
     if "pct_change" in panel.columns and pd.to_numeric(panel["pct_change"], errors="coerce").notna().any():
         panel["_ret1"] = pd.to_numeric(panel["pct_change"], errors="coerce") / 100.0
     else:
-        adj = pd.to_numeric(panel.get("adj_factor", 1.0), errors="coerce").fillna(1.0)
+        adj = (
+        pd.to_numeric(panel["adj_factor"], errors="coerce").fillna(1.0)
+        if "adj_factor" in panel.columns
+        else pd.Series(1.0, index=panel.index, dtype=float)
+    )
         close = pd.to_numeric(panel["close"], errors="coerce") * adj
         panel["_ret1"] = close.groupby(panel["stock_code"]).pct_change(fill_method=None)
 

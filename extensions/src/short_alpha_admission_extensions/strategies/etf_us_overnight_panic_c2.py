@@ -41,6 +41,8 @@ def build_etf_us_overnight_panic_c2(
     if (etf_closes is None or spy_close is None or vix_close is None) and data_provider is not None:
         if hasattr(data_provider, "load_overnight_c2_inputs"):
             etf_closes, spy_close, vix_close = data_provider.load_overnight_c2_inputs(start=start, end=end)
+    if etf_opens is None and data_provider is not None and hasattr(data_provider, "load_overnight_c2_opens"):
+        etf_opens = data_provider.load_overnight_c2_opens(start=start, end=end)
     if etf_closes is None or spy_close is None or vix_close is None or etf_closes.empty:
         return pd.DataFrame(), pd.DataFrame()
 

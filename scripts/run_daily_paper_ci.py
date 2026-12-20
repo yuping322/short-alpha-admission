@@ -31,6 +31,7 @@ from short_alpha_admission.contracts.fpe_context import export_strategy_runtime_
 from short_alpha_admission.config.runtime import config_sha256
 from short_alpha_admission.etf.evidence import PNL as ETF_PNL_FILE
 from short_alpha_admission.etf.research import run_research as run_etf_research
+from short_alpha_admission.etf.overnight_c2_data import refresh_orthogonal_inputs
 from short_alpha_admission.etf.sources import acquire as acquire_etf_sources
 from short_alpha_admission.infrastructure.files import atomic_write_parquet
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
@@ -1603,6 +1604,15 @@ def main(argv: list[str] | None = None) -> int:
         etf_targets, etf_status, etf_out_dir = refresh_etf_snapshot(
             root=etf_base_dir, trade_date=trade_date, token=token, refresh=not args.skip_refresh,
         )
+    ortho_status = refresh_orthogonal_inputs(
+        app.paths.data_root,
+        roster=roster,
+        trade_date=trade_date,
+        token=os.environ.get("TUSHARE_TOKEN", "").strip() or None,
+        refresh=not args.skip_refresh,
+    )
+    if ortho_status.get("c2_status") != "NOT_USED" or ortho_status.get("engine8_status") != "NOT_USED":
+        print(json.dumps({"stage": "orthogonal_inputs", **ortho_status}, ensure_ascii=False))
     if committed_session.is_dir():
         session_dir = committed_session
         manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
