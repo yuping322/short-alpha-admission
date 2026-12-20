@@ -247,3 +247,33 @@ def test_source_health_passes_for_c2_and_engine8_on_regular_trade_date(tmp_path:
     assert len(ortho_snaps) == 4
     for name, snap in ortho_snaps.items():
         assert snap.status != "BLOCK", f"snapshot_sources unexpectedly blocked {name}: {snap.issues}"
+
+
+def test_c2_missing_data_cannot_report_calm():
+    dates = pd.bdate_range("2026-02-01", periods=65)
+    series = pd.Series(100.0, index=dates)
+    result = evaluate_c2_premarket(
+        trade_date=str((dates[-1] + pd.Timedelta(days=1)).date()),
+        spy_series=series, vix_series=series.iloc[:-1], bond_511260_close=series,
+    )
+    assert result["action"] == "DATA_UNAVAILABLE"
+    assert result["target_etf"] is None
+
+
+def test_c2_manual_replay_filters_subsequent_prices_and_skips_live_quote(tmp_path, monkeypatch):
+    import json
+    import run_c2_premarket_gapguard as c2
+
+    dates = pd.bdate_range("2025-01-01", periods=70)
+    day = dates[-3].date().isoformat()
+    frame = pd.DataFrame({"trade_date": dates, "open": 100.0, "close": 100.0})
+    frame.loc[66, "close"] = 95.0
+    frame.loc[67, "open"] = 95.5
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(c2, "_fetch_yahoo_ohlc", lambda *a, **kw: frame)
+    monkeypatch.setattr(c2, "_fetch_realtime_159915_quote", lambda *a: 1 / 0)
+    output = tmp_path / "review.json"
+    assert c2.main(["--date", day, "--output-json", str(output)]) == 0
+    data = json.loads(output.read_text())
+    assert data["review_only"] and data["etf_159915_open"] == 95.5
+    assert data["etf_159915_prev_close"] == 95.0

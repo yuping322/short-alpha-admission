@@ -26,13 +26,14 @@ import pandas as pd
 
 from short_alpha_admission.etf.overnight_c2 import (
     DEFAULT_MAX_OPEN_GAP,
+    DEFAULT_MAX_US_STALE_DAYS,
     DEFAULT_SPY_THRESH,
     DEFAULT_VIX_THRESH,
 )
 from short_alpha_admission.etf.overnight_c2_data import UA, _fetch_yahoo_ohlc
 
 
-def _fetch_realtime_159915_quote() -> dict[str, float] | None:
+def _fetch_realtime_159915_quote(trade_date: str) -> dict[str, Any] | None:
     """Fetch 09:25 auction open & prev_close for 159915.SZ via Tencent qt API (fast, no token)."""
     url = "https://qt.gtimg.cn/q=sz159915"
     try:
@@ -40,13 +41,12 @@ def _fetch_realtime_159915_quote() -> dict[str, float] | None:
         with urllib.request.urlopen(req, timeout=10) as resp:
             raw = resp.read().decode("gbk", errors="ignore")
         parts = raw.split("~")
-        if len(parts) > 6:
+        if len(parts) > 30 and parts[30][:8] == trade_date.replace("-", ""):
             prev_close = float(parts[4])
             open_px = float(parts[5])
             last_px = float(parts[3])
-            if prev_close > 0 and (open_px > 0 or last_px > 0):
-                px = open_px if open_px > 0 else last_px
-                return {"prev_close": prev_close, "open": px, "last": last_px, "source": "tencent_qt"}
+            if prev_close > 0 and open_px > 0:
+                return {"prev_close": prev_close, "open": open_px, "last": last_px, "source": "tencent_qt"}
     except Exception:
         return None
     return None
@@ -95,7 +95,12 @@ def evaluate_c2_premarket(
     if etf_159915_open is not None and etf_159915_prev_close is not None and etf_159915_prev_close > 0:
         open_gap = float(etf_159915_open / etf_159915_prev_close - 1.0)
 
-    if not panic_triggered:
+    if (spy_prev.empty or vix_prev.empty or spy_prev.index[-1] != vix_prev.index[-1]
+            or (ts - spy_prev.index[-1]).days > DEFAULT_MAX_US_STALE_DAYS or ma60 is None):
+        action = "DATA_UNAVAILABLE"
+        target_etf = None
+        reason = "Missing, stale or misaligned C2 data. No decision."
+    elif not panic_triggered:
         action = park_action
         target_etf = park_etf
         reason = "US overnight calm (no panic trigger); hold Trend-Gated MA60 bond park."
@@ -152,17 +157,31 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     trade_date = args.date.strip() or datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d")
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    if datetime.strptime(trade_date, "%Y-%m-%d").date().isoformat() != trade_date or trade_date > now.date().isoformat():
+        parser.error("Expected a non-future trade date in YYYY-MM-DD")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        from run_daily_paper_ci import UNKNOWN_CALENDAR, check_a_share_trading_day
+
+        is_open, reason = check_a_share_trading_day(trade_date, Path("data"))
+        if reason == UNKNOWN_CALENDAR:
+            raise RuntimeError(reason)
+        if not is_open:
+            print(f"Closed SSE session {trade_date}. Skipping C2.")
+            return 0
     lookback_start = (pd.Timestamp(trade_date) - pd.Timedelta(days=140)).strftime("%Y-%m-%d")
 
     spy_df = _fetch_yahoo_ohlc("SPY", lookback_start, trade_date, tz_convert="America/New_York")
     vix_df = _fetch_yahoo_ohlc("^VIX", lookback_start, trade_date, tz_convert="America/New_York")
     b_df = _fetch_yahoo_ohlc("511260.SS", lookback_start, trade_date, tz_convert="Asia/Shanghai")
 
-    rt = _fetch_realtime_159915_quote()
+    rt = _fetch_realtime_159915_quote(trade_date) if trade_date == now.date().isoformat() else None
     open_px = rt["open"] if rt else None
     prev_px = rt["prev_close"] if rt else None
     if open_px is None or prev_px is None:
         e_df = _fetch_yahoo_ohlc("159915.SZ", lookback_start, trade_date, tz_convert="Asia/Shanghai")
+        if not e_df.empty:
+            e_df = e_df.loc[pd.to_datetime(e_df["trade_date"]) <= pd.Timestamp(trade_date)]
         if len(e_df) >= 2:
             last_row = e_df.iloc[-1]
             if str(pd.Timestamp(last_row["trade_date"]).date()) == trade_date:
@@ -177,7 +196,14 @@ def main(argv: list[str] | None = None) -> int:
         etf_159915_open=open_px,
         etf_159915_prev_close=prev_px,
     )
+    res["checked_at"] = now.isoformat()
+    res["review_only"] = trade_date != now.date().isoformat() or (now.hour, now.minute) >= (9, 30)
     md = render_markdown(res)
+    if res["review_only"]:
+        md = "**历史回看或已过盘前窗口，仅供复核。**\n\n" + md
+        print("::warning::C2 historical replay or delayed run. Review only.")
+    if res["action"] in {"DATA_UNAVAILABLE", "PENDING_0925_OPEN"}:
+        print("::error::C2 cannot confirm a decision with available data.")
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
     if args.output_json:
@@ -192,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     if summary_env:
         with open(summary_env, "a", encoding="utf-8") as fh:
             fh.write(md)
-    return 0
+    return 2 if res["action"] in {"DATA_UNAVAILABLE", "PENDING_0925_OPEN"} else 0
 
 
 if __name__ == "__main__":
