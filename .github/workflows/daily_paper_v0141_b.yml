@@ -30,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
+      RUNTIME_TAG: paper-v0141-b-r1
+      RUNTIME_SHA: 9c8c59d40974ddee413a5c912005d55e2cfd9c19
       DEFAULT_BOOK: live_ortho_hybrid_v0141
       BOOK: live_ortho_hybrid_v0141
       PROFILE: live_ortho_hybrid_v0141
@@ -37,7 +39,19 @@ jobs:
       LEDGER_ASSET: saa_paper_state_v0141_b.tar.gz
       SAA_PROJECT_ROOT: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v5
+      - name: Checkout stable runtime
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.RUNTIME_TAG }}
+      - name: Verify stable runtime
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$RUNTIME_SHA" ]]; then
+            echo "::error::$RUNTIME_TAG resolved to $actual, expected $RUNTIME_SHA"
+            exit 1
+          fi
+          echo "Verified $RUNTIME_TAG at $actual"
+          echo "Stable runtime · $RUNTIME_TAG · $actual" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore the isolated v0.1.41-B ledger
         id: ledger
@@ -122,7 +136,8 @@ jobs:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           DAY: ${{ steps.settle.outputs.date }}
         run: |
-          python scripts/run_daily_paper_ci.py --profile "$PROFILE" --book "$BOOK" --date "$DAY" --skip-etf
+          # Record the code that actually ran in the session manifest.
+          GITHUB_SHA="$(git rev-parse HEAD)" python scripts/run_daily_paper_ci.py --profile "$PROFILE" --book "$BOOK" --date "$DAY" --skip-etf
           if [[ -s "var/short_alpha_review/paper/$BOOK/holidays/$DAY.done" ]]; then
             echo "holiday=true" >> "$GITHUB_OUTPUT"
           fi

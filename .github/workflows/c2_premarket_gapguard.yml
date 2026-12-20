@@ -23,8 +23,23 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RUNTIME_TAG: paper-c2-r1
+      RUNTIME_SHA: 9c8c59d40974ddee413a5c912005d55e2cfd9c19
     steps:
-      - uses: actions/checkout@v5
+      - name: Checkout stable runtime
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.RUNTIME_TAG }}
+      - name: Verify stable runtime
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$RUNTIME_SHA" ]]; then
+            echo "::error::$RUNTIME_TAG resolved to $actual, expected $RUNTIME_SHA"
+            exit 1
+          fi
+          echo "Verified $RUNTIME_TAG at $actual"
+          echo "Stable runtime · $RUNTIME_TAG · $actual" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-python@v6
         with:

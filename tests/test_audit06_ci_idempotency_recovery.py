@@ -274,8 +274,7 @@ def test_a06_03_v0139_workflow_uses_real_ledger_files_not_book_json() -> None:
     assert "resolve_paper_settle_date.py" in wf
     assert "cron: '11 14 * * 1-5'" in wf
     assert "paper-state-v0139" in wf
-    # Temporary: run recovery fixes from main until v0.1.39.1 is cut.
-    assert "default: 'main'" in wf
+    assert "RUNTIME_TAG: paper-v0139-r" in wf
 
     wf38 = (PROJECT_ROOT / ".github" / "workflows" / "daily_paper.yml").read_text(encoding="utf-8")
     assert "Provisional after-close settle date" in wf38
@@ -285,8 +284,7 @@ def test_a06_03_v0139_workflow_uses_real_ledger_files_not_book_json() -> None:
     assert "cron: '5 14 * * 1-5'" in wf38
     assert "SAA_ALLOW_STABLE_REHEARSAL_BOOK" in wf38
     assert "paper-state-v0138" in wf38
-    # Schedule must track main tip so settle/gap fixes stay active without waiting for a new tag.
-    assert "github.sha" in wf38
+    assert "RUNTIME_TAG: paper-v0138-r" in wf38
 
 
 def test_a06_03b_workflow_settle_resolver_clamps_holidays_and_before_close(tmp_path: Path) -> None:
