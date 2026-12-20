@@ -1,0 +1,91 @@
+"""Read-only morning check, independent of individual paper jobs and their caches."""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from zoneinfo import ZoneInfo
+
+import yaml
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+
+
+def ledger_inventory():
+    for path in sorted(WORKFLOWS.glob("daily_paper*.yml")):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job in doc["jobs"].values():
+            env = job.get("env", {})
+            if "LEDGER_TAG" in env:
+                yield path.name, env["DEFAULT_BOOK"], env["LEDGER_TAG"], env["LEDGER_ASSET"]
+
+
+def previous_session(calendar, today: date) -> date:
+    flags = {}
+    for row in calendar:
+        day = datetime.strptime(str(row["cal_date"]), "%Y%m%d").date()
+        flag = str(row["is_open"])
+        if flag not in {"0", "1"} or flags.setdefault(day, flag) != flag:
+            raise ValueError(f"Invalid SSE calendar for {day}")
+    day = today - timedelta(days=1)
+    while flags.get(day) == "0":
+        day -= timedelta(days=1)
+    if flags.get(day) != "1":
+        raise ValueError(f"Incomplete SSE calendar at {day}")
+    return day
+
+
+def check_asset(release, name: str, expected: date, today: date) -> str:
+    assets = [a for a in release["assets"] if a["name"] == name]
+    if len(assets) != 1 or release["draft"]:
+        raise ValueError("missing published backup")
+    asset = assets[0]
+    if (asset["state"] != "uploaded" or asset["size"] <= 0
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", asset.get("digest") or "")):
+        raise ValueError("invalid backup metadata")
+    day = date.fromisoformat(asset.get("label") or "")
+    if not expected <= day <= today:
+        raise ValueError(f"backup through {day}, expected {expected}")
+    return day.isoformat()
+
+
+def github(path):
+    return json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"], timeout=45, text=True,
+    ))
+
+
+def main():
+    import tushare
+
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    cal = tushare.pro_api(os.environ["TUSHARE_TOKEN"], timeout=45).trade_cal(
+        exchange="SSE", start_date=(today - timedelta(days=35)).strftime("%Y%m%d"),
+        end_date=(today - timedelta(days=1)).strftime("%Y%m%d"), fields="cal_date,is_open",
+    )
+    expected = previous_session(cal.to_dict("records"), today)
+    enabled = {w["path"] for w in github("actions/workflows?per_page=100")["workflows"] if w["state"] == "active"}
+    lines = [f"## 模拟账本检查 · 上一交易日 {expected}", "", "| 账本 | Release | 结算日或异常 |", "|---|---|---|"]
+    failed = False
+    for filename, book, tag, asset in ledger_inventory():
+        try:
+            if f".github/workflows/{filename}" not in enabled:
+                raise ValueError("workflow disabled or missing")
+            status = check_asset(github(f"releases/tags/{tag}"), asset, expected, today)
+        except (ValueError, KeyError, subprocess.SubprocessError) as exc:
+            status = str(exc)
+            failed = True
+            print(f"::error::{book} {status}")
+        lines.append(f"| `{book}` | `{tag}` | {status} |")
+    summary = "\n".join(lines) + "\n"
+    print(summary)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary, encoding="utf-8")
+    return int(failed or len(lines) == 4)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

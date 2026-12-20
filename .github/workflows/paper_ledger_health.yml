@@ -1,0 +1,30 @@
+name: Paper ledger freshness
+
+on:
+  schedule:
+    # Shanghai Tue-Sat 10:43, after the previous evening's fallback runs.
+    - cron: '43 2 * * 2-6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'tushare>=1.4' 'six>=1.16' 'pyyaml>=6'
+      - name: Check the previous SSE session against all scheduled ledgers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: python scripts/check_paper_ledgers.py
