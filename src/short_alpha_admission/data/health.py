@@ -175,6 +175,11 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
                     reason = "current_trade_date_present" if status == "PASS" else "source_stale"
                     if status == "PASS" and (refresh_health := _raw_refresh_health(provider, dataset_id, date)):
                         status, reason = refresh_health
+                req_cols = item.get("required_columns") or []
+                if status == "PASS" and req_cols:
+                    col_check = validate_required_columns(frame, list(req_cols))
+                    if col_check is not None:
+                        status, reason = col_check
                 if is_optional and status == "BLOCK":
                     status = "WARN"
                     reason = f"optional_source_unavailable:{reason}"
@@ -223,4 +228,77 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
     return pd.DataFrame(rows)
 
 
-__all__ = ["source_health"]
+
+
+def validate_required_columns(
+    frame: pd.DataFrame,
+    required_columns: list[str] | tuple[str, ...],
+    *,
+    min_non_null_rate: float = 0.80,
+) -> tuple[str, str] | None:
+    """Block silent column drops, excessive NaNs, or all-zero numeric fallbacks."""
+    if not required_columns:
+        return None
+    if frame is None or frame.empty:
+        return "BLOCK", f"required_column_empty_frame:{required_columns[0]}"
+    for col in required_columns:
+        if col not in frame.columns:
+            return "BLOCK", f"required_column_missing:{col}"
+        series = frame[col]
+        non_null_rate = float(series.notna().mean())
+        if non_null_rate < min_non_null_rate:
+            return "BLOCK", f"required_column_null_rate_high:{col}:{non_null_rate:.3f}"
+        numeric = pd.to_numeric(series, errors="coerce").dropna()
+        if not numeric.empty and bool((numeric == 0.0).all()):
+            return "BLOCK", f"required_column_all_zero:{col}"
+    return None
+
+
+def scan_unadjusted_price_jumps(
+    prices: pd.DataFrame,
+    *,
+    max_abs_jump: float = 0.25,
+) -> pd.DataFrame:
+    """Detect missing adj_factor or unexplained single-day jumps indicative of unadjusted feeds."""
+    cols = ["stock_code", "trade_date", "jump_return", "issue"]
+    if prices is None or prices.empty or not {"stock_code", "trade_date", "close"}.issubset(prices.columns):
+        return pd.DataFrame(columns=cols)
+    df = prices.copy()
+    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+    df = df.dropna(subset=["trade_date"]).sort_values(["stock_code", "trade_date"])
+    issues: list[dict[str, object]] = []
+    if "adj_factor" in df.columns and df["adj_factor"].isna().all():
+        issues.append(
+            {
+                "stock_code": "__all__",
+                "trade_date": str(df["trade_date"].max().date()),
+                "jump_return": float("nan"),
+                "issue": "adj_factor_all_nan",
+            }
+        )
+    for code, grp in df.groupby("stock_code", sort=False):
+        code_str = str(code)
+        # Skip STAR (688) and BSE (8/4/920) 20%-30% limit boards for the 25% heuristic
+        if code_str.startswith(("688", "8", "4", "920")):
+            continue
+        close = pd.to_numeric(grp["close"], errors="coerce")
+        if "adj_factor" in grp.columns and grp["adj_factor"].notna().any():
+            adj = pd.to_numeric(grp["adj_factor"], errors="coerce").ffill()
+            eff_px = close * adj
+        else:
+            eff_px = close
+        ret = eff_px.pct_change()
+        flagged = grp.loc[ret.abs() > max_abs_jump]
+        for idx, row in flagged.iterrows():
+            issues.append(
+                {
+                    "stock_code": code_str,
+                    "trade_date": str(pd.Timestamp(row["trade_date"]).date()),
+                    "jump_return": float(ret.loc[idx]),
+                    "issue": "unadjusted_price_jump_detected",
+                }
+            )
+    return pd.DataFrame(issues, columns=cols)
+
+
+__all__ = ["scan_unadjusted_price_jumps", "source_health", "validate_required_columns"]

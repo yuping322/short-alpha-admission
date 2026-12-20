@@ -459,3 +459,45 @@ def _write_html(output_dir: Path, payload: dict[str, Any], coverage: pd.DataFram
     document = f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
 <style>body{{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17242b;background:#f6f8f8;margin:0}}main{{max-width:1440px;margin:auto;padding:24px}}h1{{margin:0 0 8px}}h2{{font-size:18px;margin:28px 0 8px}}.summary{{background:#fff;border:1px solid #d9e2e5;padding:12px;word-spacing:6px}}.table{{overflow:auto;max-height:520px;background:#fff;border:1px solid #d9e2e5}}table{{border-collapse:collapse;width:100%;font-size:12px}}th{{position:sticky;top:0;background:#eef4f5;color:#52656c;text-align:left}}th,td{{padding:7px 9px;border-bottom:1px solid #e8eeee;white-space:nowrap}}tbody tr:hover{{background:#f5fbfb}}.note{{color:#65747b;font-size:12px}}</style><main><h1>{html.escape(title)}</h1><div class="note">只读汇总，不修改任何源 run；小样本状态必须结合 n_days 解读。</div>{summary}{content}</main></html>'''
     (output_dir / "longitudinal_report.html").write_text(document, encoding="utf-8")
+
+
+def classify_alpha_decay(
+    daily: pd.DataFrame,
+    *,
+    return_col: str = "net_excess",
+    watch_days: int = 252,
+    retire_days: int = 504,
+) -> pd.DataFrame:
+    """Classify live/longitudinal alpha decay: ACTIVE / WATCH_DOWNWEIGHT / RETIRE_CANDIDATE."""
+    cols = [
+        "strategy_id",
+        "trailing_12m_return",
+        "trailing_24m_return",
+        "decay_status",
+    ]
+    if daily is None or daily.empty or "strategy_id" not in daily.columns:
+        return pd.DataFrame(columns=cols)
+    frame = daily.copy()
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+    col = return_col if return_col in frame.columns else "net_return"
+    rows: list[dict[str, object]] = []
+    for sid, grp in frame.groupby("strategy_id", dropna=False):
+        grp = grp.sort_values("trade_date")
+        ser = pd.to_numeric(grp[col], errors="coerce").dropna()
+        r12 = float((1.0 + ser.tail(watch_days)).prod() - 1.0) if len(ser) >= watch_days else float("nan")
+        r24 = float((1.0 + ser.tail(retire_days)).prod() - 1.0) if len(ser) >= retire_days else float("nan")
+        if len(ser) >= retire_days and r24 < 0.0 and r12 < 0.0:
+            status = "RETIRE_CANDIDATE"
+        elif len(ser) >= watch_days and r12 < 0.0:
+            status = "WATCH_DOWNWEIGHT"
+        else:
+            status = "ACTIVE"
+        rows.append(
+            {
+                "strategy_id": sid,
+                "trailing_12m_return": r12,
+                "trailing_24m_return": r24,
+                "decay_status": status,
+            }
+        )
+    return pd.DataFrame(rows, columns=cols)

@@ -76,6 +76,7 @@ from .strategies import (
     build_dyn_c2c3_midcore_sqrtcap_30d,
     build_idx_rebal_semiannual,
     build_etf_us_overnight_panic_c2,
+    build_csi500_micro_brar_gate_30d,
     build_alpha_governor_fortress_v8_lite,
     build_alpha_governor_multiasset_3sleeve_v8_lite,
     build_alpha_governor_fortress_v8,
@@ -1333,6 +1334,25 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             "source_quality": "pit_zero_seed_deterministic",
             "known_at_policy": "T_after_close",
             "evaluation_mode": "factor_research",
+        },
+    )
+
+
+    registry["csi500_micro_brar_gate_30d_v1"] = StrategySpec(
+        strategy_id="csi500_micro_brar_gate_30d_v1",
+        version="v1",
+        builder=_adapt(build_csi500_micro_brar_gate_30d),
+        card_path=cards / "csi500_micro_brar_gate_30d_v1.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=30,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "csi500_micro_brar_gate",
+            "track": "track_b_low_freq",
+            "source_quality": "pit_zero_seed_deterministic",
+            "known_at_policy": "T_after_close",
         },
     )
 

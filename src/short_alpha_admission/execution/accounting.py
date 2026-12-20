@@ -236,6 +236,7 @@ def daily_pnl(
     calendar: pd.DataFrame | pd.Series | None = None,
     *,
     netted_rebalance: bool = False,
+    untradable_terminal_haircut: float = 0.0,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build a no-leverage rolling-tranche ledger from actual filled orders.
 
@@ -480,6 +481,19 @@ def daily_pnl(
             else:
                 price_return = _bar_adjusted_return(bar_px, previous_price, adj_cur, last_adj, pct_cur)
             gross_return = -price_return if is_short else price_return
+            terminal_haircut_loss = 0.0
+            is_untradable_terminal = (
+                exit_status.endswith("pending_untradable")
+                and day_index == final_ledger_index
+                and untradable_terminal_haircut > 0.0
+            )
+            if is_untradable_terminal:
+                haircut = min(max(float(untradable_terminal_haircut), 0.0), 1.0)
+                if np.isfinite(gross_return):
+                    gross_return = (1.0 + gross_return) * (1.0 - haircut) - 1.0
+                else:
+                    gross_return = -haircut
+                terminal_haircut_loss = haircut * filled_w
             mtm_start = cum_mult
             if np.isfinite(gross_return):
                 cum_mult = max(0.0, cum_mult * (1.0 + gross_return))
@@ -512,6 +526,7 @@ def daily_pnl(
                     "scenario_id": scenario_id,
                     "capital_base_cny": cap_base,
                     "gross_contribution": gross_contrib,
+                    "terminal_haircut_loss": terminal_haircut_loss,
                     "_mtm_start": mtm_start,
                     "entry_cost": e_cost,
                     "exit_cost": x_cost,

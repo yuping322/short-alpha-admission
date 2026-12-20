@@ -177,3 +177,48 @@ def reconcile_pending(
     if not result.empty:
         result["reconciled_status"] = "BROKEN_PENDING"
     return result
+
+
+def summarize_paper_deviation(
+    deviation_frame: pd.DataFrame,
+    *,
+    max_ann_drift: float = -0.03,
+    max_unexplained_abs: float = 0.02,
+) -> pd.DataFrame:
+    """Aggregate daily paper-vs-model deviation into a gate-ready summary board."""
+    cols = [
+        "strategy_id",
+        "n_sessions",
+        "cum_gap",
+        "ann_drift",
+        "mean_abs_unexplained",
+        "paper_drift_passed",
+        "reason",
+    ]
+    if deviation_frame is None or deviation_frame.empty or "strategy_id" not in deviation_frame.columns:
+        return pd.DataFrame(columns=cols)
+    rows: list[dict[str, object]] = []
+    for sid, grp in deviation_frame.groupby("strategy_id", dropna=False):
+        gaps = pd.to_numeric(grp.get("total_gap"), errors="coerce").dropna()
+        unexp = pd.to_numeric(grp.get("unexplained"), errors="coerce").dropna()
+        n_sess = int(len(gaps))
+        cum_gap = float(gaps.sum()) if n_sess else float("nan")
+        ann_drift = float(gaps.mean() * 252.0) if n_sess else float("nan")
+        mean_abs_unexp = float(unexp.abs().mean()) if not unexp.empty else float("nan")
+        reasons: list[str] = []
+        if n_sess > 0 and np.isfinite(ann_drift) and ann_drift < max_ann_drift:
+            reasons.append("paper_ann_drift_exceeded")
+        if np.isfinite(mean_abs_unexp) and mean_abs_unexp > max_unexplained_abs:
+            reasons.append("paper_unexplained_gap_exceeded")
+        rows.append(
+            {
+                "strategy_id": sid,
+                "n_sessions": n_sess,
+                "cum_gap": cum_gap,
+                "ann_drift": ann_drift,
+                "mean_abs_unexplained": mean_abs_unexp,
+                "paper_drift_passed": len(reasons) == 0,
+                "reason": ";".join(reasons) if reasons else "ok",
+            }
+        )
+    return pd.DataFrame(rows, columns=cols)

@@ -1,0 +1,89 @@
+schema_version: strategy_card/1.1
+strategy_id: csi500_micro_brar_gate_30d_v1
+version: v1
+display_name: 中证500非基本面微观结构×BR-AR交互与双雷区门控（30日缓冲开方市值）
+status: candidate
+hypothesis:
+  economic_logic: 在严格PIT中证500成分股内（剔除ST/科创/北交所及20日均成交额低于3000万元标的），以纯非基本面信号等权合成（1）下跌日主力逢低吸筹（20日）与60日换手变异系数低波动单因子层，以及（2）26日BR-AR人气情绪与低行业涨停拥挤、低特质动量、主力逢低吸筹、低日内CLV波动的四组交叉交互层；经10日因果EMA平滑后，在排名缓冲前实施涨停次数与龙虎榜成交比Top 5%稀疏双雷区前置硬门控，每30个交易日按Top30/Exit90因果缓冲调仓并采用开方流通市值加权（单股<=6%、行业<=20%）。
+  expected_edge: 2018-02至2026-12完整9年真PIT实测（SAA实盘口径：3000万ADV+SqrtCap+行业<=20%+单票<=6%+next_vwap+15bp/5bp印花税）累计+88.25%（年化+7.37%，跑赢中证500年化+6.86%，IR 0.487，Sharpe 0.460，MaxDD -32.90%，剔除最佳年累计+32.08%）；2x成本下仍录得年化+6.06%（IR 0.387）；与SAA现役三核心超额收益日相关仅0.31-0.41，替代csi500_ind_pv_val_20d_v1后组合9年Sharpe由0.461抬升至0.576、回撤由-26.70%收窄至-24.89%。
+  falsification: 若在SAA本地全量PIT数据与next_vwap实盘撮合下连续12-24个月无法跑赢中证500基准，或在FPE联合优化中对现有权益主盘无正夏普/回撤边际贡献，则降级观察或淘汰。
+signal_definition:
+  beta: csi500_sqrtcap_micro_brar
+  alpha: micro_dip_accum_brar_gate
+  selection: 中证500非基本面微观结构+BR-AR交互+双雷区前置门控 Top30/Exit90 缓冲开方市值加权
+  side: long
+  hold_days: 30
+  rebalance: every_30_sessions_buffered
+  overlay_semantics: none
+parameters:
+  hold_days: 30
+  top_n: 30
+  exit_rank: 90
+  adv_min_cny: 30000000
+  ema_span: 10
+  gate_quantile: 0.95
+  include_to_cv: true
+  weighting_mode: sqrt_circ_mv
+  max_single_weight: 0.06
+  max_industry_weight: 0.20
+regime:
+  expected:
+  - bear_defense
+  - neutral_rotation
+  - growth_rebound
+  forbidden:
+  - extreme_microcap_bubble
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: moneyflow
+    known_at: T_after_close
+  - logical_name: lhb_detail_summary
+    known_at: T_after_close
+  - logical_name: universe_csi500_pit
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks: []
+evidence:
+  external_project: factor-evaluation
+  external_evidence_id: saa_9y_v2_clean_verification_2018_2026::V2_CSI500_EMA10_30d_1x
+  experiment_family: csi500_micro_brar_gate
+  final_experiment_id: csi500_micro_brar_gate_30d_v1
+  trial_census_status: populated
+  research_period:
+  - 2025-01-01
+  - 2026-12-18
+  validation_period:
+  - 2018-02-01
+  - 2024-12-31
+  lockbox_period:
+  - 2020-01-02
+  - 2026-12-18
+expected_defects: []
+risk_budget:
+  max_portfolio_weight: 0.25
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: CANDIDATE
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-19 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/csi500_micro_brar_gate_30d.py::build_csi500_micro_brar_gate_30d
+  notes: 经9年真PIT（含2018熊市/2022熊市/2025成长牛）与SAA实盘口径全量审计冻结的中证500纯非基本面微观结构正交引擎；默认零仓位入池供FPE与人工按需配权。

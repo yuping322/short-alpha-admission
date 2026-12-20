@@ -106,3 +106,4 @@ from .alpha_governor_multiasset_3sleeve_v8 import (
     build_three_sleeve_ma60_targets,
     simulate_three_sleeve_ma60,
 )
+from .csi500_micro_brar_gate_30d import build_csi500_micro_brar_gate_30d

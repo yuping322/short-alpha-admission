@@ -37,6 +37,16 @@ def health_check_board(
         for year, part in group.groupby(group["trade_date"].dt.year):
             row = {"strategy_id": sid, "strategy_version": ver, **_rows_for_segment(part, "year", str(year))}
             rows.append(row)
+        crisis_windows = (
+            ("2018_bear", "2018-01-01", "2018-12-31"),
+            ("2022_bear", "2022-01-01", "2022-10-31"),
+            ("2024Q1_microcap_crash", "2024-01-01", "2024-02-29"),
+        )
+        for crisis_name, c_start, c_end in crisis_windows:
+            part = group[(group["trade_date"] >= pd.Timestamp(c_start)) & (group["trade_date"] <= pd.Timestamp(c_end))]
+            if not part.empty:
+                row = {"strategy_id": sid, "strategy_version": ver, **_rows_for_segment(part, "crisis", crisis_name)}
+                rows.append(row)
         if periods is not None:
             labelled = group.copy()
             labelled["period_label"] = labelled["trade_date"].map(periods.label)

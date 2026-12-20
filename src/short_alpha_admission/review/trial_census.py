@@ -38,7 +38,14 @@ def deflated_sharpe_ratio(
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
-def trial_census(cards, signal_frames: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
+def trial_census(
+    cards,
+    signal_frames: dict[str, pd.DataFrame] | None = None,
+    *,
+    ledger=None,
+    pbo_results: dict[str, dict[str, object]] | None = None,
+    fdr_results: pd.DataFrame | None = None,
+) -> pd.DataFrame:
     """Expose the multiple-testing evidence boundary without inventing DSR/PBO values.
 
     The four migrated cards currently declare a missing trial census. The framework
@@ -57,12 +64,31 @@ def trial_census(cards, signal_frames: dict[str, pd.DataFrame] | None = None) ->
         Mapping of strategy_id to its raw signal DataFrame. Used to record
         per-signal census detail.
     """
+    ledger_counts = ledger.count_by_family() if ledger is not None else {}
+    fdr_lookup: dict[str, dict[str, object]] = {}
+    if fdr_results is not None and not fdr_results.empty and "strategy_id" in fdr_results.columns:
+        for _, frow in fdr_results.iterrows():
+            fdr_lookup[str(frow["strategy_id"])] = frow.to_dict()
     rows = []
     detail_frames = []
     for card in cards:
         evidence = card.raw.get("evidence", {})
         status = evidence.get("trial_census_status", "missing")
-        tested = evidence.get("tested_variants")
+        family = evidence.get("experiment_family") or card.strategy_id
+        declared_tested = evidence.get("tested_variants")
+        ledger_tested = ledger_counts.get(str(family))
+        if (
+            isinstance(declared_tested, (int, float))
+            and not isinstance(declared_tested, bool)
+            and math.isfinite(declared_tested)
+        ):
+            tested = max(int(declared_tested), int(ledger_tested or 0))
+        elif ledger_tested is not None and ledger_tested >= 1:
+            tested = int(ledger_tested)
+            if status == "missing":
+                status = "populated"
+        else:
+            tested = declared_tested
         dsr_ready = (
             status in {"populated", "complete"}
             and isinstance(tested, (int, float))
@@ -70,6 +96,12 @@ def trial_census(cards, signal_frames: dict[str, pd.DataFrame] | None = None) ->
             and math.isfinite(tested)
             and tested >= 1
         )
+        pbo_info = (pbo_results or {}).get(card.strategy_id) or (pbo_results or {}).get(str(family))
+        pbo_status = str(pbo_info.get("status", "UNAVAILABLE")) if isinstance(pbo_info, dict) else "UNAVAILABLE"
+        pbo_val = pbo_info.get("pbo", float("nan")) if isinstance(pbo_info, dict) else float("nan")
+        fdr_info = fdr_lookup.get(card.strategy_id)
+        fdr_status = str(fdr_info.get("fdr_status", "UNAVAILABLE")) if isinstance(fdr_info, dict) else "UNAVAILABLE"
+        fdr_q = fdr_info.get("fdr_q", float("nan")) if isinstance(fdr_info, dict) else float("nan")
         rows.append({
             "strategy_id": card.strategy_id,
             "strategy_version": card.version,
@@ -77,10 +109,13 @@ def trial_census(cards, signal_frames: dict[str, pd.DataFrame] | None = None) ->
             "final_experiment_id": evidence.get("final_experiment_id"),
             "trial_census_status": status,
             "tested_variants": tested,
+            "ledger_trials": ledger_tested,
             "selection_count": evidence.get("selection_count"),
             "dsr_status": "READY" if dsr_ready else "UNAVAILABLE",
-            "pbo_status": "UNAVAILABLE",
-            "fdr_status": "UNAVAILABLE",
+            "pbo_status": pbo_status,
+            "pbo": pbo_val,
+            "fdr_status": fdr_status,
+            "fdr_q": fdr_q,
             "reason": (
                 "trial census populated; DSR ready for evaluation"
                 if dsr_ready

@@ -6,7 +6,13 @@ from short_alpha_admission.review.core import metrics
 from short_alpha_admission.review.periods import add_period_label
 
 
-def execution_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> pd.DataFrame:
+def execution_board(
+    executions: pd.DataFrame,
+    daily: pd.DataFrame,
+    periods,
+    *,
+    holdings: pd.DataFrame | None = None,
+) -> pd.DataFrame:
     if executions.empty:
         return pd.DataFrame()
     e = executions.copy()
@@ -31,6 +37,23 @@ def execution_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> p
             "mean_entry_price": float(group["entry_price"].mean()),
             "reject_reasons": ";".join(f"{k}={v}" for k, v in sorted(reject.items())),
         }
+        if holdings is not None and not holdings.empty and "exit_status" in holdings.columns:
+            h = holdings[
+                (holdings.get("strategy_id") == sid)
+                & (holdings.get("strategy_version") == version)
+            ]
+            if "scenario_id" in h.columns:
+                h = h[h["scenario_id"].eq(scenario)]
+            if not h.empty and "tranche_id" in h.columns:
+                tranches = h.drop_duplicates(subset=["tranche_id"])
+                untradable_mask = tranches["exit_status"].astype(str).str.endswith("pending_untradable")
+                total_w = float(pd.to_numeric(tranches["weight"], errors="coerce").fillna(0.0).sum())
+                untradable_w = float(pd.to_numeric(tranches.loc[untradable_mask, "weight"], errors="coerce").fillna(0.0).sum())
+                row["pending_untradable_count"] = int(untradable_mask.sum())
+                row["pending_untradable_weight_pct"] = untradable_w / total_w if total_w > 0.0 else 0.0
+            else:
+                row["pending_untradable_count"] = 0
+                row["pending_untradable_weight_pct"] = 0.0
         if not d.empty:
             row.update({f"pnl_{key}": value for key, value in metrics(d["net_return"]).items()})
         rows.append(row)

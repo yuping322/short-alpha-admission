@@ -13,6 +13,13 @@ def _rows(frame: pd.DataFrame | None, strategy_id: str) -> pd.DataFrame:
     return frame[frame["strategy_id"].eq(strategy_id)]
 
 
+def _finite_float(frame: pd.DataFrame, col: str, default: float) -> float:
+    if frame.empty or col not in frame.columns:
+        return default
+    val = pd.to_numeric(frame[col].iloc[0], errors="coerce")
+    return float(val) if pd.notna(val) and math.isfinite(float(val)) else default
+
+
 def _period_metrics_ready(frame: pd.DataFrame) -> bool:
     """Return whether one period has enough finite evidence for admission."""
     required = {"n_days", "mean", "sharpe", "max_drawdown"}
@@ -50,6 +57,20 @@ def decision_table(
     risk_violations: pd.DataFrame | None = None,
     overlap_risk: pd.DataFrame | None = None,
     defer_return_gate: bool = False,
+    causality_board: pd.DataFrame | None = None,
+    pure_alpha_board: pd.DataFrame | None = None,
+    stress_period_board: pd.DataFrame | None = None,
+    health_board: pd.DataFrame | None = None,
+    pbo_fdr_board: pd.DataFrame | None = None,
+    robustness_board: pd.DataFrame | None = None,
+    paper_deviation_board: pd.DataFrame | None = None,
+    execution_summary: pd.DataFrame | None = None,
+    strict_gates: bool = False,
+    max_annual_turnover: float = 4.0,
+    max_concentration: float = 0.60,
+    max_untradable_weight_pct: float = 0.02,
+    min_stress_2x_retention: float = 0.50,
+    min_stress_open_retention: float = 0.65,
 ) -> pd.DataFrame:
     """Create a fail-closed admission view from already-generated evidence.
 
@@ -57,7 +78,9 @@ def decision_table(
     production eligibility. Missing evidence is a Watch, not an implicit pass.
     """
     rows = []
-    ids = set(strategy_board.get("strategy_id", pd.Series(dtype=object))) | set(engineering.get("strategy_id", pd.Series(dtype=object)))
+    ids = set(strategy_board.get("strategy_id", pd.Series(dtype=object))) | set(
+        engineering.get("strategy_id", pd.Series(dtype=object))
+    )
     for sid in sorted(ids):
         board_rows = _rows(strategy_board, sid)
         row = board_rows.iloc[0] if not board_rows.empty else pd.Series({"strategy_id": sid, "strategy_version": None})
@@ -93,6 +116,16 @@ def decision_table(
             decision = "Promote"
             reasons.append("historical_gates_passed")
 
+        # Causality & 0-seed determinism gate (hard DataBlocked on leak)
+        causal_rows = _rows(causality_board, sid)
+        if not causal_rows.empty:
+            c_status = str(causal_rows["status"].iloc[0])
+            if c_status != "PASS":
+                c_reason = str(causal_rows.get("reason", pd.Series(["causality_failed"])).iloc[0])
+                reasons.append(c_reason)
+                decision = "DataBlocked"
+
+        # DSR multiple-testing gate with actual skew, kurtosis, and Newey-West n_eff
         if trial_status not in {"populated", "complete"}:
             reasons.append("trial_census_incomplete")
             decision = "Watch" if decision == "Promote" else decision
@@ -100,14 +133,114 @@ def decision_table(
             raw_trials = pd.to_numeric(eng["tested_variants"].iloc[0], errors="coerce")
             if pd.notna(raw_trials) and math.isfinite(float(raw_trials)) and int(raw_trials) > 1 and _period_metrics_ready(lockbox):
                 n_trials = int(raw_trials)
+                n_obs_raw = int(lockbox["n_days"].iloc[0])
+                n_eff = int(round(_finite_float(lockbox, "n_eff", float(n_obs_raw))))
+                skew_val = _finite_float(lockbox, "skew", 0.0)
+                kurt_val = _finite_float(lockbox, "kurtosis", 3.0)
                 dsr = deflated_sharpe_ratio(
                     float(lockbox["sharpe"].iloc[0]),
-                    int(lockbox["n_days"].iloc[0]),
+                    max(n_eff, 2),
                     n_trials,
+                    skew=skew_val,
+                    kurtosis=kurt_val,
                 )
                 if not math.isfinite(dsr) or dsr < 0.95:
                     reasons.append("dsr_multiple_testing_failed")
                     decision = "Watch" if decision == "Promote" else decision
+
+        # Strict excess return, profit concentration, and turnover gates
+        if strict_gates and not validation.empty and not lockbox.empty:
+            if "full_excess_total" in validation.columns and "full_excess_total" in lockbox.columns:
+                val_ex = _finite_float(validation, "full_excess_total", float("nan"))
+                lkb_ex = _finite_float(lockbox, "full_excess_total", float("nan"))
+                if (math.isfinite(val_ex) and val_ex <= 0.0) or (math.isfinite(lkb_ex) and lkb_ex <= 0.0):
+                    reasons.append("benchmark_excess_non_positive")
+                    decision = "Watch" if decision == "Promote" else decision
+            if "total_turnover" in lockbox.columns and "n_days" in lockbox.columns:
+                lkb_days = _finite_float(lockbox, "n_days", 0.0)
+                lkb_to = _finite_float(lockbox, "total_turnover", 0.0)
+                if lkb_days > 0:
+                    ann_to = lkb_to * (252.0 / lkb_days)
+                    if ann_to > max_annual_turnover:
+                        reasons.append("turnover_cap_failed")
+                        decision = "Watch" if decision == "Promote" else decision
+            if not board_rows.empty:
+                ex_best_yr = _finite_float(board_rows, "ex_best_year_return", float("nan"))
+                top5_day = _finite_float(board_rows, "top_5_day_contribution", float("nan"))
+                top10_name = _finite_float(board_rows, "top_10_name_contribution", float("nan"))
+                if (
+                    (math.isfinite(ex_best_yr) and ex_best_yr <= 0.0)
+                    or (math.isfinite(top5_day) and top5_day > max_concentration)
+                    or (math.isfinite(top10_name) and top10_name > max_concentration)
+                ):
+                    reasons.append("profit_concentration_failed")
+                    decision = "Watch" if decision == "Promote" else decision
+
+        # Pure-alpha 5-factor Newey-West gate
+        pa_rows = _rows(pure_alpha_board, sid)
+        if not pa_rows.empty:
+            fa_status = str(pa_rows.get("factor_alpha_status", pd.Series(["UNAVAILABLE"])).iloc[0])
+            fa_passed = bool(pa_rows.get("factor_alpha_passed", pd.Series([False])).iloc[0])
+            if fa_status == "READY" and not fa_passed:
+                reasons.append("pure_alpha_5factor_failed")
+                decision = "Watch" if decision == "Promote" else decision
+
+        # Stress scenario gates (2x cost & next_open execution lag)
+        stress_rows = _rows(stress_period_board, sid)
+        if not stress_rows.empty and not lockbox.empty and _period_metrics_ready(lockbox):
+            base_mean = float(lockbox["mean"].iloc[0])
+            stress_lkb = stress_rows[stress_rows["period_label"].eq("lockbox")] if "period_label" in stress_rows.columns else stress_rows
+            if "scenario_id" in stress_lkb.columns and base_mean > 0.0:
+                s2x = stress_lkb[stress_lkb["scenario_id"].astype(str).str.contains("2x_cost", case=False, na=False)]
+                if not s2x.empty:
+                    m2x = _finite_float(s2x, "mean", float("nan"))
+                    if not math.isfinite(m2x) or m2x <= 0.0 or (m2x / base_mean) < min_stress_2x_retention:
+                        reasons.append("stress_2x_cost_failed")
+                        decision = "Watch" if decision == "Promote" else decision
+                s_open = stress_lkb[stress_lkb["scenario_id"].astype(str).str.contains("next_open", case=False, na=False)]
+                if not s_open.empty:
+                    m_open = _finite_float(s_open, "mean", float("nan"))
+                    if not math.isfinite(m_open) or m_open <= 0.0 or (m_open / base_mean) < min_stress_open_retention:
+                        reasons.append("stress_next_open_lag_failed")
+                        decision = "Watch" if decision == "Promote" else decision
+
+        # Yearly stability check from health_check_board
+        h_rows = _rows(health_board, sid)
+        if not h_rows.empty and "segment_type" in h_rows.columns:
+            yr_rows = h_rows[h_rows["segment_type"].eq("year")]
+            if len(yr_rows) >= 3 and "total_return" in yr_rows.columns:
+                pos_share = float((pd.to_numeric(yr_rows["total_return"], errors="coerce") > 0.0).mean())
+                if pos_share < (2.0 / 3.0):
+                    reasons.append("yearly_stability_failed")
+                    decision = "Watch" if decision == "Promote" else decision
+
+        # PBO & FDR multiple-testing gates
+        pf_rows = _rows(pbo_fdr_board, sid)
+        if not pf_rows.empty:
+            pbo_val = _finite_float(pf_rows, "pbo", float("nan"))
+            if math.isfinite(pbo_val) and pbo_val >= 0.50:
+                reasons.append("pbo_overfitting_failed")
+                decision = "Watch" if decision == "Promote" else decision
+            fdr_q = _finite_float(pf_rows, "fdr_q", float("nan"))
+            if math.isfinite(fdr_q) and fdr_q >= 0.10:
+                reasons.append("fdr_multiple_testing_failed")
+                decision = "Watch" if decision == "Promote" else decision
+
+        # Placebo & Bootstrap robustness gate
+        rob_rows = _rows(robustness_board, sid)
+        if not rob_rows.empty:
+            placebo_p = _finite_float(rob_rows, "placebo_p", float("nan"))
+            if math.isfinite(placebo_p) and placebo_p >= 0.05:
+                reasons.append("placebo_test_failed")
+                decision = "Watch" if decision == "Promote" else decision
+
+        # Pending untradable / delisted dead-weight alarm
+        ex_rows = _rows(execution_summary, sid)
+        if not ex_rows.empty and "pending_untradable_weight_pct" in ex_rows.columns:
+            max_untradable = float(pd.to_numeric(ex_rows["pending_untradable_weight_pct"], errors="coerce").fillna(0.0).max())
+            if max_untradable > max_untradable_weight_pct:
+                reasons.append("pending_untradable_exposure_high")
+                decision = "Watch" if decision == "Promote" else decision
 
         combo = combo_marginal if combo_marginal is not None else pd.DataFrame()
         combo_rows = combo[combo.get("candidate_strategy_id", pd.Series(dtype=object)).eq(sid)] if not combo.empty else pd.DataFrame()
@@ -127,9 +260,7 @@ def decision_table(
                 reasons.append("combo_marginal_gate_failed")
                 decision = "Watch" if decision == "Promote" else decision
 
-        # Overlap is a separate correctness gate.  A marginal table without
-        # the pairwise risk board cannot support a same-source/two-choice
-        # decision, even when standalone PnL looks attractive.
+        # Overlap is a separate correctness gate.
         overlap = overlap_risk if overlap_risk is not None else pd.DataFrame()
         if overlap.empty or not {"left_strategy_id", "right_strategy_id"}.issubset(overlap.columns):
             reasons.append("overlap_missing")
@@ -197,12 +328,26 @@ def decision_table(
             reasons.append("forward_sessions_lt_60")
             decision = "Watch" if decision == "Promote" else decision
 
+        # Paper vs backtest drift gate
+        dev_rows = _rows(paper_deviation_board, sid)
+        if not dev_rows.empty and "paper_drift_passed" in dev_rows.columns:
+            if not bool(dev_rows["paper_drift_passed"].iloc[0]):
+                reasons.append("paper_drift_exceeded")
+                decision = "Watch" if decision == "Promote" else decision
+
         violations = _rows(risk_violations, sid)
         if not violations.empty:
             reasons.append("risk_budget_violation")
             decision = "DataBlocked"
-        rows.append({"strategy_id": sid, "strategy_version": row.get("strategy_version"),
-                     "engineering_status": eng_status, "data_status": data_status,
-                     "trial_census_status": trial_status, "admission_decision": decision,
-                     "decision_reason": ";".join(dict.fromkeys(reasons))})
+        rows.append(
+            {
+                "strategy_id": sid,
+                "strategy_version": row.get("strategy_version"),
+                "engineering_status": eng_status,
+                "data_status": data_status,
+                "trial_census_status": trial_status,
+                "admission_decision": decision,
+                "decision_reason": ";".join(dict.fromkeys(reasons)),
+            }
+        )
     return pd.DataFrame(rows)

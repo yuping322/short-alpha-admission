@@ -11,17 +11,54 @@ def max_drawdown(values: pd.Series) -> float:
     return float((nav / nav.cummax() - 1).min()) if not nav.empty else np.nan
 
 
-def metrics(values: pd.Series) -> dict[str, float]:
+def newey_west_effective_sample_size(values: pd.Series, max_lag: int = 5) -> float:
+    """Bartlett-kernel HAC effective sample size adjusted for serial autocorrelation."""
+    arr = pd.to_numeric(values, errors="coerce").dropna().to_numpy(dtype=float)
+    n = int(arr.size)
+    if n <= 2:
+        return float(n)
+    centered = arr - float(np.mean(arr))
+    denom = float(np.dot(centered, centered))
+    if denom <= 0.0:
+        return float(n)
+    lags = max(0, min(int(max_lag), n - 2))
+    lrv_ratio = 1.0
+    for lag in range(1, lags + 1):
+        weight = 1.0 - lag / (lags + 1.0)
+        rho = float(np.dot(centered[lag:], centered[:-lag]) / denom)
+        lrv_ratio += 2.0 * weight * rho
+    lrv_ratio = max(lrv_ratio, 0.25)
+    return float(min(max(n / lrv_ratio, 2.0), float(n)))
+
+
+def metrics(values: pd.Series, *, max_lag: int = 5) -> dict[str, float]:
     values = pd.to_numeric(values, errors="coerce").dropna()
     if values.empty:
-        return {"n_days": 0, "mean": np.nan, "ann_return": np.nan, "sharpe": np.nan,
-                "max_drawdown": np.nan, "win_rate": np.nan, "total_return": np.nan}
+        return {
+            "n_days": 0, "n_eff": 0.0, "mean": np.nan, "ann_return": np.nan,
+            "sharpe": np.nan, "max_drawdown": np.nan, "win_rate": np.nan,
+            "total_return": np.nan, "skew": np.nan, "kurtosis": np.nan,
+        }
     std = values.std(ddof=1) if values.size > 1 else np.nan
-    return {"n_days": int(values.size), "mean": float(values.mean()),
-            "ann_return": float(values.mean() * 252),
-            "sharpe": float(values.mean() / std * math.sqrt(252)) if pd.notna(std) and std > 0 else np.nan,
-            "max_drawdown": max_drawdown(values), "win_rate": float((values > 0).mean()),
-            "total_return": float((1 + values).prod() - 1)}
+    skew_val = float(values.skew()) if values.size > 2 else 0.0
+    # pandas .kurt() returns excess kurtosis; Bailey & Lopez de Prado (2014) uses Pearson kurtosis (Gaussian = 3.0)
+    kurt_val = float(values.kurt()) + 3.0 if values.size > 3 else 3.0
+    if not math.isfinite(skew_val):
+        skew_val = 0.0
+    if not math.isfinite(kurt_val):
+        kurt_val = 3.0
+    return {
+        "n_days": int(values.size),
+        "n_eff": newey_west_effective_sample_size(values, max_lag=max_lag),
+        "mean": float(values.mean()),
+        "ann_return": float(values.mean() * 252),
+        "sharpe": float(values.mean() / std * math.sqrt(252)) if pd.notna(std) and std > 0 else np.nan,
+        "max_drawdown": max_drawdown(values),
+        "win_rate": float((values > 0).mean()),
+        "total_return": float((1 + values).prod() - 1),
+        "skew": skew_val,
+        "kurtosis": kurt_val,
+    }
 
 
 def _best_year_contribution(returns: pd.Series) -> dict:

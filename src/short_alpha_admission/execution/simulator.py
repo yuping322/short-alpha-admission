@@ -41,6 +41,7 @@ class ExecutionConfig:
     ma_stop_window: int = 0
     min_commission_cny: float = 0.0
     sell_stamp_duty_rate: float = 0.0
+    untradable_terminal_haircut: float = 0.0
 
     def __post_init__(self) -> None:
         numeric_bounds = (
@@ -54,6 +55,7 @@ class ExecutionConfig:
             ("trailing_stop_pct", self.trailing_stop_pct, 0.0, 1.0),
             ("min_commission_cny", self.min_commission_cny, 0.0, None),
             ("sell_stamp_duty_rate", self.sell_stamp_duty_rate, 0.0, 1.0),
+            ("untradable_terminal_haircut", self.untradable_terminal_haircut, 0.0, 1.0),
         )
         for name, value, lower, upper in numeric_bounds:
             if not math.isfinite(value):
