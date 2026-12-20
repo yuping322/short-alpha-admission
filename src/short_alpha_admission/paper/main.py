@@ -1287,7 +1287,8 @@ def run_paper_daily(
             and book_kind.upper() == "REHEARSAL"
             and account_execution and run_state == "ACTIVE"
             and portfolio_release is None
-            and spec.metadata.get("rehearsal_profile") == config.run_id == config_id
+            and config.run_id == config_id
+            and config_id in spec.metadata.get("rehearsal_profiles", ())
         ):
             evaluation_mode = "portfolio_candidate"
         if not signals_all.empty:

@@ -65,6 +65,10 @@ CSI300_PROFILES = PURE_EQUITY_PROFILES | frozenset({
     "live_ortho_hybrid_v0141",
     "live_ortho_hybrid_v0143",
 })
+PROFILE_LABELS = {
+    "live_pure_equity_v0143": "v0.1.43-A 纯股票 Micro-BRAR",
+    "live_ortho_hybrid_v0143": "v0.1.43-B 正交混合 C2 + Engine 8",
+}
 STABLE_BOOK = "live_low_turnover_v1_rehearsal"
 UNKNOWN_CALENDAR = "交易日历缺失且无法校验，停止结算"
 
@@ -909,6 +913,8 @@ def render_daily_report_markdown(
         f"**数据刷新**：`{refresh_status}` ｜ **无权益 ETF 通道**：`{etf_status}`",
         "",
     ]
+    if profile_id in PROFILE_LABELS:
+        lines.insert(1, f"**{PROFILE_LABELS[profile_id]}**")
     if monthly_rebalance_due and profile_id not in PURE_EQUITY_PROFILES:
         ctx_note = f"（已导出 `{runtime_context_path.name}`）" if runtime_context_path else ""
         lines.append(
@@ -1608,6 +1614,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         if ortho_status.get("c2_status") != "NOT_USED" or ortho_status.get("engine8_status") != "NOT_USED":
             print(json.dumps({"stage": "orthogonal_inputs", **ortho_status}, ensure_ascii=False))
+            if ortho_status.get("engine8_status") == "EMPTY_NO_EVENTS_FILE":
+                print("::warning::Engine 8 缺少有效指数调整事件文件，无法生成该策略的订单。")
+            _write_step_summary(
+                f"正交数据 · C2 `{ortho_status['c2_status']}` · Engine 8 `{ortho_status['engine8_status']}`\n\n"
+            )
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
         refresh_status = str(refresh_res.get("status", "UNKNOWN"))
         print(

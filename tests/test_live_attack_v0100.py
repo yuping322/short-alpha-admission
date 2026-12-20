@@ -48,11 +48,35 @@ def test_live_attack_v0100_profile_card_caps_and_isolation() -> None:
 
 
 def test_run_daily_paper_ci_pure_equity_profiles_cover_v0142_v0143_and_atk() -> None:
-    ci_src = (PROJECT_ROOT / "scripts/run_daily_paper_ci.py").read_text(encoding="utf-8")
-    for pid in ("live_pure_equity_v0142", "live_pure_equity_v0143", "live_attack_v0100"):
-        assert f'"{pid}"' in ci_src
-    assert "args.profile in PURE_EQUITY_PROFILES" in ci_src
-    assert MICRO_BRAR_ID in ci_src
+    from scripts.run_daily_paper_ci import CSI300_PROFILES, PROFILE_LABELS, PURE_EQUITY_PROFILES, STRATEGY_LABELS
+
+    assert {"live_pure_equity_v0142", "live_pure_equity_v0143", "live_attack_v0100"} <= PURE_EQUITY_PROFILES
+    assert PURE_EQUITY_PROFILES <= CSI300_PROFILES
+    assert {"live_ortho_hybrid_v0141", "live_ortho_hybrid_v0143"} <= CSI300_PROFILES - PURE_EQUITY_PROFILES
+    assert MICRO_BRAR_ID in STRATEGY_LABELS
+    assert PROFILE_LABELS["live_pure_equity_v0143"].startswith("v0.1.43-A ")
+    assert PROFILE_LABELS["live_ortho_hybrid_v0143"].startswith("v0.1.43-B ")
+
+
+def test_scheduled_rehearsal_research_exceptions_are_exact() -> None:
+    registry = build_registry(PROJECT_ROOT)
+    approved = {
+        (profile, sid)
+        for sid, spec in registry.items()
+        for profile in spec.metadata.get("rehearsal_profiles", ())
+    }
+    required = set()
+    for fp in (PROJECT_ROOT / ".github/workflows").glob("daily_paper*.yml"):
+        job = next(iter(yaml.safe_load(fp.read_text())["jobs"].values()))
+        profile = job["env"].get("PROFILE")
+        if not profile or profile != job["env"].get("DEFAULT_BOOK"):
+            continue
+        cfg = ConfigCatalog.run_config(profile, project_root=PROJECT_ROOT)
+        for item in cfg.allocations:
+            if item.enabled and item.allocation > 0 and registry[item.strategy_id].metadata.get("evaluation_mode") == "factor_research":
+                required.add((profile, item.strategy_id))
+    assert approved == required
+    assert len(approved) == 8
 
 
 def test_all_paper_workflows_have_disjoint_crons_and_distinct_ledger_tags() -> None:

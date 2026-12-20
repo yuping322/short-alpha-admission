@@ -335,7 +335,7 @@ def test_v0140_month_start_generates_account_orders_without_promoting_unified_re
     names = [CASH_CSI_BUF_ID, LOW_BETA_BUF_ID, LOW_SKEW_BUF_ID]
     registry = build_registry(PROJECT_ROOT)
     assert all(registry[name].metadata["evaluation_mode"] == "factor_research" for name in names)
-    assert "rehearsal_profile" not in registry[LOW_SKEW_BUF_ID].metadata
+    assert "rehearsal_profiles" not in registry[LOW_SKEW_BUF_ID].metadata
     unified = ConfigCatalog.run_config("unified_portfolio_v1", project_root=PROJECT_ROOT)
     assert {a.strategy_id for a in unified.allocations if a.disabled_reason == "research_only"} >= set(names)
 

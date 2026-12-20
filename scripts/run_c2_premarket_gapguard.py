@@ -135,7 +135,7 @@ def render_markdown(res: dict[str, Any]) -> str:
     lines = [
         f"## C2 Pre-Market 09:25 GapGuard Check ({res['trade_date']})",
         "",
-        f"- **Action**: `{res['action']}` -> Target ETF: **`{res['target_etf']}`** (20% sleeve for `v0.1.41-B` & `v0.1.43`)",
+        f"- **Action**: `{res['action']}` -> Target ETF: **`{res['target_etf']}`** (20% sleeve for `v0.1.41-B` & `v0.1.43-B`)",
         f"- **US Signal Date**: `{res['us_signal_date']}` | SPY 1d: `{res['spy_ret_1d_pct']}%` | VIX 1d: `{res['vix_ret_1d_pct']}%` | Panic Triggered: `{res['panic_triggered']}`",
         f"- **159915.SZ Gap**: `{res['open_gap_pct']}%` (open={res['etf_159915_open']}, prev_close={res['etf_159915_prev_close']})",
         f"- **Bond Park Gate (511260 vs MA60)**: `{res['bond_511260_last']}` vs `{res['bond_511260_ma60']}`",

@@ -1,4 +1,4 @@
-name: Daily Paper Simulation (v0.1.43 ortho hybrid)
+name: Daily Paper Simulation (v0.1.43-B ortho hybrid C2 + Engine 8)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       initialize:
-        description: 'First run only, initialize the 1M CNY v0.1.43 orthogonal hybrid rehearsal'
+        description: 'First run only, initialize the 1M CNY v0.1.43-B orthogonal hybrid rehearsal'
         type: boolean
         default: false
       trade_date:
@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Restore the isolated v0.1.43 ledger
+      - name: Restore the isolated v0.1.43-B ledger
         id: ledger
         uses: actions/cache/restore@v5
         with:
@@ -55,7 +55,7 @@ jobs:
           if [[ "$INITIALIZE" == true ]]; then
             tag=$(git ls-remote --tags origin "refs/tags/$LEDGER_TAG")
             if [[ -n "$tag" || -e "var/short_alpha_review/paper/$BOOK" ]]; then
-              echo "::error::The v0.1.43 ledger already exists. Rerun without initialize."
+              echo "::error::The v0.1.43-B ledger already exists. Rerun without initialize."
               exit 1
             fi
           else
@@ -116,7 +116,7 @@ jobs:
           day=$(sed -n 's/^date=//p' "$GITHUB_OUTPUT")
           bash .github/scripts/paper_ledger.sh check "$day"
 
-      - name: Refresh data (incl. C2/Engine8 orthogonal inputs) and settle v0.1.43
+      - name: Refresh data (incl. C2/Engine8 orthogonal inputs) and settle v0.1.43-B
         id: paper
         if: steps.settle.outputs.skip == 'false'
         env:

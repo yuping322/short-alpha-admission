@@ -1,4 +1,4 @@
-name: C2 Pre-Market 09:26 GapGuard Check (v0.1.41-B & v0.1.43)
+name: C2 Pre-Market 09:26 GapGuard Check (v0.1.41-B & v0.1.43-B)
 
 on:
   schedule:
