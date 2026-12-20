@@ -300,7 +300,7 @@ def test_decision_strict_gates_catch_beta_turnover_concentration_and_stress() ->
 
     # 4b. High turnover
     hi_to = base["period_board"].copy()
-    hi_to.loc[hi_to["period_label"].eq("lockbox"), "total_turnover"] = 12.0  # > 6x annualized
+    hi_to.loc[hi_to["period_label"].eq("lockbox"), "total_turnover"] = 60.0  # > 24x two-sided annualized over 2Y lockbox
     dec_to = decision_table(**{**base, "period_board": hi_to}, primary_scenario="primary", strict_gates=True)
     assert "turnover_cap_failed" in dec_to["decision_reason"].iloc[0]
 
@@ -480,3 +480,58 @@ def test_p2_paper_deviation_gate_and_alpha_decay() -> None:
     )
     cls = classify_alpha_decay(decay_df).set_index("strategy_id")["decay_status"].to_dict()
     assert cls == {"s_active": "ACTIVE", "s_watch": "WATCH_DOWNWEIGHT", "s_retire": "RETIRE_CANDIDATE"}
+
+
+def test_real_data_calibrations_excess_guard_turnover_and_sparse_dv_ttm() -> None:
+    """Verify calibrations surfaced by FullA real-data replay:
+    1) Missing benchmark_return (all-NaN net_excess) must NOT trigger benchmark_excess_non_positive.
+    2) Two-sided annual turnover up to 24x (short-alpha 20-30d rebalance) must NOT trip turnover_cap_failed.
+    3) Sparse fundamental columns like dv_ttm (~68.8% non-null on FullA) pass >=50% tier, while <50% blocks.
+    """
+    from short_alpha_admission.config import PeriodSpec
+    from short_alpha_admission.review.periods import period_board
+
+    # 1 & 2: period_board + decision_table with all-NaN net_excess and ~12x two-sided turnover
+    dates = pd.bdate_range("2025-04-01", "2026-12-18")
+    n = len(dates)
+    daily = pd.DataFrame({
+        "strategy_id": "cal_strat",
+        "strategy_version": "v1",
+        "scenario_id": "base_1x_vwap",
+        "trade_date": dates,
+        "net_return": np.full(n, 0.0005),
+        "gross_return": np.full(n, 0.0006),
+        "net_excess": np.full(n, np.nan),
+        "turnover": np.full(n, 12.0 / 252.0),
+        "capital_usage": np.full(n, 0.90),
+        "active_positions": np.full(n, 20),
+    })
+    periods = PeriodSpec(
+        research=("2025-01-01", "2025-03-31"),
+        validation=("2025-04-01", "2025-12-31"),
+        lockbox=("2026-01-01", "2026-12-18"),
+    )
+    pb = period_board(daily, periods)
+    assert "has_benchmark_excess" in pb.columns
+    assert not pb["has_benchmark_excess"].any()
+
+    sb = pd.DataFrame([{"strategy_id": "cal_strat", "strategy_version": "v1", "sharpe": 1.2, "max_drawdown": -0.05}])
+    eng = pd.DataFrame([{"strategy_id": "cal_strat", "engineering_status": "PASS"}])
+    dec = decision_table(sb, pb, eng, primary_scenario="base_1x_vwap", strict_gates=True)
+    reasons = str(dec["decision_reason"].iloc[0])
+    assert "benchmark_excess_non_positive" not in reasons
+    assert "turnover_cap_failed" not in reasons
+
+    # With extreme 30x annual turnover (>24x), turnover_cap_failed MUST trigger
+    daily_hi_to = daily.copy()
+    daily_hi_to["turnover"] = 30.0 / 252.0
+    pb_hi = period_board(daily_hi_to, periods)
+    dec_hi = decision_table(sb, pb_hi, eng, primary_scenario="base_1x_vwap", strict_gates=True)
+    assert "turnover_cap_failed" in str(dec_hi["decision_reason"].iloc[0])
+
+    # 3: Sparse fundamental column dv_ttm: 68.8% non-null passes, 40% non-null blocks
+    dv_ok = pd.DataFrame({"dv_ttm": [2.5] * 69 + [np.nan] * 31})
+    assert validate_required_columns(dv_ok, ["dv_ttm"]) is None
+    dv_bad = pd.DataFrame({"dv_ttm": [2.5] * 40 + [np.nan] * 60})
+    res_bad = validate_required_columns(dv_bad, ["dv_ttm"])
+    assert res_bad is not None and res_bad[0] == "BLOCK"

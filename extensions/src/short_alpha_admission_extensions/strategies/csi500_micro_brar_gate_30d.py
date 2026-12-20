@@ -409,6 +409,7 @@ def build_csi500_micro_brar_gate_30d(
     signals["alpha_tag"] = "micro_dip_accum_brar_gate"
     signals["capacity_tag"] = "large"
     signals["defect_tags"] = ""
+    signals["tranche_divisor"] = max(1, int(round(HOLD_DAYS / max(1, int(rebalance_sessions)))))
 
     daily = (
         frame.groupby("trade_date")

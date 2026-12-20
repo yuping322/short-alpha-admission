@@ -4,7 +4,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from typing import Mapping
+
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+from short_alpha_admission.execution.small_cap_adapter import (
+    SmallCapConfig,
+    build_small_cap_rebalance_plan,
+)
 
 
 DEFAULT_SPARSE_SINGLE_STOCK_CAP = 0.015  # 1.5% portfolio weight default cap
@@ -692,10 +698,186 @@ def settle_netted_delta_orders(
     return pd.DataFrame(out_rows)
 
 
+
+
+def _extract_adv20_map(adv20_map: Mapping[str, float] | pd.DataFrame | None) -> dict[str, float]:
+    """Resolve per-stock 20-day average daily turnover (CNY) from a mapping or bar DataFrame."""
+    if adv20_map is None:
+        return {}
+    if isinstance(adv20_map, Mapping):
+        out: dict[str, float] = {}
+        for code, val in adv20_map.items():
+            try:
+                num = float(val)
+                if np.isfinite(num) and num >= 0.0:
+                    out[str(code)] = num
+            except (TypeError, ValueError):
+                continue
+        return out
+    if adv20_map.empty or "stock_code" not in adv20_map.columns:
+        return {}
+    df = adv20_map.copy()
+    if "trade_date" in df.columns:
+        df = df.sort_values("trade_date")
+    if "adv20_cny" in df.columns:
+        df["_adv"] = pd.to_numeric(df["adv20_cny"], errors="coerce")
+        df = df.dropna(subset=["stock_code", "_adv"])
+        latest = df.groupby("stock_code", as_index=False)["_adv"].last()
+        return dict(zip(latest["stock_code"].astype(str), latest["_adv"].astype(float)))
+    amt_col = next((c for c in ("amount_cny", "amount") if c in df.columns), None)
+    if amt_col is None:
+        return {}
+    df["_amt"] = pd.to_numeric(df[amt_col], errors="coerce")
+    df = df.dropna(subset=["stock_code", "_amt"])
+    if df.empty:
+        return {}
+    # Trailing up to 20 trading sessions per stock
+    tail20 = df.groupby("stock_code", sort=False).tail(20)
+    means = tail20.groupby("stock_code", as_index=False)["_amt"].mean()
+    return dict(zip(means["stock_code"].astype(str), means["_amt"].astype(float)))
+
+
+def _extract_held_shares(
+    current_holdings: pd.DataFrame | Mapping[str, int] | None,
+    *,
+    capital_cny: float,
+    price_map: Mapping[str, float],
+    lot_size: int,
+) -> dict[str, int]:
+    """Convert paper holdings (DataFrame or share mapping) into integer share counts."""
+    if current_holdings is None:
+        return {}
+    if isinstance(current_holdings, Mapping):
+        out: dict[str, int] = {}
+        for code, sh in current_holdings.items():
+            try:
+                qty = int(round(float(sh)))
+                if qty > 0:
+                    out[str(code)] = qty
+            except (TypeError, ValueError):
+                continue
+        return out
+    if current_holdings.empty or "stock_code" not in current_holdings.columns:
+        return {}
+    hdf = current_holdings.copy()
+    share_col = next((c for c in ("target_shares", "shares", "filled_shares") if c in hdf.columns), None)
+    if share_col is not None:
+        hdf["_sh"] = pd.to_numeric(hdf[share_col], errors="coerce").fillna(0.0)
+        grouped = hdf.groupby("stock_code", sort=True)["_sh"].sum()
+        return {str(c): int(round(v)) for c, v in grouped.items() if v > 0}
+    w_col = next((c for c in ("portfolio_weight", "weight") if c in hdf.columns), None)
+    if w_col is None:
+        return {}
+    hdf["_w"] = pd.to_numeric(hdf[w_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+    grouped = hdf.groupby("stock_code", sort=True)["_w"].sum()
+    lot = max(int(lot_size), 1)
+    out_shares: dict[str, int] = {}
+    for code, w in grouped.items():
+        px = price_map.get(str(code), 0.0)
+        if w > 1e-12 and px > 0.0:
+            est = int(np.floor((float(w) * float(capital_cny) / px) / lot) * lot)
+            if est > 0:
+                out_shares[str(code)] = est
+    return out_shares
+
+
+def plan_small_cap_paper_orders(
+    portfolio_targets: pd.DataFrame,
+    current_holdings: pd.DataFrame | Mapping[str, int] | None,
+    *,
+    small_cap_config: SmallCapConfig,
+    reference_prices: dict[str, float] | pd.DataFrame | None = None,
+    adv20_map: Mapping[str, float] | pd.DataFrame | None = None,
+    signal_date: pd.Timestamp | str | None = None,
+    planned_entry_date: pd.Timestamp | str | None = None,
+) -> dict[str, object]:
+    """Adapt standard SAA paper ``portfolio_targets`` for small-capital accounts.
+
+    Bridges SAA's risk-projected portfolio targets and live holdings into
+    :func:`short_alpha_admission.execution.small_cap_adapter.build_small_cap_rebalance_plan`,
+    enforcing price cap, 30M ADV floor (when ADV data is available), 2.5x exit
+    rank buffer, 30% no-trade deadband, board-lot rounding, and idle cash sweep.
+    """
+    px_map = _reference_price_map(reference_prices)
+    adv_lookup = _extract_adv20_map(adv20_map)
+    if not adv_lookup and isinstance(reference_prices, pd.DataFrame):
+        adv_lookup = _extract_adv20_map(reference_prices)
+    held_shares = _extract_held_shares(
+        current_holdings,
+        capital_cny=small_cap_config.capital_cny,
+        price_map=px_map,
+        lot_size=small_cap_config.lot_size,
+    )
+
+    cand_rows: list[dict[str, object]] = []
+    if portfolio_targets is not None and not portfolio_targets.empty and "stock_code" in portfolio_targets.columns:
+        tdf = portfolio_targets.copy()
+        score_col = next(
+            (c for c in ("score", "feasible_weight", "feasible_portfolio_weight", "target_weight") if c in tdf.columns),
+            None,
+        )
+        if score_col is not None:
+            tdf["_sc"] = pd.to_numeric(tdf[score_col], errors="coerce").fillna(0.0)
+            for code, grp in tdf.groupby("stock_code", sort=True):
+                c = str(code)
+                sc = float(grp["_sc"].sum())
+                if sc <= 1e-12:
+                    continue
+                px = px_map.get(c, np.nan)
+                if not (np.isfinite(px) and px > 0.0):
+                    continue
+                row: dict[str, object] = {
+                    "stock_code": c,
+                    "score": sc,
+                    "price": px,
+                }
+                if "industry" in grp.columns:
+                    vals = grp["industry"].dropna().astype(str)
+                    row["industry"] = vals.iloc[0] if not vals.empty else "UNKNOWN"
+                if adv_lookup:
+                    row["adv20_cny"] = adv_lookup.get(c, np.nan)
+                cand_rows.append(row)
+
+    candidates = pd.DataFrame(cand_rows) if cand_rows else pd.DataFrame(columns=["stock_code", "score", "price"])
+    plan = build_small_cap_rebalance_plan(
+        candidates,
+        small_cap_config,
+        current_holdings=held_shares,
+        price_map=px_map,
+    )
+
+    sig_ts = pd.Timestamp(signal_date) if signal_date is not None else pd.NaT
+    entry_ts = pd.Timestamp(planned_entry_date) if planned_entry_date is not None else pd.NaT
+    for key in ("targets", "orders"):
+        df_out = plan[key]
+        if isinstance(df_out, pd.DataFrame):
+            df_out = df_out.copy()
+            if pd.notna(sig_ts):
+                df_out.insert(0, "signal_date", sig_ts)
+            if pd.notna(entry_ts):
+                insert_at = 1 if "signal_date" in df_out.columns else 0
+                df_out.insert(insert_at, "planned_entry_date", entry_ts)
+            plan[key] = df_out
+
+    summary = dict(plan["summary"])
+    summary.update({
+        "max_positions": small_cap_config.max_positions,
+        "max_price_cny": small_cap_config.max_price_cny,
+        "min_adv_cny": small_cap_config.min_adv_cny,
+        "buffer_multiplier": small_cap_config.buffer_multiplier,
+        "no_trade_band_pct": small_cap_config.no_trade_band_pct,
+        "cash_sweep_symbol": small_cap_config.cash_sweep_symbol,
+        "adv_filter_applied": bool(adv_lookup),
+    })
+    plan["summary"] = summary
+    return plan
+
+
 __all__ = [
     "DEFAULT_SPARSE_SINGLE_STOCK_CAP",
     "cap_sparse_sleeve_weights",
     "card_top_n",
     "plan_netted_delta_orders",
+    "plan_small_cap_paper_orders",
     "settle_netted_delta_orders",
 ]

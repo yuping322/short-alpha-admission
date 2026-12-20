@@ -36,6 +36,7 @@ from short_alpha_admission.infrastructure.files import atomic_write_parquet
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
 from short_alpha_admission.paper.book import release_manifest
 from short_alpha_admission.paper.evidence import session_artifact_issues
+from short_alpha_admission.execution.small_cap_adapter import SmallCapConfig
 from short_alpha_admission.paper.main import run_paper_daily
 from short_alpha_admission.plugins.configs import policy, run_config
 from short_alpha_admission.workflows.data_refresh import run_refresh
@@ -1294,6 +1295,49 @@ def render_daily_report_markdown(
 
     lines.extend(shadow_lines)
     lines.append("")
+    sc_plan_path = session_dir / "small_cap_plan.json"
+    if sc_plan_path.is_file():
+        try:
+            sc_payload = json.loads(sc_plan_path.read_text(encoding="utf-8"))
+            sc_sum = sc_payload.get("summary") or {}
+            sc_sweep = sc_payload.get("cash_sweep") or {}
+            lines.append("## 6.5 小资金实盘适配计划（Small-Cap Adapter）")
+            lines.append(
+                f"- **账户预算**：`¥{float(sc_sum.get('capital_cny', 0.0)):,.0f}`"
+                f" ｜ 目标持仓 `{int(sc_sum.get('target_positions', 0))}` 只"
+                f" ｜ 资金利用率 `{float(sc_sum.get('invested_ratio', 0.0)) * 100:.1f}%`"
+                f"（已配 `¥{float(sc_sum.get('invested_cny', 0.0)):,.0f}`，闲置 `¥{float(sc_sum.get('idle_cash_cny', 0.0)):,.0f}`）"
+            )
+            sweep_sym = sc_sweep.get("symbol") or "无"
+            sweep_amt = float(sc_sweep.get("amount_cny", 0.0))
+            lines.append(
+                f"- **执行过滤与节流**：股价上限 `≤¥{float(sc_sum.get('max_price_cny', 50.0)):.0f}`"
+                f" ｜ ADV 下限 `≥¥{float(sc_sum.get('min_adv_cny', 30_000_000.0)) / 1e6:.0f}M`"
+                f" ｜ 缓冲 `{float(sc_sum.get('buffer_multiplier', 2.5)):.1f}x`"
+                f" ｜ 免调带 `{float(sc_sum.get('no_trade_band_pct', 0.30)) * 100:.0f}%`（跳过 `{int(sc_sum.get('skipped_no_trade_band', 0))}` 笔微调）"
+                f" ｜ 预估总费用 `¥{float(sc_sum.get('estimated_total_fee_cny', 0.0)):.2f}`"
+            )
+            if sc_sweep.get("active"):
+                lines.append(f"- **闲置现金扫货基**：申购/买入 `{sweep_sym}` 约 `¥{sweep_amt:,.0f}`")
+            sc_ord_path = session_dir / "small_cap_orders.parquet"
+            if sc_ord_path.is_file():
+                sc_ord = pd.read_parquet(sc_ord_path)
+                if not sc_ord.empty:
+                    lines.append("")
+                    lines.append("| 方向 | 代码 | 名称 | 现有股 | 目标股 | 变动股 | 参考价 | 成交额(元) | 预估费(元) |")
+                    lines.append("| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |")
+                    for _, srow in sc_ord.sort_values(["side", "notional_cny"], ascending=[True, False]).head(30).iterrows():
+                        scode = str(srow.get("stock_code", ""))
+                        lines.append(
+                            f"| {srow.get('side', '')} | `{scode}` | {name_map.get(scode, '')} | "
+                            f"{int(srow.get('current_shares', 0)):,} | {int(srow.get('target_shares', 0)):,} | "
+                            f"{int(srow.get('delta_shares', 0)):+,} | {float(srow.get('price', 0.0)):.2f} | "
+                            f"{float(srow.get('notional_cny', 0.0)):,.0f} | {float(srow.get('estimated_fee_cny', 0.0)):.2f} |"
+                        )
+            lines.append("")
+        except Exception:
+            pass
+
     lines.append("## 7. 风险与异常告警")
     if alerts:
         for item in alerts:
@@ -1311,6 +1355,26 @@ def _write_step_summary(markdown: str) -> None:
             fh.write(markdown + "\n")
 
 
+def build_small_cap_config_from_args(args: argparse.Namespace) -> SmallCapConfig | None:
+    """Build an opt-in SmallCapConfig from CLI args; returns None when disabled (default)."""
+    budget = float(getattr(args, "small_cap_budget", 0.0) or 0.0)
+    if budget <= 0.0:
+        return None
+    max_pos = int(getattr(args, "small_cap_max_positions", 0) or 0)
+    if max_pos <= 0:
+        max_pos = 30 if budget <= 350_000.0 else (40 if budget <= 600_000.0 else 50)
+    raw_sweep = str(getattr(args, "small_cap_cash_sweep", "511880.SH") or "").strip()
+    sweep_symbol = None if (not raw_sweep or raw_sweep.lower() == "none") else raw_sweep
+    return SmallCapConfig(
+        capital_cny=budget,
+        max_positions=max_pos,
+        max_price_cny=float(getattr(args, "small_cap_max_price", 50.0)),
+        min_adv_cny=float(getattr(args, "small_cap_min_adv", 30_000_000.0)),
+        min_commission_cny=float(getattr(args, "small_cap_min_commission", 0.0)),
+        cash_sweep_symbol=sweep_symbol,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Daily CI runner for live_low_turnover_v1 paper simulation")
     parser.add_argument("--date", default="", help="Trade date YYYY-MM-DD (defaults to Asia/Shanghai today)")
@@ -1321,6 +1385,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--portfolio-release", default="", help="Optional approved FPE portfolio_release.json")
     parser.add_argument("--portfolio-approval", default="", help="Optional FPE portfolio_approval.json")
     parser.add_argument("--export-runtime-context", action="store_true", help="Force export runtime context")
+    parser.add_argument("--small-cap-budget", type=float, default=0.0, help="Opt-in small-capital overlay budget in CNY (e.g. 300000 or 500000; 0 disables)")
+    parser.add_argument("--small-cap-max-positions", type=int, default=0, help="Optional max holdings for small-cap adapter (0=auto: 30 for <=350k, 40 for <=600k, else 50)")
+    parser.add_argument("--small-cap-max-price", type=float, default=50.0, help="Max share price CNY for small-cap adapter (default 50.0)")
+    parser.add_argument("--small-cap-min-adv", type=float, default=30_000_000.0, help="Minimum 20d ADV CNY floor for small-cap adapter (default 30000000)")
+    parser.add_argument("--small-cap-min-commission", type=float, default=0.0, help="Min commission per order in CNY (default 0.0 for fee-exempt accounts; set 5.0 otherwise)")
+    parser.add_argument("--small-cap-cash-sweep", default="511880.SH", help="Idle cash sweep ETF symbol (default 511880.SH; pass 'none' to disable)")
     args = parser.parse_args(argv)
     if args.book == STABLE_BOOK and os.environ.get("SAA_ALLOW_STABLE_REHEARSAL_BOOK", "").strip() != "1":
         parser.error(
@@ -1395,6 +1465,7 @@ def main(argv: list[str] | None = None) -> int:
         if mode not in (None, "netted_shares_v1"):
             raise RuntimeError(f"Unknown rehearsal accounting mode: {mode}")
         account_execution = mode == "netted_shares_v1"
+    small_cap_cfg = build_small_cap_config_from_args(args)
     run_session = partial(
         run_paper_daily,
         root=project,
@@ -1414,6 +1485,7 @@ def main(argv: list[str] | None = None) -> int:
         activation_policy=activation,
         account_execution=account_execution,
         code_revision=os.environ.get("GITHUB_SHA"),
+        **({"small_cap_config": small_cap_cfg} if small_cap_cfg is not None else {}),
     )
     refresh_status = "SKIPPED"
     cold_start = False
@@ -1618,10 +1690,15 @@ def main(argv: list[str] | None = None) -> int:
     # Export Excel-friendly UTF-8-BOM CSV copies enriched with Chinese stock names & contributing strategies
     name_map = _load_stock_name_map(app.paths.data_root)
     stock_to_strats, _ = _strategy_stock_map(session_dir)
-    for src_name, dst_prefix, sort_col in (
+    export_specs = [
         ("portfolio_targets.parquet", "holdings", "feasible_weight"),
         ("netted_orders.parquet", "netted_orders", "order_notional"),
-    ):
+    ]
+    if (session_dir / "small_cap_targets.parquet").is_file():
+        export_specs.append(("small_cap_targets.parquet", "small_cap_targets", "target_notional_cny"))
+    if (session_dir / "small_cap_orders.parquet").is_file():
+        export_specs.append(("small_cap_orders.parquet", "small_cap_orders", "notional_cny"))
+    for src_name, dst_prefix, sort_col in export_specs:
         df_exp = pd.read_parquet(session_dir / src_name)
         if "stock_code" in df_exp.columns:
             df_exp.insert(

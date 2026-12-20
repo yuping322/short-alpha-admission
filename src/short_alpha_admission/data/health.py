@@ -230,23 +230,47 @@ def source_health(provider, cards, date: str, *, event_missing_status: str = "BL
 
 
 
+_SPARSE_FUNDAMENTAL_COLUMNS = frozenset({
+    "dv_ttm",
+    "dv_ratio",
+    "pe_ttm",
+    "pe",
+    "ps_ttm",
+    "ps",
+    "ocf_to_profit",
+    "netprofit_yoy",
+    "dt_netprofit_yoy",
+})
+
+
 def validate_required_columns(
     frame: pd.DataFrame,
     required_columns: list[str] | tuple[str, ...],
     *,
     min_non_null_rate: float = 0.80,
+    sparse_min_non_null_rate: float = 0.50,
+    column_min_non_null: dict[str, float] | None = None,
 ) -> tuple[str, str] | None:
-    """Block silent column drops, excessive NaNs, or all-zero numeric fallbacks."""
+    """Block silent column drops, excessive NaNs, or all-zero numeric fallbacks.
+
+    Sparse fundamental columns (e.g. ``dv_ttm`` where ~30% of A-shares pay no dividend)
+    use ``sparse_min_non_null_rate`` unless overridden via ``column_min_non_null``.
+    """
     if not required_columns:
         return None
     if frame is None or frame.empty:
         return "BLOCK", f"required_column_empty_frame:{required_columns[0]}"
+    overrides = column_min_non_null or {}
     for col in required_columns:
         if col not in frame.columns:
             return "BLOCK", f"required_column_missing:{col}"
         series = frame[col]
         non_null_rate = float(series.notna().mean())
-        if non_null_rate < min_non_null_rate:
+        threshold = overrides.get(
+            col,
+            sparse_min_non_null_rate if col in _SPARSE_FUNDAMENTAL_COLUMNS else min_non_null_rate,
+        )
+        if non_null_rate < threshold:
             return "BLOCK", f"required_column_null_rate_high:{col}:{non_null_rate:.3f}"
         numeric = pd.to_numeric(series, errors="coerce").dropna()
         if not numeric.empty and bool((numeric == 0.0).all()):
@@ -279,7 +303,8 @@ def scan_unadjusted_price_jumps(
     for code, grp in df.groupby("stock_code", sort=False):
         code_str = str(code)
         # Skip STAR (688) and BSE (8/4/920) 20%-30% limit boards for the 25% heuristic
-        if code_str.startswith(("688", "8", "4", "920")):
+        bare_code = code_str.split(".")[-1] if "." in code_str and code_str.split(".")[0].isalpha() else code_str.split(".")[0]
+        if bare_code.startswith(("688", "8", "4", "920")) or code_str.lower().startswith("bj."):
             continue
         close = pd.to_numeric(grp["close"], errors="coerce")
         if "adj_factor" in grp.columns and grp["adj_factor"].notna().any():

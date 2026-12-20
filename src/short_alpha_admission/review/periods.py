@@ -29,6 +29,10 @@ def period_board(daily: pd.DataFrame, periods) -> pd.DataFrame:
             "max_capital_usage": float(group["capital_usage"].max()),
             "avg_active_positions": float(group["active_positions"].mean()),
             "total_turnover": float(group.get("turnover", pd.Series(0, index=group.index)).sum()),
+            "has_benchmark_excess": bool(
+                (group["full_benchmark_excess"].notna().any() if "full_benchmark_excess" in group else False)
+                or (group["net_excess"].notna().any() if "net_excess" in group else False)
+            ),
             "full_excess_total": float(group.get("full_benchmark_excess", group.get("net_excess", group["net_return"])).sum()),
             "capital_matched_excess_total": float(group.get("capital_matched_excess", group.get("net_excess", group["net_return"])).sum()),
         })

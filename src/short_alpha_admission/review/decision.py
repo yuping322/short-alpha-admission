@@ -64,9 +64,10 @@ def decision_table(
     pbo_fdr_board: pd.DataFrame | None = None,
     robustness_board: pd.DataFrame | None = None,
     paper_deviation_board: pd.DataFrame | None = None,
+    capital_tier_board: pd.DataFrame | None = None,
     execution_summary: pd.DataFrame | None = None,
     strict_gates: bool = False,
-    max_annual_turnover: float = 4.0,
+    max_annual_turnover: float = 24.0,
     max_concentration: float = 0.60,
     max_untradable_weight_pct: float = 0.02,
     min_stress_2x_retention: float = 0.50,
@@ -151,11 +152,14 @@ def decision_table(
         # Strict excess return, profit concentration, and turnover gates
         if strict_gates and not validation.empty and not lockbox.empty:
             if "full_excess_total" in validation.columns and "full_excess_total" in lockbox.columns:
-                val_ex = _finite_float(validation, "full_excess_total", float("nan"))
-                lkb_ex = _finite_float(lockbox, "full_excess_total", float("nan"))
-                if (math.isfinite(val_ex) and val_ex <= 0.0) or (math.isfinite(lkb_ex) and lkb_ex <= 0.0):
-                    reasons.append("benchmark_excess_non_positive")
-                    decision = "Watch" if decision == "Promote" else decision
+                has_bm_val = bool(validation["has_benchmark_excess"].iloc[0]) if "has_benchmark_excess" in validation.columns else True
+                has_bm_lkb = bool(lockbox["has_benchmark_excess"].iloc[0]) if "has_benchmark_excess" in lockbox.columns else True
+                if has_bm_val and has_bm_lkb:
+                    val_ex = _finite_float(validation, "full_excess_total", float("nan"))
+                    lkb_ex = _finite_float(lockbox, "full_excess_total", float("nan"))
+                    if (math.isfinite(val_ex) and val_ex <= 0.0) or (math.isfinite(lkb_ex) and lkb_ex <= 0.0):
+                        reasons.append("benchmark_excess_non_positive")
+                        decision = "Watch" if decision == "Promote" else decision
             if "total_turnover" in lockbox.columns and "n_days" in lockbox.columns:
                 lkb_days = _finite_float(lockbox, "n_days", 0.0)
                 lkb_to = _finite_float(lockbox, "total_turnover", 0.0)
@@ -333,6 +337,13 @@ def decision_table(
         if not dev_rows.empty and "paper_drift_passed" in dev_rows.columns:
             if not bool(dev_rows["paper_drift_passed"].iloc[0]):
                 reasons.append("paper_drift_exceeded")
+                decision = "Watch" if decision == "Promote" else decision
+
+        # Multi-capital-tier execution penetration gate (50w/100w/10M)
+        cap_tier_rows = _rows(capital_tier_board, sid)
+        if not cap_tier_rows.empty and "capital_tier_passed" in cap_tier_rows.columns:
+            if not bool(cap_tier_rows["capital_tier_passed"].iloc[0]):
+                reasons.append("capital_tier_execution_failed")
                 decision = "Watch" if decision == "Promote" else decision
 
         violations = _rows(risk_violations, sid)

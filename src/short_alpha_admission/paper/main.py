@@ -19,6 +19,7 @@ from short_alpha_admission.config.runtime import (
     config_sha256 as runtime_config_sha256, load_config,
 )
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+from short_alpha_admission.execution.small_cap_adapter import SmallCapConfig
 from short_alpha_admission.market_data import DataRequest, local_provider_from_config
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.infrastructure.paths import data_release_root
@@ -48,6 +49,7 @@ from short_alpha_admission.paper.rebalance import (
     card_top_n,
     concentrate_signals_for_capital,
     plan_netted_delta_orders,
+    plan_small_cap_paper_orders,
     settle_netted_delta_orders,
 )
 from short_alpha_admission.contracts.status import (
@@ -915,6 +917,49 @@ def paper_preflight(
     return health
 
 
+def _small_cap_config_payload(cfg: SmallCapConfig) -> dict[str, object]:
+    return {
+        "capital_cny": cfg.capital_cny,
+        "max_positions": cfg.max_positions,
+        "max_price_cny": cfg.max_price_cny,
+        "min_adv_cny": cfg.min_adv_cny,
+        "max_industry_weight": cfg.max_industry_weight,
+        "buffer_multiplier": cfg.buffer_multiplier,
+        "no_trade_band_pct": cfg.no_trade_band_pct,
+        "lot_size": cfg.lot_size,
+        "commission_rate": cfg.commission_rate,
+        "min_commission_cny": cfg.min_commission_cny,
+        "sell_stamp_duty_rate": cfg.sell_stamp_duty_rate,
+        "cash_sweep_symbol": cfg.cash_sweep_symbol,
+        "cash_sweep_min_cny": cfg.cash_sweep_min_cny,
+    }
+
+
+def _prior_small_cap_holdings(book: Path, date: str) -> dict[str, int]:
+    """Load target shares from the latest committed session's small-cap plan before ``date``."""
+    target = pd.Timestamp(date)
+    for session in reversed(_verified_committed_sessions(book)):
+        try:
+            session_date = pd.Timestamp(session.name.removeprefix("trade_date="))
+        except ValueError:
+            continue
+        if session_date >= target:
+            continue
+        path = session / "small_cap_targets.parquet"
+        if not path.is_file():
+            continue
+        frame = pd.read_parquet(path)
+        if frame.empty or not {"stock_code", "target_shares"}.issubset(frame.columns):
+            return {}
+        shares = pd.to_numeric(frame["target_shares"], errors="coerce").fillna(0)
+        return {
+            str(code): int(round(sh))
+            for code, sh in zip(frame["stock_code"].astype(str), shares)
+            if sh > 0
+        }
+    return {}
+
+
 def run_paper_daily(
     root: Path,
     project_root: Path,
@@ -944,6 +989,7 @@ def run_paper_daily(
     code_revision: str | None = None,
     min_active_fill_ratio: float | None = None,
     max_active_lot_too_small_ratio: float | None = None,
+    small_cap_config: SmallCapConfig | None = None,
 ) -> Path:
     """Append one deterministic paper session.
 
@@ -1106,6 +1152,7 @@ def run_paper_daily(
         "regime_health_status": regime_payload.get("status"),
         "activation_application": "OBSERVE_ONLY",
         **({"account_execution": "netted_shares_v1"} if account_execution else {}),
+        **({"small_cap_adapter": _small_cap_config_payload(small_cap_config)} if small_cap_config is not None else {}),
         "activation_policy_sha256": (
             hashlib.sha256(json.dumps(activation_policy, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             if activation_policy is not None else sha256_file(activation_policy_path.resolve()) if activation_policy_path else None
@@ -1532,6 +1579,7 @@ def run_paper_daily(
 
     risk_projection = pd.DataFrame()
     portfolio_targets = pd.DataFrame()
+    sc_source_targets = pd.DataFrame()
     netted_orders = pd.DataFrame()
     locked_unsellable_codes: set[str] = set()
     if signal_frames:
@@ -1687,6 +1735,7 @@ def run_paper_daily(
             pe_series = pd.to_datetime(order_frames[0].get("planned_entry_date"), errors="coerce").dropna()
             if not pe_series.empty:
                 planned_entry_ts = pe_series.iloc[0]
+        sc_source_targets = portfolio_targets.copy()
         if account_snapshot is not None:
             netted_orders = plan_account(
                 portfolio_targets, open_portfolio_holdings, ref_prices, equity=account_snapshot["equity_cny"],
@@ -1715,6 +1764,78 @@ def run_paper_daily(
                 planned_entry_date=planned_entry_ts,
                 min_order_notional_cny=config.portfolio_risk.min_order_notional_cny,
             )
+
+    small_cap_plan: dict[str, object] | None = None
+    if small_cap_config is not None:
+        sc_codes = sorted(
+            set(portfolio_targets.get("stock_code", pd.Series(dtype=str)).dropna().astype(str))
+            | set(open_portfolio_holdings.get("stock_code", pd.Series(dtype=str)).dropna().astype(str))
+        )
+        prior_sc_shares = _prior_small_cap_holdings(root_out, date)
+        if prior_sc_shares:
+            sc_codes = sorted(set(sc_codes) | set(prior_sc_shares))
+        sc_ref_prices = None
+        sc_adv20_bars = None
+        if sc_codes:
+            try:
+                adv_start = (pd.Timestamp(date) - pd.Timedelta(days=45)).strftime("%Y-%m-%d")
+                sc_adv20_bars = provider.read(
+                    "stock_daily",
+                    DataRequest.build(start=adv_start, end=date, stock_codes=sc_codes),
+                )
+                if sc_adv20_bars is not None and not sc_adv20_bars.empty:
+                    sc_ref_prices = sc_adv20_bars
+            except Exception:
+                sc_adv20_bars = None
+        if (sc_ref_prices is None or (isinstance(sc_ref_prices, pd.DataFrame) and sc_ref_prices.empty)) and signal_frames:
+            sig_ref = pd.concat(signal_frames, ignore_index=True)
+            if "close" in sig_ref.columns:
+                sc_ref_prices = sig_ref[["stock_code", "close"]].dropna()
+        sc_entry_ts = None
+        if order_frames:
+            pe_series = pd.to_datetime(order_frames[0].get("planned_entry_date"), errors="coerce").dropna()
+            if not pe_series.empty:
+                sc_entry_ts = pe_series.iloc[0]
+        if sc_entry_ts is None:
+            try:
+                sc_entry_ts = _next_trade_date(provider, pd.Timestamp(date))
+            except Exception:
+                sc_entry_ts = None
+        sc_full_targets = sc_source_targets if not sc_source_targets.empty else portfolio_targets
+        if account_snapshot is not None and not open_portfolio_holdings.empty and "exit_due" in open_portfolio_holdings.columns:
+            sc_keep = ~open_portfolio_holdings["exit_due"].astype(bool)
+            sc_carry = open_portfolio_holdings.loc[sc_keep].copy()
+            if not sc_carry.empty and "portfolio_weight" in sc_carry.columns:
+                sc_carry_cols = ["stock_code", "portfolio_weight"]
+                if "industry" in sc_carry.columns:
+                    sc_carry_cols.append("industry")
+                sc_carry_df = sc_carry[sc_carry_cols].rename(columns={"portfolio_weight": "feasible_weight"})
+                sc_full_targets = (
+                    pd.concat([sc_full_targets, sc_carry_df], ignore_index=True)
+                    if not sc_full_targets.empty
+                    else sc_carry_df
+                )
+        small_cap_plan = plan_small_cap_paper_orders(
+            sc_full_targets,
+            prior_sc_shares if prior_sc_shares else (open_portfolio_holdings if not open_portfolio_holdings.empty else None),
+            small_cap_config=small_cap_config,
+            reference_prices=sc_ref_prices,
+            adv20_map=sc_adv20_bars,
+            signal_date=date,
+            planned_entry_date=sc_entry_ts,
+        )
+        small_cap_plan["targets"].to_parquet(session / "small_cap_targets.parquet", index=False)
+        small_cap_plan["orders"].to_parquet(session / "small_cap_orders.parquet", index=False)
+        write_json(
+            session / "small_cap_plan.json",
+            {
+                "schema_version": "small_cap_plan/1.0",
+                "trade_date": date,
+                "config": _small_cap_config_payload(small_cap_config),
+                "cash_sweep": small_cap_plan["cash_sweep"],
+                "summary": small_cap_plan["summary"],
+            },
+        )
 
     (pd.concat(signal_frames, ignore_index=True) if signal_frames else pd.DataFrame()).to_parquet(
         session / "signals.parquet", index=False
@@ -1950,6 +2071,16 @@ def run_paper_daily(
             "lot_too_small_count": int(netted_orders["action"].eq("LOT_TOO_SMALL").sum()) if not netted_orders.empty else 0,
             "wash_trade_count": 0,
         },
+        **(
+            {
+                "small_cap_order_plan": {
+                    **small_cap_plan["summary"],
+                    "cash_sweep": small_cap_plan["cash_sweep"],
+                }
+            }
+            if small_cap_plan is not None
+            else {}
+        ),
         "status": session_status,
         "preflight_status": session_preflight_status,
         "run_status": session_run_status,

@@ -90,3 +90,123 @@ def capacity_board(executions: pd.DataFrame, daily: pd.DataFrame, periods) -> pd
         })
         rows.append(row)
     return pd.DataFrame(rows)
+
+def evaluate_capital_tier_execution(
+    tier_results: dict[str, tuple[pd.DataFrame, pd.DataFrame]],
+    *,
+    min_fill_ratio: float = 0.50,
+    max_lot_too_small_rate: float = 0.30,
+    min_avg_capital_usage: float = 0.25,
+) -> pd.DataFrame:
+    """Evaluate per-strategy execution penetration across capital tiers (e.g. 50w / 100w / 10M).
+
+    Parameters
+    ----------
+    tier_results : dict[str, tuple[executions_df, daily_df]]
+        Mapping from capital tier label (e.g. ``"50w"``, ``"100w"``, ``"10M"``)
+        to ``(executions, daily)`` DataFrames produced by ``apply_execution`` /
+        ``daily_pnl``.
+    """
+    cols = [
+        "strategy_id",
+        "capital_tier",
+        "signal_count",
+        "fill_ratio",
+        "weighted_fill_ratio",
+        "lot_too_small_rate",
+        "avg_capital_usage",
+        "max_capital_usage",
+        "tier_passed",
+        "fail_reasons",
+    ]
+    rows: list[dict[str, object]] = []
+    for tier_label, pair in tier_results.items():
+        executions, daily = pair
+        if executions is None or executions.empty or "strategy_id" not in executions.columns:
+            continue
+        for sid, grp in executions.groupby("strategy_id", dropna=False):
+            n_sig = int(len(grp))
+            fill_r = float(pd.to_numeric(grp.get("fill_ratio"), errors="coerce").fillna(0.0).mean())
+            req_n = float(pd.to_numeric(grp.get("requested_notional"), errors="coerce").fillna(0.0).sum())
+            fill_n = float(pd.to_numeric(grp.get("filled_notional"), errors="coerce").fillna(0.0).sum())
+            w_fill = fill_n / req_n if req_n > 0.0 else fill_r
+            rej_col = grp.get("reject_reason", pd.Series("", index=grp.index)).astype(str)
+            lot_rate = float(rej_col.eq("LOT_TOO_SMALL").mean()) if n_sig > 0 else 0.0
+
+            avg_cu = 0.0
+            max_cu = 0.0
+            if daily is not None and not daily.empty and "strategy_id" in daily.columns:
+                d = daily[daily["strategy_id"].eq(sid)]
+                if not d.empty and "capital_usage" in d.columns:
+                    cu = pd.to_numeric(d["capital_usage"], errors="coerce").fillna(0.0)
+                    avg_cu = float(cu.mean())
+                    max_cu = float(cu.max())
+
+            reasons: list[str] = []
+            if w_fill < float(min_fill_ratio):
+                reasons.append("fill_ratio_below_floor")
+            if lot_rate > float(max_lot_too_small_rate):
+                reasons.append("lot_too_small_rate_exceeded")
+            if avg_cu < float(min_avg_capital_usage):
+                reasons.append("capital_usage_below_floor")
+
+            rows.append(
+                {
+                    "strategy_id": str(sid),
+                    "capital_tier": str(tier_label),
+                    "signal_count": n_sig,
+                    "fill_ratio": fill_r,
+                    "weighted_fill_ratio": w_fill,
+                    "lot_too_small_rate": lot_rate,
+                    "avg_capital_usage": avg_cu,
+                    "max_capital_usage": max_cu,
+                    "tier_passed": len(reasons) == 0,
+                    "fail_reasons": ";".join(reasons) if reasons else "ok",
+                }
+            )
+    return pd.DataFrame(rows, columns=cols)
+
+
+def summarize_capital_tier_gate(
+    tier_board: pd.DataFrame,
+    *,
+    required_tiers: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
+    """Aggregate capital-tier penetration results into a decision-gate board."""
+    cols = [
+        "strategy_id",
+        "tiers_evaluated",
+        "failed_tiers",
+        "min_weighted_fill_ratio",
+        "max_lot_too_small_rate",
+        "min_avg_capital_usage",
+        "capital_tier_passed",
+        "reason",
+    ]
+    if tier_board is None or tier_board.empty or "strategy_id" not in tier_board.columns:
+        return pd.DataFrame(columns=cols)
+    df = tier_board.copy()
+    if required_tiers:
+        req = {str(t) for t in required_tiers}
+        df = df[df["capital_tier"].astype(str).isin(req)]
+    rows: list[dict[str, object]] = []
+    for sid, grp in df.groupby("strategy_id", dropna=False):
+        failed = grp.loc[~grp["tier_passed"].astype(bool), "capital_tier"].astype(str).tolist()
+        reasons = [
+            f"{t}:{r}"
+            for t, r, ok in zip(grp["capital_tier"], grp["fail_reasons"], grp["tier_passed"])
+            if not bool(ok)
+        ]
+        rows.append(
+            {
+                "strategy_id": str(sid),
+                "tiers_evaluated": int(len(grp)),
+                "failed_tiers": ";".join(failed),
+                "min_weighted_fill_ratio": float(pd.to_numeric(grp["weighted_fill_ratio"], errors="coerce").min()),
+                "max_lot_too_small_rate": float(pd.to_numeric(grp["lot_too_small_rate"], errors="coerce").max()),
+                "min_avg_capital_usage": float(pd.to_numeric(grp["avg_capital_usage"], errors="coerce").min()),
+                "capital_tier_passed": len(failed) == 0,
+                "reason": ";".join(reasons) if reasons else "ok",
+            }
+        )
+    return pd.DataFrame(rows, columns=cols)
