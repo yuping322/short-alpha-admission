@@ -51,6 +51,14 @@ SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_PROFILE = "live_low_turnover_v1"
 DEFAULT_REHEARSAL_BOOK = "live_low_turnover_v1_candidate"
 PURE_EQUITY_PROFILE = "live_pure_equity_v0140"
+PURE_EQUITY_PROFILES = frozenset({
+    "live_pure_equity_v0140",
+    "live_pure_equity_v0141_capwt_cand",
+    "live_pure_equity_v0141_e8",
+    "live_pure_equity_v0142",
+    "live_pure_equity_v0143",
+    "live_attack_v0100",
+})
 STABLE_BOOK = "live_low_turnover_v1_rehearsal"
 UNKNOWN_CALENDAR = "交易日历缺失且无法校验，停止结算"
 
@@ -65,6 +73,12 @@ STRATEGY_LABELS: dict[str, str] = {
     "regime_continuous_allocation_v1": "宏观连续择时",
     "industry_composite_rotation_v1": "申万行业轮动",
     "small_val_lowvol_rev_20d_v1": "小盘价值低波反转",
+    "true_sue_v1": "真季度EPS盈余惊喜PEAD",
+    "micro_cap_core_v3": "微盘核心v3",
+    "alpha_governor_fortress_v8": "AGv8多池治理纯股堡垒",
+    "zz1800_div_lowto_capwt_30d_v1": "中证1800高股息低换手市值加权",
+    "l3a_div_roe_trend_buf_v1": "中证500+1000红利质量趋势L3a",
+    "csi500_micro_brar_gate_30d_v1": "中证500微观结构BRAR双门控",
     "csi500_ind_pv_val_20d_v1": "中证500行业量价",
     "pead_profit_gap_v1": "业绩断层事件",
     "structure_repair_d15": "资金结构修复15d",
@@ -887,7 +901,7 @@ def render_daily_report_markdown(
         f"**数据刷新**：`{refresh_status}` ｜ **无权益 ETF 通道**：`{etf_status}`",
         "",
     ]
-    if monthly_rebalance_due and profile_id != PURE_EQUITY_PROFILE:
+    if monthly_rebalance_due and profile_id not in PURE_EQUITY_PROFILES:
         ctx_note = f"（已导出 `{runtime_context_path.name}`）" if runtime_context_path else ""
         lines.append(
             f"> 📅 **月度 FPE 调权提醒**：今日为本月第 1 个交易日{ctx_note}，建议结合 "
@@ -1505,7 +1519,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         ensure_trade_calendar_bootstrapped(app.paths.data_root, trade_date=trade_date)
         ensure_index_weights_bootstrapped(
-            app.paths.data_root, trade_date, include_csi300=args.profile == PURE_EQUITY_PROFILE,
+            app.paths.data_root, trade_date, include_csi300=args.profile in PURE_EQUITY_PROFILES,
         )
 
         backfill_start = os.environ.get("SAA_BACKFILL_START_DATE", "").strip() or (app.refresh.backfill_start or "")
@@ -1599,7 +1613,7 @@ def main(argv: list[str] | None = None) -> int:
     etf_base_dir = state_root / "etf_defense"
     etf_targets = pd.DataFrame()
     etf_out_dir = None
-    if not args.skip_etf and args.profile != PURE_EQUITY_PROFILE:
+    if not args.skip_etf and args.profile not in PURE_EQUITY_PROFILES:
         token = os.environ.get("TUSHARE_TOKEN", "").strip()
         etf_targets, etf_status, etf_out_dir = refresh_etf_snapshot(
             root=etf_base_dir, trade_date=trade_date, token=token, refresh=not args.skip_refresh,

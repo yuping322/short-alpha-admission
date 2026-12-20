@@ -107,3 +107,4 @@ from .alpha_governor_multiasset_3sleeve_v8 import (
     simulate_three_sleeve_ma60,
 )
 from .csi500_micro_brar_gate_30d import build_csi500_micro_brar_gate_30d
+from .alpha_governor_cluster_v9 import build_alpha_governor_cluster_v9

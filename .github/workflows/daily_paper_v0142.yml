@@ -2,10 +2,10 @@ name: Daily Paper Simulation (v0.1.42 pure equity)
 
 on:
   schedule:
-    # Shanghai weekdays 20:51, 21:47 and 22:29, staggered from 38/39.
-    - cron: '51 12 * * 1-5'
-    - cron: '47 13 * * 1-5'
-    - cron: '29 14 * * 1-5'
+    # Shanghai weekdays 21:03, 21:59 and 22:41, staggered from 38/39/40/41b/43.
+    - cron: '3 13 * * 1-5'
+    - cron: '59 13 * * 1-5'
+    - cron: '41 14 * * 1-5'
   workflow_dispatch:
     inputs:
       initialize:
@@ -55,7 +55,7 @@ jobs:
           if [[ "$INITIALIZE" == true ]]; then
             tag=$(git ls-remote --tags origin "refs/tags/$LEDGER_TAG")
             if [[ -n "$tag" || -e "var/short_alpha_review/paper/$BOOK" ]]; then
-              echo "::error::The 40 ledger already exists. Rerun without initialize."
+              echo "::error::The v0.1.42 ledger already exists. Rerun without initialize."
               exit 1
             fi
           else

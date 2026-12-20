@@ -81,6 +81,7 @@ from .strategies import (
     build_alpha_governor_multiasset_3sleeve_v8_lite,
     build_alpha_governor_fortress_v8,
     build_alpha_governor_multiasset_3sleeve_v8,
+    build_alpha_governor_cluster_v9,
    build_s5_top2pct,
    build_limit_up_continuation,
    build_broken_board_reversal,
@@ -136,6 +137,7 @@ from .strategies import (
     size_style_switch,
     alpha_governor_fortress_v8,
     alpha_governor_multiasset_3sleeve_v8,
+    alpha_governor_cluster_v9,
 )
 from .strategies.ind_neutral_quality_cashflow_20d import (
     DEFAULT_HOLD_DAYS as QCF_HOLD_DAYS,
@@ -1456,6 +1458,31 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         },
     )
 
+
+    # Alpha-Governor v9.1 deterministic rolling stock-space Ward clustering pure-equity strategy
+    registry[alpha_governor_cluster_v9.STRATEGY_ID] = StrategySpec(
+        strategy_id=alpha_governor_cluster_v9.STRATEGY_ID,
+        version=alpha_governor_cluster_v9.STRATEGY_VERSION,
+        builder=_adapt(build_alpha_governor_cluster_v9),
+        card_path=cards / f"{alpha_governor_cluster_v9.STRATEGY_ID}.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=alpha_governor_cluster_v9.HOLD_DAYS,
+        uses_market_data_provider=True,
+        metadata={
+            "family": alpha_governor_cluster_v9.FAMILY,
+            "track": "alpha_governor_v9_stock_clustering",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+            "research_evidence": (
+                "Alpha-Governor v9.1 0-seed Rolling Ward Clustering (blend=0.25, ind_cap=0.20, cluster_cap=0.35) "
+                "+ Execution-Aligned Causal Attribution: 9Y True-PIT ZZ800 (2018-07..2026-12, 15.5bp 1-way) "
+                "Tot +142.99%, CAGR +11.59%, SR 0.742, MDD -20.13%, Calmar 0.576, TO 2.92x; "
+                "3xCost SR 0.633, T+2 Delay SR 0.744."
+            ),
+        },
+    )
 
     return {
         sid: replace(

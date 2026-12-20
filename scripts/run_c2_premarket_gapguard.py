@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -24,11 +23,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-
-ROOT = Path(__file__).resolve().parents[1]
-for p in (ROOT / "src", ROOT / "extensions" / "src"):
-    if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
 
 from short_alpha_admission.etf.overnight_c2 import (
     DEFAULT_MAX_OPEN_GAP,
