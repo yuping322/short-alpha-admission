@@ -172,6 +172,7 @@ def _emit_weighted_signals(
     weighting_mode: str,
     max_single_weight: float,
     max_industry_weight: float,
+    rebalance_step: int = HOLD_DAYS,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     if selected.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -205,6 +206,7 @@ def _emit_weighted_signals(
     signals["alpha_tag"] = alpha_tag
     signals["capacity_tag"] = "large"
     signals["defect_tags"] = ""
+    signals["tranche_divisor"] = max(1, int(round(HOLD_DAYS / max(1, int(rebalance_step)))))
     daily = (
         frame.groupby("trade_date")
         .agg(
@@ -337,6 +339,7 @@ def build_zz800_core4_sqrtcap_30d(
         weighting_mode="sqrt_circ_mv",
         max_single_weight=max_single_weight,
         max_industry_weight=max_industry_weight,
+        rebalance_step=rebalance_step,
     )
 
 
@@ -386,6 +389,7 @@ def build_zz1800_div_lowto_capwt_30d(
         weighting_mode="circ_mv",
         max_single_weight=max_single_weight,
         max_industry_weight=max_industry_weight,
+        rebalance_step=rebalance_step,
     )
 
 
@@ -446,6 +450,7 @@ def build_dyn_c2c3_midcore_sqrtcap_30d(
         weighting_mode="sqrt_circ_mv",
         max_single_weight=max_single_weight,
         max_industry_weight=max_industry_weight,
+        rebalance_step=rebalance_step,
     )
 
 

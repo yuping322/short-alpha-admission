@@ -216,12 +216,12 @@ def build_l3a_div_roe_trend_buf(
     top_n: int = TOP_N,
     exit_rank: int = EXIT_RANK,
     hold_days: int = HOLD_DAYS,
-    n_tranches: int = DEFAULT_N_TRANCHES,
-    rebal_step: int = DEFAULT_REBAL_STEP,
+    n_tranches: int = 1,
+    rebal_step: int = HOLD_DAYS,
     min_names: int = MIN_NAMES,
     max_industry_weight: float = MAX_INDUSTRY_WEIGHT,
     max_single_weight: float = MAX_SINGLE_WEIGHT,
-    emit_daily: bool = True,
+    emit_daily: bool = False,
     **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build strictly causal L3a V3.0 signals for SAA."""
@@ -381,4 +381,8 @@ def build_l3a_div_roe_trend_buf(
             signals.loc[valid_m, "target_weight"] = mapped.loc[valid_m]
             denom = signals.groupby("signal_date")["target_weight"].transform("sum").replace(0.0, np.nan)
             signals["target_weight"] = (signals["target_weight"] / denom).fillna(signals["target_weight"])
+    if not signals.empty:
+        signals["tranche_divisor"] = (
+            int(hold_days) if emit_daily else max(1, int(round(float(hold_days) / max(1, int(step)))))
+        )
     return signals, meta

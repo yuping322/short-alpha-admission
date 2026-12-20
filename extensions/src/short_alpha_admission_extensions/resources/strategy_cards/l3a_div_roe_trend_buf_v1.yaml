@@ -2,7 +2,7 @@ schema_version: strategy_card/1.1
 strategy_id: l3a_div_roe_trend_buf_v1
 version: v1
 display_name: 中证500+1000红利质量趋势3批错峰低换手多因子(L3a)
-status: research
+status: candidate
 hypothesis:
   economic_logic: 在中证500与中证1000真PIT成分并集内（剔除次新<180天与ST），以五个正交因子等权排名合成（股息率dv_ttm封顶10%占25%、盈利收益率EP+占20%、精确PIT ROE_TTM=PB/PE占20%、20日低换手占15%、120日价格强度Close/Max120占20%），每10交易日轮换1/3批次（每批持有30交易日、Top20/Buf80宽缓冲、单行业<=20%硬上限）。
   expected_edge: 用ROE_TTM区分真复利白马与低质陷阱，用120日价格强度踢出阴跌高息陷阱，配合30日持仓+Buf80宽缓冲把<=1月20%重税仓位压缩至0%且单边年化换手降至1.6x，与SAA现有大盘双锚及短中周期量价引擎低相关互补。
@@ -71,7 +71,7 @@ evidence:
 expected_defects:
 - static_st
 risk_budget:
-  max_portfolio_weight: 0.0
+  max_portfolio_weight: 0.25
   max_single_name_weight: 0.06
   max_industry_weight: 0.20
 admission:

@@ -201,6 +201,8 @@ def build_csi300_cash_earnings_yield_buf(
             float(wmap.get((pd.Timestamp(d), str(c)), w))
             for d, c, w in zip(signals["signal_date"], signals["stock_code"], signals["target_weight"])
         ]
+    if not signals.empty:
+        signals["tranche_divisor"] = 1
     return signals, daily
 
 
@@ -243,6 +245,8 @@ def build_csi300_low_beta_buf(
             float(wmap.get((pd.Timestamp(d), str(c)), w))
             for d, c, w in zip(signals["signal_date"], signals["stock_code"], signals["target_weight"])
         ]
+    if not signals.empty:
+        signals["tranche_divisor"] = 1
     return signals, daily
 
 
@@ -263,7 +267,7 @@ def build_csi300_low_skew_buf(
         return _emit(panel, data_provider, LOW_SKEW_BUF_ID, ["stock_daily"], "static_st", "low_skew_buf", "csi300")
     scored = _risk_scored_panel(panel, start, kind="skew")
     selected = _buffered_select(scored, top_n=top_n, exit_rank=exit_rank, min_names=min_names)
-    return _emit(
+    signals, daily = _emit(
         selected,
         data_provider,
         LOW_SKEW_BUF_ID,
@@ -272,6 +276,9 @@ def build_csi300_low_skew_buf(
         "low_skew_buf",
         "csi300",
     )
+    if not signals.empty:
+        signals["tranche_divisor"] = 1
+    return signals, daily
 
 
 SPECS = (
