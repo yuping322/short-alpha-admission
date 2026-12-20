@@ -92,3 +92,17 @@ from .lowfreq_capwt_core import (
 )
 from .idx_rebal_semiannual import build_idx_rebal_semiannual
 from .etf_us_overnight_panic_c2 import build_etf_us_overnight_panic_c2
+from .alpha_governor_fortress_v8_lite import build_alpha_governor_fortress_v8_lite
+from .alpha_governor_multiasset_3sleeve_v8_lite import (
+    build_alpha_governor_multiasset_3sleeve_v8_lite,
+    build_three_sleeve_ma60_targets_lite,
+    compute_three_sleeve_weights_frame_lite,
+    simulate_three_sleeve_ma60_lite,
+)
+
+from .alpha_governor_fortress_v8 import build_alpha_governor_fortress_v8
+from .alpha_governor_multiasset_3sleeve_v8 import (
+    build_alpha_governor_multiasset_3sleeve_v8,
+    build_three_sleeve_ma60_targets,
+    simulate_three_sleeve_ma60,
+)

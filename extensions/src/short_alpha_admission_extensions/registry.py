@@ -76,6 +76,10 @@ from .strategies import (
     build_dyn_c2c3_midcore_sqrtcap_30d,
     build_idx_rebal_semiannual,
     build_etf_us_overnight_panic_c2,
+    build_alpha_governor_fortress_v8_lite,
+    build_alpha_governor_multiasset_3sleeve_v8_lite,
+    build_alpha_governor_fortress_v8,
+    build_alpha_governor_multiasset_3sleeve_v8,
    build_s5_top2pct,
    build_limit_up_continuation,
    build_broken_board_reversal,
@@ -129,6 +133,8 @@ from .strategies import (
     industry_session_split,
     jq_more,
     size_style_switch,
+    alpha_governor_fortress_v8,
+    alpha_governor_multiasset_3sleeve_v8,
 )
 from .strategies.ind_neutral_quality_cashflow_20d import (
     DEFAULT_HOLD_DAYS as QCF_HOLD_DAYS,
@@ -1286,6 +1292,50 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         },
     )
 
+    def _adapt_kw(fn):
+        def _builder(root: Path, start: str, end: str | None, *, data_provider, **kwargs):
+            del root
+            return fn(start=start, end=end or start, data_provider=data_provider, **kwargs)
+        _builder.__name__ = f"_adapt_kw_{getattr(fn, '__name__', 'unknown')}"
+        return _builder
+
+    registry["alpha_governor_fortress_v8_lite"] = StrategySpec(
+        strategy_id="alpha_governor_fortress_v8_lite",
+        version="v1",
+        builder=_adapt_kw(build_alpha_governor_fortress_v8_lite),
+        card_path=cards / "alpha_governor_fortress_v8_lite.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=20,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "alpha_governor_v8_lite_pure_equity",
+            "track": "track_b_low_freq",
+            "source_quality": "pit_zero_seed_deterministic",
+            "known_at_policy": "T_after_close",
+            "evaluation_mode": "factor_research",
+        },
+    )
+    registry["alpha_governor_multiasset_3sleeve_v8_lite"] = StrategySpec(
+        strategy_id="alpha_governor_multiasset_3sleeve_v8_lite",
+        version="v1",
+        builder=_adapt_kw(build_alpha_governor_multiasset_3sleeve_v8_lite),
+        card_path=cards / "alpha_governor_multiasset_3sleeve_v8_lite.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_open",
+        hold_days=20,
+        uses_market_data_provider=True,
+        metadata={
+            "family": "alpha_governor_v8_lite_multiasset",
+            "track": "track_b_low_freq",
+            "source_quality": "pit_zero_seed_deterministic",
+            "known_at_policy": "T_after_close",
+            "evaluation_mode": "factor_research",
+        },
+    )
+
     # Mark superseded legacy Track-C variants & frozen Track-A (lhb / daily limit-up) strategies
     _TRACK_C_SUPERSEDED: dict[str, str] = {
         "micro_cap_core_v1": "micro_cap_core_v3",
@@ -1340,6 +1390,53 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
     fingerprint = _source_hash(Path(project_root))
     # The catalog is the single place that stamps concrete strategy entries;
     # the core runtime records these values but never knows strategy code.
+
+    # Alpha-Governor v8.0 finalized dual strategies (0-seed pure-equity + unlevered 3-sleeve multi-asset)
+    registry[alpha_governor_fortress_v8.STRATEGY_ID] = StrategySpec(
+        strategy_id=alpha_governor_fortress_v8.STRATEGY_ID,
+        version=alpha_governor_fortress_v8.STRATEGY_VERSION,
+        builder=_adapt(build_alpha_governor_fortress_v8),
+        card_path=cards / f"{alpha_governor_fortress_v8.STRATEGY_ID}.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=alpha_governor_fortress_v8.HOLD_DAYS,
+        uses_market_data_provider=True,
+        metadata={
+            "family": alpha_governor_fortress_v8.FAMILY,
+            "track": "alpha_governor_v8_pure_equity",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+            "research_evidence": (
+                "Alpha-Governor v8.0 0-seed Eq_Blend (Static-9 InvVol*IR + 2D Ind*ROE, 30M liq, SqrtCapWt): "
+                "2023-09..2026-12 OOS NetAnn +12.79%, SR 0.80, MaxDD -13.77%, TO 3.15x."
+            ),
+        },
+    )
+    registry[alpha_governor_multiasset_3sleeve_v8.STRATEGY_ID] = StrategySpec(
+        strategy_id=alpha_governor_multiasset_3sleeve_v8.STRATEGY_ID,
+        version=alpha_governor_multiasset_3sleeve_v8.STRATEGY_VERSION,
+        builder=_adapt(build_alpha_governor_multiasset_3sleeve_v8),
+        card_path=cards / f"{alpha_governor_multiasset_3sleeve_v8.STRATEGY_ID}.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_open",
+        hold_days=alpha_governor_multiasset_3sleeve_v8.HOLD_DAYS,
+        uses_market_data_provider=True,
+        metadata={
+            "family": alpha_governor_multiasset_3sleeve_v8.FAMILY,
+            "track": "alpha_governor_v8_multiasset",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+            "research_evidence": (
+                "Alpha-Governor v8.0 Unlevered 3-Sleeve (A-Alpha + Overseas 513100/513500/510900 + Gold 518880) "
+                "+ MA60->Treasury (511260/511090): 2023-09..2026-12 OOS NetAnn +17.53%, SR 1.70, MaxDD -8.53%, "
+                "placebo p_SR=0.0099; 2018-04..2026-12 9Y NetAnn +9.47%, SR 1.03, MaxDD -14.09%."
+            ),
+        },
+    )
+
+
     return {
         sid: replace(
             spec,

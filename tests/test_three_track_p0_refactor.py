@@ -62,7 +62,7 @@ class _FakeProvider:
 
 
 def test_etf_panic_sniper_bias_cgo_breadth_and_cash_park() -> None:
-    assert len(PANIC_SNIPER_UNIVERSE) == 20
+    assert len(PANIC_SNIPER_UNIVERSE) == 22
     dates = pd.bdate_range("2025-01-02", periods=80)
     off_codes = ["510300.SH", "510500.SH", "512100.SH", "159915.SZ", "512480.SH"]
     all_codes = [*off_codes, "511880.SH"]

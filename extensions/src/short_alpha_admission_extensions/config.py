@@ -223,6 +223,119 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             {"strategy_id": "dyn_c2c3_midcore_sqrtcap_30d_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "lowfreq_capwt_satellite"},
             {"strategy_id": "csi300_cash_earnings_yield_buf_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "csi300_cash_yield_buf"},
         ]
+    if profile_id == "live_pure_equity_v0141_e8":
+        return [
+            # v0.1.41-A Pure-Equity + Engine 8 (6 active engines, 90% deployed + 10% cash, 0 ETF).
+            # Red-team verified on real ZZ800 (zero-bfill + true MTM Engine 8):
+            # 14M +13.92%, SR +1.422, MDD -5.42%, Calmar +2.25; OOS 2026-05..12 +1.49% (vs 40 +0.70%).
+            {
+                "strategy_id": "csi300_low_beta_buf_v1",
+                "version": "v1",
+                "allocation": 0.25,
+                "enabled": True,
+                "family_id": "csi300_low_beta_buf",
+            },
+            {
+                "strategy_id": "csi300_cash_earnings_yield_buf_v1",
+                "version": "v1",
+                "allocation": 0.20,
+                "enabled": True,
+                "family_id": "csi300_cash_yield_buf",
+            },
+            {
+                "strategy_id": "structure_repair_buf_v1",
+                "version": "v1",
+                "allocation": 0.15,
+                "enabled": True,
+                "family_id": "moneyflow_repair",
+            },
+            {
+                "strategy_id": "csi500_ind_pv_val_20d_v1",
+                "version": "v1",
+                "allocation": 0.10,
+                "enabled": True,
+                "family_id": "csi500_industry_neutral_pv_value",
+            },
+            {
+                "strategy_id": "sniper_panic_pcr_breadth_v1",
+                "version": "v1",
+                "allocation": 0.10,
+                "enabled": True,
+                "family_id": "sniper_panic_event",
+            },
+            {
+                "strategy_id": "idx_rebal_semiannual_v1",
+                "version": "v1",
+                "allocation": 0.10,
+                "enabled": True,
+                "family_id": "idx_rebal_semiannual",
+            },
+            # Shadow observer: track C2 without breaking 0-ETF pure-equity mandate
+            {
+                "strategy_id": "etf_us_overnight_panic_c2_v1",
+                "version": "v1",
+                "allocation": 0.0,
+                "enabled": True,
+                "observe_when_zero": True,
+                "family_id": "etf_us_overnight_panic_c2",
+            },
+        ]
+    if profile_id == "live_ortho_hybrid_v0141":
+        return [
+            # v0.1.41-B Orthogonal Hybrid (7 active engines, 90% deployed + 10% cash: 70% pure equity + 20% C2 ETF).
+            # Red-team verified on real ZZ800 (zero-bfill + true MTM Engine 8 + C2 09:25 gap guard + MA60):
+            # 14M +17.47%, SR +1.949, MDD -3.59%, Calmar +4.25; Bootstrap P(SR>40)=99.2%;
+            # Pure OOS 2026-05..12 +3.49% (SR +0.798, vs 40 +0.70% / SR +0.170).
+            {
+                "strategy_id": "csi300_low_beta_buf_v1",
+                "version": "v1",
+                "allocation": 0.20,
+                "enabled": True,
+                "family_id": "csi300_low_beta_buf",
+            },
+            {
+                "strategy_id": "etf_us_overnight_panic_c2_v1",
+                "version": "v1",
+                "allocation": 0.20,
+                "enabled": True,
+                "family_id": "etf_us_overnight_panic_c2",
+            },
+            {
+                "strategy_id": "csi300_cash_earnings_yield_buf_v1",
+                "version": "v1",
+                "allocation": 0.15,
+                "enabled": True,
+                "family_id": "csi300_cash_yield_buf",
+            },
+            {
+                "strategy_id": "structure_repair_buf_v1",
+                "version": "v1",
+                "allocation": 0.15,
+                "enabled": True,
+                "family_id": "moneyflow_repair",
+            },
+            {
+                "strategy_id": "idx_rebal_semiannual_v1",
+                "version": "v1",
+                "allocation": 0.10,
+                "enabled": True,
+                "family_id": "idx_rebal_semiannual",
+            },
+            {
+                "strategy_id": "csi500_ind_pv_val_20d_v1",
+                "version": "v1",
+                "allocation": 0.05,
+                "enabled": True,
+                "family_id": "csi500_industry_neutral_pv_value",
+            },
+            {
+                "strategy_id": "sniper_panic_pcr_breadth_v1",
+                "version": "v1",
+                "allocation": 0.05,
+                "enabled": True,
+                "family_id": "sniper_panic_event",
+            },
+        ]
     if profile_id == "live_pure_equity_v0140":
         return [
             # Active 5-engine pure-equity orthogonal core (v0.1.40-slim5, total 90% + 10% cash, NO ETF):
@@ -557,7 +670,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "run_id": profile_id,
         "start": (
             "2024-03-01"
-            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", _JQ_COMPLEMENT_PROFILE}
+            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", _JQ_COMPLEMENT_PROFILE}
             else "2021-01-01"
         ),
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
@@ -583,7 +696,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
         execution["block_star_board"] = False
-    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand"} or qcf_admission:
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141"} or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
@@ -608,7 +721,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
                 "min_order_notional_cny": 5_000.0,
             },
         }
-    elif profile_id == "live_pure_equity_v0140":
+    elif profile_id in {"live_pure_equity_v0140", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141"}:
         execution["min_commission_cny"] = 5.0
         portfolio_block: dict[str, Any] = {
             "capital_base_cny": 1_000_000,
@@ -777,7 +890,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141",
             "v3_plus_csi300_research",
             _ORTHO4_PROFILE,
             _ORTHO_TRACKS_PROFILE,

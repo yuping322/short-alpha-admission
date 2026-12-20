@@ -1,0 +1,85 @@
+schema_version: strategy_card/1.1
+strategy_id: alpha_governor_multiasset_3sleeve_v8
+version: v8
+display_name: Alpha-Governor v8 无杠杆三资产正交 + MA60转国债策略 (All-Asset Ultimate)
+status: research
+hypothesis:
+  economic_logic: 将全组合无杠杆(总仓位=1.0)分配至三条低相关正交风险资产腿：(1) A股纯股Alpha引擎(alpha_governor_fortress_v8 Eq_Blend)；(2) 海外等权篮子(513100.SH纳指100 + 513500.SH标普500 + 510900.SH H股)；(3) 黄金ETF(518880.SH)。月频(20交易日)按各自过去60日已实现波动率倒数(InvVol)定权；每条资产腿独立执行严格因果MA60趋势门控，跌破自身60日均线时将该腿权重全额停泊至国债ETF安全腿(511260.SH / 511090.SH)。
+  expected_edge: 利用A股Alpha、海外权益、黄金与国债的跨周期正交性，在不加杠杆的前提下显著压缩极端熊市回撤(2018-2026九年全周期最大回撤-14.09%，2018与2022大熊市均录得正收益)，并在2023-2026样本外实现+17.53%年化、1.70夏普与-8.53%最大回撤(100x随机选股安慰剂检验 p_SR=0.0099，1000x块自助法98.6%概率回撤>=-15%)。
+  falsification: 若在严格next_open执行与QDII溢价摩擦下，三资产组合在24个月滚动窗口中夏普低于0.6或最大回撤突破-18%，或相对被动中证800三资产基准不再贡献正超额夏普，则证伪。
+signal_definition:
+  beta: multi_asset_3sleeve
+  alpha: invvol_ma60_treasury_park
+  selection: A股Alpha + 海外(513100/513500/510900) + 黄金(518880) 60日InvVol定权，跌破MA60转国债(511260/511090)
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  overseas_etfs:
+  - 513100.SH
+  - 513500.SH
+  - 510900.SH
+  gold_etf: 518880.SH
+  bond_etfs:
+  - 511260.SH
+  - 511090.SH
+  vol_window: 60
+  ma_window: 60
+  rebal_step: 20
+  hold_days: 20
+regime:
+  expected:
+  - all_weather
+  - equity_bear_bond_hedge
+  - global_inflation_gold_hedge
+  forbidden:
+  - global_simultaneous_equity_gold_bond_crash
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  alternatives:
+  - next_vwap
+  - next_close
+  max_participation: 0.05
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: fund_daily
+    known_at: T_close
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - qdii_intraday_premium_managed_via_monthly_low_turnover_rebalance
+evidence:
+  external_project: alpha_governor_v8_research
+  external_evidence_id: alpha_governor_v8_multiasset_9y_redteam_audit_202612
+  experiment_family: alpha_governor_multiasset_v8
+  final_experiment_id: unlev_3sleeve_invvol_ma60_treasury_v8
+  trial_census_status: recorded_in_v8_redteam_audit
+  research_period:
+  - 2018-04-01
+  - 2023-09-13
+  validation_period:
+  - 2023-09-14
+  - 2026-12-16
+  lockbox_period:
+  - 2026-12-17
+  - 2027-12-31
+expected_defects: []
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.50
+  max_industry_weight: 1.00
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - pending_saa_unified_backtest_admission
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-18 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/alpha_governor_multiasset_3sleeve_v8.py::build_alpha_governor_multiasset_3sleeve_v8
+  notes: "Alpha-Governor v8.0 无杠杆三资产正交+MA60转国债策略(2023-09~2026-12 OOS NetAnn +17.53%, SR 1.70, MaxDD -8.53%, TO 3.67x, placebo p_SR=0.0099; 2018-04~2026-12九年全周期 NetAnn +9.47%, SR 1.03, MaxDD -14.09%)。默认权重0，不影响现有38/39/v0.1.40账户。"

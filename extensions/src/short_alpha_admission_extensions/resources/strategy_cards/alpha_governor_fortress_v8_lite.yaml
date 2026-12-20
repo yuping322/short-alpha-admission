@@ -1,0 +1,79 @@
+schema_version: strategy_card/1.1
+strategy_id: alpha_governor_fortress_v8_lite
+version: v1
+display_name: Alpha-Governor v8.0 Lite 纯股堡垒（零随机种子·SqrtCap·低换手缓冲）
+status: research
+hypothesis:
+  economic_logic: 以零随机种子的慢速价值+质量+低换手+低波复合核心（支持 eq_blend / static9_invvol_ir / ind_roe_2d 三引擎），叠加 3000万 ADV 下限、SqrtCap 市值开方加权、单行业<=20%、单票<=6%、Top30/Exit80 排名缓冲与 25% 单边月换手上限。
+  expected_edge: 彻底剔除 K-Means/PCA 随机种子方差，以低换手宽缓冲抵抗真实 A 股摩擦成本（样本外年化 +12.79%、Sharpe 0.80、MaxDD -13.77%）。
+  falsification: 若在 SAA 本地完整 PIT 数据与 next_vwap 撮合口径下显著跑输中证800基准，或与现有 lowfreq_capwt 核心相关性持续 >0.85 且无增量贡献，则证伪。
+signal_definition:
+  beta: zz800_all_a_liquid
+  alpha: ag_v8_eq_blend_static9_indroe2d
+  selection: 3000万ADV + Top30/Exit80缓冲 + SqrtCap + 行业<=20% + 单票<=6%
+  side: long
+  hold_days: 20
+  rebalance: monthly_buffered_25pct_cap
+  overlay_semantics: none
+parameters:
+  engine: eq_blend
+  min_amount_cny: 30000000
+  top_n: 30
+  exit_rank: 80
+  max_single_weight: 0.06
+  max_industry_weight: 0.20
+  max_monthly_turnover: 0.25
+regime:
+  expected:
+  - neutral_rotation
+  - value_quality_compound
+  - bear_defensive
+  forbidden:
+  - extreme_microcap_bubble
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_the_current_security_name
+evidence:
+  external_project: alpha_governor_v8
+  external_evidence_id: ag_v8_oos_2023_2026_202612
+  experiment_family: alpha_governor_v8_research
+  final_experiment_id: alpha_governor_fortress_v8_lite
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-04-01
+  - 2023-09-13
+  validation_period:
+  - 2023-09-14
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-01
+  - 2026-12-16
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - pending_saa_fpe_correlation_audit
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-19 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/alpha_governor_fortress_v8_lite.py::build_alpha_governor_fortress_v8_lite
+  notes: Alpha-Governor v8.0 纯股堡垒策略，零外部依赖自包含迁入 SAA，default_weight=0.0 仅作 SHADOW 观察位。

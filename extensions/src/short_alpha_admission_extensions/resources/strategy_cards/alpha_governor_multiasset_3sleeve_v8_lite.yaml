@@ -1,0 +1,74 @@
+schema_version: strategy_card/1.1
+strategy_id: alpha_governor_multiasset_3sleeve_v8_lite
+version: v1
+display_name: Alpha-Governor v8.0 Lite 无杠杆三袖套+MA60国债避险
+status: research
+hypothesis:
+  economic_logic: 将低相关的三类风险资产（A股宽基 510300、黄金 518880、纳指 513100）按严格因果的 60 日逆波动率无杠杆配权；任一袖套收盘价跌破 MA60 时，将其权重切换至 10 年国债 ETF（511260.SH）避险。
+  expected_edge: 在 2018 与 2022 等权益大熊市中自动切换至国债缓冲，9 年实测年化 +9.47%、Sharpe 1.03、MaxDD -14.09%；样本外年化 +17.53%、Sharpe 1.70、MaxDD -8.53%。
+  falsification: 若在真实 QDII 溢价与 25bp 额外摩擦下长期跑输静态 60/40 或等权全天候基准，则证伪。
+signal_definition:
+  beta: cross_asset_3sleeve
+  alpha: invvol_60d_ma60_treasury_park
+  selection: 510300/518880/513100 逆波动率 + MA60趋势门控 -> 511260国债避险
+  side: long
+  hold_days: 20
+  rebalance: monthly_trend_gated
+  overlay_semantics: trend_gate_park_treasury
+parameters:
+  sleeves:
+  - 510300.SH
+  - 518880.SH
+  - 513100.SH
+  treasury_symbol: 511260.SH
+  vol_window: 60
+  ma_window: 60
+regime:
+  expected:
+  - all_weather
+  - bear_defensive
+  - macro_rotation
+  forbidden:
+  - qdii_extreme_premium
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  alternatives:
+  - next_vwap
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: etf_daily
+    known_at: T_close
+  point_in_time_risks: []
+evidence:
+  external_project: alpha_governor_v8
+  external_evidence_id: ag_v8_3sleeve_9y_202612
+  experiment_family: alpha_governor_v8_research
+  final_experiment_id: alpha_governor_multiasset_3sleeve_v8_lite
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-04-01
+  - 2023-09-13
+  validation_period:
+  - 2023-09-14
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-01
+  - 2026-12-16
+expected_defects: []
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 1.0
+  max_industry_weight: 1.0
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - pending_saa_fpe_correlation_audit
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-19 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/alpha_governor_multiasset_3sleeve_v8_lite.py::build_alpha_governor_multiasset_3sleeve_v8_lite
+  notes: Alpha-Governor v8.0 无杠杆三袖套+MA60国债避险，零外部依赖自包含迁入 SAA，default_weight=0.0 仅作 SHADOW 观察位。

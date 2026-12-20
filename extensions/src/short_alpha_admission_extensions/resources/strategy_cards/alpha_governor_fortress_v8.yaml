@@ -1,0 +1,86 @@
+schema_version: strategy_card/1.1
+strategy_id: alpha_governor_fortress_v8
+version: v8
+display_name: Alpha-Governor v8 零随机种子多池治理纯股策略 (Eq_Blend / Fortress)
+status: research
+hypothesis:
+  economic_logic: 在全A股日均成交额>=3000万的可交易股票池中，使用16个严格PIT净核心因子(估值/现金流/低波/流动性稳定/短期反转与隔夜日内差/120日动量)，通过两条100%确定性零随机种子多池治理引擎等权融合：(1) Static-9结构化9池 + 滞后20日收缩IR因子权重 + InvVol*IR动态池治理器；(2) 3大宏观板块 x 3档ROE_DT二维不重叠9池引擎。组合端采用Sqrt(市值)加权、单票上限6%、行业上限20%、Top30/Exit80因果缓冲与单边25%换手约束。
+  expected_edge: 彻底消除K-Means随机种子方差(0随机种子)，在30M机构流动性与严格成本下稳定提供相对中证800约+10%/年的低换手纯股超额收益，同时将纯股最大回撤控制在-10%至-14%区间。
+  falsification: 若在严格PIT与30M流动性约束下，连续24个月滚动样本外无法跑赢中证800基准，或回撤显著突破-20%且夏普跌破0.4，则证伪。
+signal_definition:
+  beta: all_a_liq30m
+  alpha: alpha_governor_v8_eq_blend
+  selection: Static-9 InvVol*IR池治理 + 2D Ind*ROE 9池等权融合，SqrtCapWt Top30/Exit80缓冲
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: none
+parameters:
+  engine: eq_blend
+  top_n: 30
+  hold_buf: 80
+  hold_days: 20
+  adv_min: 30000000.0
+  ind_cap: 0.20
+  max_single_weight: 0.06
+  max_turnover: 0.25
+regime:
+  expected:
+  - neutral_rotation
+  - slow_bull
+  - structural_dispersion
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: ann_date
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_pit_when_available_else_static_fallback
+evidence:
+  external_project: alpha_governor_v8_research
+  external_evidence_id: alpha_governor_v8_pure_equity_ablation_202612
+  experiment_family: alpha_governor_v8
+  final_experiment_id: alpha_governor_fortress_v8_eq_blend
+  trial_census_status: recorded_in_v8_research
+  research_period:
+  - 2023-01-01
+  - 2023-09-13
+  validation_period:
+  - 2023-09-14
+  - 2026-12-16
+  lockbox_period:
+  - 2026-12-17
+  - 2027-12-31
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.0
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks:
+  - pending_saa_unified_backtest_admission
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-18 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/alpha_governor_fortress_v8.py::build_alpha_governor_fortress_v8
+  notes: "Alpha-Governor v8.0 零随机种子纯股底座(Eq_Blend: 2023-09~2026-12 OOS NetAnn +12.79%, SR 0.80, MaxDD -13.77%, TO 3.15x; Static9 InvVol*IR单引擎 NetAnn +12.03%, SR 0.82, MaxDD -10.22%, TO 3.05x)。默认权重0，不影响现有38/39/v0.1.40账户。"
