@@ -153,8 +153,8 @@ def test_signal_generation_caps_and_zero_seed_determinism() -> None:
     sig1, daily1 = build_csi500_micro_brar_gate_30d(
         "2025-05-01", "2025-08-01", data_provider=provider, top_n=25, exit_rank=40
     )
-    sig2, daily2 = build_csi500_micro_brar_gate_30d(
-        "2025-05-01", "2025-08-01", data_provider=provider, top_n=25, exit_rank=40
+    sig2, daily2 = build_registry(PROJECT_ROOT)[STRATEGY_ID].builder(
+        PROJECT_ROOT, "2025-05-01", "2025-08-01", data_provider=provider, top_n=25, exit_rank=40
     )
     assert not sig1.empty
     assert not daily1.empty

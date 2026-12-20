@@ -192,6 +192,11 @@ def _adapt(fn: StrategyBuilder, **fixed_kwargs: Any) -> StrategyBuilder:
     return _builder
 
 
+def _build_micro_brar(root: Path, start: str, end: str | None, *, data_provider, **kwargs):
+    """The direct Micro-BRAR API takes dates only and reads through the provider."""
+    return build_csi500_micro_brar_gate_30d(start, end, data_provider=data_provider, **kwargs)
+
+
 def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build the frozen E5c forward baseline with executable Top-30 sizing.
 
@@ -1350,7 +1355,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
     registry["csi500_micro_brar_gate_30d_v1"] = StrategySpec(
         strategy_id="csi500_micro_brar_gate_30d_v1",
         version="v1",
-        builder=_adapt(build_csi500_micro_brar_gate_30d),
+        builder=_build_micro_brar,
         card_path=cards / "csi500_micro_brar_gate_30d_v1.yaml",
         role="Window",
         default_weight=0.0,

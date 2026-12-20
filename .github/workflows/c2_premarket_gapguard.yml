@@ -32,7 +32,7 @@ jobs:
 
       - name: Install lightweight dependencies
         run: |
-          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'scipy>=1.10' 'pyyaml>=6' 'tushare>=1.4'
+          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'scipy>=1.10' 'pyyaml>=6' 'tushare>=1.4' 'six>=1.16'
           python -m pip install --no-deps -e . -e ./extensions
 
       - name: Run C2 09:25 GapGuard & MA60 Bond-Park Check
