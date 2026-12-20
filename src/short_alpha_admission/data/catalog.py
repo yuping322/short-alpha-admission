@@ -395,7 +395,10 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
         if schema_issues:
             status, issues = "BLOCK", schema_issues
         if not paths:
-            status, issues = "BLOCK", ["source_missing"]
+            if name == "index_rebalance_announcements_pit":
+                status, issues = "WARN", ["sparse_event_source_no_file"]
+            else:
+                status, issues = "BLOCK", ["source_missing"]
         coverage_issues = _source_coverage_issues(name, start, end, spec, provider)
         if coverage_issues:
             status = "BLOCK"
@@ -448,6 +451,8 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
                 "universe.csi500_pit",
                 "universe_csi300_pit",
                 "universe.csi300_pit",
+                "etf_daily",
+                "index_rebalance_announcements_pit",
             }
             status = "WARN" if name in assumption_only else "BLOCK"
             if "pit_publish_timestamp_unavailable" not in issues:

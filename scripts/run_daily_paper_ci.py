@@ -61,6 +61,10 @@ PURE_EQUITY_PROFILES = frozenset({
     "live_attack_v0100",
     "live_attack_v0200_cand",
 })
+CSI300_PROFILES = PURE_EQUITY_PROFILES | frozenset({
+    "live_ortho_hybrid_v0141",
+    "live_ortho_hybrid_v0143",
+})
 STABLE_BOOK = "live_low_turnover_v1_rehearsal"
 UNKNOWN_CALENDAR = "交易日历缺失且无法校验，停止结算"
 
@@ -1567,7 +1571,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         ensure_trade_calendar_bootstrapped(app.paths.data_root, trade_date=trade_date)
         ensure_index_weights_bootstrapped(
-            app.paths.data_root, trade_date, include_csi300=args.profile in PURE_EQUITY_PROFILES,
+            app.paths.data_root, trade_date, include_csi300=args.profile in CSI300_PROFILES,
         )
 
         backfill_start = os.environ.get("SAA_BACKFILL_START_DATE", "").strip() or (app.refresh.backfill_start or "")

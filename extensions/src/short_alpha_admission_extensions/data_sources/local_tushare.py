@@ -41,6 +41,7 @@ class LocalTushareProvider:
         "rfscore7_pmi",
         "fund_position_disclosures",
         "fina_indicator", "fina.indicator", "lhb_detail_summary",
+        "us_spy_daily_pit", "cboe_vix_daily_pit", "index_rebalance_announcements_pit",
     }
 
     _SOURCE_LAYOUTS = {
@@ -71,6 +72,13 @@ class LocalTushareProvider:
         "rfscore7_minute_bars": ("research/rfscore7_minute_bars",),
         "fund_position_disclosures": ("research/fund_position_disclosures.parquet",),
         "ah_share_comparison": ("research/ah_share_comparison.parquet",),
+        "etf_daily": ("orthogonal/c2_inputs/etf_closes.parquet",),
+        "us_spy_daily_pit": ("orthogonal/c2_inputs/us_macro.parquet",),
+        "cboe_vix_daily_pit": ("orthogonal/c2_inputs/us_macro.parquet",),
+        "index_rebalance_announcements_pit": (
+            "orthogonal/index_rebalance_events.csv",
+            "orthogonal/index_rebalance_events.parquet",
+        ),
     }
 
     _SOURCE_COLUMNS = {

@@ -864,7 +864,14 @@ def run_runtime_refresh(
             release = publish_existing_release(root, project, profile, target)
             manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
             _record_lhb_alert(project, release, target)
-            return {"status": manifest["status"], "release": release, "dates": []}
+            out: dict[str, object] = {"status": manifest["status"], "release": release, "dates": []}
+            if manifest.get("status") != "DATA_READY":
+                status_csv = release / "source_status.csv"
+                if status_csv.is_file():
+                    board = pd.read_csv(status_csv)
+                    bad = board[board["status"] == "BLOCK"] if "status" in board.columns else pd.DataFrame()
+                    out["release_blocked_rows"] = bad[["strategy_id", "dataset_id", "reason"]].head(15).to_dict(orient="records")
+            return out
         if settings.verify:
             health, snapshot = verify_release(root, project, profile, target)
             return {

@@ -237,3 +237,13 @@ def test_source_health_passes_for_c2_and_engine8_on_regular_trade_date(tmp_path:
     assert by_ds["us_spy_daily_pit"] == "PASS"
     assert by_ds["cboe_vix_daily_pit"] == "PASS"
     assert by_ds["index_rebalance_announcements_pit"] == "WARN"
+
+    # Also verify snapshot_sources() (second gate inside verify_release) emits zero BLOCK
+    from short_alpha_admission.data.catalog import snapshot_sources
+    snaps = snapshot_sources(tmp_path, [c2_card, e8_card], "2026-12-18", "2026-12-18", provider=provider)
+    ortho_snaps = {s.logical_name: s for s in snaps if s.logical_name in {
+        "etf_daily", "us_spy_daily_pit", "cboe_vix_daily_pit", "index_rebalance_announcements_pit",
+    }}
+    assert len(ortho_snaps) == 4
+    for name, snap in ortho_snaps.items():
+        assert snap.status != "BLOCK", f"snapshot_sources unexpectedly blocked {name}: {snap.issues}"
