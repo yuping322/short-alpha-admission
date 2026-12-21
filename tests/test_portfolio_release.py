@@ -12,6 +12,7 @@ from short_alpha_admission.contracts.portfolio_release import (
     load_portfolio_approval,
     load_portfolio_release,
 )
+from short_alpha_admission.plugins.registry import build_registry
 from short_alpha_admission_extensions.config import ConfigCatalog
 
 
@@ -92,7 +93,18 @@ def test_approval_helper_seals_release_file_bytes(tmp_path: Path) -> None:
 
 def test_python_config_catalog_exposes_the_same_unified_roster() -> None:
     config = ConfigCatalog.run_config("unified_portfolio_v1", project_root=PROJECT)
-    assert len(config.allocations) == 164
+    # The inventory test owns the count. Check membership and versions here.
+    candidate_only = {
+        "ind_neutral_quality_cashflow_20d_v1",
+        "csi500_turnover_conditional_pv_val_v1",
+        "industry_net_high_reversal_v1",
+        "ah_relative_value_v1",
+    }
+    registry = build_registry(PROJECT)
+    assert candidate_only <= registry.keys()
+    assert sorted((row.strategy_id, row.version) for row in config.allocations) == sorted(
+        (sid, spec.version) for sid, spec in registry.items() if sid not in candidate_only
+    )
     assert all(row.run_state is None for row in config.allocations)
     assert config.portfolio_risk.max_total_weight == 0.80
     assert config.portfolio_risk.max_single_name_weight == 0.05
