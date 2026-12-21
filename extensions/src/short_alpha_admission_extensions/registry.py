@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import hashlib
+import inspect
 from pathlib import Path
 from typing import Any
 
@@ -177,7 +178,18 @@ def _adapt(fn: StrategyBuilder, **fixed_kwargs: Any) -> StrategyBuilder:
 
     Fixed kwargs (e.g. variant="multi_vote_any_two") are bound at adaptation
     time; kwargs passed by the caller later override the fixed values.
+    Supports both ``(root, start, end, *, data_provider, ...)`` and
+    rootless ``(start, end, *, data_provider, ...)`` strategy builders.
     """
+    params = list(inspect.signature(fn).parameters.values())
+    accepts_root = bool(
+        params
+        and (
+            params[0].kind == inspect.Parameter.VAR_POSITIONAL
+            or params[0].name in {"root", "project_root"}
+        )
+    )
+
     def _builder(
         root: Path,
         start: str,
@@ -187,7 +199,10 @@ def _adapt(fn: StrategyBuilder, **fixed_kwargs: Any) -> StrategyBuilder:
         **kwargs,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         merged = {**fixed_kwargs, **kwargs}
-        return fn(root, start, end, data_provider=data_provider, **merged)
+        if accepts_root:
+            return fn(root, start, end, data_provider=data_provider, **merged)
+        return fn(start, end, data_provider=data_provider, **merged)
+
     _builder.__name__ = f"_adapt_{getattr(fn, '__name__', 'unknown')}"
     return _builder
 

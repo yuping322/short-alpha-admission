@@ -60,6 +60,7 @@ PURE_EQUITY_PROFILES = frozenset({
     "live_pure_equity_v0143",
     "live_attack_v0100",
     "live_attack_v0200_cand",
+    "live_attack_v0201",
 })
 CSI300_PROFILES = PURE_EQUITY_PROFILES | frozenset({
     "live_ortho_hybrid_v0141",
