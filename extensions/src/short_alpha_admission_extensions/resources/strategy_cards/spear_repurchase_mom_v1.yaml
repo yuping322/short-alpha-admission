@@ -1,0 +1,39 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_repurchase_mom_v1
+version: v1
+display_name: 高攻击长矛4号：60日大额回购强度×120日新高×营收增速(Top10)
+status: candidate
+hypothesis:
+  economic_logic: 面向杠铃结构右端高攻击账户，在全A高流动性股票池（日均成交>=3000万、剔除ST/次新/极端换手前5%）内捕捉过去60个交易日公告回购金额占流通市值比例高、且股价已突破至120日高点80%以上的右侧强趋势标的，叠加单季营收增速确认，Top-10等权、20日调仓、单行业宽松上限40%。建议与spear_ps_mainline_attack_v1采用50%/50%子仓位（Sleeve）并行，避免稀疏事件与稠密得分混排失真。
+  expected_edge: 在全A真PIT(2025-2026)实现+45.6% CAGR(Sortino 1.64, MDD -35.2%, Calmar 1.30, 盈亏比2.46x, 2025 +89.1%, 2026 +9.0%, 50万实盘整手+44.8%/99%资金利用率, 2x成本+41.7%, T+2 +29.6%); 与Spear-1按50/50子仓并行可实现+45.1% CAGR且回撤压降至-39.7%(与300低波相关性0.11)。
+  falsification: 若在全A真PIT+2x成本(70bp)口径下无法跑赢中证1000超额15%以上，或回购公告覆盖稀疏导致连续3个调仓期有效标的不足5只，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ha_repurchase_intensity_mom
+  selection: 全A Top-10 等权 20日调仓 宽松单行业<=40% 尾部拥挤度熔断
+  side: long
+  hold_days: 20
+  rebalance: periodic_20d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 20
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+  repurchase_lookback_days: 60
+  min_prox_120: 0.80
+  tranche_divisor: 1
+audit_gates:
+  cost_model: a_share_bilateral_35bp
+  stress_cost_2x: 70bp
+  t_plus_2_lag_tested: true
+  lot_size_tested: [500000, 1000000]
+  max_corr_vs_defensive: 0.55
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+admission:
+  requested_role: Window
+  hard_blocks: []

@@ -1,0 +1,75 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_ps_mainline_attack_v1
+version: v1
+display_name: 高攻击长矛1号：市销营收加速×软主线共振×多周期去噪(Top10)
+status: candidate
+hypothesis:
+  economic_logic: 面向杠铃结构右端高攻击账户（容忍-30%~-45%回撤，追求30%-50%+复合收益），在全A高流动性股票池（日均成交>=3000万、剔除ST/次新/极端换手拥挤前5%）内合成三大正交进攻因子：PS营收加速(45%)+软主线行业景气动量(30%)+多周期Skip-5去噪加速(25%)；Top-10等权、20日调仓、不做强制行业中性化、单行业宽松上限40%。
+  expected_edge: 用q_sales_yoy/log1p(ps_ttm)替代失真的静态PE，用20%行业软加分替代易见顶接盘的硬Top-3行业过滤，并显式扣除5日短期反转摩擦，在全A真PIT(2025-2026)实现+38.5% CAGR(Sortino 1.30, 2x成本+34.0%, 300低波相关0.12)与9年多周期OOS +31.8%。
+  falsification: 若在全A真PIT+2x成本(70bp)口径下无法稳定跑赢中证1000超额15%以上，或与沪深300低波底仓日收益相关性持续>0.55，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ps_revaccel_softmainline_mhclean
+  selection: 全A Top-10 等权 20日调仓 宽松单行业<=40% 尾部拥挤度熔断
+  side: long
+  hold_days: 20
+  rebalance: periodic_20d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 20
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+regime:
+  expected:
+  - bull_mainline
+  - structural_growth
+  - midcap_expansion
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  alternatives:
+  - next_vwap
+  max_participation: 0.02
+  allow_renormalize_after_reject: true
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - fina_indicator_must_align_by_ann_date
+evidence:
+  external_project: qsearch_analysis_v2_high_attack_mining
+  external_evidence_id: high_attack_spear_batch123_202612
+  experiment_family: high_attack_spear
+  final_experiment_id: spear_ps_mainline_attack_v1
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-01-02
+  - 2023-12-29
+  validation_period:
+  - 2024-01-02
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-05
+  - 2026-12-18
+expected_defects:
+- high_attack_barbell_right_end
+risk_budget:
+  max_portfolio_weight: 0.30
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks: []

@@ -1,0 +1,39 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_unclosed_gap_v1
+version: v1
+display_name: 高攻击长矛5号：纯OHLC未回补跳空实体突破(Top10)
+status: candidate
+hypothesis:
+  economic_logic: 面向杠铃结构右端高攻击账户，采用100%纯OHLC量价结构（零财务/另类数据依赖）：筛选近20日出现向上跳空>=2%且收阳、随后10日最低价未回补缺口(>=0.97*gap_open)的强共识标的，按20日实体K线强度(45%)+120日新高接近度(35%)+60日去5日动量(20%)排序，Top-10等权、20日调仓、单行业宽松上限40%。
+  expected_edge: 在9年多周期(2018-2026)实现+38.3% Top-10 CAGR(IS +21.5%, OOS +80.9%, 2022-2023熊市+9.3%正收益, Sortino 1.14, 2x成本+32.8%, T+2 +21.6%); 全A真PIT(2025-2026) Top-20 +15.3%, T+2 +27.8%, 与300低波日收益相关性仅0.02。
+  falsification: 若在全A真PIT+2x成本口径下T+2延迟收益转负，或跨周期样本外无法保持正超额，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ha_unclosed_gap_solidbar
+  selection: 全A Top-10 等权 20日调仓 宽松单行业<=40% 尾部拥挤度熔断
+  side: long
+  hold_days: 20
+  rebalance: periodic_20d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 20
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+  min_gap_pct: 0.02
+  gap_hold_ratio: 0.97
+  tranche_divisor: 1
+audit_gates:
+  cost_model: a_share_bilateral_35bp
+  stress_cost_2x: 70bp
+  t_plus_2_lag_tested: true
+  lot_size_tested: [500000, 1000000]
+  max_corr_vs_defensive: 0.55
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+admission:
+  requested_role: Window
+  hard_blocks: []

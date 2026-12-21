@@ -131,6 +131,7 @@ from .strategies import (
     csi500_pv_val_ortho_buf,
     lowfreq_capwt_core,
     l3a_div_roe_trend_buf,
+    high_attack_spear,
     gross_profitability,
     hs300_temperature_switch,
     csi300_buffered,
@@ -1205,6 +1206,25 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             default_weight=0.0,
             entry_model="next_vwap",
             hold_days=hold_days,
+            metadata={
+                "source_quality": "external_unverified",
+                "family": family,
+                "evaluation_mode": "factor_research",
+                **({"rehearsal_profiles": rehearsal_profiles[strategy_id]} if strategy_id in rehearsal_profiles else {}),
+                "known_at_policy": "T_after_close",
+            },
+            uses_market_data_provider=True,
+        )
+    for strategy_id, builder, family in high_attack_spear.SPECS:
+        registry[strategy_id] = StrategySpec(
+            strategy_id=strategy_id,
+            version="v1",
+            builder=builder,
+            card_path=cards / f"{strategy_id}.yaml",
+            role="Window",
+            default_weight=0.0,
+            entry_model="next_open",
+            hold_days=high_attack_spear.HOLD_DAYS,
             metadata={
                 "source_quality": "external_unverified",
                 "family": family,

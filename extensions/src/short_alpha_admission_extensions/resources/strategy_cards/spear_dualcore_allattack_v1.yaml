@@ -1,0 +1,75 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_dualcore_allattack_v1
+version: v1
+display_name: 高攻击长矛3号：双核营收主线×零动量高ROE低换手×财报季PEAD(Top10)
+status: candidate
+hypothesis:
+  economic_logic: 在长矛1号高弹性进攻内核（PS营收加速35%+软主线25%+多周期去噪20%）基础上，叠加20%零动量高ROE低换手中小盘压舱支柱及财报季(1/4/7/8/10月)PIT业绩预增>=50%催化加分(+0.20)，Top-10等权、20日调仓、单行业宽松上限40%。
+  expected_edge: 在50万/100万实盘整手(100/200股)约束下资金利用率高达98.6%-99.3%，全A真PIT(2025-2026)实现50万整手+35.8% CAGR / 100万整手+39.1% CAGR(Sortino 1.39, Calmar 0.81, 300低波相关0.13)，实盘落地性极强。
+  falsification: 若在全A真PIT实盘整手口径下扣费后年化低于20%或现金闲置率>10%，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: dualcore_ps_mainline_roelowturn_pead
+  selection: 全A Top-10 等权 20日调仓 双核正交+财报季PEAD加分 宽松单行业<=40%
+  side: long
+  hold_days: 20
+  rebalance: periodic_20d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 20
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+regime:
+  expected:
+  - bull_mainline
+  - structural_growth
+  - earnings_window_catalyst
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  alternatives:
+  - next_vwap
+  max_participation: 0.02
+  allow_renormalize_after_reject: true
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - fina_indicator_must_align_by_ann_date
+evidence:
+  external_project: qsearch_analysis_v2_high_attack_mining
+  external_evidence_id: high_attack_spear_batch123_202612
+  experiment_family: high_attack_spear
+  final_experiment_id: spear_dualcore_allattack_v1
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-01-02
+  - 2023-12-29
+  validation_period:
+  - 2024-01-02
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-05
+  - 2026-12-18
+expected_defects:
+- high_attack_barbell_right_end
+risk_budget:
+  max_portfolio_weight: 0.30
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks: []

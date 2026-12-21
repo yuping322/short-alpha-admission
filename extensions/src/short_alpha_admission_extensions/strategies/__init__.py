@@ -69,6 +69,7 @@ from .csi300_ortho4_alpha_buf import build_csi300_ortho4_alpha_buf
 from .csi300_defensive_ortho_buf import build_csi300_defensive_ortho_buf
 from .csi500_pv_val_ortho_buf import build_csi500_pv_val_ortho_buf
 from .l3a_div_roe_trend_buf import build_l3a_div_roe_trend_buf
+from .high_attack_spear import build_spear_ps_mainline_attack, build_spear_dualcore_allattack
 from .jq_more import (
     build_cash_earnings_yield,
     build_csi300_cash_earnings_yield,
