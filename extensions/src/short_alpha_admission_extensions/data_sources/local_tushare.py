@@ -1093,7 +1093,7 @@ class LocalTushareProvider:
         end: str | None = None,
     ) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
         """Load cached ``(etf_closes, spy_close, vix_close)`` for ``etf_us_overnight_panic_c2_v1``."""
-        from short_alpha_admission.etf.overnight_c2_data import load_overnight_c2_inputs_from_root
+        from short_alpha_admission_extensions.etf.overnight_c2_data import load_overnight_c2_inputs_from_root
 
         closes, _opens, spy, vix = load_overnight_c2_inputs_from_root(self.data_root, start=start, end=end)
         return closes, spy, vix
@@ -1105,7 +1105,7 @@ class LocalTushareProvider:
         end: str | None = None,
     ) -> pd.DataFrame | None:
         """Load cached ``etf_opens`` for C2 09:25 GapGuard evaluation."""
-        from short_alpha_admission.etf.overnight_c2_data import load_overnight_c2_inputs_from_root
+        from short_alpha_admission_extensions.etf.overnight_c2_data import load_overnight_c2_inputs_from_root
 
         _closes, opens, _spy, _vix = load_overnight_c2_inputs_from_root(self.data_root, start=start, end=end)
         return opens
@@ -1117,12 +1117,12 @@ class LocalTushareProvider:
         end: str | None = None,
     ) -> pd.DataFrame:
         """Load normalized semi-annual CSI 1000 / CSI 300 rebalance events for ``idx_rebal_semiannual_v1``."""
-        from short_alpha_admission.etf.overnight_c2_data import load_index_rebalance_events_from_root
+        from short_alpha_admission_extensions.etf.overnight_c2_data import load_index_rebalance_events_from_root
 
         return load_index_rebalance_events_from_root(self.data_root, start=start, end=end)
 
     def _etf_daily(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        from short_alpha_admission.etf.overnight_c2_data import c2_inputs_dir
+        from short_alpha_admission_extensions.etf.overnight_c2_data import c2_inputs_dir
 
         path = c2_inputs_dir(self.data_root) / "etf_closes.parquet"
         if not path.is_file():
@@ -1133,7 +1133,7 @@ class LocalTushareProvider:
         return frame, [path], issues
 
     def _us_macro_col(self, dataset_id: str, col: str, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        from short_alpha_admission.etf.overnight_c2_data import c2_inputs_dir
+        from short_alpha_admission_extensions.etf.overnight_c2_data import c2_inputs_dir
 
         path = c2_inputs_dir(self.data_root) / "us_macro.parquet"
         if not path.is_file():
@@ -1153,7 +1153,7 @@ class LocalTushareProvider:
         return self._us_macro_col("cboe_vix_daily_pit", "VIX", request)
 
     def _index_rebalance_announcements_pit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
-        from short_alpha_admission.etf.overnight_c2_data import engine8_events_path, load_index_rebalance_events_from_root
+        from short_alpha_admission_extensions.etf.overnight_c2_data import engine8_events_path, load_index_rebalance_events_from_root
 
         path = engine8_events_path(self.data_root)
         ev = load_index_rebalance_events_from_root(self.data_root, start=request.start, end=request.end)

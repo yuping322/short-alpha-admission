@@ -14,7 +14,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.etf.defense import _premium
 from short_alpha_admission.infrastructure.files import sha256_file
 
 from .cross_asset import CrossMarket
@@ -27,6 +26,40 @@ def _dates(frame: pd.DataFrame, column: str) -> pd.DataFrame:
     out = frame.copy()
     out[column] = pd.to_datetime(out[column])
     return out
+
+
+def _premium(
+    nav: pd.DataFrame, raw: pd.DataFrame, factor: pd.DataFrame,
+) -> pd.DataFrame:
+    result = pd.DataFrame(index=raw.index, columns=raw.columns, dtype=float)
+    for code in nav["ts_code"].unique():
+        if code not in raw.columns:
+            continue
+        observations = nav.loc[nav["ts_code"].eq(code)].copy()
+        observations["unit_nav"] = observations["unit_nav"].where(observations["unit_nav"].gt(0))
+        observations = observations.dropna(subset=["unit_nav", "ann_date", "nav_date"])
+        observations = observations.loc[observations["ann_date"].ge(observations["nav_date"])]
+        observations = observations.sort_values(["ann_date", "nav_date", "update_flag"])
+        # A late correction to an older NAV must not replace a newer valuation.
+        observations = observations.loc[observations["nav_date"].eq(observations["nav_date"].cummax())]
+        known = pd.merge_asof(
+            raw.index.to_frame(index=False, name="signal_date"),
+            observations[["ann_date", "nav_date", "unit_nav"]],
+            left_on="signal_date", right_on="ann_date", allow_exact_matches=False,
+        ).set_index("signal_date")
+        valuation_date = pd.DatetimeIndex(known["nav_date"])
+        location = raw.index.get_indexer(valuation_date)
+        age = np.arange(len(raw)) - location
+        reference_factor = factor[code].reindex(valuation_date).set_axis(raw.index)
+        matched_close = raw[code].reindex(valuation_date).set_axis(raw.index)
+        unit_nav = known["unit_nav"]
+        result[code] = pd.concat([
+            matched_close.div(unit_nav).sub(1),
+            raw[code].div(unit_nav).sub(1),
+        ], axis=1).max(axis=1, skipna=False).where(
+            (location >= 0) & (age <= 5) & factor[code].eq(reference_factor),
+        )
+    return result
 
 
 def _wide(frame: pd.DataFrame, field: str, calendar: pd.DatetimeIndex) -> pd.DataFrame:

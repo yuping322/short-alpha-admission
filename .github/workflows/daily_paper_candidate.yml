@@ -102,7 +102,7 @@ jobs:
         env:
           TRADE_DATE: ${{ steps.day.outputs.date }}
           TUSHARE_TOKEN: ${{ secrets.PAPER_CANDIDATE_TUSHARE_TOKEN }}
-        run: python scripts/run_daily_paper_ci.py --date "$TRADE_DATE"
+        run: python scripts/run_daily_paper_ci.py --date "$TRADE_DATE" --skip-etf
 
       - name: Upload report and reconciliation evidence
         id: report

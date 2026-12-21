@@ -8,12 +8,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from short_alpha_admission.etf.book_comparison import replay_dynamic_cash_sweep
-from short_alpha_admission.etf.defense import Market
-from short_alpha_admission.etf.execution import (
-    plan_etf_netted_delta_orders,
-    project_etf_feasibility,
-)
 from short_alpha_admission.execution.accounting import daily_pnl
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
 from short_alpha_admission.paper.account import settle_account
@@ -405,61 +399,3 @@ def test_a03_08_deviation_attribution_sleeve_denominator_and_non_nan() -> None:
 # ---------------------------------------------------------------------------
 # A03-09 (P1): ETF limit-up block, no odd-lot partial sell, cash sweep fee conservation
 # ---------------------------------------------------------------------------
-def test_a03_09_etf_limit_up_odd_lot_sell_and_cash_sweep_conservation() -> None:
-    # 1. Limit-up locked ETF must be BLOCKED
-    scaled = pd.DataFrame([{
-        "effective_date": pd.Timestamp("2026-06-02"),
-        "security_code": "510300.SH",
-        "requested_weight": 0.20,
-        "contributing_strategy_count": 1,
-    }])
-    snap = pd.DataFrame([{
-        "trade_date": pd.Timestamp("2026-06-02"),
-        "security_code": "510300.SH",
-        "price": 5.50,
-        "up_limit": 5.50,
-        "down_limit": 4.50,
-        "adv20_cny": 500_000_000.0,
-        "premium": 0.001,
-        "is_suspended": False,
-        "policy_allowed": True,
-        "history_ok": True,
-    }])
-    feas = project_etf_feasibility(scaled, snap, effective_date="2026-06-02")
-    assert feas.targets.loc[0, "status"] == "BLOCKED"
-    assert float(feas.targets.loc[0, "feasible_weight"]) == 0.0
-    assert "LIMIT_UP_LOCKED" in str(feas.targets.loc[0, "reason_codes"])
-
-    # 2. Holding 150 shares and targeting 100 shares must NOT emit illegal SELL 50
-    target_w = pd.DataFrame([{"security_code": "510300.SH", "feasible_weight": 0.01}])
-    current_h = pd.DataFrame([{"security_code": "510300.SH", "shares": 150, "weight": 0.015}])
-    orders = plan_etf_netted_delta_orders(
-        target_w, current_h,
-        reference_prices={"510300.SH": 5.0}, capital_base_cny=50_000.0, lot_size=100,
-    )
-    assert float(orders.loc[0, "order_shares"]) % 100 == 0
-    assert orders.loc[0, "action"] == "HOLD"
-
-    # 3. replay_dynamic_cash_sweep must deduct fee from swept_notional_cny
-    dates = pd.bdate_range("2026-06-01", periods=3)
-    closes = pd.DataFrame({"511880.SH": [100.0, 100.0, 100.0]}, index=dates)
-    market = Market(
-        opens=closes, closes=closes,
-        amount=pd.DataFrame({"511880.SH": [1e9] * 3}, index=dates),
-        premium=pd.DataFrame(0.0, index=dates, columns=["511880.SH"]),
-        benchmarks=pd.DataFrame(index=dates),
-    )
-    ledger = pd.DataFrame({
-        "opening_equity_cny": [100_000.0] * 3,
-        "equity_cny": [100_000.0] * 3,
-        "cash_cny": [100_000.0] * 3,
-        "buy_notional_cny": [0.0] * 3,
-        "fees_cny": [0.0] * 3,
-        "net_return": [0.0] * 3,
-    }, index=dates)
-    res = replay_dynamic_cash_sweep(ledger, market, dates, min_cash_buffer_ratio=0.10, one_way_cost_bps=10.0)
-    # Day 0 sweeps 90,000 -> fee = 90.0 -> swept_notional_cny must reflect fee deduction (89,910.0), not 90,000.0
-    assert float(res["swept_notional_cny"].iloc[0]) < 90_000.0
-    assert float(res["swept_notional_cny"].iloc[0]) == pytest.approx(
-        90_000.0 - float(res["sweep_fee_cny"].iloc[0]), abs=1e-6,
-    )

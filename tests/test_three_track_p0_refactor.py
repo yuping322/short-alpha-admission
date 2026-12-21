@@ -7,13 +7,6 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.etf.book_comparison import replay_dynamic_cash_sweep
-from short_alpha_admission.etf.defense import Market
-from short_alpha_admission.etf.panic_sniper import (
-    build_etf_panic_sniper_targets,
-    compute_etf_panic_indicators,
-)
-from short_alpha_admission.etf.sources import PANIC_SNIPER_UNIVERSE
 from short_alpha_admission.execution.accounting import daily_pnl
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
 from short_alpha_admission.paper.rebalance import plan_netted_delta_orders
@@ -61,67 +54,8 @@ class _FakeProvider:
 # ─────────────────────────── Track B Tests ───────────────────────────
 
 
-def test_etf_panic_sniper_bias_cgo_breadth_and_cash_park() -> None:
-    assert len(PANIC_SNIPER_UNIVERSE) == 22
-    dates = pd.bdate_range("2025-01-02", periods=80)
-    off_codes = ["510300.SH", "510500.SH", "512100.SH", "159915.SZ", "512480.SH"]
-    all_codes = [*off_codes, "511880.SH"]
-
-    closes = pd.DataFrame(1.0, index=dates, columns=all_codes)
-    volumes = pd.DataFrame(1_000_000.0, index=dates, columns=all_codes)
-    amount = pd.DataFrame(100_000_000.0, index=dates, columns=all_codes)
-
-    # Create a broad panic flush on day 65 across 2/5 = 40% offensive ETFs (>= 20% breadth)
-    closes.loc[dates[65], ["510300.SH", "512480.SH"]] = 0.90  # BIAS_6 ~ -8.5% <= -5%
-    volumes.loc[dates[65], ["510300.SH", "512480.SH"]] = 800_000.0
-
-    ind = compute_etf_panic_indicators(closes, volumes, offensive_codes=off_codes)
-    # Zero .bfill() leakage: early warmup rows for CGO_60 must be NaN
-    assert ind.cgo_60.iloc[:30].isna().all().all()
-    assert ind.panic_breadth.loc[dates[65]] == pytest.approx(0.40)
-
-    targets, diag = build_etf_panic_sniper_targets(
-        closes, volumes, amount,
-        start=dates[60], end=dates[75],
-        max_slots=4, slot_weight=0.25, hold_days=5,
-        offensive_codes=off_codes,
-    )
-    assert not targets.empty
-    # On signal_date=dates[65], both panic ETFs enter and idle weight parks in 511880.SH
-    day65 = targets.loc[targets["signal_date"] == dates[65]]
-    assert set(day65.loc[day65["role"] == "offensive_panic_sniper", "security_code"]) == {"510300.SH", "512480.SH"}
-    assert (day65.loc[day65["role"] == "cash_park", "security_code"] == "511880.SH").all()
-    assert day65["target_weight"].sum() == pytest.approx(1.0)
-    assert (day65.loc[day65["role"] == "offensive_panic_sniper", "target_weight"] <= 0.25 + 1e-9).all()
-
-    # After 5 holding sessions (by signal_date=dates[70]), slots expire back to 100% cash park
-    day70 = targets.loc[targets["signal_date"] == dates[70]]
-    assert (day70["role"] == "cash_park").all()
-    assert day70["target_weight"].sum() == pytest.approx(1.0)
 
 
-def test_replay_dynamic_cash_sweep() -> None:
-    dates = pd.bdate_range("2025-06-02", periods=6)
-    closes = pd.DataFrame({"511880.SH": [100.0, 100.01, 100.02, 100.03, 100.04, 100.05]}, index=dates)
-    market = Market(
-        opens=closes, closes=closes,
-        amount=pd.DataFrame({"511880.SH": [1e9] * 6}, index=dates),
-        premium=pd.DataFrame(0.0, index=dates, columns=["511880.SH"]),
-        benchmarks=pd.DataFrame(index=dates),
-    )
-    ledger = pd.DataFrame({
-        "opening_equity_cny": [1_000_000.0] * 6,
-        "equity_cny": [1_000_000.0] * 6,
-        "cash_cny": [800_000.0, 800_000.0, 200_000.0, 200_000.0, 900_000.0, 900_000.0],
-        "buy_notional_cny": [0.0] * 6,
-        "fees_cny": [0.0] * 6,
-        "net_return": [0.0] * 6,
-    }, index=dates)
-    res = replay_dynamic_cash_sweep(ledger, market, dates, one_way_cost_bps=0.0)
-    assert len(res) == 6
-    assert res["sweep_code"].eq("511880.SH").all()
-    assert res["cum_incremental_pnl_cny"].iloc[-1] > 0.0
-    assert res["combined_equity_cny"].iloc[-1] > 1_000_000.0
 
 
 def test_sniper_panic_pcr_fallback_and_vol_scale() -> None:
@@ -528,15 +462,3 @@ def test_b07_rank_buffer_resets_after_cash_gap() -> None:
     assert set(with_reset.loc[with_reset["trade_date"] == d2, "stock_code"]) == {"C", "B"}
 
 
-def test_b09_etf_panic_sniper_include_live_tail() -> None:
-    """Regression for B-09: include_live_tail=True emits live target for final session dates[-1]."""
-    from short_alpha_admission.etf.panic_sniper import build_etf_panic_sniper_targets
-
-    dates = pd.bdate_range("2025-01-02", periods=65)
-    closes = pd.DataFrame({"510300.SH": 4.0, "511880.SH": 100.0}, index=dates)
-    amount = pd.DataFrame({"510300.SH": 5e8, "511880.SH": 5e8}, index=dates)
-    t_bt, d_bt = build_etf_panic_sniper_targets(closes, None, amount, include_live_tail=False)
-    t_live, d_live = build_etf_panic_sniper_targets(closes, None, amount, include_live_tail=True)
-    assert pd.Timestamp(d_bt["trade_date"].max()) == dates[-2]
-    assert pd.Timestamp(d_live["trade_date"].max()) == dates[-1]
-    assert pd.Timestamp(t_live["effective_date"].max()) > dates[-1]

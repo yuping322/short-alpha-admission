@@ -18,7 +18,6 @@ from urllib.request import Request, urlopen
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.etf.sources import query
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission_extensions.research.cross_asset import (
     DISCOUNT_ETFS,
@@ -37,6 +36,45 @@ from short_alpha_admission_extensions.research.pure_alpha_gate import (
     evaluate_gate,
     strip_accounting_columns,
 )
+
+TUSHARE_URL = "https://api.tushare.pro"
+TUSHARE_FIELDS = {
+    "trade_cal": "cal_date,is_open",
+    "fund_daily": "ts_code,trade_date,open,close,pre_close,amount",
+    "fund_adj": "ts_code,trade_date,adj_factor",
+    "fund_nav": "ts_code,ann_date,nav_date,unit_nav,update_flag",
+    "index_daily": "ts_code,trade_date,close",
+}
+
+
+def query(token: str, api: str, **params: str) -> pd.DataFrame:
+    if api not in TUSHARE_FIELDS:
+        raise KeyError(f"Unsupported Tushare api={api!r}")
+    request = Request(
+        TUSHARE_URL,
+        data=json.dumps({
+            "api_name": api,
+            "token": token,
+            "params": params,
+            "fields": TUSHARE_FIELDS[api],
+        }).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=25) as response:
+                result = json.load(response)
+            break
+        except (URLError, TimeoutError):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+    if result["code"] != 0:
+        raise ValueError(f"Tushare {api} refused the query (code {result['code']})")
+    data = result["data"]
+    if data is None:
+        return pd.DataFrame(columns=TUSHARE_FIELDS[api].split(","))
+    return pd.DataFrame(data["items"], columns=data["fields"])
 
 ETF_CODES = (
     "518880.SH", "511090.SH", "511130.SH", "511010.SH", "511260.SH", "511020.SH",

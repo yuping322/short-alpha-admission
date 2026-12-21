@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from short_alpha_admission.etf.overnight_c2 import (
+from short_alpha_admission_extensions.etf.overnight_c2 import (
     DEFAULT_HOLD_DAYS,
     DEFAULT_MAX_OPEN_GAP,
     DEFAULT_SPY_THRESH,

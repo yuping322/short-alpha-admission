@@ -19,7 +19,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 from run_c2_premarket_gapguard import evaluate_c2_premarket, render_markdown
 from short_alpha_admission.config import config_sha256
-from short_alpha_admission.etf.overnight_c2_data import (
+from short_alpha_admission_extensions.etf.overnight_c2_data import (
     c2_inputs_dir,
     engine8_events_path,
     refresh_orthogonal_inputs,

@@ -15,9 +15,8 @@ import os
 from pathlib import Path
 from shutil import copyfile
 import sys
-from tempfile import TemporaryDirectory
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -29,10 +28,9 @@ from short_alpha_admission.commands._common import (
 )
 from short_alpha_admission.contracts.fpe_context import export_strategy_runtime_context
 from short_alpha_admission.config.runtime import config_sha256
-from short_alpha_admission.etf.evidence import PNL as ETF_PNL_FILE
-from short_alpha_admission.etf.research import run_research as run_etf_research
-from short_alpha_admission.etf.overnight_c2_data import check_engine8_day, refresh_orthogonal_inputs
-from short_alpha_admission.etf.sources import acquire as acquire_etf_sources
+
+ETF_PNL_FILE = "standalone_strategy_daily_pnl.parquet"
+from short_alpha_admission_extensions.etf.overnight_c2_data import check_engine8_day, refresh_orthogonal_inputs
 from short_alpha_admission.infrastructure.files import atomic_write_parquet
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
 from short_alpha_admission.paper.book import release_manifest
@@ -492,47 +490,10 @@ def refresh_etf_snapshot(
     if cached_dir is not None and cached_through == trade_date:
         return cached, "COMPLETE", cached_dir
     if refresh:
-        root.mkdir(parents=True, exist_ok=True)
         try:
-            with TemporaryDirectory(dir=root) as work:
-                source = Path(work) / "source"
-                output = Path(work) / "run"
-                acquire_etf_sources(token, "2019-01-01", trade_date, source)
-                run_etf_research(source, output, "2020-01-01", trade_date, None)
-                targets = _load_latest_etf_targets(output, trade_date)
-                shadow = _load_etf_shadow_ledger(output, trade_date)
-                if targets.empty or len(shadow) != 2 or any(row["last_date"] != trade_date for row in shadow):
-                    raise ValueError("ETF run produced incomplete non-equity targets or shadow returns")
-                snapshot_id = uuid4().hex
-                snapshot = root / "snapshots" / snapshot_id
-                snapshot.parent.mkdir(parents=True, exist_ok=True)
-                output.rename(snapshot)
-                receipt_file = Path(work) / "latest.json"
-                receipt_file.write_text(json.dumps({
-                    "snapshot": snapshot_id, "research_through": trade_date,
-                }), encoding="utf-8")
-                receipt_file.replace(pointer)
-                # Keep only the active snapshot plus 1 rollback copy so var/etf_defense
-                # never bloats GitHub Actions cache or the permanent Release tarball.
-                try:
-                    import shutil
-
-                    snaps = sorted(
-                        (p for p in (root / "snapshots").iterdir() if p.is_dir()),
-                        key=lambda p: p.stat().st_mtime,
-                        reverse=True,
-                    )
-                    kept = {snapshot.name}
-                    for p in snaps:
-                        if p.name in kept:
-                            continue
-                        if len(kept) < 2:
-                            kept.add(p.name)
-                            continue
-                        shutil.rmtree(p, ignore_errors=True)
-                except OSError:
-                    pass
-                return targets, "COMPLETE", snapshot
+            raise RuntimeError(
+                "Legacy ETF defense pipeline retired to etf-strategy-admission; pass --skip-etf"
+            )
         except Exception as exc:
             detail = " ".join(str(exc).split())
             if token:

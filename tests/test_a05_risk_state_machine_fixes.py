@@ -2,15 +2,11 @@
 from __future__ import annotations
 
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from short_alpha_admission.config.runtime import StyleBucketLimit
 from short_alpha_admission.control.allocation import AllocationDecision, allocation_ledger
-from short_alpha_admission.etf.defense import Market, _premium, _risk_parity, build_targets
-from short_alpha_admission.etf.panic_sniper import build_etf_panic_sniper_targets
-from short_alpha_admission.etf.sources import PANIC_SNIPER_UNIVERSE, UNIVERSE
 from short_alpha_admission.execution.risk import (
     attach_pit_industry,
     attach_pit_style_metrics,
@@ -208,99 +204,16 @@ def test_a05_05_compact_industry_pit_and_single_missing_stock_does_not_crash_acc
 # --------------------------------------------------------------------------------------
 # A05-06: _risk_parity zero-var / pairwise-NaN robustness & _premium extra ts_code guard
 # --------------------------------------------------------------------------------------
-def test_a05_06_risk_parity_handles_zero_var_and_pairwise_nan_and_premium_ignores_unknown_code() -> None:
-    rng = np.random.default_rng(7)
-    base_ret = rng.normal(-0.01, 0.02, 60)
-
-    df_zero = pd.DataFrame({"518880.SH": base_ret, "511090.SH": np.zeros(60), "510300.SH": base_ret * 1.2})
-    w_zero = _risk_parity(df_zero)
-    assert np.isfinite(w_zero).all()
-    assert (w_zero >= 0.0).all()
-    assert float(w_zero.sum()) == pytest.approx(1.0)
-
-    r1 = np.concatenate([base_ret[:30], np.full(30, np.nan)])
-    r2 = np.concatenate([np.full(30, np.nan), base_ret[30:]])
-    df_nan = pd.DataFrame({"518880.SH": r1, "511090.SH": r2})
-    w_nan = _risk_parity(df_nan)
-    assert np.isfinite(w_nan).all()
-    assert float(w_nan.sum()) == pytest.approx(1.0)
-
-    dates = pd.bdate_range("2026-01-05", periods=5)
-    raw = pd.DataFrame({"518880.SH": [5.0] * 5}, index=dates)
-    factor = pd.DataFrame({"518880.SH": [1.0] * 5}, index=dates)
-    nav = pd.DataFrame([
-        {"ts_code": "999999.SH", "nav_date": dates[0], "ann_date": dates[1], "unit_nav": 1.0, "update_flag": 0},
-        {"ts_code": "518880.SH", "nav_date": dates[0], "ann_date": dates[1], "unit_nav": 5.0, "update_flag": 0},
-    ])
-    prem = _premium(nav, raw, factor)
-    assert "518880.SH" in prem.columns and "999999.SH" not in prem.columns
 
 
 # --------------------------------------------------------------------------------------
 # A05-07: etf/defense.py::build_targets must block domestic ETFs with +15% premium
 # --------------------------------------------------------------------------------------
-def test_a05_07_etf_defense_blocks_domestic_defensive_etf_high_premium() -> None:
-    dates = pd.bdate_range("2025-07-01", periods=180)
-    cols = list(UNIVERSE.keys())
-    raw = pd.DataFrame(1.0, index=dates, columns=cols, dtype=float)
-    factor = pd.DataFrame(1.0, index=dates, columns=cols, dtype=float)
-    amt = pd.DataFrame(2e8, index=dates, columns=cols, dtype=float)
-    rng = np.random.default_rng(123)
-    for c in cols:
-        g = UNIVERSE[c]
-        steps = 1.0 + (rng.normal(0.0015, 0.006, len(dates)) if g in ("gold", "duration", "overseas") else np.full(len(dates), 0.0001))
-        raw[c] = np.cumprod(steps) * 5.0
-
-    nav_rows = [
-        {"ts_code": c, "nav_date": dates[i], "ann_date": dates[i + 1], "unit_nav": float(raw.at[dates[i], c]) / 1.15, "update_flag": 0}
-        for c in ("518880.SH", "511090.SH", "513100.SH")
-        for i in range(len(dates) - 1)
-    ]
-    prem = _premium(pd.DataFrame(nav_rows), raw, factor)
-    mkt = Market(opens=raw.copy(), closes=raw.copy(), amount=amt, premium=prem, benchmarks=pd.DataFrame(1.0, index=dates, columns=["000300.SH"]))
-    targets, _ = build_targets(mkt, "etf_defense_risk_parity", "monthly", dates[130], dates[-1])
-    last_t = targets[targets["signal_date"] == targets["signal_date"].max()]
-    held = set(last_t["security_code"])
-    assert "513100.SH" not in held
-    assert "518880.SH" not in held
-    assert "511090.SH" not in held
-    assert float(last_t["target_weight"].sum()) == pytest.approx(1.0)
 
 
 # --------------------------------------------------------------------------------------
 # A05-08: panic_sniper NaN premium fail-closed & no same-day re-entry on slot expiry
 # --------------------------------------------------------------------------------------
-def test_a05_08_panic_sniper_nan_premium_fail_closed_and_expiry_cooldown() -> None:
-    dates = pd.bdate_range("2026-02-02", periods=70)
-    etf_codes = list(PANIC_SNIPER_UNIVERSE.keys()) + ["511880.SH"]
-    closes = pd.DataFrame(10.0, index=dates, columns=etf_codes, dtype=float)
-    vols = pd.DataFrame(1e7, index=dates, columns=etf_codes, dtype=float)
-    amts = pd.DataFrame(2e8, index=dates, columns=etf_codes, dtype=float)
-    prem = pd.DataFrame(0.005, index=dates, columns=etf_codes, dtype=float)
-    rets = [0.001] * 60 + [-0.05, -0.05, -0.05, -0.05, -0.02, -0.05, -0.05, -0.02, -0.01, 0.0]
-    for c in etf_codes:
-        if c in ("511880.SH", "511010.SH"):
-            continue
-        p = 10.0
-        vals = []
-        for i, r in enumerate(rets):
-            extra = -0.01 if (i >= 60 and c in ("510300.SH", "510500.SH")) else 0.0
-            p *= (1.0 + r + extra)
-            vals.append(p)
-        closes[c] = vals
-    prem["510300.SH"] = 0.12
-    prem["510500.SH"] = np.nan
-
-    targets, _ = build_etf_panic_sniper_targets(closes, vols, amts, premium=prem, include_live_tail=True)
-    t_crash = targets[targets["signal_date"] == dates[61]]
-    crash_codes = set(t_crash.loc[t_crash["role"] == "offensive_panic_sniper", "security_code"])
-    assert "510300.SH" not in crash_codes
-    assert "510500.SH" not in crash_codes  # NaN premium must fail closed!
-
-    # On Day+5 expiry (dates[66]), expired slots must not re-enter on the exact same session
-    t_exp = targets[targets["signal_date"] == dates[66]]
-    exp_codes = set(t_exp.loc[t_exp["role"] == "offensive_panic_sniper", "security_code"])
-    assert crash_codes.isdisjoint(exp_codes)
 
 
 # --------------------------------------------------------------------------------------

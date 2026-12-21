@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.etf.defense import CASH
+CASH = "CASH"
 
 STRATEGY_ID = "etf_us_overnight_panic_c2_v1"
 STRATEGY_VERSION = "v1"

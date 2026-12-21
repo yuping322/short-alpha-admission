@@ -93,3 +93,7 @@ jobs:
           for command in daily admission data-refresh paper review; do
             /tmp/saa-venv/bin/short-alpha-admission "$command" --help
           done
+
+      - name: Enforce zero reverse dependency (src -> extensions)
+        run: |
+          python -c "from pathlib import Path; bad = [str(p) for p in Path('src/short_alpha_admission').rglob('*.py') if 'short_alpha_admission_extensions' in p.read_text(encoding='utf-8', errors='ignore')]; assert not bad, f'Reverse import violation: {bad}'; print('Zero reverse imports verified.')"

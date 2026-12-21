@@ -4,7 +4,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from short_alpha_admission.etf.defense import STRATEGIES
 from short_alpha_admission_extensions.research.cross_asset import (
     CASH,
     CrossMarket,
@@ -30,8 +29,6 @@ def _market(prices: dict[str, np.ndarray], amount: float = 80_000_000) -> CrossM
     )
 
 
-def test_existing_etf_defense_names_stay_unchanged() -> None:
-    assert STRATEGIES == ("etf_defense_risk_parity", "etf_defense_momentum")
 
 
 def test_buffer_keeps_a_small_drift_and_still_sums_to_one() -> None:

@@ -18,12 +18,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from short_alpha_admission.etf.book_comparison import replay_dynamic_cash_sweep
-from short_alpha_admission.etf.defense import Market
-from short_alpha_admission.etf.execution import (
-    OVERSEAS_ETF_CODES,
-    plan_etf_netted_delta_orders,
-)
 from short_alpha_admission.execution.accounting import _exit_tradable
 from short_alpha_admission.execution.simulator import (
     ExecutionConfig,
@@ -250,20 +244,6 @@ def test_a07_02_internal_transfer_survives_nan_down_limit_ipo_day() -> None:
 # ── A07-03: ETF odd-lot delta flooring & stock odd-lot cleanup ───────────────
 
 
-def test_a07_03_etf_odd_lot_delta_never_emits_sub_lot_buy_or_partial_sell() -> None:
-    # Holding 150 shares (post-split odd lot) of 510300.SH at px=4.0; target=200 shares -> raw delta=+50 (ILLEGAL BUY!).
-    targets = pd.DataFrame([{"effective_date": pd.Timestamp("2025-01-03"), "security_code": "510300.SH", "target_weight": 0.0016}])
-    holdings = pd.DataFrame([{"security_code": "510300.SH", "shares": 150.0}])
-    orders = plan_etf_netted_delta_orders(
-        targets,
-        holdings,
-        capital_base_cny=500_000.0,
-        reference_prices={"510300.SH": 4.0},
-        lot_size=100,
-    )
-    row = orders.iloc[0]
-    assert row["order_shares"] % 100 == 0
-    assert row["action"] == "HOLD"
 
 
 def test_a07_03_stock_odd_lot_liquidated_when_target_shares_zero() -> None:
@@ -417,32 +397,6 @@ def test_a07_04_settle_account_adds_sell_stamp_duty_above_min_commission() -> No
 # ── A07-05: ETF weight_deadband & min_order_notional_cny ─────────────────────
 
 
-def test_a07_05_etf_plan_suppresses_dust_and_deadband_rebalances() -> None:
-    # Current 10,000 shares (40,000 CNY = 8%), target 8.2% (41,000 CNY -> +1,000 CNY dust buy)
-    targets = pd.DataFrame(
-        [
-            {"effective_date": pd.Timestamp("2025-01-03"), "security_code": "510300.SH", "target_weight": 0.082},
-            {"effective_date": pd.Timestamp("2025-01-03"), "security_code": "518880.SH", "target_weight": 0.0},
-        ]
-    )
-    holdings = pd.DataFrame(
-        [
-            {"security_code": "510300.SH", "shares": 10_000.0},
-            {"security_code": "518880.SH", "shares": 200.0},  # 1,000 CNY full liquidation must NOT be suppressed
-        ]
-    )
-    orders = plan_etf_netted_delta_orders(
-        targets,
-        holdings,
-        capital_base_cny=500_000.0,
-        reference_prices={"510300.SH": 4.0, "518880.SH": 5.0},
-        min_order_notional_cny=2_000.0,
-        weight_deadband=0.005,
-    ).set_index("security_code")
-    assert orders.loc["510300.SH", "action"] == "HOLD"
-    assert orders.loc["510300.SH", "order_shares"] == 0.0
-    assert orders.loc["518880.SH", "action"] == "SELL"
-    assert orders.loc["518880.SH", "order_shares"] == 200.0
 
 
 # ── A07-06: concentrate_signals_for_capital drops all-unaffordable to cash ───
@@ -580,32 +534,5 @@ def test_a07_07_explicit_split_ratio_handles_10_for_1_split() -> None:
 # ── A07-09: OVERSEAS_ETF_CODES, T+0 classification, & sweep T+0 guard ────────
 
 
-def test_a07_09_overseas_etf_codes_includes_513050_and_t0_classification() -> None:
-    from short_alpha_admission.etf.execution import T0_ETF_CODES, is_t0_etf
-
-    assert "513050.SH" in OVERSEAS_ETF_CODES
-    assert "513050.SH" in T0_ETF_CODES
-    assert is_t0_etf("511880.SH")
-    assert is_t0_etf("518880.SH")
-    assert is_t0_etf("513100.SH")
-    assert not is_t0_etf("510300.SH")
-    assert not is_t0_etf("159915.SZ")
 
 
-def test_a07_09_dynamic_cash_sweep_rejects_t1_equity_etf() -> None:
-    dates = pd.bdate_range("2025-01-02", periods=3)
-    ledger = pd.DataFrame(
-        {
-            "opening_equity_cny": [500_000.0] * 3,
-            "equity_cny": [500_000.0] * 3,
-            "cash_cny": [400_000.0] * 3,
-            "buy_notional_cny": [0.0] * 3,
-            "fees_cny": [0.0] * 3,
-            "net_return": [0.0] * 3,
-        },
-        index=dates,
-    )
-    closes = pd.DataFrame({"510300.SH": [4.0, 4.02, 4.04]}, index=dates)
-    market = Market(opens=closes, closes=closes, amount=closes * 1e8, premium=closes * 0.0, benchmarks=closes)
-    with pytest.raises(ValueError, match="T\\+0"):
-        replay_dynamic_cash_sweep(ledger, market, dates, sweep_codes=("510300.SH",))

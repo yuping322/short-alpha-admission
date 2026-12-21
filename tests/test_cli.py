@@ -21,7 +21,7 @@ def test_cli_version_uses_package_version(monkeypatch, capsys) -> None:
 
 
 def test_cli_exposes_supported_commands() -> None:
-    expected = {"daily", "admission", "data-refresh", "paper", "review", "etf"}
+    expected = {"daily", "admission", "data-refresh", "paper", "review"}
     assert set(command_entry_points()) == expected
     assert set(BUILTIN_COMMANDS) == expected
 

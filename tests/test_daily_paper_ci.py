@@ -182,51 +182,6 @@ def test_render_daily_report_markdown_formats_rich_dashboard_with_names_and_nav(
     assert "✅ 无告警" in md
 
 
-def test_etf_refresh_keeps_previous_snapshot_on_failure(tmp_path: Path, monkeypatch) -> None:
-    from scripts import run_daily_paper_ci as runner
-
-    def acquire(_token, start, end, source):
-        assert start == "2019-01-01"
-        assert end in {"2026-12-08", "2026-12-09"}
-        source.mkdir()
-
-    def research(_source, output, start, end, _returns):
-        assert start == "2020-01-01"
-        output.mkdir()
-        pd.DataFrame([
-            {"strategy_id": "etf_defense_momentum_no_equity", "cadence": cadence,
-             "signal_date": "2026-12-07", "security_code": "511360.SH", "target_weight": 1.0}
-            for cadence in ("monthly", "biweekly")
-        ]).to_parquet(output / "etf_targets.parquet")
-        pd.DataFrame([
-            {"strategy_id": sid, "scenario_id": "next_open_monthly_10bp", "trade_date": end, "net_return": 0.001}
-            for sid in ("etf_defense_momentum_no_equity", "etf_defense_risk_parity_no_equity")
-        ]).to_parquet(output / "standalone_strategy_daily_pnl.parquet")
-
-    monkeypatch.setattr(runner, "acquire_etf_sources", acquire)
-    monkeypatch.setattr(runner, "run_etf_research", research)
-    targets, status, snapshot = runner.refresh_etf_snapshot(
-        root=tmp_path, trade_date="2026-12-08", token="test", refresh=True,
-    )
-    assert status == "COMPLETE"
-    assert list(targets["cadence"]) == ["monthly"]
-    assert snapshot is not None
-    original = {path.name: path.read_bytes() for path in snapshot.iterdir()}
-
-    def rejected(*_args):
-        raise ValueError("insufficient warm-up")
-
-    monkeypatch.setattr(runner, "run_etf_research", rejected)
-    _, status, reused = runner.refresh_etf_snapshot(root=tmp_path, trade_date="2026-12-08", token="test", refresh=True)
-    assert status == "COMPLETE"
-    assert reused == snapshot
-    targets, status, fallback = runner.refresh_etf_snapshot(
-        root=tmp_path, trade_date="2026-12-09", token="test", refresh=True,
-    )
-    assert status == "WARN:ValueError"
-    assert list(targets["signal_date_str"]) == ["2026-12-07"]
-    assert fallback == snapshot
-    assert {path.name: path.read_bytes() for path in snapshot.iterdir()} == original
 
 
 def test_daily_report_does_not_replace_missing_benchmark_with_zero(tmp_path: Path) -> None:
@@ -287,30 +242,6 @@ def test_daily_report_renders_dynamic_weights_and_shadow_pnl(tmp_path: Path) -> 
     assert "+2.40%** (5日)" in md
 
 
-def test_etf_refresh_prunes_old_snapshots(tmp_path: Path, monkeypatch) -> None:
-    from scripts import run_daily_paper_ci as runner
-
-    def acquire(_token, _start, _end, source):
-        source.mkdir()
-
-    def research(_source, output, _start, end, _returns):
-        output.mkdir()
-        pd.DataFrame([
-            {"strategy_id": "etf_defense_momentum_no_equity", "cadence": "monthly",
-             "signal_date": end, "security_code": "511360.SH", "target_weight": 1.0}
-        ]).to_parquet(output / "etf_targets.parquet")
-        pd.DataFrame([
-            {"strategy_id": sid, "scenario_id": "next_open_monthly_10bp", "trade_date": end, "net_return": 0.001}
-            for sid in ("etf_defense_momentum_no_equity", "etf_defense_risk_parity_no_equity")
-        ]).to_parquet(output / "standalone_strategy_daily_pnl.parquet")
-
-    monkeypatch.setattr(runner, "acquire_etf_sources", acquire)
-    monkeypatch.setattr(runner, "run_etf_research", research)
-    for dt in ("2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"):
-        _, status, _ = runner.refresh_etf_snapshot(root=tmp_path, trade_date=dt, token="t", refresh=True)
-        assert status == "COMPLETE"
-    snaps = [p for p in (tmp_path / "snapshots").iterdir() if p.is_dir()]
-    assert len(snaps) == 2
 
 
 

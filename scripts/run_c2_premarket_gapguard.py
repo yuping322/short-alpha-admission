@@ -24,13 +24,13 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from short_alpha_admission.etf.overnight_c2 import (
+from short_alpha_admission_extensions.etf.overnight_c2 import (
     DEFAULT_MAX_OPEN_GAP,
     DEFAULT_MAX_US_STALE_DAYS,
     DEFAULT_SPY_THRESH,
     DEFAULT_VIX_THRESH,
 )
-from short_alpha_admission.etf.overnight_c2_data import UA, _fetch_yahoo_ohlc
+from short_alpha_admission_extensions.etf.overnight_c2_data import UA, _fetch_yahoo_ohlc
 
 
 def _fetch_realtime_159915_quote(trade_date: str) -> dict[str, Any] | None:

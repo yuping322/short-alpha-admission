@@ -22,11 +22,6 @@ from short_alpha_admission.config.app import default_app_config
 from short_alpha_admission.config.runtime import PortfolioRiskConfig
 from short_alpha_admission.data.catalog import _pit_timestamp_check
 from short_alpha_admission.data.pit import validate_known_at
-from short_alpha_admission.etf.execution import (
-    REASON_PREMIUM_TOO_HIGH,
-    _reference_price_lookup,
-    project_etf_feasibility,
-)
 from short_alpha_admission.execution.accounting import daily_pnl
 from short_alpha_admission.execution.risk import attach_pit_style_metrics
 from short_alpha_admission.execution.simulator import ExecutionConfig
@@ -253,30 +248,6 @@ def test_catalog_pit_timestamp_check_stale_and_assumed() -> None:
 # ── A09-07 (kills M8): Domestic ETF high-premium block & ref-price lookup ──
 
 
-def test_domestic_etf_high_premium_blocked_to_cash_and_ref_price_fallback() -> None:
-    """Domestic ETF exceeding max_premium must block strictly to CASH without redistribution."""
-    targets = pd.DataFrame([
-        {"effective_date": "2025-05-20", "security_code": "510300.SH", "requested_weight": 0.40},
-        {"effective_date": "2025-05-20", "security_code": "510500.SH", "requested_weight": 0.60},
-    ])
-    market = {
-        "510300.SH": {"adv20_cny": 5e8, "premium": 0.045, "price": 4.0, "is_overseas": False, "is_suspended": False},
-        "510500.SH": {"adv20_cny": 5e8, "premium": 0.002, "price": 5.5, "is_overseas": False, "is_suspended": False},
-    }
-    res = project_etf_feasibility(targets, market, max_premium=0.03)
-    by_code = res.targets.set_index("security_code")
-    assert by_code.loc["510300.SH", "status"] == "BLOCKED"
-    assert REASON_PREMIUM_TOO_HIGH in str(by_code.loc["510300.SH", "reason_codes"])
-    assert res.fallback_cash_weight == pytest.approx(0.40)
-    assert float(by_code.loc["510500.SH", "feasible_weight"]) == pytest.approx(0.60)
-
-    # Also exercise _reference_price_lookup DataFrame fallback path
-    px_df = pd.DataFrame([
-        {"ts_code": "510300.SH", "trade_date": pd.Timestamp("2025-05-19"), "close": 3.95},
-        {"ts_code": "510300.SH", "trade_date": pd.Timestamp("2025-05-20"), "close": 4.02},
-    ])
-    px_map = _reference_price_lookup(px_df, pd.Timestamp("2025-05-20"))
-    assert px_map["510300.SH"] == pytest.approx(4.02)
 
 
 # ── A09-10: workflows/daily.py retry exhaustion & alert persistence ────────

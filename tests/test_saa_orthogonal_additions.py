@@ -11,13 +11,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission.etf.overnight_c2 import (
+from short_alpha_admission_extensions.etf.overnight_c2 import (
     STRATEGY_ID as C2_STRATEGY_ID,
     build_overnight_c2_targets,
     compute_overnight_c2_signals,
     select_trend_ma60_cash_park,
 )
-from short_alpha_admission.etf.panic_sniper import build_etf_panic_sniper_targets
 from short_alpha_admission_extensions.registry import build_registry, resolve_registry
 from short_alpha_admission_extensions.strategies.etf_us_overnight_panic_c2 import (
     build_etf_us_overnight_panic_c2,
@@ -94,28 +93,6 @@ def test_trend_ma60_cash_park_switches_between_511260_and_511360() -> None:
     assert select_trend_ma60_cash_park(dates[-1], closes) == "511360.SH"
 
 
-def test_panic_sniper_trend_ma60_cash_park_opt_in() -> None:
-    dates = pd.bdate_range("2025-01-02", periods=75)
-    bond10 = np.concatenate([np.linspace(100.0, 106.0, 65), np.linspace(105.0, 97.0, 10)])
-    closes = pd.DataFrame(
-        {
-            "510300.SH": np.full(75, 4.0),
-            "159915.SZ": np.full(75, 2.0),
-            "511260.SH": bond10,
-            "511360.SH": np.full(75, 101.0),
-            "511010.SH": np.full(75, 140.0),
-        },
-        index=dates,
-    )
-    amounts = pd.DataFrame(2e8, index=dates, columns=closes.columns)
-    volumes = pd.DataFrame(1e7, index=dates, columns=closes.columns)
-    tgt_static, _ = build_etf_panic_sniper_targets(closes, volumes, amounts, cash_park_mode="static")
-    tgt_ma60, _ = build_etf_panic_sniper_targets(closes, volumes, amounts, cash_park_mode="trend_ma60")
-
-    assert tgt_static.loc[tgt_static["signal_date"] == dates[62], "security_code"].iloc[0] == "511010.SH"
-    assert tgt_static.loc[tgt_static["signal_date"] == dates[-2], "security_code"].iloc[0] == "511010.SH"
-    assert tgt_ma60.loc[tgt_ma60["signal_date"] == dates[62], "security_code"].iloc[0] == "511260.SH"
-    assert tgt_ma60.loc[tgt_ma60["signal_date"] == dates[-2], "security_code"].iloc[0] == "511360.SH"
 
 
 def test_c2_targets_and_extension_adapter_end_to_end() -> None:
