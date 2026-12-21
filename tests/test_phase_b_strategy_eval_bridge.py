@@ -1,0 +1,183 @@
+"""Phase B bridge tests: cross-repo sizing parity, reference bundle export & passport verifier."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from short_alpha_admission.commands import admission as admission_cmd
+from short_alpha_admission.config.passport_verify import verify_admission_passport
+from short_alpha_admission.execution.sizing import (
+    compute_commission_cny,
+    round_single_entry_shares,
+)
+from short_alpha_admission.reporting.reference_bundle_export import export_live_reference_bundle
+
+VECTORS_PATH = Path(__file__).parent / "fixtures" / "sizing_parity_vectors.json"
+VECTORS = json.loads(VECTORS_PATH.read_text(encoding="utf-8"))["vectors"]
+
+
+def _to_saa_code(sym: str) -> str:
+    code, exch = sym.split(".")
+    return f"{exch.lower()}.{code}"
+
+
+@pytest.mark.parametrize("vec", VECTORS, ids=[v["name"] for v in VECTORS])
+def test_saa_sizing_matches_cross_repo_parity_vectors(vec: dict) -> None:
+    cash = float(vec["cash"]) / max(1, int(vec["tranche_divisor"]))
+    industries = vec.get("industries") or {}
+    max_single = float(vec["max_single_stock_weight"])
+    max_ind = float(vec["max_industry_weight"])
+    tradable = vec.get("tradable_mask")
+
+    clipped = {
+        sym: min(max(0.0, float(w)), max_single)
+        for sym, w in vec["target_weights"].items()
+        if float(w) > 0.0
+    }
+    if industries and max_ind < 1.0:
+        ind_sums: dict[str, float] = {}
+        for sym, w in clipped.items():
+            ind = industries.get(sym, "UNKNOWN")
+            ind_sums[ind] = ind_sums.get(ind, 0.0) + w
+        for sym, w in list(clipped.items()):
+            ind = industries.get(sym, "UNKNOWN")
+            if ind_sums[ind] > max_ind:
+                clipped[sym] = w * (max_ind / ind_sums[ind])
+
+    shares: dict[str, int] = {}
+    rejections: dict[str, str] = {}
+    for sym, w in clipped.items():
+        if tradable is not None and not tradable.get(sym, True):
+            rejections[sym] = "UNTRADABLE"
+            continue
+        px = float(vec["prices"].get(sym, 0.0))
+        if px <= 0.0:
+            rejections[sym] = "INVALID_PRICE"
+            continue
+        raw_sh = (cash * w) / px
+        qty = round_single_entry_shares(raw_sh, _to_saa_code(sym))
+        if qty <= 0:
+            rejections[sym] = "LOT_TOO_SMALL"
+        else:
+            shares[sym] = qty
+
+    assert shares == vec["expected_shares"]
+    assert rejections == vec["expected_rejections"]
+
+
+def test_saa_min_commission_matches_5_rmb_floor() -> None:
+    assert compute_commission_cny(10000.0, commission_bps=2.5) == 5.0
+    assert abs(compute_commission_cny(100000.0, commission_bps=2.5) - 25.0) < 1e-9
+
+
+def test_reference_bundle_export_and_passport_verification(tmp_path: Path) -> None:
+    dates = pd.bdate_range("2026-01-05", periods=5)
+    live_df = pd.DataFrame({"date": dates, "live_pure_equity_v0142": [0.001] * 5})
+    pit_5f = pd.DataFrame({"date": dates, "MKT": [0.001] * 5})
+    out = export_live_reference_bundle(
+        tmp_path / "bundle",
+        live_engine_returns=live_df,
+        pit_factors_5f=pit_5f,
+        bundle_version="2026-12-20",
+        generated_at="2026-12-21T10:00:00+00:00",
+    )
+    expected_files = {
+        "live_engine_returns.parquet",
+        "pit_factors_5f.parquet",
+        "production_feeds_catalog.json",
+        "bundle_meta.json",
+    }
+    assert {p.name for p in out.iterdir()} == expected_files
+    meta = json.loads((out / "bundle_meta.json").read_text(encoding="utf-8"))
+    assert meta["schema_version"] == "live_reference_bundle/1.0"
+    assert meta["live_engines"] == ["live_pure_equity_v0142"]
+
+    now = datetime.now(timezone.utc)
+    pp_path = tmp_path / "good_passport.json"
+    pp_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "strategy_passport/1.0",
+                "mode": "entrypoint",
+                "verdict": "PASS",
+                "approved_presets": ["compact_10"],
+                "expires_at": (now + timedelta(days=30)).isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert verify_admission_passport(pp_path, expected_preset="compact_10", now=now).valid
+    assert not verify_admission_passport(pp_path, expected_preset="unapproved", now=now).valid
+
+    expired_path = tmp_path / "expired_passport.json"
+    expired_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "strategy_passport/1.0",
+                "mode": "entrypoint",
+                "verdict": "PASS",
+                "approved_presets": ["compact_10"],
+                "expires_at": (now - timedelta(days=1)).isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    exp_res = verify_admission_passport(expired_path, expected_preset="compact_10", now=now)
+    assert not exp_res.valid
+    assert any("expired" in e for e in exp_res.errors)
+
+    bad_ts_path = tmp_path / "bad_ts_passport.json"
+    bad_ts_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "strategy_passport/1.0",
+                "mode": "entrypoint",
+                "verdict": "PASS",
+                "approved_presets": ["compact_10"],
+                "expires_at": "not-a-timestamp",
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_ts_res = verify_admission_passport(bad_ts_path, expected_preset="compact_10", now=now)
+    assert not bad_ts_res.valid
+    assert any("invalid expires_at" in e for e in bad_ts_res.errors)
+
+
+def test_admission_cli_passport_verification(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    pp_path = tmp_path / "cli_passport.json"
+    pp_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "strategy_passport/1.0",
+                "mode": "entrypoint",
+                "verdict": "PASS",
+                "approved_presets": ["compact_10"],
+                "expires_at": future,
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc_ok = admission_cmd.main([
+        "--profile", "compact_10",
+        "--passport", str(pp_path),
+        "--verify-passport-only",
+    ])
+    assert rc_ok == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["valid"] is True
+
+    rc_bad = admission_cmd.main([
+        "--profile", "unapproved_preset",
+        "--passport", str(pp_path),
+        "--verify-passport-only",
+    ])
+    assert rc_bad == 2
+    payload_bad = json.loads(capsys.readouterr().out)
+    assert payload_bad["valid"] is False
