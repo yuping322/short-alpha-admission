@@ -136,3 +136,58 @@ def test_atk_v0200_local_battle_smoke() -> None:
         check=True,
     )
     assert '"status": "SMOKE_PASS"' in r.stdout
+    assert '"v0201"' in r.stdout
+
+
+def test_live_attack_v0201_profile_card_caps_and_isolation() -> None:
+    assert "live_attack_v0201" in ConfigCatalog.profile_ids()
+    cfg = ConfigCatalog.run_config("live_attack_v0201", project_root=PROJECT_ROOT)
+    registry = build_registry(PROJECT_ROOT)
+
+    active = [s for s in cfg.allocations if float(s.allocation) > 0]
+    active_map = {s.strategy_id: float(s.allocation) for s in active}
+    assert active_map == {
+        "csi500_micro_brar_gate_30d_v1": 0.25,
+        "right_trend_quality_mom_20d_v1": 0.20,
+        "alpha_governor_cluster_v9": 0.20,
+        "csi500_ind_pv_val_20d_v1": 0.15,
+        "sniper_panic_pcr_breadth_v1": 0.10,
+    }
+    assert abs(sum(active_map.values()) - 0.90) < 1e-9
+
+    # Redundant drags demoted to shadow (0.0)
+    shadow_ids = {s.strategy_id for s in cfg.allocations if float(s.allocation) == 0.0}
+    assert {"small_val_lowvol_rev_20d_v1", "structure_repair_buf_v1"}.issubset(shadow_ids)
+
+    defensive_anchors = {
+        "csi300_low_beta_buf_v1",
+        "zz1800_div_lowto_capwt_30d_v1",
+        "l3a_div_roe_trend_buf_v1",
+    }
+    assert set(active_map).isdisjoint(defensive_anchors)
+    for sid, weight in active_map.items():
+        assert "etf" not in sid.lower()
+        spec = registry[sid]
+        card = yaml.safe_load(Path(spec.card_path).read_text(encoding="utf-8"))
+        cap = float((card.get("risk_budget") or {}).get("max_portfolio_weight", 0.0))
+        assert weight <= cap + 1e-9, f"{sid}: {weight} > cap {cap}"
+
+
+def test_registry_adapt_supports_rootless_builders() -> None:
+    from tests.test_csi500_micro_brar_gate_30d import _SyntheticPITProvider
+
+    registry = build_registry(PROJECT_ROOT)
+    spec = registry["csi500_micro_brar_gate_30d_v1"]
+    provider = _SyntheticPITProvider(n_stocks=24, n_days=190)
+    # Must succeed via standard registry protocol: builder(root, start, end, data_provider=...)
+    signals, daily = spec.builder(
+        PROJECT_ROOT,
+        "2025-08-01",
+        "2025-11-15",
+        data_provider=provider,
+        top_n=10,
+        exit_rank=16,
+    )
+    assert not signals.empty
+    assert not daily.empty
+    assert (signals["strategy_id"] == "csi500_micro_brar_gate_30d_v1").all()

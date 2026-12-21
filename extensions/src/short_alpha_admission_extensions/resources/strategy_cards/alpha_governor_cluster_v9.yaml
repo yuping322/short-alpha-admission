@@ -2,7 +2,7 @@ schema_version: strategy_card/1.1
 strategy_id: alpha_governor_cluster_v9
 version: v9
 display_name: Alpha-Governor v9.1 零随机种子滚动动态聚类纯股策略 (Ward Blend25/Cap35 + 口径对齐归因)
-status: research
+status: candidate
 hypothesis:
   economic_logic: 在日均成交额>=3000万的可交易股票池中，每期严格因果回看120日收益率相关性距离进行0随机种子Ward层级聚类，将75%静态行业中性化与25%动态股票簇中性化融合，并在与实盘完全一致的中性化+Sqrt(市值)口径下进行滞后20日收缩IR因子归因与35%否决过滤；组合端并行施加单行业<=20%、单动态簇<=35%、单票<=7%、Top40/Exit80缓冲及单边25%月换手约束。
   expected_edge: 彻底消除K-Means随机种子方差，并通过动态簇中性化与双上限抑制单主线抱团回撤，同时通过执行口径对齐归因显著提升多空因子权重配置效率（9年真PIT中证800 2018-2026 年化+11.59%、Sharpe 0.742、Calmar 0.576、年化换手2.92x，3倍成本与T+2延迟下保持稳健）。
@@ -66,17 +66,16 @@ evidence:
 expected_defects:
 - static_st
 risk_budget:
-  max_portfolio_weight: 0.0
+  max_portfolio_weight: 0.20
   max_single_name_weight: 0.07
   max_industry_weight: 0.20
   max_cluster_weight: 0.35
 admission:
-  minimum_decision: NO_DECISION
+  minimum_decision: Watch
   requested_role: Window
-  hard_blocks:
-  - pending_saa_unified_backtest_admission
+  hard_blocks: []
 ownership:
   owner: short_alpha_research
   created_at: 2026-12-20 00:00:00+08:00
   code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/alpha_governor_cluster_v9.py::build_alpha_governor_cluster_v9
-  notes: "Alpha-Governor v9.1 零随机种子滚动动态聚类纯股引擎(Ward 8簇 blend=0.25 + 执行口径对齐因果归因 + 双上限 Ind<=20%/Cluster<=35%): 9年真PIT ZZ800 (2018-07~2026-12) CAGR +11.59%, SR 0.742, MDD -20.13%, Calmar 0.576, TO 2.92x, 3x成本SR 0.633, T+2延迟SR 0.744。默认权重0，不影响现有账户。"
+  notes: "Alpha-Governor v9.1 零随机种子滚动动态聚类纯股引擎(Ward 8簇 blend=0.25 + 执行口径对齐因果归因 + 双上限 Ind<=20%/Cluster<=35%): 9年真PIT ZZ800 (2018-07~2026-12) CAGR +11.59%, SR 0.742, MDD -20.13%, Calmar 0.576, TO 2.92x, 3x成本SR 0.633, T+2延迟SR 0.744。SAA Full-A统一执行实测(2025-07-01~2026-12-18, 359交易日, T+1 next_vwap, tranche_divisor=1): CAGR +8.71%, SR 0.616, MDD -18.35%, Calmar 0.475, TO 3.16x；已解锁max_portfolio_weight=0.20用于live_attack_v0201，不影响现有稳健账户。"

@@ -45,13 +45,22 @@ V0200_WEIGHTS: dict[str, float] = {
     "structure_repair_buf_v1": 0.05,
 }
 
-# Candidate 1-for-1 cluster_v9 swap (requires local admission unlock of cluster_v9 cap)
+# Candidate 1-for-1 cluster_v9 swap
 V0200_CLUSTER_V9_SWAP_WEIGHTS: dict[str, float] = {
     "alpha_governor_cluster_v9": 0.20,
     "csi500_micro_brar_gate_30d_v1": 0.20,
     "right_trend_quality_mom_20d_v1": 0.20,
     "small_val_lowvol_rev_20d_v1": 0.15,
     "true_sue_v1": 0.15,
+}
+
+# Real-Full-A-verified production offensive line (live_attack_v0201, 100% card-cap compliant)
+V0201_WEIGHTS: dict[str, float] = {
+    "csi500_micro_brar_gate_30d_v1": 0.25,
+    "right_trend_quality_mom_20d_v1": 0.20,
+    "alpha_governor_cluster_v9": 0.20,
+    "csi500_ind_pv_val_20d_v1": 0.15,
+    "sniper_panic_pcr_breadth_v1": 0.10,
 }
 
 
@@ -171,12 +180,14 @@ def evaluate_battle(ret_df: pd.DataFrame) -> dict[str, Any]:
     r_v0100 = _port(V0100_WEIGHTS)
     r_v0200 = _port(V0200_WEIGHTS)
     r_v0200_v9 = _port(V0200_CLUSTER_V9_SWAP_WEIGHTS)
+    r_v0201 = _port(V0201_WEIGHTS)
 
     event_cols = [c for c in ("sniper_panic_pcr_breadth_v1", "idx_rebal_semiannual_v1", "etf_us_overnight_panic_c2_v1") if c in ret_df.columns]
     event_pool = simulate_shared_event_cash_pool(ret_df[event_cols]) if event_cols else {}
 
     v0100_cols = [c for c in V0100_WEIGHTS if c in ret_df.columns]
     v0200_cols = [c for c in V0200_WEIGHTS if c in ret_df.columns]
+    v0201_cols = [c for c in V0201_WEIGHTS if c in ret_df.columns]
     return {
         "v0100": {
             "perf": compute_perf_metrics(r_v0100),
@@ -191,6 +202,12 @@ def evaluate_battle(ret_df: pd.DataFrame) -> dict[str, Any]:
             "perf": compute_perf_metrics(r_v0200_v9),
             "bootstrap_p_sr_gt_v0100": block_bootstrap_sharpe_prob(r_v0200_v9, r_v0100),
         },
+        "v0201": {
+            "perf": compute_perf_metrics(r_v0201),
+            "diversification": compute_corr_and_neff(ret_df[v0201_cols]),
+            "bootstrap_p_sr_gt_v0100": block_bootstrap_sharpe_prob(r_v0201, r_v0100),
+            "bootstrap_p_sr_gt_v0200": block_bootstrap_sharpe_prob(r_v0201, r_v0200),
+        },
         "shared_event_cash_pool": event_pool,
     }
 
@@ -198,7 +215,7 @@ def evaluate_battle(ret_df: pd.DataFrame) -> dict[str, Any]:
 def run_smoke() -> dict[str, Any]:
     from short_alpha_admission_extensions.config import ConfigCatalog
 
-    for pid in ("live_attack_v0100", "live_attack_v0200_cand"):
+    for pid in ("live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201"):
         cfg = ConfigCatalog.run_config(pid, project_root=PROJECT_ROOT)
         tot = sum(float(a.allocation) for a in cfg.allocations if a.enabled and float(a.allocation) > 0)
         assert abs(tot - 0.90) < 1e-9, f"{pid} active weight sum {tot} != 0.90"
@@ -234,6 +251,8 @@ def main() -> int:
     parser.add_argument("--end", default=None)
     parser.add_argument("--bundle-v0100", default=None)
     parser.add_argument("--bundle-v0200", default=None)
+    parser.add_argument("--bundle-v0201", default=None)
+    parser.add_argument("--daily-returns-csv", default=None, help="Optional CSV of per-engine daily returns (trade_date index)")
     args = parser.parse_args()
 
     if args.smoke:
@@ -243,7 +262,7 @@ def main() -> int:
     if args.run_local:
         from short_alpha_admission.cli import main as cli_main
 
-        for pid in ("live_attack_v0100", "live_attack_v0200_cand"):
+        for pid in ("live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201"):
             cmd = ["admission", "--profile", pid, "--start", args.start]
             if args.end:
                 cmd.extend(["--end", args.end])
@@ -253,8 +272,13 @@ def main() -> int:
         print("Local replays completed; pass --bundle-v0100 and --bundle-v0200 to evaluate head-to-head.")
         return 0
 
+    if args.daily_returns_csv:
+        df = pd.read_csv(args.daily_returns_csv, index_col=0, parse_dates=True)
+        print(json.dumps(evaluate_battle(df), ensure_ascii=False, indent=2))
+        return 0
+
     frames: list[pd.DataFrame] = []
-    for b in (args.bundle_v0100, args.bundle_v0200):
+    for b in (args.bundle_v0100, args.bundle_v0200, args.bundle_v0201):
         if not b:
             continue
         p = Path(b) / "strategy_daily_returns.parquet"
