@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      RUNTIME_TAG: paper-spear-v0100-r1
-      RUNTIME_SHA: 961d5f7c430fc4786c51c476e2255367e53eadff
+      RUNTIME_TAG: paper-spear-v0100-r2
+      RUNTIME_SHA: 4b3d7a766168cbd1828ef2bab69a47db0f4d7e0a
       DEFAULT_BOOK: live_spear_v0100
       BOOK: live_spear_v0100
       PROFILE: live_spear_v0100

@@ -25,6 +25,7 @@ from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.infrastructure.paths import data_release_root
 from short_alpha_admission.plugins.configs import run_config as preset_run_config
 from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.paper import spear
 from short_alpha_admission.paper.account import plan_account, settle_account
 from short_alpha_admission.paper.book import release_manifest, require_book
 from short_alpha_admission.paper.evidence import evidence_class_for_timestamp, session_artifact_issues
@@ -45,7 +46,6 @@ from short_alpha_admission.execution.risk import (
 from short_alpha_admission.paper.report import generate_paper_session_report, generate_paper_book_report
 from short_alpha_admission.data.health import source_health as _source_health
 from short_alpha_admission.paper.rebalance import (
-    allocate_spear_cash_sweep,
     cap_sparse_sleeve_weights,
     card_top_n,
     concentrate_signals_for_capital,
@@ -226,6 +226,8 @@ def _paper_context(
     config: RunConfig | None = None,
     portfolio_release_path: Path | None = None,
     as_of: str | None = None,
+    *,
+    spear_rehearsal: bool = False,
 ):
     if config is not None and profile_path is not None:
         raise ValueError("paper config must be a Python preset or a legacy profile, not both")
@@ -253,6 +255,12 @@ def _paper_context(
         for item in config.allocations
     }
     cards = [load_card(spec.card_path) for spec in specs]
+    if spear_rehearsal:
+        active = {sid for sid, state in states.items() if state == "ACTIVE"}
+        if (config.run_id != spear.PROFILE or portfolio_release is not None
+                or active != set(spear.CAPS) or config.portfolio_risk.max_total_weight != 1.0):
+            raise ValueError("Unexpected SPEAR rehearsal contract")
+        cards = [spear.rehearsal_card(card) for card in cards]
     base = resolve_base_allocations(config, specs, cards)
     weights = {sid: allocation.base_weight for sid, allocation in base.items()}
     for spec, card in zip(specs, cards):
@@ -1006,8 +1014,14 @@ def run_paper_daily(
         else strategy_ids
     )
     specs = resolve_registry(project_root, effective_strategy_ids)
+    spear_rehearsal = (
+        book_kind.upper() == "REHEARSAL" and account_execution
+        and config is not None and config.run_id == config_id == run_id == spear.PROFILE
+        and portfolio_release_path is None
+    )
     base_config, config, weights, cards, configured_entry_model, states, resolved_profile, portfolio_release = _paper_context(
         project_root, specs, weights_text, profile_path, config, portfolio_release_path, trade_date,
+        spear_rehearsal=spear_rehearsal,
     )
     portfolio_approval: PortfolioApproval | None = None
     if portfolio_approval_path is not None:
@@ -1185,6 +1199,8 @@ def run_paper_daily(
             ),
         },
     }
+    if spear_rehearsal:
+        config_payload["rehearsal_sleeve_caps"] = spear.CAPS
     config_hash = hashlib.sha256(json.dumps(config_payload, sort_keys=True).encode()).hexdigest()
     computation_contract = {
         "runtime_config_sha256": book_contract.get("config_sha256", book_contract.get("profile_sha256")),
@@ -1253,7 +1269,15 @@ def run_paper_daily(
     card_by_strategy = {spec.strategy_id: card for spec, card in zip(specs, cards)}
     prior_incumbents, recent_stopped_pairs, recorded_shadow_dates = _prior_account_context(root_out)
     strategy_status: list[dict[str, object]] = []
-    for spec in specs:
+    # Size the base after the pulse targets have passed sparse and lot filters.
+    # Keep the original profile weights unchanged in the configuration hash.
+    build_order = specs
+    if spear_rehearsal:
+        weights = {**weights, **spear.PULSES}
+        build_order = sorted(specs, key=lambda spec: spec.strategy_id == spear.BASE)
+    for spec in build_order:
+        if spear_rehearsal and spec.strategy_id == spear.BASE:
+            weights[spear.BASE] = spear.base_budget(signal_frames)
         run_state = states.get(spec.strategy_id, "ACTIVE")
         card = card_by_strategy[spec.strategy_id]
         signal_expectation = _signal_expectation(spec, card)
@@ -1448,41 +1472,6 @@ def run_paper_daily(
         signal_frames.append(current_signals)
         order_frames.append(current_signals.copy())
 
-    # High-Attack Spear dynamic idle-cash sweep (live_spear_v0100, strictly <= 1.0x unlevered):
-    # Sparse pulse sleeves (linear_trend_momentum_v1 up to 40%, sniper_panic_pcr_breadth_v1 up to 20%)
-    # deploy only their active gross; all idle capital sweeps into right_trend_quality_mom_20d_v1.
-    if config.run_id == "live_spear_v0100" and signal_frames:
-        spear_base = "right_trend_quality_mom_20d_v1"
-        pulse_budgets = {
-            "linear_trend_momentum_v1": 0.40,
-            "sniper_panic_pcr_breadth_v1": 0.20,
-        }
-        pulse_active_gross: dict[str, float] = {}
-        for frame in signal_frames:
-            if frame.empty or "strategy_id" not in frame.columns:
-                continue
-            sid = str(frame["strategy_id"].iloc[0])
-            if sid in pulse_budgets:
-                tw_sum = float(pd.to_numeric(frame["target_weight"], errors="coerce").fillna(0.0).clip(lower=0.0).sum())
-                pulse_active_gross[sid] = min(1.0, tw_sum)
-        swept = allocate_spear_cash_sweep(
-            spear_base,
-            pulse_budgets,
-            pulse_active_gross,
-            total_budget_weight=float(config.portfolio_risk.max_total_weight or 1.0),
-        )
-        effective_pw = {
-            spear_base: swept[spear_base],
-            **pulse_budgets,
-        }
-        for frames in (signal_frames, order_frames):
-            for frame in frames:
-                if frame.empty or "strategy_id" not in frame.columns:
-                    continue
-                sid = str(frame["strategy_id"].iloc[0])
-                if sid in effective_pw and float(frame["portfolio_weight"].iloc[0]) > 0.0:
-                    frame["portfolio_weight"] = float(effective_pw[sid])
-
     # Settlement deliberately reads yesterday's persisted orders.  It never
     # rebuilds historical signals with today's code or data.  Run settlement
     # and mark-to-market accounting before account risk projection so live
@@ -1515,7 +1504,8 @@ def run_paper_daily(
         )
         open_portfolio_holdings, daily, account_fills, account_snapshot = settle_account(
             net_plan, pending, prior, prices, calendar, account_config, date=date, cash=cash,
-            risk=config.portfolio_risk, sleeve_budgets=weights,
+            risk=config.portfolio_risk,
+            sleeve_budgets=spear.settlement_budgets(pending) if spear_rehearsal else weights,
         )
         if not open_portfolio_holdings.empty:
             open_portfolio_holdings["run_state"] = open_portfolio_holdings["strategy_id"].map(states).fillna("DISABLED")
@@ -2031,6 +2021,7 @@ def run_paper_daily(
         "trade_date": date, "created_at": created_at,
         "history_start": history_start, "config_sha256": config_hash,
         "runtime_config_id": config_id or config.extra.get("config_id"),
+        **({"rehearsal_sleeve_caps": spear.CAPS, "signal_sizing_budgets": weights} if spear_rehearsal else {}),
         "runtime_config_schema_version": "runtime_config/2.0" if resolved_profile is None else config.schema_version,
         "runtime_config_sha256": runtime_identity,
         "resolved_config": runtime_config_payload(config) if resolved_profile is None else None,
