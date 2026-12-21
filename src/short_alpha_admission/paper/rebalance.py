@@ -7,6 +7,7 @@ import pandas as pd
 from typing import Mapping, Sequence
 
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+from short_alpha_admission.execution.sizing import is_slot_affordable
 from short_alpha_admission.execution.small_cap_adapter import (
     SmallCapConfig,
     build_small_cap_rebalance_plan,
@@ -151,9 +152,15 @@ def concentrate_signals_for_capital(
                 px = price_map.get(str(code))
                 if px is None or px <= 0:
                     return True
-                min_lot = star_lot_size if str(code).startswith(("sh.688", "sh.689")) else lot_size
                 # Strict 0.98 buffer prevents floor(slot_budget / px) < min_lot (LOT_TOO_SMALL)
-                return px * min_lot <= slot_budget * 0.98
+                return is_slot_affordable(
+                    px,
+                    slot_budget,
+                    str(code),
+                    lot_size=lot_size,
+                    star_lot_size=star_lot_size,
+                    buffer_ratio=0.98,
+                )
 
             aff_mask = work["stock_code"].astype(str).map(_affordable)
             work = work.loc[aff_mask].copy()

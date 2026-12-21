@@ -6,6 +6,8 @@ import math
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.execution.sizing import round_a_share_entry_shares
+
 from short_alpha_admission.data import require_unique
 
 
@@ -87,16 +89,7 @@ class ExecutionConfig:
 
 def round_entry_shares(shares: pd.Series, stock_codes: pd.Series, lot_size: int) -> pd.Series:
     """Round a simulated entry to the exchange's minimum and increment."""
-    codes = stock_codes.astype(str)
-    star = codes.str.fullmatch(r"sh\.68[89]\d{3}")
-    bse = codes.str.fullmatch(r"bj\.(?:43|83|87|88|92)\d{4}")
-    whole_shares = np.floor(shares)
-    base = (np.floor(shares / lot_size) * lot_size).where(
-        ~bse, whole_shares.where(whole_shares.ge(lot_size), 0.0),
-    )
-    return base.where(
-        ~star, whole_shares.where(whole_shares.ge(200), 0.0),
-    )
+    return round_a_share_entry_shares(shares, stock_codes, lot_size=lot_size)
 
 
 def _estimate_slippage_bps(adv_percentile: float) -> int:
