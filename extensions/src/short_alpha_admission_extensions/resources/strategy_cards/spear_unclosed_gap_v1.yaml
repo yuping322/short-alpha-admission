@@ -34,6 +34,17 @@ audit_gates:
 execution:
   decision_time: T_after_close
   entry_model: next_open
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+risk_budget:
+  max_portfolio_weight: 0.30
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
 admission:
+  minimum_decision: NO_DECISION
   requested_role: Window
   hard_blocks: []

@@ -26,8 +26,8 @@ CORE_DATASETS = (
 # Industry membership is a slow-moving PIT mapping.  The provider carries the
 # latest known mapping forward with its effective date, so it is deliberately
 # not a daily source gate. PCR is a daily paper input.
-EXTENDED_DATASETS = ("benchmark_zz500", "industry_pit")
-EVENT_DATASETS = {"lhb_detail_summary"}
+EXTENDED_DATASETS = ("benchmark_zz500", "industry_pit", "repurchase")
+EVENT_DATASETS = {"lhb_detail_summary", "repurchase"}
 
 
 @dataclass(frozen=True)

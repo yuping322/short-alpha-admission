@@ -15,7 +15,7 @@ from short_alpha_admission.market_data.contracts import canonical_dataset_id
 
 
 _STATIC_DATASETS = {"stock_basic", "universe_csi1000"}
-_EVENT_DATASETS = {"lhb_detail_summary", "index_rebalance_announcements_pit"}
+_EVENT_DATASETS = {"lhb_detail_summary", "index_rebalance_announcements_pit", "repurchase"}
 _CROSS_TIMEZONE_PREOPEN_DATASETS = {"us_spy_daily_pit", "cboe_vix_daily_pit"}
 _PIT_ASOF_DATASETS = {
     "fina_indicator": "pub_date",

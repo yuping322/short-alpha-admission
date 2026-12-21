@@ -827,7 +827,7 @@ def run_runtime_refresh(
     selected = tuple(
         ds
         for ds in (CORE_DATASETS + EXTENDED_DATASETS)
-        if ds != "lhb_detail_summary" or "lhb_detail_summary" in profile_datasets
+        if ds not in {"lhb_detail_summary", "repurchase"} or ds in profile_datasets
     )
     token = _token(project)
     if not token:

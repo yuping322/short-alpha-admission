@@ -168,3 +168,177 @@ def test_spear4_and_spear5_registered_and_pit_causal() -> None:
             rtol=0.0,
             atol=1e-12,
         )
+
+
+def test_repurchase_refresh_normalize_validate_and_local_provider(tmp_path):
+    """End-to-end verification of the PIT repurchase dataset contract, refresh, and LocalTushareProvider."""
+    from short_alpha_admission.market_data import DataRequest
+    from short_alpha_admission.market_data.contracts import contract_for, validate_contract
+    from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
+    from short_alpha_admission_extensions.data_sources.refresh_normalize import normalize
+    from short_alpha_admission_extensions.data_sources.refresh_publish import publish_dataset
+    from short_alpha_admission_extensions.data_sources.refresh_validate import validate
+
+    contract = contract_for("repurchase")
+    assert contract.dataset_id == "repurchase"
+    assert contract_for("event.repurchase").dataset_id == "repurchase"
+
+    # 1. Normalize raw Tushare payload (duplicate same-day filings aggregated; non-A-share dropped)
+    raw = pd.DataFrame([
+        {"ts_code": "300001.SZ", "ann_date": "20261218", "amount": 50_000_000.0, "proc": "实施"},
+        {"ts_code": "300001.SZ", "ann_date": "20261218", "amount": 25_000_000.0, "proc": "完成"},
+        {"ts_code": "600001.SH", "ann_date": "20261218", "amount": 100_000_000.0, "proc": "预案"},
+        {"ts_code": "00700.HK", "ann_date": "20261218", "amount": 999_000_000.0, "proc": "完成"},
+    ])
+    norm = normalize("repurchase", raw)
+    assert len(norm) == 2
+    validate_contract(norm, contract, "test_repurchase")
+    s1_amt = float(norm.loc[norm["stock_code"] == "sz.300001", "repurchase_amount"].iloc[0])
+    assert s1_amt == 75_000_000.0
+
+    val_ok = validate("repurchase", norm, "2026-12-18")
+    assert val_ok.status == "PASS"
+
+    # 2. Empty event day yields WARN (never BLOCK) and publishes a tombstone parquet
+    empty_norm = normalize("repurchase", pd.DataFrame())
+    val_empty = validate("repurchase", empty_norm, "2026-12-19")
+    assert val_empty.status == "WARN"
+    assert val_empty.reason == "confirmed_no_event_rows"
+
+    # 3. Publish overlays & verify LocalTushareProvider reads base + overlay and respects tombstone
+    data_root = tmp_path / "data"
+    base_dir = data_root / "tushare" / "repurchase"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([
+        {"ts_code": "300002.SZ", "ann_date": "20261217", "amount": 30_000_000.0, "proc": "实施"},
+        {"ts_code": "300002.SZ", "ann_date": "20261219", "amount": 99_000_000.0, "proc": "实施"},
+    ]).to_parquet(base_dir / "repurchase.parquet", index=False)
+
+    publish_dataset(data_root, "repurchase", norm, trade_date="2026-12-18")
+    publish_dataset(data_root, "repurchase", empty_norm, trade_date="2026-12-19")
+
+    provider = LocalTushareProvider(tmp_path)
+    loaded = provider.read("repurchase", DataRequest.build(start="2026-12-17", end="2026-12-19"))
+    assert set(loaded["trade_date"].dt.strftime("%Y-%m-%d")) == {"2026-12-17", "2026-12-18"}
+    assert "2026-12-19" not in set(loaded["trade_date"].dt.strftime("%Y-%m-%d"))
+    assert float(loaded.loc[loaded["stock_code"] == "sz.300001", "repurchase_amount"].iloc[0]) == 75_000_000.0
+
+
+def test_spear_builders_use_canonical_provider_read_and_pit_fina():
+    """Verify high_attack_spear builders call provider.read(...) directly (never get_data) and enforce PIT fina_indicator."""
+    from short_alpha_admission_extensions.strategies.high_attack_spear import (
+        build_spear_ps_mainline_attack,
+        build_spear_repurchase_mom,
+        build_spear_unclosed_gap,
+    )
+
+    dates = pd.bdate_range("2025-01-02", periods=190)
+    codes = [f"sz.{300001 + i:06d}" if i < 12 else f"sh.{600001 + i:06d}" for i in range(20)]
+    inds = ["电子", "半导体", "医药", "汽车", "机械"]
+    rng = np.random.default_rng(42)
+
+    daily_rows, basic_rows, ind_rows, fina_rows, rep_rows = [], [], [], [], []
+    for idx, code in enumerate(codes):
+        drift = 0.003 if idx < 10 else 0.0002
+        px = 20.0 * np.cumprod(1.0 + drift + rng.normal(0.0, 0.01, size=len(dates)))
+        if idx < 8:
+            px[len(dates) - 32:] *= 1.05
+        for d_i, dt in enumerate(dates):
+            c = float(px[d_i])
+            o = float(px[d_i - 1]) * 1.03 if (idx < 8 and d_i == len(dates) - 32) else c * 0.995
+            h = max(o, c) * 1.01
+            lo = min(o, c) * 0.995
+            daily_rows.append({
+                "stock_code": code, "trade_date": dt,
+                "open": o, "high": h, "low": lo, "close": c,
+                "adj_open": o, "adj_high": h, "adj_low": lo, "adj_close": c,
+                "volume": 5_000_000.0, "amount": 100_000_000.0,
+            })
+            basic_rows.append({
+                "stock_code": code, "trade_date": dt,
+                "ps_ttm": 2.0 if idx < 10 else 12.0,
+                "circ_mv_cny": 8e9 + idx * 1e9,
+                "turnover_rate_f_pct": 1.8,
+            })
+            ind_rows.append({"stock_code": code, "trade_date": dt, "industry_l2": inds[idx % len(inds)]})
+        # Quarterly PIT fina_indicator (two historical announcements + one future announcement that must not leak)
+        fina_rows.append({
+            "stock_code": code, "pub_date": pd.Timestamp("2025-04-20"), "stat_date": pd.Timestamp("2025-03-31"),
+            "q_sales_yoy": 40.0 if idx < 10 else 5.0, "netprofit_yoy": 20.0, "roe_waa": 10.0,
+        })
+        fina_rows.append({
+            "stock_code": code, "pub_date": pd.Timestamp("2025-08-20"), "stat_date": pd.Timestamp("2025-06-30"),
+            "q_sales_yoy": 55.0 if idx < 10 else 4.0, "netprofit_yoy": 35.0 if idx < 10 else 5.0, "roe_waa": 12.0,
+        })
+        if idx < 10:
+            rep_rows.append({
+                "stock_code": code, "trade_date": dates[-25],
+                "repurchase_amount": 200_000_000.0, "proc": "实施",
+            })
+
+    datasets_map = {
+        "stock_daily": pd.DataFrame(daily_rows),
+        "daily_basic": pd.DataFrame(basic_rows),
+        "industry_pit": pd.DataFrame(ind_rows),
+        "fina_indicator": pd.DataFrame(fina_rows),
+        "repurchase": pd.DataFrame(rep_rows),
+        "stock_basic": pd.DataFrame([{"stock_code": c, "list_date": pd.Timestamp("2018-01-01"), "industry": inds[i % len(inds)]} for i, c in enumerate(codes)]),
+        "stk_limit": pd.DataFrame(),
+        "st_flags_pit": pd.DataFrame(),
+    }
+
+    class _StrictReadProvider:
+        def __init__(self):
+            self.called: list[str] = []
+
+        def read(self, dataset_id: str, request):
+            self.called.append(dataset_id)
+            return datasets_map.get(dataset_id, pd.DataFrame()).copy()
+
+        def universe(self, pool: str, as_of=None):
+            return list(codes)
+
+        def known_at(self, dataset_ids, trade_dates):
+            return pd.Series(pd.Timestamp("2025-09-25 18:00:00"), index=trade_dates.index)
+
+    prov = _StrictReadProvider()
+    start_str = dates[-20].strftime("%Y-%m-%d")
+    end_str = dates[-1].strftime("%Y-%m-%d")
+
+    sig1, meta1 = build_spear_ps_mainline_attack(PROJECT_ROOT, start=start_str, end=end_str, provider=prov)
+    assert not sig1.empty
+    assert meta1.attrs["data_diagnostics"]["rev_growth_col"] == "q_sales_yoy"
+    assert meta1.attrs["data_diagnostics"]["daily_basic_rows"] > 0
+    assert "fina_indicator" in prov.called and "industry_pit" in prov.called
+    assert (sig1["entry_model"] == "next_open").all()
+
+    sig4, meta4 = build_spear_repurchase_mom(PROJECT_ROOT, start=start_str, end=end_str, provider=prov)
+    assert not sig4.empty
+    assert meta4.attrs["data_diagnostics"]["repurchase_rows"] == 10
+    assert "repurchase" in prov.called
+
+    sig5, _ = build_spear_unclosed_gap(PROJECT_ROOT, start=start_str, end=end_str, provider=prov)
+    assert not sig5.empty
+
+
+def test_live_spear_v0200_profile_contract_and_card_caps():
+    from short_alpha_admission.config.card_loader import load_card
+    from short_alpha_admission_extensions.config import ConfigCatalog
+
+    assert "live_spear_v0200" in ConfigCatalog.profile_ids()
+    cfg = ConfigCatalog.run_config("live_spear_v0200", project_root=PROJECT_ROOT)
+    active = {s.strategy_id: float(s.allocation) for s in cfg.allocations if float(s.allocation) > 0}
+    assert active == {
+        "spear_ps_mainline_attack_v1": 0.40,
+        "spear_repurchase_mom_v1": 0.40,
+        "spear_unclosed_gap_v1": 0.20,
+    }
+    assert abs(sum(active.values()) - 1.0) < 1e-9
+    assert cfg.portfolio_risk.max_total_weight == 1.0
+    assert cfg.portfolio_risk.max_industry_weight == 0.40
+    cards_dir = PROJECT_ROOT / "extensions/src/short_alpha_admission_extensions/resources/strategy_cards"
+    for sid, weight in active.items():
+        card = load_card(cards_dir / f"{sid}.yaml")
+        assert card.max_portfolio_weight is not None and weight <= card.max_portfolio_weight
+    rep_card = load_card(cards_dir / "spear_repurchase_mom_v1.yaml")
+    assert any(src.get("logical_name") == "repurchase" for src in rep_card.data_sources)

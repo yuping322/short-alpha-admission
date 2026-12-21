@@ -24,12 +24,13 @@ KEYS = {
     "option_pcr": ["trade_date", "option_symbol"],
     "industry_pit": ["stock_code", "trade_date"],
     "lhb_detail_summary": ["stock_code", "trade_date", "event_id"],
+    "repurchase": ["stock_code", "trade_date"],
 }
 
 
 def validate(dataset_id: str, frame: pd.DataFrame, trade_date: str) -> Validation:
     if frame.empty:
-        if dataset_id == "lhb_detail_summary":
+        if dataset_id in {"lhb_detail_summary", "repurchase"}:
             # An event feed has been queried successfully but may have no
             # qualifying exchange events.  DailyRefresh records the source
             # receipt so the LHB sleeve can distinguish this from a stale feed.

@@ -125,6 +125,7 @@ class TushareDailySource:
             "moneyflow": lambda: self.pro.moneyflow(trade_date=date),
             "benchmark_csi1000": lambda: self.pro.index_daily(ts_code="000852.SH", trade_date=date),
             "benchmark_zz500": lambda: self.pro.index_daily(ts_code="000905.SH", trade_date=date),
+            "repurchase": lambda: self.pro.repurchase(ann_date=date),
             "trade_calendar": lambda: self.pro.trade_cal(
                 exchange="SSE", start_date=date,
                 end_date=(target + pd.Timedelta(days=21)).strftime("%Y%m%d"),

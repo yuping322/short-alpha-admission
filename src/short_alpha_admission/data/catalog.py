@@ -49,6 +49,12 @@ FRESHNESS_RULES = {
         "empty_status": "WARN",
         "stale_status": "WARN",
     },
+    "repurchase": {
+        "required_gap_calendar_days": 5,
+        "block_if_older_than": 10,
+        "empty_status": "WARN",
+        "stale_status": "WARN",
+    },
 }
 
 

@@ -19,6 +19,7 @@ EMPTY_COLUMNS = {
     "benchmark_zz500": ["trade_date", "close", "daily_return"],
     "option_pcr": ["trade_date", "option_symbol", "pcr_volume"],
     "industry_pit": ["stock_code", "trade_date", "industry_l2"],
+    "repurchase": ["stock_code", "trade_date", "repurchase_amount", "proc"],
 }
 
 
@@ -134,6 +135,30 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         if "daily_return" not in out:
             out["daily_return"] = pd.to_numeric(out.get("pct_change"), errors="coerce") / 100.0
         return out[[column for column in ["ts_code", "trade_date", "close", "open", "high", "low", "pre_close", "change", "pct_change", "volume", "amount", "daily_return"] if column in out.columns]].dropna(subset=["trade_date", "close"])
+    if dataset_id == "repurchase":
+        out = frame.copy()
+        if out.empty:
+            return pd.DataFrame(columns=EMPTY_COLUMNS["repurchase"])
+        raw_codes = out.get("ts_code", out.get("stock_code", pd.Series("", index=out.index)))
+        out = out.loc[raw_codes.map(is_a_share_stock_code)].copy()
+        if out.empty:
+            return pd.DataFrame(columns=EMPTY_COLUMNS["repurchase"])
+        out["stock_code"] = raw_codes.loc[out.index].map(canonical_code)
+        out["trade_date"] = pd.to_datetime(out.get("ann_date", out.get("trade_date")), errors="coerce")
+        out["repurchase_amount"] = (
+            pd.to_numeric(out.get("amount", out.get("repurchase_amount")), errors="coerce")
+            .fillna(0.0)
+            .clip(lower=0.0)
+        )
+        out["proc"] = out.get("proc", pd.Series("", index=out.index)).fillna("").astype(str)
+        out = out.dropna(subset=["stock_code", "trade_date"])
+        if out.empty:
+            return pd.DataFrame(columns=EMPTY_COLUMNS["repurchase"])
+        grouped = (
+            out.groupby(["stock_code", "trade_date"], as_index=False)
+            .agg({"repurchase_amount": "sum", "proc": "last"})
+        )
+        return grouped[["stock_code", "trade_date", "repurchase_amount", "proc"]]
     if dataset_id == "option_pcr":
         return out.dropna(subset=["trade_date", "option_symbol"])
     raise KeyError(dataset_id)

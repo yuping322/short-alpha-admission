@@ -231,6 +231,13 @@ CONTRACTS: dict[str, DatasetContract] = {
         "CSI 1000 / CSI 300 semi-annual rebalance announcement PIT events",
         "PASS",
     ),
+    "repurchase": DatasetContract(
+        "repurchase", "market_data/1.0", ("stock_code", "trade_date"),
+        ("stock_code", "trade_date", "repurchase_amount"),
+        "T_AFTER_CLOSE_POLICY",
+        "repurchase_amount=CNY yuan; trade_date=Tushare ann_date (strict PIT announcement date)",
+        "WARN",
+    ),
 }
 
 
@@ -252,6 +259,7 @@ ALIASES = {
    "daily_basic.turnover_rate_f": "daily_basic",
     "industry_pit.sw2021_membership_daily": "industry_pit",
     "event.lhb": "lhb_detail_summary",
+    "event.repurchase": "repurchase",
 }
 
 

@@ -40,7 +40,7 @@ class LocalTushareProvider:
         "universe_csi300_pit", "rfscore7_financials",
         "rfscore7_pmi",
         "fund_position_disclosures",
-        "fina_indicator", "fina.indicator", "lhb_detail_summary",
+        "fina_indicator", "fina.indicator", "lhb_detail_summary", "repurchase",
         "us_spy_daily_pit", "cboe_vix_daily_pit", "index_rebalance_announcements_pit",
     }
 
@@ -53,6 +53,7 @@ class LocalTushareProvider:
         "stk_limit": ("tushare/stk_limit/stk_limit_full.parquet", "daily_refresh/stk_limit"),
         "moneyflow": ("tushare/moneyflow/moneyflow_full.parquet", "daily_refresh/moneyflow"),
         "lhb_detail_summary": ("tushare/lhb_detail/lhb_detail_full.parquet", "daily_refresh/lhb_detail_summary"),
+        "repurchase": ("tushare/repurchase/repurchase.parquet", "daily_refresh/repurchase"),
         "industry_pit": ("industry_pit/sw2021_membership_daily.parquet", "daily_refresh/industry_pit"),
         "industry_pit.sw2021_membership_daily": ("industry_pit/sw2021_membership_daily.parquet", "daily_refresh/industry_pit"),
         "option_pcr": ("cross_asset/option_pcr.parquet",),
@@ -92,6 +93,7 @@ class LocalTushareProvider:
         "fina_indicator": {"stock_code", "pub_date", "stat_date"},
         "fina.indicator": {"stock_code", "pub_date", "stat_date"},
         "lhb_detail_summary": {"上榜日", "代码"},
+        "repurchase": {"trade_date", "stock_code"},
         "industry_pit": {"trade_date"},
         "industry_pit.sw2021_membership_daily": {"trade_date"},
         "option_pcr": {"trade_date", "pcr_volume"},
@@ -297,6 +299,7 @@ class LocalTushareProvider:
             "industry_pit": self._industry_pit,
             "option_pcr": self._option_pcr,
             "lhb_detail_summary": self._lhb_detail_summary,
+            "repurchase": self._repurchase,
            "gdhs_daily": self._gdhs_daily,
             "fina_indicator": self._fina_indicator,
             "universe_csi1000_pit": self._universe_csi1000_pit,
@@ -900,6 +903,76 @@ class LocalTushareProvider:
             issues.append("top10_pit_unavailable")
         return frame[[c for c in keep if c in frame.columns]], [path], issues
 
+    def _repurchase(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        """Read PIT share repurchase announcements from base parquet + daily overlays."""
+        base_path = self.data_root / "tushare" / "repurchase" / "repurchase.parquet"
+        paths = [base_path] if base_path.is_file() else []
+        overlay_dir = self.data_root / "daily_refresh" / "repurchase"
+        overlays = sorted(overlay_dir.glob("trade_date=*.parquet")) if overlay_dir.exists() else []
+        if not paths and not overlays:
+            return self._empty("repurchase"), [], ["source_missing"]
+
+        keep = ["stock_code", "trade_date", "repurchase_amount", "proc"]
+        frames: list[pd.DataFrame] = []
+        if paths:
+            raw = pd.read_parquet(base_path)
+            if not raw.empty:
+                raw_codes = raw.get("stock_code", raw.get("ts_code", pd.Series("", index=raw.index)))
+                raw = raw.loc[raw_codes.map(is_a_share_stock_code)].copy()
+                if not raw.empty:
+                    raw["stock_code"] = raw_codes.loc[raw.index].map(normalize_stock_code)
+                    raw["trade_date"] = pd.to_datetime(raw.get("trade_date", raw.get("ann_date")), errors="coerce")
+                    raw["repurchase_amount"] = (
+                        pd.to_numeric(raw.get("repurchase_amount", raw.get("amount")), errors="coerce")
+                        .fillna(0.0)
+                        .clip(lower=0.0)
+                    )
+                    raw["proc"] = raw.get("proc", pd.Series("", index=raw.index)).fillna("").astype(str)
+                    raw = raw.dropna(subset=["stock_code", "trade_date"])
+                    if not raw.empty:
+                        frames.append(
+                            raw.groupby(["stock_code", "trade_date"], as_index=False)
+                            .agg({"repurchase_amount": "sum", "proc": "last"})[keep]
+                        )
+        base = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=keep)
+
+        overlay_dates: set[pd.Timestamp] = set()
+        overlay_frames: list[pd.DataFrame] = []
+        for path in overlays:
+            stem = path.stem
+            if stem.startswith("trade_date="):
+                dt = pd.to_datetime(stem.split("=", 1)[1], errors="coerce")
+                if pd.notna(dt):
+                    overlay_dates.add(pd.Timestamp(dt))
+            part = pd.read_parquet(path)
+            if not part.empty:
+                part = part.copy()
+                part["trade_date"] = pd.to_datetime(part["trade_date"], errors="coerce")
+                if "proc" not in part.columns:
+                    part["proc"] = ""
+                overlay_frames.append(part[[c for c in keep if c in part.columns]])
+        if overlay_dates and not base.empty:
+            base = base.loc[~base["trade_date"].isin(overlay_dates)].copy()
+        overlay = pd.concat(overlay_frames, ignore_index=True) if overlay_frames else pd.DataFrame(columns=keep)
+        combined = pd.concat([base, overlay], ignore_index=True) if (not base.empty or not overlay.empty) else pd.DataFrame(columns=keep)
+        if combined.empty:
+            return pd.DataFrame(columns=keep), paths + overlays, []
+        combined["trade_date"] = pd.to_datetime(combined["trade_date"], errors="coerce")
+        combined["repurchase_amount"] = pd.to_numeric(combined["repurchase_amount"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        combined = (
+            combined.dropna(subset=["stock_code", "trade_date"])
+            .groupby(["stock_code", "trade_date"], as_index=False)
+            .agg({"repurchase_amount": "sum", "proc": "last"})
+        )
+        if request.start:
+            combined = combined.loc[combined["trade_date"].ge(pd.Timestamp(request.start))]
+        if request.end:
+            combined = combined.loc[combined["trade_date"].le(pd.Timestamp(request.end))]
+        if request.stock_codes:
+            wanted = {normalize_stock_code(code) for code in request.stock_codes}
+            combined = combined.loc[combined["stock_code"].isin(wanted)]
+        return combined.sort_values(["trade_date", "stock_code"]).reset_index(drop=True), paths + overlays, []
+
     def _fina_indicator(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
         """Read financial indicator data from per-stock quarterly parquet files.
 
@@ -942,6 +1015,7 @@ class LocalTushareProvider:
             "roe", "roe_waa", "roa", "netprofit_margin", "grossprofit_margin",
             "eps", "basic_eps", "dt_eps", "bps", "ocfps",
             "netprofit_yoy", "dt_netprofit_yoy", "equity_yoy", "assets_yoy",
+            "q_sales_yoy", "tr_yoy", "or_yoy", "q_profit_yoy",
             "ocf_to_profit", "current_ratio", "debt_to_assets",
             "assets_to_eqt", "assets_turn", "inv_turn",
         ]

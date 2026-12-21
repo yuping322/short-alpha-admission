@@ -36,8 +36,8 @@ from .jq_complement_common import (
     apply_pool,
     emit_signals,
     load_price_panel,
+    lookback_start,
     mark_tradable_flags,
-    signal_window,
     universe_codes,
 )
 from .ortho_multifactor_common import (
@@ -82,9 +82,12 @@ def compute_spear_factor_panels(
     ``amount``. Optional columns (gracefully degraded if absent): ``ps_ttm``, ``circ_mv``,
     ``turnover_rate_f_pct``, ``q_sales_yoy``, ``d_np_yoy``, ``q_roe``.
     """
-    close = wide_panel(daily, "adj_close")
-    high = wide_panel(daily, "adj_high") if "adj_high" in daily.columns else close
-    amt = wide_panel(daily, "amount") if "amount" in daily.columns else pd.DataFrame(MIN_AVG_AMOUNT_20D, index=close.index, columns=close.columns)
+    close_col = "adj_close" if "adj_close" in daily.columns else "close"
+    high_col = "adj_high" if "adj_high" in daily.columns else ("high" if "high" in daily.columns else close_col)
+    close = wide_panel(daily, close_col)
+    high = wide_panel(daily, high_col) if high_col in daily.columns else close
+    amt_col = "amount_cny" if "amount_cny" in daily.columns else ("amount" if "amount" in daily.columns else None)
+    amt = wide_panel(daily, amt_col) if amt_col is not None else pd.DataFrame(MIN_AVG_AMOUNT_20D, index=close.index, columns=close.columns)
 
     dates = close.index
     syms = list(close.columns)
@@ -190,8 +193,10 @@ def compute_spear_factor_panels(
     ).where(s_ps_rev.notna() | s_roe_lowturn.notna())
 
     amt_20 = amt.rolling(20, min_periods=10).mean()
-    open_p = wide_panel(daily, "adj_open") if "adj_open" in daily.columns else close
-    low_p = wide_panel(daily, "adj_low") if "adj_low" in daily.columns else close
+    open_col = "adj_open" if "adj_open" in daily.columns else ("open" if "open" in daily.columns else None)
+    low_col = "adj_low" if "adj_low" in daily.columns else ("low" if "low" in daily.columns else None)
+    open_p = wide_panel(daily, open_col) if open_col is not None else close
+    low_p = wide_panel(daily, low_col) if low_col is not None else close
     rep_amt = _opt_wide("repurchase_amount", 0.0).fillna(0.0).clip(lower=0.0)
     rep_60 = rep_amt.rolling(60, min_periods=1).sum()
     rep_int = (rep_60 / circ_mv.replace(0.0, np.nan)).where(rep_60 > 0.0)
@@ -230,6 +235,66 @@ def compute_spear_factor_panels(
     }
 
 
+def _merge_pit_fina_indicator(
+    daily: pd.DataFrame,
+    fina: pd.DataFrame,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Strictly causal PIT as-of merge of fina_indicator (pub_date <= trade_date)."""
+    diag: dict[str, object] = {"fina_rows": int(len(fina)) if fina is not None else 0, "rev_growth_col": None}
+    if fina is None or fina.empty or "pub_date" not in fina.columns:
+        return daily, diag
+
+    work = fina.copy()
+    work["pub_date"] = pd.to_datetime(work["pub_date"], errors="coerce")
+    work = work.dropna(subset=["stock_code", "pub_date"]).copy()
+    if work.empty:
+        return daily, diag
+
+    sort_cols = ["stock_code", "pub_date"] + (["stat_date"] if "stat_date" in work.columns else [])
+    work = work.sort_values(sort_cols)
+
+    # Revenue growth column priority: q_sales_yoy -> tr_yoy -> or_yoy -> netprofit_yoy
+    rev_col = next((c for c in ("q_sales_yoy", "tr_yoy", "or_yoy", "netprofit_yoy") if c in work.columns and work[c].notna().any()), None)
+    diag["rev_growth_col"] = rev_col
+    if rev_col is not None:
+        work["q_sales_yoy"] = pd.to_numeric(work[rev_col], errors="coerce")
+
+    if "netprofit_yoy" in work.columns:
+        work["_np_yoy"] = pd.to_numeric(work["netprofit_yoy"], errors="coerce")
+        work["d_np_yoy"] = work.groupby("stock_code", sort=False)["_np_yoy"].diff()
+
+    roe_col = next((c for c in ("roe_waa", "roe") if c in work.columns and work[c].notna().any()), None)
+    if roe_col is not None:
+        work["q_roe"] = pd.to_numeric(work[roe_col], errors="coerce")
+
+    feat_cols = [c for c in ("q_sales_yoy", "d_np_yoy", "q_roe") if c in work.columns]
+    if not feat_cols:
+        return daily, diag
+
+    # Deduplicate same-day publications keeping latest stat_date
+    pit = work.drop_duplicates(["stock_code", "pub_date"], keep="last")[["stock_code", "pub_date", *feat_cols]].copy()
+    pit = pit.sort_values(["pub_date", "stock_code"]).reset_index(drop=True)
+
+    left = daily.copy()
+    left["trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce")
+    left = left.sort_values(["trade_date", "stock_code"]).reset_index(drop=True)
+    # Drop pre-existing columns if caller didn't supply them, avoiding _x/_y collisions
+    overlap = [c for c in feat_cols if c in left.columns]
+    if overlap:
+        left = left.drop(columns=overlap)
+
+    merged = pd.merge_asof(
+        left,
+        pit,
+        left_on="trade_date",
+        right_on="pub_date",
+        by="stock_code",
+        direction="backward",
+        allow_exact_matches=True,
+    ).drop(columns=["pub_date"], errors="ignore")
+    return merged, diag
+
+
 def _build_spear_signals(
     root: Path,
     *,
@@ -249,35 +314,70 @@ def _build_spear_signals(
     if provider is None:
         raise ValueError("provider is required for high_attack_spear strategy builder")
 
-    win_start, win_end = signal_window(start, end, warmup_days=220)
+    win_start = lookback_start(start, 220)
+    win_end = end
+    needs_fundamental = score_key in {"spear1_score", "spear3_score", "spear4_score"}
+    needs_repurchase = score_key == "spear4_score"
+
     codes, membership = universe_codes(provider, pool, win_start, win_end)
-    daily = load_price_panel(provider, codes, win_start, win_end)
+    daily, req = load_price_panel(
+        provider,
+        start,
+        end,
+        stock_codes=codes,
+        lookback_days=220,
+        require_basics=needs_fundamental,
+    )
     if daily.empty:
-        return pd.DataFrame(), {"strategy_id": strategy_id, "rows": 0}
+        return pd.DataFrame(), pd.DataFrame()
 
-    # Merge optional daily_basic valuation columns (ps_ttm, circ_mv, turnover_rate_f_pct)
-    try:
-        basic = provider.get_data(
-            DataRequest(dataset="daily_basic", symbols=codes, start_date=win_start, end_date=win_end)
-        )
-    except Exception:
-        basic = pd.DataFrame()
-    if basic is not None and not basic.empty:
-        keep_cols = [c for c in ("trade_date", "stock_code", "ps_ttm", "circ_mv", "turnover_rate_f_pct") if c in basic.columns]
-        if len(keep_cols) > 2:
-            daily = daily.merge(basic[keep_cols].drop_duplicates(["trade_date", "stock_code"]), on=["trade_date", "stock_code"], how="left")
+    diagnostics: dict[str, object] = {}
+    datasets: list[str] = ["stock_daily"]
+    if needs_fundamental:
+        if "circ_mv" not in daily.columns and "circ_mv_cny" in daily.columns:
+            daily["circ_mv"] = pd.to_numeric(daily["circ_mv_cny"], errors="coerce")
+        diagnostics["daily_basic_rows"] = int(daily["circ_mv"].notna().sum()) if "circ_mv" in daily.columns else 0
+        datasets.append("daily_basic")
 
-    # Load stock_basic industry mapping
+    # 2. Load PIT industry mapping (industry_pit -> fallback stock_basic)
     industry_map: dict[str, str] = {}
-    try:
-        sb = provider.get_data(DataRequest(dataset="stock_basic", symbols=codes))
+    ind_pit = provider.read("industry_pit", req)
+    diagnostics["industry_pit_rows"] = int(len(ind_pit)) if ind_pit is not None else 0
+    if ind_pit is not None and not ind_pit.empty and "industry_l2" in ind_pit.columns:
+        ind_sorted = ind_pit.sort_values("trade_date").drop_duplicates("stock_code", keep="last")
+        industry_map = ind_sorted.set_index("stock_code")["industry_l2"].fillna("Unknown").to_dict()
+        datasets.append("industry_pit")
+    else:
+        sb = provider.read("stock_basic", DataRequest.build(stock_codes=codes))
         if sb is not None and not sb.empty and "industry" in sb.columns:
             industry_map = sb.drop_duplicates("stock_code").set_index("stock_code")["industry"].fillna("Unknown").to_dict()
-    except Exception:
-        pass
+            datasets.append("stock_basic")
+
+    # 3. Load PIT fina_indicator (extended 400d lookback so quarterly pub_date forward-fill is complete)
+    if needs_fundamental:
+        fina_start = (pd.Timestamp(win_start) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
+        fina = provider.read("fina_indicator", DataRequest.build(start=fina_start, end=win_end, stock_codes=codes))
+        daily, fina_diag = _merge_pit_fina_indicator(daily, fina)
+        diagnostics.update(fina_diag)
+        datasets.append("fina_indicator")
+
+    # 4. Load PIT repurchase announcements (Spear-4 only)
+    if needs_repurchase:
+        rep = provider.read("repurchase", req)
+        diagnostics["repurchase_rows"] = int(len(rep)) if rep is not None else 0
+        if rep is not None and not rep.empty and "repurchase_amount" in rep.columns:
+            rep_work = rep[["trade_date", "stock_code", "repurchase_amount"]].copy()
+            rep_work["trade_date"] = pd.to_datetime(rep_work["trade_date"], errors="coerce")
+            rep_work["repurchase_amount"] = pd.to_numeric(rep_work["repurchase_amount"], errors="coerce").fillna(0.0).clip(lower=0.0)
+            rep_work = rep_work.groupby(["trade_date", "stock_code"], as_index=False)["repurchase_amount"].sum()
+            daily = daily.merge(rep_work, on=["trade_date", "stock_code"], how="left")
+            daily["repurchase_amount"] = daily["repurchase_amount"].fillna(0.0)
+        else:
+            daily["repurchase_amount"] = 0.0
+        datasets.append("repurchase")
 
     daily = apply_pool(daily, membership)
-    daily = mark_tradable_flags(daily)
+    daily = mark_tradable_flags(daily, provider)
 
     panels = compute_spear_factor_panels(daily, industry_map=industry_map)
     score_wide = panels[score_key]
@@ -305,22 +405,27 @@ def _build_spear_signals(
                 day_df["amt_20"] = day_df["stock_code"].map(a_row)
                 day_df["industry"] = day_df["stock_code"].map(industry_map).fillna("Unknown")
 
-                trad_col = "is_tradable" if "is_tradable" in day_df.columns else None
                 cand = day_df[day_df["score"].notna() & (day_df["amt_20"] >= float(min_avg_amount_20d))].copy()
-                if trad_col:
-                    cand = cand[cand[trad_col].astype(bool)]
+                if "excluded_board" in cand.columns:
+                    cand = cand[~cand["excluded_board"].fillna(False).astype(bool)]
+                if "is_st" in cand.columns:
+                    cand = cand[~cand["is_st"].fillna(False).astype(bool)]
 
                 if len(cand) >= MIN_NAMES:
-                    chosen_codes, chosen_scores = select_buffered_with_industry_cap(
-                        cand,
-                        prev_holdings=[],
+                    cand_idx = cand.drop_duplicates("stock_code").set_index("stock_code")
+                    chosen_codes, _chosen_weights, chosen_scores = select_buffered_with_industry_cap(
+                        cand_idx["score"],
+                        set(),
+                        industry=cand_idx["industry"],
                         top_n=top_n,
                         exit_rank=top_n,
+                        min_names=MIN_NAMES,
                         max_industry_weight=max_industry_weight,
+                        max_single_weight=MAX_SINGLE_WEIGHT,
                     )
                     if chosen_codes:
                         active_roster = list(chosen_codes)
-                        active_scores = dict(chosen_scores)
+                        active_scores = {str(k): float(v) for k, v in chosen_scores.items()}
 
         if not active_roster or (not emit_daily and not should_refresh):
             continue
@@ -333,7 +438,6 @@ def _build_spear_signals(
         chosen_frames.append(day_sel)
 
     selected = pd.concat(chosen_frames, ignore_index=True) if chosen_frames else pd.DataFrame()
-    datasets = ["stock_daily", "daily_basic", "stock_basic"]
     signals, meta = emit_signals(
         selected,
         strategy_id=strategy_id,
@@ -348,7 +452,10 @@ def _build_spear_signals(
         datasets=datasets,
     )
     if not signals.empty:
+        signals["entry_model"] = "next_open"
         signals["tranche_divisor"] = int(hold_days) if emit_daily else 1
+    if isinstance(meta, pd.DataFrame):
+        meta.attrs["data_diagnostics"] = diagnostics
     return signals, meta
 
 

@@ -36,7 +36,7 @@ def test_extension_resources_are_package_owned() -> None:
     root = resources.files("short_alpha_admission_extensions") / "resources"
     assert set(configs.profile_ids()) == {
         "paper_roster_v1", "unified_portfolio_v1",
-        "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100",
+        "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", "live_spear_v0200",
         "v3_plus_csi300_research", "ind_neutral_quality_cashflow_admission", "rfscore7_pb10_research",
         "independent_alpha_research", "fund_disclosure_research", "standalone_str_research", "open_flush_research",
         "joinquant_daily_research_v1", "joinquant_ah_research_v1", "csi300_ortho4_alpha_research", "ortho_multifactor_tracks_research", "l3a_div_roe_trend_research", "jq_complement_v1",

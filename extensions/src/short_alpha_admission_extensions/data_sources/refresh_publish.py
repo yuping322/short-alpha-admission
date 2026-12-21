@@ -18,6 +18,7 @@ DESTINATIONS = {
     "option_pcr": ("cross_asset/option_pcr.parquet", False),
     "industry_pit": ("industry_pit", True),
     "lhb_detail_summary": ("daily_refresh/lhb_detail_summary", False),
+    "repurchase": ("daily_refresh/repurchase", False),
 }
 
 # Base market panels can be large. Rewriting each aggregate every evening is
@@ -25,7 +26,7 @@ DESTINATIONS = {
 # overlays. LocalTushareProvider applies overlays after the canonical base
 # aggregate, making an overlay authoritative for the same key.
 DAILY_OVERLAY_DATASETS = {
-    "stock_daily", "stk_limit", "daily_basic", "moneyflow", "industry_pit", "lhb_detail_summary",
+    "stock_daily", "stk_limit", "daily_basic", "moneyflow", "industry_pit", "lhb_detail_summary", "repurchase",
 }
 
 
@@ -70,10 +71,10 @@ def publish_dataset(
     """
     relative, per_stock = DESTINATIONS[dataset_id]
     if dataset_id in DAILY_OVERLAY_DATASETS:
-        if incoming.empty and dataset_id != "lhb_detail_summary":
+        if incoming.empty and dataset_id not in {"lhb_detail_summary", "repurchase"}:
             return []
         if incoming.empty and trade_date is None:
-            raise ValueError("trade_date is required for an empty LHB publication")
+            raise ValueError(f"trade_date is required for an empty {dataset_id} publication")
         date = pd.Timestamp(trade_date if incoming.empty else incoming["trade_date"].iloc[0]).strftime("%Y-%m-%d")
         target = data_root / "daily_refresh" / dataset_id / f"trade_date={date}.parquet"
         sort_keys = [column for column in ["stock_code", "trade_date", "event_id"] if column in incoming]
