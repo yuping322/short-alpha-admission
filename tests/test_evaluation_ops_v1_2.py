@@ -108,7 +108,7 @@ def test_stock_daily_contract_exempts_ipo_first_trade_but_blocks_real_nulls() ->
 
 def test_gate_profiles_builtin_yaml_and_capital_tier_linkage(tmp_path: Path) -> None:
     profiles = list_gate_profiles()
-    assert set(profiles) == {"etf_orthogonal", "event_driven", "pure_equity_lowfreq", "short_cycle"}
+    assert set(profiles) == {"etf_orthogonal", "event_driven", "high_attack_spear", "pure_equity_lowfreq", "short_cycle"}
 
     lowfreq = load_gate_profile("pure_equity_lowfreq")
     short = load_gate_profile("short_cycle")

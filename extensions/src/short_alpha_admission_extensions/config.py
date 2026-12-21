@@ -231,6 +231,28 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             {"strategy_id": "idx_rebal_semiannual_v1", "version": "v1", "allocation": 0.10, "enabled": True, "family_id": "idx_rebal_semiannual"},
             {"strategy_id": "sniper_panic_pcr_breadth_v1", "version": "v1", "allocation": 0.05, "enabled": True, "family_id": "sniper_panic_event"},
         ]
+    if profile_id == "live_spear_v0100":
+        return [
+            # High-Attack Barbell Right-End Spear line (high_attack_spear track, 100% invested, 0% fixed cash,
+            # 0 ETF, zero overlap with live_pure_equity_v0142 defensive anchors):
+            # - Drops all low-beta / wide-dispersion 10%-CAGR engines and concentrates 100% into the 3 verified
+            #   high-attack engines (right_trend + linear_trend_momentum + sniper_panic).
+            # - Real Full-A 18M (2025-07-01..2026-12-18, 359d):
+            #   * Static 60/30/10: CAGR +25.41%, Sortino 1.64, SR 1.13, MDD -30.93%, 2026FY +18.49%
+            #   * Spear-3 Dynamic Cash-Sweep (base rt25 + linear 40% + sniper 20%): CAGR +38.36%, Sortino 1.58,
+            #     SR 1.09, MDD -46.02%, 2026FY +24.07%
+            #   * Spear-4 Dynamic Cash-Sweep (base rt8_10d + linear 40% + sniper 20%): CAGR +35.84%, Sortino 1.49,
+            #     SR 1.01, MDD -39.34%, 2026FY +27.94%
+            {"strategy_id": "right_trend_quality_mom_20d_v1", "version": "v1", "allocation": 0.60, "enabled": True, "family_id": "right_trend_quality_momentum"},
+            {"strategy_id": "linear_trend_momentum_v1", "version": "v1", "allocation": 0.30, "enabled": True, "family_id": "trend_breakout"},
+            {"strategy_id": "sniper_panic_pcr_breadth_v1", "version": "v1", "allocation": 0.10, "enabled": True, "family_id": "sniper_panic_event"},
+            # Shadow observers (weight=0): Spear-4 concentrated Top8/10d base + event & future high-attack slots
+            {"strategy_id": "right_trend_spear_top8_10d_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "right_trend_quality_momentum"},
+            {"strategy_id": "idx_rebal_semiannual_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "idx_rebal_semiannual"},
+            {"strategy_id": "etf_us_overnight_panic_c2_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "etf_us_overnight_panic_c2"},
+            {"strategy_id": "csi500_micro_brar_gate_30d_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "csi500_micro_brar"},
+            {"strategy_id": "alpha_governor_cluster_v9", "version": "v9", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "alpha_governor_cluster_v9"},
+        ]
     if profile_id == "live_attack_v0201":
         return [
             # Active 5-engine real-Full-A-verified offensive pure-equity line (atk_v0201, 90% stock + 10% cash,
@@ -780,7 +802,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "run_id": profile_id,
         "start": (
             "2024-03-01"
-            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", _JQ_COMPLEMENT_PROFILE}
+            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", _JQ_COMPLEMENT_PROFILE}
             else "2021-01-01"
         ),
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
@@ -806,7 +828,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
         execution["block_star_board"] = False
-    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201"} or qcf_admission:
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100"} or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
@@ -839,6 +861,18 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
                 "max_total_weight": 0.90,
                 "max_single_name_weight": 0.06,
                 "max_industry_weight": 0.25,
+                "min_position_notional_cny": 15_000.0,
+                "min_order_notional_cny": 5_000.0,
+            },
+        }
+    elif profile_id == "live_spear_v0100":
+        execution["min_commission_cny"] = 5.0
+        portfolio_block: dict[str, Any] = {
+            "capital_base_cny": 1_000_000,
+            "risk_limits": {
+                "max_total_weight": 1.00,
+                "max_single_name_weight": 0.15,
+                "max_industry_weight": 0.40,
                 "min_position_notional_cny": 15_000.0,
                 "min_order_notional_cny": 5_000.0,
             },
@@ -1012,7 +1046,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100",
             "v3_plus_csi300_research",
             _ORTHO4_PROFILE,
             _ORTHO_TRACKS_PROFILE,

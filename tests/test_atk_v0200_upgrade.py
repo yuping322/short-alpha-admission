@@ -191,3 +191,93 @@ def test_registry_adapt_supports_rootless_builders() -> None:
     assert not signals.empty
     assert not daily.empty
     assert (signals["strategy_id"] == "csi500_micro_brar_gate_30d_v1").all()
+
+
+def test_allocate_shared_event_cash_pool_no_leverage_and_idle_cash() -> None:
+    from short_alpha_admission.paper.rebalance import allocate_shared_event_cash_pool
+
+    # 0 active -> 100% idle cash
+    r0 = allocate_shared_event_cash_pool([], pool_budget_weight=0.20, max_per_event_share=0.60)
+    assert r0 == {"__idle_cash__": 0.20}
+
+    # 1 active -> capped at 60% of pool (0.12) + 40% idle cash (0.08)
+    r1 = allocate_shared_event_cash_pool(
+        ["sniper_panic_pcr_breadth_v1"], pool_budget_weight=0.20, max_per_event_share=0.60
+    )
+    assert abs(r1["sniper_panic_pcr_breadth_v1"] - 0.12) < 1e-8
+    assert abs(r1["__idle_cash__"] - 0.08) < 1e-8
+
+    # 2 active -> scaled down proportionally so sum == 0.20 (never > 1.0x)
+    r2 = allocate_shared_event_cash_pool(
+        ["sniper_panic_pcr_breadth_v1", "idx_rebal_semiannual_v1"],
+        pool_budget_weight=0.20,
+        max_per_event_share=0.60,
+    )
+    assert abs(r2["sniper_panic_pcr_breadth_v1"] - 0.10) < 1e-8
+    assert abs(r2["idx_rebal_semiannual_v1"] - 0.10) < 1e-8
+    assert abs(r2["__idle_cash__"]) < 1e-8
+    assert abs(sum(r2.values()) - 0.20) < 1e-8
+
+
+def test_high_attack_spear_gate_profile_and_live_spear_v0100_contract() -> None:
+    from short_alpha_admission.paper.rebalance import allocate_spear_cash_sweep
+    from short_alpha_admission.review.gate_profiles import list_gate_profiles, load_gate_profile
+
+    assert "high_attack_spear" in list_gate_profiles()
+    gp = load_gate_profile("high_attack_spear")
+    assert gp.max_concentration >= 0.75
+    assert gp.max_untradable_weight_pct <= 0.02
+
+    # Profile contract: 100% invested, 0 ETF, zero overlap with v0142 defensive anchors
+    assert "live_spear_v0100" in ConfigCatalog.profile_ids()
+    cfg = ConfigCatalog.run_config("live_spear_v0100", project_root=PROJECT_ROOT)
+    active = {s.strategy_id: float(s.allocation) for s in cfg.allocations if float(s.allocation) > 0}
+    assert active == {
+        "right_trend_quality_mom_20d_v1": 0.60,
+        "linear_trend_momentum_v1": 0.30,
+        "sniper_panic_pcr_breadth_v1": 0.10,
+    }
+    assert abs(sum(active.values()) - 1.00) < 1e-9
+    assert cfg.portfolio_risk.max_total_weight == 1.00
+    assert cfg.portfolio_risk.max_single_name_weight == 0.15
+    assert cfg.portfolio_risk.max_industry_weight == 0.40
+
+    defensive_anchors = {
+        "csi300_low_beta_buf_v1",
+        "zz1800_div_lowto_capwt_30d_v1",
+        "l3a_div_roe_trend_buf_v1",
+    }
+    assert set(active).isdisjoint(defensive_anchors)
+
+    # Dynamic idle-cash sweep stays strictly 1.0x unlevered
+    alloc_idle = allocate_spear_cash_sweep(
+        "right_trend_quality_mom_20d_v1",
+        {"linear_trend_momentum_v1": 0.40, "sniper_panic_pcr_breadth_v1": 0.20},
+        {"linear_trend_momentum_v1": 0.0, "sniper_panic_pcr_breadth_v1": 0.0},
+    )
+    assert alloc_idle["right_trend_quality_mom_20d_v1"] == 1.0
+    assert abs(sum(alloc_idle.values()) - 1.0) < 1e-8
+
+    alloc_active = allocate_spear_cash_sweep(
+        "right_trend_quality_mom_20d_v1",
+        {"linear_trend_momentum_v1": 0.40, "sniper_panic_pcr_breadth_v1": 0.20},
+        {"linear_trend_momentum_v1": 0.25, "sniper_panic_pcr_breadth_v1": 1.0},
+    )
+    assert abs(alloc_active["linear_trend_momentum_v1"] - 0.10) < 1e-8
+    assert abs(alloc_active["sniper_panic_pcr_breadth_v1"] - 0.20) < 1e-8
+    assert abs(alloc_active["right_trend_quality_mom_20d_v1"] - 0.70) < 1e-8
+    assert abs(sum(alloc_active.values()) - 1.0) < 1e-8
+
+
+def test_right_trend_spear_top8_10d_registered_and_runs() -> None:
+    registry = build_registry(PROJECT_ROOT)
+    assert "right_trend_spear_top8_10d_v1" in registry
+    spec = registry["right_trend_spear_top8_10d_v1"]
+    assert Path(spec.card_path).is_file()
+    provider = _SyntheticProvider()
+    signals, daily = spec.builder(PROJECT_ROOT, "2025-07-15", "2025-11-05", data_provider=provider)
+    assert not signals.empty
+    assert not daily.empty
+    assert (signals["strategy_id"] == "right_trend_spear_top8_10d_v1").all()
+    assert (signals["tranche_divisor"] == 1).all()
+    assert int(signals.groupby("signal_date")["stock_code"].nunique().max()) <= 8

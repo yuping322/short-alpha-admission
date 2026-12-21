@@ -63,6 +63,13 @@ V0201_WEIGHTS: dict[str, float] = {
     "sniper_panic_pcr_breadth_v1": 0.10,
 }
 
+# High-Attack Spear static 100%-invested weights (live_spear_v0100)
+SPEAR_V0100_WEIGHTS: dict[str, float] = {
+    "right_trend_quality_mom_20d_v1": 0.60,
+    "linear_trend_momentum_v1": 0.30,
+    "sniper_panic_pcr_breadth_v1": 0.10,
+}
+
 
 def compute_perf_metrics(ret: pd.Series) -> dict[str, float]:
     r = ret.fillna(0.0).astype(float)
@@ -74,6 +81,9 @@ def compute_perf_metrics(ret: pd.Series) -> dict[str, float]:
     cagr = float((1.0 + total) ** (252.0 / n) - 1.0) if total > -1.0 else -1.0
     ann_vol = float(r.std(ddof=0) * np.sqrt(252.0))
     sharpe = float((r.mean() * 252.0) / ann_vol) if ann_vol > 1e-12 else 0.0
+    down = np.minimum(r.to_numpy(dtype=float), 0.0)
+    down_vol = float(np.sqrt(np.mean(down * down)) * np.sqrt(252.0))
+    sortino = float((r.mean() * 252.0) / down_vol) if down_vol > 1e-12 else 0.0
     dd = nav / nav.cummax() - 1.0
     mdd = float(dd.min())
     calmar = float(cagr / abs(mdd)) if mdd < -1e-9 else 0.0
@@ -82,6 +92,7 @@ def compute_perf_metrics(ret: pd.Series) -> dict[str, float]:
         "cagr": round(cagr, 4),
         "ann_vol": round(ann_vol, 4),
         "sharpe": round(sharpe, 3),
+        "sortino": round(sortino, 3),
         "mdd": round(mdd, 4),
         "calmar": round(calmar, 3),
     }
@@ -181,6 +192,7 @@ def evaluate_battle(ret_df: pd.DataFrame) -> dict[str, Any]:
     r_v0200 = _port(V0200_WEIGHTS)
     r_v0200_v9 = _port(V0200_CLUSTER_V9_SWAP_WEIGHTS)
     r_v0201 = _port(V0201_WEIGHTS)
+    r_spear = _port(SPEAR_V0100_WEIGHTS)
 
     event_cols = [c for c in ("sniper_panic_pcr_breadth_v1", "idx_rebal_semiannual_v1", "etf_us_overnight_panic_c2_v1") if c in ret_df.columns]
     event_pool = simulate_shared_event_cash_pool(ret_df[event_cols]) if event_cols else {}
@@ -208,6 +220,10 @@ def evaluate_battle(ret_df: pd.DataFrame) -> dict[str, Any]:
             "bootstrap_p_sr_gt_v0100": block_bootstrap_sharpe_prob(r_v0201, r_v0100),
             "bootstrap_p_sr_gt_v0200": block_bootstrap_sharpe_prob(r_v0201, r_v0200),
         },
+        "spear_v0100_static": {
+            "perf": compute_perf_metrics(r_spear),
+            "bootstrap_p_sr_gt_v0201": block_bootstrap_sharpe_prob(r_spear, r_v0201),
+        },
         "shared_event_cash_pool": event_pool,
     }
 
@@ -230,6 +246,7 @@ def run_smoke() -> dict[str, Any]:
             "structure_repair_buf_v1": rng.normal(0.0003, 0.014, n),
             "csi500_ind_pv_val_20d_v1": rng.normal(0.0003, 0.012, n),
             "right_trend_quality_mom_20d_v1": rng.normal(0.0006, 0.014, n),
+            "linear_trend_momentum_v1": np.where(rng.random(n) < 0.20, rng.normal(0.0030, 0.015, n), 0.0),
             "true_sue_v1": rng.normal(0.0005, 0.012, n),
             "alpha_governor_cluster_v9": rng.normal(0.0006, 0.011, n),
             "sniper_panic_pcr_breadth_v1": np.where(rng.random(n) < 0.22, rng.normal(0.0035, 0.016, n), 0.0),

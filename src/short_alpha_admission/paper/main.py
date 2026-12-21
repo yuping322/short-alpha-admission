@@ -45,6 +45,7 @@ from short_alpha_admission.execution.risk import (
 from short_alpha_admission.paper.report import generate_paper_session_report, generate_paper_book_report
 from short_alpha_admission.data.health import source_health as _source_health
 from short_alpha_admission.paper.rebalance import (
+    allocate_spear_cash_sweep,
     cap_sparse_sleeve_weights,
     card_top_n,
     concentrate_signals_for_capital,
@@ -1446,6 +1447,41 @@ def run_paper_daily(
                                 "zero_signal_reason_code": ""})
         signal_frames.append(current_signals)
         order_frames.append(current_signals.copy())
+
+    # High-Attack Spear dynamic idle-cash sweep (live_spear_v0100, strictly <= 1.0x unlevered):
+    # Sparse pulse sleeves (linear_trend_momentum_v1 up to 40%, sniper_panic_pcr_breadth_v1 up to 20%)
+    # deploy only their active gross; all idle capital sweeps into right_trend_quality_mom_20d_v1.
+    if config.run_id == "live_spear_v0100" and signal_frames:
+        spear_base = "right_trend_quality_mom_20d_v1"
+        pulse_budgets = {
+            "linear_trend_momentum_v1": 0.40,
+            "sniper_panic_pcr_breadth_v1": 0.20,
+        }
+        pulse_active_gross: dict[str, float] = {}
+        for frame in signal_frames:
+            if frame.empty or "strategy_id" not in frame.columns:
+                continue
+            sid = str(frame["strategy_id"].iloc[0])
+            if sid in pulse_budgets:
+                tw_sum = float(pd.to_numeric(frame["target_weight"], errors="coerce").fillna(0.0).clip(lower=0.0).sum())
+                pulse_active_gross[sid] = min(1.0, tw_sum)
+        swept = allocate_spear_cash_sweep(
+            spear_base,
+            pulse_budgets,
+            pulse_active_gross,
+            total_budget_weight=float(config.portfolio_risk.max_total_weight or 1.0),
+        )
+        effective_pw = {
+            spear_base: swept[spear_base],
+            **pulse_budgets,
+        }
+        for frames in (signal_frames, order_frames):
+            for frame in frames:
+                if frame.empty or "strategy_id" not in frame.columns:
+                    continue
+                sid = str(frame["strategy_id"].iloc[0])
+                if sid in effective_pw and float(frame["portfolio_weight"].iloc[0]) > 0.0:
+                    frame["portfolio_weight"] = float(effective_pw[sid])
 
     # Settlement deliberately reads yesterday's persisted orders.  It never
     # rebuilds historical signals with today's code or data.  Run settlement

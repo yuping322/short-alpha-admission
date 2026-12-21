@@ -61,6 +61,7 @@ PURE_EQUITY_PROFILES = frozenset({
     "live_attack_v0100",
     "live_attack_v0200_cand",
     "live_attack_v0201",
+    "live_spear_v0100",
 })
 CSI300_PROFILES = PURE_EQUITY_PROFILES | frozenset({
     "live_ortho_hybrid_v0141",
@@ -86,6 +87,7 @@ STRATEGY_LABELS: dict[str, str] = {
     "small_val_lowvol_rev_20d_v1": "小盘价值低波反转",
     "true_sue_v1": "真季度EPS盈余惊喜PEAD",
     "right_trend_quality_mom_20d_v1": "右侧趋势质量动量20d",
+    "right_trend_spear_top8_10d_v1": "右侧趋势极速长矛Top8(10d)",
     "alpha_governor_cluster_v9": "AGv9动态聚类纯股",
     "micro_cap_core_v3": "微盘核心v3",
     "alpha_governor_fortress_v8": "AGv8多池治理纯股堡垒",

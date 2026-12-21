@@ -89,6 +89,23 @@ _BUILTIN_PROFILES: dict[str, EvaluationGateProfile] = {
         min_avg_capital_usage=0.15,
         capital_tiers=("50w", "100w", "10M"),
     ),
+    "high_attack_spear": EvaluationGateProfile(
+        profile_id="high_attack_spear",
+        description=(
+            "High-attack barbell right-end offensive spear track (target 30%-50% CAGR, "
+            "Sortino & upside-capture primary, higher concentration, no mandatory industry "
+            "neutrality or cash drag; strict PIT/T+1/cost/tradability redlines unchanged)."
+        ),
+        max_annual_turnover=45.0,
+        max_concentration=0.80,
+        max_untradable_weight_pct=0.02,
+        min_stress_2x_retention=0.45,
+        min_stress_open_retention=0.60,
+        min_fill_ratio=0.55,
+        max_lot_too_small_rate=0.30,
+        min_avg_capital_usage=0.20,
+        capital_tiers=("50w", "100w", "10M"),
+    ),
 }
 
 

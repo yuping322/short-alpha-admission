@@ -212,6 +212,36 @@ def _build_micro_brar(root: Path, start: str, end: str | None, *, data_provider,
     return build_csi500_micro_brar_gate_30d(start, end, data_provider=data_provider, **kwargs)
 
 
+
+
+def _build_right_trend_spear_top8_10d(
+    root: Path,
+    start: str,
+    end: str | None,
+    *,
+    data_provider,
+    **kwargs,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Concentrated Top-8 / 10d high-attack spear variant of right_trend_quality_mom_20d."""
+    merged = {
+        "top_n": 8,
+        "exit_rank": 16,
+        "rebalance_sessions": 10,
+        "max_single_weight": 0.15,
+        "max_industry_weight": 0.40,
+        **kwargs,
+    }
+    signals, obs = build_right_trend_quality_mom_20d(root, start, end, data_provider=data_provider, **merged)
+    if not signals.empty:
+        signals = signals.copy()
+        signals["strategy_id"] = "right_trend_spear_top8_10d_v1"
+    if not obs.empty:
+        obs = obs.copy()
+        if "strategy_id" in obs.columns:
+            obs["strategy_id"] = "right_trend_spear_top8_10d_v1"
+    return signals, obs
+
+
 def _build_e5c(root: Path, start: str, end: str | None, *, data_provider, **kwargs) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build the frozen E5c forward baseline with executable Top-30 sizing.
 
@@ -1526,6 +1556,24 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         metadata={
             "family": right_trend_quality_mom_20d.FAMILY,
             "track": "atk_v0200_right_trend",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+        },
+    )
+
+    registry["right_trend_spear_top8_10d_v1"] = StrategySpec(
+        strategy_id="right_trend_spear_top8_10d_v1",
+        version="v1",
+        builder=_build_right_trend_spear_top8_10d,
+        card_path=cards / "right_trend_spear_top8_10d_v1.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=10,
+        uses_market_data_provider=True,
+        metadata={
+            "family": right_trend_quality_mom_20d.FAMILY,
+            "track": "high_attack_spear",
             "source_quality": "local_contract_v1",
             "known_at_policy": "T_after_close",
         },

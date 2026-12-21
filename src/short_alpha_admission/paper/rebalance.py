@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from typing import Mapping
+from typing import Mapping, Sequence
 
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
 from short_alpha_admission.execution.small_cap_adapter import (
@@ -873,10 +873,118 @@ def plan_small_cap_paper_orders(
     return plan
 
 
+
+
+def allocate_shared_event_cash_pool(
+    active_event_ids: Sequence[str],
+    *,
+    pool_budget_weight: float,
+    max_per_event_share: float = 0.60,
+    event_priority_weights: Mapping[str, float] | None = None,
+) -> dict[str, float]:
+    """Dynamically allocate a shared mobility cash pool across currently triggered event sleeves.
+
+    Low-occupancy event engines (e.g. ``sniper_panic_pcr_breadth_v1``,
+    ``idx_rebal_semiannual_v1``, ``etf_us_overnight_panic_c2_v1``) stay idle on
+    most trading days.  Rather than reserving separate static silos, this helper
+    gives each currently triggered event sleeve up to
+    ``pool_budget_weight * max_per_event_share`` (optionally scaled by
+    ``event_priority_weights``) and proportionally caps the total at
+    ``pool_budget_weight`` so pool leverage never exceeds 1.0x.
+
+    Returns ``{strategy_id: portfolio_weight, ..., "__idle_cash__": remainder}``.
+    """
+    budget = float(pool_budget_weight)
+    cap_share = float(max_per_event_share)
+    if budget < 0.0:
+        raise ValueError("pool_budget_weight must be >= 0")
+    if not (0.0 < cap_share <= 1.0):
+        raise ValueError("max_per_event_share must be in (0, 1]")
+
+    # Deduplicate preserving deterministic order
+    seen: set[str] = set()
+    active: list[str] = []
+    for raw_id in active_event_ids:
+        sid = str(raw_id).strip()
+        if sid and sid not in seen:
+            seen.add(sid)
+            active.append(sid)
+
+    if not active or budget <= 1e-12:
+        return {"__idle_cash__": round(max(budget, 0.0), 8)}
+
+    max_each = budget * cap_share
+    raw_alloc: dict[str, float] = {}
+    if event_priority_weights:
+        pos_prios = {sid: max(0.0, float(event_priority_weights.get(sid, 1.0))) for sid in active}
+        max_p = max(pos_prios.values()) if pos_prios else 0.0
+        for sid in active:
+            scale_p = (pos_prios[sid] / max_p) if max_p > 1e-12 else 1.0
+            raw_alloc[sid] = max_each * scale_p
+    else:
+        for sid in active:
+            raw_alloc[sid] = max_each
+
+    total_raw = sum(raw_alloc.values())
+    scale = (budget / total_raw) if total_raw > budget + 1e-12 else 1.0
+    out: dict[str, float] = {sid: round(val * scale, 8) for sid, val in raw_alloc.items()}
+    allocated = sum(out.values())
+    out["__idle_cash__"] = round(max(0.0, budget - allocated), 8)
+    return out
+
+
+
+def allocate_spear_cash_sweep(
+    base_engine_id: str,
+    pulse_budgets: Mapping[str, float],
+    pulse_active_gross: Mapping[str, float],
+    *,
+    total_budget_weight: float = 1.0,
+) -> dict[str, float]:
+    """Allocate a 100%-invested unlevered high-attack spear via dynamic idle-cash sweep.
+
+    Each sparse pulse engine (e.g. ``linear_trend_momentum_v1``,
+    ``sniper_panic_pcr_breadth_v1``) receives ``budget * clamp(active_gross, 0, 1)``.
+    All unused idle capital is swept directly into ``base_engine_id`` so total
+    deployed portfolio weight stays at ``total_budget_weight`` (never > 1.0x).
+    """
+    total = float(total_budget_weight)
+    if total < 0.0:
+        raise ValueError("total_budget_weight must be >= 0")
+    base_id = str(base_engine_id).strip()
+    if not base_id:
+        raise ValueError("base_engine_id must be non-empty")
+
+    pulse_alloc: dict[str, float] = {}
+    pulse_sum = 0.0
+    for sid, raw_b in pulse_budgets.items():
+        b = max(0.0, float(raw_b))
+        g = min(1.0, max(0.0, float(pulse_active_gross.get(sid, 0.0))))
+        w = b * g
+        pulse_alloc[str(sid)] = w
+        pulse_sum += w
+
+    if pulse_sum > total + 1e-12 and pulse_sum > 0.0:
+        scale = total / pulse_sum
+        pulse_alloc = {sid: val * scale for sid, val in pulse_alloc.items()}
+        pulse_sum = total
+
+    out: dict[str, float] = {base_id: round(max(0.0, total - pulse_sum), 8)}
+    for sid, val in pulse_alloc.items():
+        if sid == base_id:
+            out[base_id] = round(out[base_id] + val, 8)
+        else:
+            out[sid] = round(val, 8)
+    return out
+
+
 __all__ = [
     "DEFAULT_SPARSE_SINGLE_STOCK_CAP",
+    "allocate_shared_event_cash_pool",
+    "allocate_spear_cash_sweep",
     "cap_sparse_sleeve_weights",
     "card_top_n",
+    "concentrate_signals_for_capital",
     "plan_netted_delta_orders",
     "plan_small_cap_paper_orders",
     "settle_netted_delta_orders",
