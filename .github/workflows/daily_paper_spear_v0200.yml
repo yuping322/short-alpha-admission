@@ -2,9 +2,9 @@ name: Daily Paper Simulation (spear_v0200 barbell dual-spear + gap)
 
 on:
   schedule:
-    # Shanghai weekdays 21:25, 22:29 and 22:59, staggered from all other daily paper lines.
+    # Shanghai weekdays 21:25, 22:27 and 22:59, staggered from all other daily paper lines.
     - cron: '25 13 * * 1-5'
-    - cron: '29 14 * * 1-5'
+    - cron: '27 14 * * 1-5'
     - cron: '59 14 * * 1-5'
   workflow_dispatch:
     inputs:

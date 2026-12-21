@@ -1182,6 +1182,9 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         ),
         csi300_buffered.CASH_CSI_BUF_ID: ("live_pure_equity_v0140", "live_ortho_hybrid_v0141"),
         l3a_div_roe_trend_buf.STRATEGY_ID: ("live_pure_equity_v0142", "live_ortho_hybrid_v0143"),
+        "spear_ps_mainline_attack_v1": ("live_spear_v0200",),
+        "spear_unclosed_gap_v1": ("live_spear_v0200",),
+        "spear_repurchase_mom_v1": ("live_spear_v0200",),
     }
     for strategy_id, builder, hold_days, family in (
         (industry_session_split.STRATEGY_ID, build_industry_session_split, industry_session_split.HOLD_DAYS, "industry_session_split"),
