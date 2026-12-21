@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 180
     env:
       RUNTIME_TAG: paper-spear-v0100-r1
-      RUNTIME_SHA: 3692e0354ce88c15796ec490dcae44ac0e34af24
+      RUNTIME_SHA: 961d5f7c430fc4786c51c476e2255367e53eadff
       DEFAULT_BOOK: live_spear_v0100
       BOOK: live_spear_v0100
       PROFILE: live_spear_v0100
