@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -21,6 +22,46 @@ def ledger_inventory():
             env = job.get("env", {})
             if "LEDGER_TAG" in env:
                 yield path.name, env["DEFAULT_BOOK"], env["LEDGER_TAG"], env["LEDGER_ASSET"]
+
+
+def runtime_pins():
+    paths = [*sorted(WORKFLOWS.glob("daily_paper*.yml")), WORKFLOWS / "c2_premarket_gapguard.yml"]
+    for path in paths:
+        for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+            env = job.get("env", {})
+            if "LEDGER_TAG" in env or "RUNTIME_TAG" in env:
+                yield path.name, env["RUNTIME_TAG"], env["RUNTIME_SHA"]
+
+
+def check_pins(pins, remote: str) -> list[str]:
+    # Annotated tags include both the tag object and its peeled commit.
+    refs = {ref: sha for sha, ref in (line.split() for line in remote.splitlines() if line)}
+    errors = []
+    seen = set()
+    for filename, tag, expected in pins:
+        ref = "refs/tags/" + tag
+        actual = refs.get(ref + "^{}", refs.get(ref))
+        if tag in seen:
+            errors.append(f"{filename}: duplicate runtime tag {tag}")
+        seen.add(tag)
+        if actual is None:
+            errors.append(f"{filename}: missing runtime tag {tag}")
+        elif actual != expected:
+            errors.append(f"{filename}: {tag} resolves to {actual}, expected {expected}")
+    return errors or ([] if seen else ["no scheduled runtime pins"])
+
+
+def verify_runtime_tags() -> int:
+    pins = list(runtime_pins())
+    refs = subprocess.check_output(
+        ["git", "ls-remote", "--tags", "origin", "refs/tags/paper-*"],
+        timeout=45, text=True,
+    )
+    errors = check_pins(pins, refs)
+    for error in errors:
+        print(f"::error::{error}")
+    print(f"Checked {len(pins)} stable runtimes, {len(errors)} errors")
+    return int(bool(errors))
 
 
 def previous_session(calendar, today: date) -> date:
@@ -69,7 +110,7 @@ def main():
     expected = previous_session(cal.to_dict("records"), today)
     enabled = {w["path"] for w in github("actions/workflows?per_page=100")["workflows"] if w["state"] == "active"}
     lines = [f"## 模拟账本检查 · 上一交易日 {expected}", "", "| 账本 | Release | 结算日或异常 |", "|---|---|---|"]
-    failed = False
+    failed = bool(verify_runtime_tags())
     for filename, book, tag, asset in ledger_inventory():
         try:
             if f".github/workflows/{filename}" not in enabled:
@@ -88,4 +129,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(verify_runtime_tags() if sys.argv[1:] == ["--runtime-only"] else main())
