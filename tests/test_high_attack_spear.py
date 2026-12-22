@@ -295,8 +295,11 @@ def test_spear_builders_use_canonical_provider_read_and_pit_fina():
             self.called.append(dataset_id)
             return datasets_map.get(dataset_id, pd.DataFrame()).copy()
 
+        def universe_history(self, pool, start, end):
+            raise AssertionError("All-A does not have a CSI membership table")
+
         def universe(self, pool: str, as_of=None):
-            return list(codes)
+            raise AssertionError("Do not substitute a static stock universe")
 
         def known_at(self, dataset_ids, trade_dates):
             return pd.Series(pd.Timestamp("2025-09-25 18:00:00"), index=trade_dates.index)

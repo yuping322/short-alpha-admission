@@ -319,7 +319,11 @@ def _build_spear_signals(
     needs_fundamental = score_key in {"spear1_score", "spear3_score", "spear4_score"}
     needs_repurchase = score_key == "spear4_score"
 
-    codes, membership = universe_codes(provider, pool, win_start, win_end)
+    # Full A is defined by each day's stock bars, not a CSI membership snapshot.
+    if pool == "all_a":
+        codes, membership = [], pd.DataFrame()
+    else:
+        codes, membership = universe_codes(provider, pool, win_start, win_end)
     daily, req = load_price_panel(
         provider,
         start,
