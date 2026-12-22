@@ -21,6 +21,7 @@ LINES = {
     "daily_paper_atk_v0201": "atk-v0201",
     "daily_paper_spear_v0100": "spear-v0100",
     "daily_paper_spear_v0200": "spear-v0200",
+    "daily_paper_spear_v0300": "spear-v0300",
     "c2_premarket_gapguard": "c2",
 }
 

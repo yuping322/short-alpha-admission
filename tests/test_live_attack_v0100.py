@@ -76,7 +76,7 @@ def test_scheduled_rehearsal_research_exceptions_are_exact() -> None:
             if item.enabled and item.allocation > 0 and registry[item.strategy_id].metadata.get("evaluation_mode") == "factor_research":
                 required.add((profile, item.strategy_id))
     assert approved == required
-    assert len(approved) == 11
+    assert len(approved) == 13
 
 
 def test_all_paper_workflows_have_disjoint_crons_and_distinct_ledger_tags() -> None:

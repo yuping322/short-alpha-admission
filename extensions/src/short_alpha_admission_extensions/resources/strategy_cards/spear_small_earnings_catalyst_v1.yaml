@@ -1,0 +1,52 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_small_earnings_catalyst_v1
+version: v1
+display_name: 高攻击长矛7号：中小盘PIT业绩催化×低估值×20日反转(v0300-P2)
+status: candidate
+hypothesis:
+  economic_logic: 面向杠铃结构右端高攻击账户，在全A高流动性股票池（日均成交>=3000万、剔除ST/北交所/次新/尾部拥挤度前5%）内，筛选具备严格PIT净利润同比加速或高增催化、中小盘、低PS/PE估值且近20日回撤反转的标的，Top-10等权、20日调仓、单行业宽松上限40%。与长矛6号120日回购按50/50子仓位并行，避免单纯追高动量在熊市崩塌。
+  expected_edge: 在5年全A真PIT(2022-2026)实现+28.3% CAGR(2022 +26.2%, 2023 +16.8%, 2024 +29.0%, 2025 +87.7%, 2026 -3.5%; Sortino 1.36, MDD -38.5%, 2x成本 +23.5%, T+2 +23.8%)；与长矛6号50/50并行5年理论CAGR +25.4%(0亏损年)，50W/100W实盘整手+22.7%/+22.8%。
+  falsification: 若在全A真PIT+2x成本(70bp)口径下滚动2年跑输中证1000超额不足10%，或有效盈利催化覆盖不足4只持续3个调仓期，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ha_small_earnings_catalyst_val_rev
+  selection: 全A Top-10 等权 20日调仓 宽松单行业<=40% 尾部拥挤度熔断
+  side: long
+  hold_days: 20
+  rebalance: periodic_20d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 20
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+  tranche_divisor: 1
+audit_gates:
+  cost_model: a_share_bilateral_35bp
+  stress_cost_2x: 70bp
+  t_plus_2_lag_tested: true
+  lot_size_tested: [500000, 1000000]
+  max_corr_vs_defensive: 0.55
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+risk_budget:
+  max_portfolio_weight: 0.50
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks: []

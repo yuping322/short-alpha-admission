@@ -13,11 +13,11 @@ from short_alpha_admission_extensions.commands.data_refresh import _completed_op
 from short_alpha_admission_extensions.data_sources.refresh_sources import TushareDailySource
 
 
-def warm_window(root: Path, day: str, refresher: DailyRefresh) -> dict:
+def warm_window(root: Path, day: str, refresher: DailyRefresh, sessions: int = 60) -> dict:
     data = root / "data"
-    dates = sorted(set(_completed_open_dates(data, day)))[-60:]
-    if len(dates) != 60 or dates[-1] != day:
-        raise ValueError(f"Need 60 completed SSE sessions through {day}")
+    dates = sorted(set(_completed_open_dates(data, day)))[-sessions:]
+    if len(dates) != sessions or dates[-1] != day:
+        raise ValueError(f"Need {sessions} completed SSE sessions through {day}")
     receipts = data / "source_publish_times.json"
     ledger = json.loads(receipts.read_text()) if receipts.is_file() else {}
     fetched = 0
@@ -45,9 +45,10 @@ def main() -> None:
 
     root = Path.cwd()
     day = sys.argv[1]
+    sessions = int(sys.argv[2]) if len(sys.argv) > 2 else 60
     ensure_trade_calendar_bootstrapped(root / "data", trade_date=day)
     source = TushareDailySource(tushare.pro_api(os.environ["TUSHARE_TOKEN"], timeout=45))
-    result = warm_window(root, day, DailyRefresh(root, source))
+    result = warm_window(root, day, DailyRefresh(root, source), sessions=sessions)
     message = f"SPEAR repurchase history · {json.dumps(result)}"
     print(message)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

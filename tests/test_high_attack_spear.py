@@ -356,3 +356,75 @@ def test_live_spear_v0200_profile_contract_and_card_caps():
         assert card.max_portfolio_weight is not None and weight <= card.max_portfolio_weight
     rep_card = load_card(cards_dir / "spear_repurchase_mom_v1.yaml")
     assert any(src.get("logical_name") == "repurchase" for src in rep_card.data_sources)
+
+
+def test_spear6_and_spear7_registered_and_pit_causal() -> None:
+    from short_alpha_admission_extensions.strategies.high_attack_spear import (
+        SPEAR6_ID,
+        SPEAR7_ID,
+        compute_spear_factor_panels,
+    )
+
+    reg = build_registry(PROJECT_ROOT)
+    for sid in (SPEAR6_ID, SPEAR7_ID):
+        assert sid in reg
+        assert reg[sid].card_path.exists()
+        assert callable(reg[sid].builder)
+
+    rng = np.random.default_rng(19)
+    dates = pd.bdate_range("2025-01-02", periods=160)
+    syms = [f"{600000 + i:06d}.SH" for i in range(12)]
+    rows = []
+    for j, s in enumerate(syms):
+        close = 10.0 * np.exp(np.cumsum(rng.normal(0.0005, 0.02, size=len(dates))))
+        for i, d in enumerate(dates):
+            rows.append({
+                "trade_date": d,
+                "stock_code": s,
+                "adj_close": close[i],
+                "adj_high": close[i] * 1.01,
+                "adj_open": close[i] * 0.995,
+                "adj_low": close[i] * 0.99,
+                "amount": 60_000_000.0,
+                "ps_ttm": 1.2 + 0.4 * j,
+                "pe_ttm": 12.0 + 3.0 * j,
+                "circ_mv": 3e9 + 5e8 * j,
+                "turnover_rate_f_pct": 2.0 + 0.1 * j,
+                "q_sales_yoy": 15.0 + 2.0 * j,
+                "np_yoy": 20.0 + 3.0 * j,
+                "d_np_yoy": 5.0 + 1.5 * j,
+                "repurchase_amount": 2e7 if (i == 100 and j < 8) else 0.0,
+            })
+    df = pd.DataFrame(rows)
+    base = compute_spear_factor_panels(df)
+    cutoff = dates[130]
+    mutated = df.copy()
+    mutated.loc[mutated["trade_date"] > cutoff, ["adj_close", "ps_ttm", "pe_ttm", "np_yoy", "d_np_yoy", "repurchase_amount"]] *= 1.5
+    after = compute_spear_factor_panels(mutated)
+    for key in ("spear6_score", "spear7_score"):
+        assert base[key].loc[cutoff].notna().sum() >= 6
+        pd.testing.assert_frame_equal(base[key].loc[:cutoff], after[key].loc[:cutoff])
+
+
+def test_live_spear_v0300_profile_contract_and_card_caps() -> None:
+    from short_alpha_admission.config.card_loader import load_card
+    from short_alpha_admission_extensions.config import ConfigCatalog
+
+    assert "live_spear_v0300" in ConfigCatalog.profile_ids()
+    cfg = ConfigCatalog.run_config("live_spear_v0300", project_root=PROJECT_ROOT)
+    active = {s.strategy_id: float(s.allocation) for s in cfg.allocations if float(s.allocation) > 0}
+    assert active == {
+        "spear_small_repurchase_val_rev_v1": 0.50,
+        "spear_small_earnings_catalyst_v1": 0.50,
+    }
+    assert abs(sum(active.values()) - 1.0) < 1e-9
+    assert cfg.primary_scenario.startswith("next_open")
+    assert any(s.entry_model == "next_open" for s in cfg.scenarios)
+    assert cfg.portfolio_risk.max_total_weight == 1.0
+    assert cfg.portfolio_risk.max_industry_weight == 0.40
+    cards_dir = PROJECT_ROOT / "extensions/src/short_alpha_admission_extensions/resources/strategy_cards"
+    for sid, weight in active.items():
+        card = load_card(cards_dir / f"{sid}.yaml")
+        assert card.max_portfolio_weight is not None and weight <= card.max_portfolio_weight
+    rep_card = load_card(cards_dir / "spear_small_repurchase_val_rev_v1.yaml")
+    assert any(src.get("logical_name") == "repurchase" for src in rep_card.data_sources)

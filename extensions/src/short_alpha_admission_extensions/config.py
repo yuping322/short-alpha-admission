@@ -266,6 +266,17 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             {"strategy_id": "spear_unclosed_gap_v1", "version": "v1", "allocation": 0.20, "enabled": True, "family_id": "high_attack_spear"},
             {"strategy_id": "spear_dualcore_allattack_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "high_attack_spear"},
         ]
+    if profile_id == "live_spear_v0300":
+        return [
+            # High-Attack Barbell Right-End Dual-Spear v3 (5-Year 2022-2026 True-PIT Full-A Verified):
+            # - 50% Spear-6 (spear_small_repurchase_val_rev_v1): 120d Repurchase + Small-Mid + Low PS + 20d Reversal
+            #   (5Y CAGR +21.8%, 5/5 positive years, 2xCost +17.7%, T+2 +21.1%)
+            # - 50% Spear-7 (spear_small_earnings_catalyst_v1): PIT Earnings Catalyst + Small-Mid + Low PS/PE + 20d Reversal
+            #   (5Y CAGR +28.3%, Sortino 1.36, 2xCost +23.5%, T+2 +23.8%)
+            # - 50/50 Dual-Spear 5Y: Theo +25.4% (0 losing years, MDD -38.2%), Real 50W +22.7%, Real 100W +22.8%.
+            {"strategy_id": "spear_small_repurchase_val_rev_v1", "version": "v1", "allocation": 0.50, "enabled": True, "family_id": "high_attack_spear"},
+            {"strategy_id": "spear_small_earnings_catalyst_v1", "version": "v1", "allocation": 0.50, "enabled": True, "family_id": "high_attack_spear"},
+        ]
     if profile_id == "live_attack_v0201":
         return [
             # Active 5-engine real-Full-A-verified offensive pure-equity line (atk_v0201, 90% stock + 10% cash,
@@ -815,7 +826,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "run_id": profile_id,
         "start": (
             "2024-03-01"
-            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", "live_spear_v0200", _JQ_COMPLEMENT_PROFILE}
+            if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", "live_spear_v0200", "live_spear_v0300", _JQ_COMPLEMENT_PROFILE}
             else "2021-01-01"
         ),
         "end": "2026-07-10" if profile_id == "paper_roster_v1" else None,
@@ -841,7 +852,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
         execution["block_star_board"] = False
-    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", "live_spear_v0200"} or qcf_admission:
+    if profile_id in {"live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", "live_spear_v0200", "live_spear_v0300"} or qcf_admission:
         execution["block_star_board"] = False
         execution["stop_loss_pct"] = 0.0
         execution["trailing_stop_pct"] = 0.0
@@ -880,9 +891,9 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
                 "min_order_notional_cny": 5_000.0,
             },
         }
-    elif profile_id in {"live_spear_v0100", "live_spear_v0200"}:
+    elif profile_id in {"live_spear_v0100", "live_spear_v0200", "live_spear_v0300"}:
         execution["min_commission_cny"] = 5.0
-        if profile_id == "live_spear_v0200":
+        if profile_id in {"live_spear_v0200", "live_spear_v0300"}:
             execution.update(
                 default_entry="next_open",
                 scenarios=["next_open", "next_vwap"],
@@ -1071,7 +1082,7 @@ class ConfigCatalog:
     def profile_ids() -> tuple[str, ...]:
         return (
             "paper_roster_v1", "unified_portfolio_v1",
-            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", "live_spear_v0200",
+            "forward_paper_daily_v9", "live_low_turnover_v1", "live_low_turnover_50w_v1", "live_pure_equity_v0140", "live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143", "live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201", "live_spear_v0100", "live_spear_v0200", "live_spear_v0300",
             "v3_plus_csi300_research",
             _ORTHO4_PROFILE,
             _ORTHO_TRACKS_PROFILE,

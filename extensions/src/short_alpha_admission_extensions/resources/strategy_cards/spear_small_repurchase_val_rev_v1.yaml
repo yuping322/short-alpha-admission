@@ -1,0 +1,55 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_small_repurchase_val_rev_v1
+version: v1
+display_name: 高攻击长矛6号：中小盘120日回购×低PS×20日反转(v0300-P1)
+status: candidate
+hypothesis:
+  economic_logic: 面向杠铃结构右端高攻击账户，在全A高流动性股票池（日均成交>=3000万、剔除ST/北交所/次新/尾部拥挤度前5%）内，捕捉过去120个交易日公告回购强度高、流通市值偏小、PS估值低且近20日回撤反转的标的，Top-10等权、20日调仓、单行业宽松上限40%。与长矛7号业绩催化按50/50子仓位并行，构建跨牛熊5年0亏损年双矛引擎。
+  expected_edge: 在5年全A真PIT(2022-2026)实现+21.8% CAGR且5/5年份全正收益(2022 +35.2%, 2023 +6.3%, 2024 +5.1%, 2025 +71.3%, 2026 +3.0%; Sortino 1.14, MDD -40.7%, 2x成本 +17.7%, T+2 +21.1%)。
+  falsification: 若在全A真PIT+2x成本(70bp)口径下滚动2年跑输中证1000超额不足8%，或回购公告稀疏导致连续3个调仓期有效标的不足4只，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ha_small_repurchase_val_rev_120d
+  selection: 全A Top-10 等权 20日调仓 宽松单行业<=40% 尾部拥挤度熔断
+  side: long
+  hold_days: 20
+  rebalance: periodic_20d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 20
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+  repurchase_lookback_days: 120
+  tranche_divisor: 1
+audit_gates:
+  cost_model: a_share_bilateral_35bp
+  stress_cost_2x: 70bp
+  t_plus_2_lag_tested: true
+  lot_size_tested: [500000, 1000000]
+  max_corr_vs_defensive: 0.55
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: repurchase
+    known_at: T_after_close
+risk_budget:
+  max_portfolio_weight: 0.50
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks: []

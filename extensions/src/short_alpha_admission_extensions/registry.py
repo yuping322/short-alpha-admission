@@ -1189,6 +1189,8 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         "spear_ps_mainline_attack_v1": ("live_spear_v0200",),
         "spear_unclosed_gap_v1": ("live_spear_v0200",),
         "spear_repurchase_mom_v1": ("live_spear_v0200",),
+        "spear_small_repurchase_val_rev_v1": ("live_spear_v0300",),
+        "spear_small_earnings_catalyst_v1": ("live_spear_v0300",),
     }
     for strategy_id, builder, hold_days, family in (
         (industry_session_split.STRATEGY_ID, build_industry_session_split, industry_session_split.HOLD_DAYS, "industry_session_split"),

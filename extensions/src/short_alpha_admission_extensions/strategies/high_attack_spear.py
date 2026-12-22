@@ -49,6 +49,8 @@ SPEAR1_ID = "spear_ps_mainline_attack_v1"
 SPEAR3_ID = "spear_dualcore_allattack_v1"
 SPEAR4_ID = "spear_repurchase_mom_v1"
 SPEAR5_ID = "spear_unclosed_gap_v1"
+SPEAR6_ID = "spear_small_repurchase_val_rev_v1"
+SPEAR7_ID = "spear_small_earnings_catalyst_v1"
 STRATEGY_VERSION = "v1"
 FAMILY = "high_attack_spear"
 HOLD_DAYS = 20
@@ -103,9 +105,12 @@ def compute_spear_factor_panels(
     q_sales_yoy = _opt_wide("q_sales_yoy", 20.0).ffill()
     d_np_yoy = _opt_wide("d_np_yoy", 5.0).ffill()
     q_roe = _opt_wide("q_roe", 5.0).ffill()
+    pe_ttm = _opt_wide("pe_ttm", np.nan).ffill()
+    np_yoy = _opt_wide("np_yoy", np.nan).ffill()
 
     # Strictly causal price-volume features
     ret_5 = close.pct_change(5)
+    ret_20 = close.pct_change(20)
     ret_60_s5 = close.shift(5) / close.shift(65) - 1.0
     ret_120_s10 = close.shift(10) / close.shift(130) - 1.0
     prox_120 = close / high.rolling(120, min_periods=40).max()
@@ -222,10 +227,44 @@ def compute_spear_factor_panels(
         ).where(unclosed & crowd_ok & (ret_60_s5 > 0.0))
     )
 
+    # Spear-6 (v0300 P1): 120d Repurchase Intensity + Small-Mid Cap + Low PS + 20d Reversal
+    inv_ps = (1.0 / ps_ttm.where(ps_ttm > 0.0)).clip(upper=2.0)
+    inv_pe = (1.0 / pe_ttm.where(pe_ttm > 0.0)).clip(upper=0.5)
+    rep_120 = rep_amt.rolling(120, min_periods=1).sum()
+    rep_int_120 = (rep_120 / circ_mv.replace(0.0, np.nan)).where(rep_120 > 0.0)
+    spear6_score = _cs_rank(
+        (
+            0.30 * _cs_rank(rep_int_120)
+            + 0.30 * _cs_rank(-circ_mv).fillna(0.5)
+            + 0.25 * _cs_rank(inv_ps).fillna(0.5)
+            + 0.15 * _cs_rank(-ret_20).fillna(0.5)
+        ).where((rep_120 > 0.0) & crowd_ok)
+    )
+
+    # Spear-7 (v0300 P2): Unified PIT Earnings Catalyst + Small-Mid Cap + Low PS/PE + 20d Reversal
+    cat_accel = _cs_rank(d_np_yoy.clip(-200.0, 300.0)).fillna(0.5)
+    cat_level = _cs_rank(np_yoy.clip(-100.0, 300.0)).fillna(0.5)
+    cat_sig = 0.55 * cat_accel + 0.45 * cat_level
+    if pead_active_wide is not None:
+        pead_cat = pead_active_wide.reindex(index=dates, columns=syms).fillna(0.0)
+        cat_sig = cat_sig + 0.20 * pead_cat
+    val_blend = 0.50 * _cs_rank(inv_ps).fillna(0.5) + 0.50 * _cs_rank(inv_pe).fillna(0.5)
+    cat_gate = (d_np_yoy > 0.0) | (np_yoy > 15.0)
+    spear7_score = _cs_rank(
+        (
+            0.30 * cat_sig
+            + 0.30 * _cs_rank(-circ_mv).fillna(0.5)
+            + 0.25 * val_blend
+            + 0.15 * _cs_rank(-ret_20).fillna(0.5)
+        ).where(cat_gate & crowd_ok)
+    )
+
     return {
         "spear1_score": spear1_score,
         "spear4_score": spear4_score,
         "spear5_score": spear5_score,
+        "spear6_score": spear6_score,
+        "spear7_score": spear7_score,
         "spear3_score": spear3_score,
         "amt_20": amt_20,
         "s_ps_rev": s_ps_rev,
@@ -260,14 +299,14 @@ def _merge_pit_fina_indicator(
         work["q_sales_yoy"] = pd.to_numeric(work[rev_col], errors="coerce")
 
     if "netprofit_yoy" in work.columns:
-        work["_np_yoy"] = pd.to_numeric(work["netprofit_yoy"], errors="coerce")
-        work["d_np_yoy"] = work.groupby("stock_code", sort=False)["_np_yoy"].diff()
+        work["np_yoy"] = pd.to_numeric(work["netprofit_yoy"], errors="coerce")
+        work["d_np_yoy"] = work.groupby("stock_code", sort=False)["np_yoy"].diff()
 
     roe_col = next((c for c in ("roe_waa", "roe") if c in work.columns and work[c].notna().any()), None)
     if roe_col is not None:
         work["q_roe"] = pd.to_numeric(work[roe_col], errors="coerce")
 
-    feat_cols = [c for c in ("q_sales_yoy", "d_np_yoy", "q_roe") if c in work.columns]
+    feat_cols = [c for c in ("q_sales_yoy", "np_yoy", "d_np_yoy", "q_roe") if c in work.columns]
     if not feat_cols:
         return daily, diag
 
@@ -316,8 +355,8 @@ def _build_spear_signals(
 
     win_start = lookback_start(start, 220)
     win_end = end
-    needs_fundamental = score_key in {"spear1_score", "spear3_score", "spear4_score"}
-    needs_repurchase = score_key == "spear4_score"
+    needs_fundamental = score_key in {"spear1_score", "spear3_score", "spear4_score", "spear6_score", "spear7_score"}
+    needs_repurchase = score_key in {"spear4_score", "spear6_score"}
 
     # Full A is defined by each day's stock bars, not a CSI membership snapshot.
     if pool == "all_a":
@@ -547,9 +586,53 @@ def build_spear_unclosed_gap(
     )
 
 
+def build_spear_small_repurchase_val_rev(
+    root: Path,
+    start: str,
+    end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
+    provider: MarketDataProvider | None = None,
+    **kwargs,
+) -> tuple[pd.DataFrame, dict]:
+    return _build_spear_signals(
+        root,
+        strategy_id=SPEAR6_ID,
+        score_key="spear6_score",
+        alpha_tag="ha_small_repurchase_val_rev_120d",
+        start=start,
+        end=end,
+        provider=data_provider if data_provider is not None else provider,
+        **kwargs,
+    )
+
+
+def build_spear_small_earnings_catalyst(
+    root: Path,
+    start: str,
+    end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
+    provider: MarketDataProvider | None = None,
+    **kwargs,
+) -> tuple[pd.DataFrame, dict]:
+    return _build_spear_signals(
+        root,
+        strategy_id=SPEAR7_ID,
+        score_key="spear7_score",
+        alpha_tag="ha_small_earnings_catalyst_val_rev",
+        start=start,
+        end=end,
+        provider=data_provider if data_provider is not None else provider,
+        **kwargs,
+    )
+
+
 SPECS = (
     (SPEAR1_ID, build_spear_ps_mainline_attack, FAMILY),
     (SPEAR3_ID, build_spear_dualcore_allattack, FAMILY),
     (SPEAR4_ID, build_spear_repurchase_mom, FAMILY),
     (SPEAR5_ID, build_spear_unclosed_gap, FAMILY),
+    (SPEAR6_ID, build_spear_small_repurchase_val_rev, FAMILY),
+    (SPEAR7_ID, build_spear_small_earnings_catalyst, FAMILY),
 )
