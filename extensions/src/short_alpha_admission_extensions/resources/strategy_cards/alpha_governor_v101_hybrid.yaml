@@ -1,0 +1,80 @@
+schema_version: strategy_card/1.1
+strategy_id: alpha_governor_v101_hybrid
+version: v10.1
+display_name: Alpha-Governor v10.1 零依赖静态三轨攻防混合纯股策略 (Stage-1避险 + 有界排名 + 50/50防御核)
+status: candidate
+hypothesis:
+  economic_logic: 在日均成交额>=3000万的可交易股票池中，采用两阶段架构：Stage-1 通过 Ward 8簇离群度(15%尾部)及连续涨停/炸板二值事件门控预过滤高风险标的；Stage-2 在有界 [0,1] 排名分位空间内合成聚类残差化60日隔夜收益与换手率减速等进攻因子（受池专白名单约束），并与静态50%低波红利价值防御核(low_vol+div_yield+ep_ttm)通过多周期错峰分批(20日4批+40日2批)合成目标权重，并行施加单行业<=20%、单票<=7%硬约束。
+  expected_edge: 在全A 2025-2026严格开盘涨跌停锁死与单边15.5-50bps冲击成本实测中，静态50/50三轨较纯进攻将ZZ800最大回撤从-21.55%砍半至-10.55%、Calmar跃升+68%至1.483、Sharpe升至1.149、换手骤降47%至3.72x，且在Top-80与单边50bps极端冲击下仍保持+5.08% Jensen Alpha。
+  falsification: 若在2020-2026七年真PIT跨熊市回测或SAA实盘纸盘中连续24个月滚动样本外无法产生正Jensen Alpha，或最大回撤劣于基准且换手失控，则证伪。
+signal_definition:
+  beta: zz800_liq30m
+  alpha: alpha_governor_v101_balanced_50_50
+  selection: Stage-1避险门控(聚类离群+炸板/连板) + Stage-2有界[0,1]排名合成 + 静态三轨(28% Med20d / 22% Slow40d / 50% Def40d) + 行业20%硬上限
+  side: long
+  hold_days: 20
+  rebalance: weekly_staggered
+  overlay_semantics: none
+parameters:
+  top_n: 40
+  hold_days: 20
+  adv_min: 30000000.0
+  ind_cap: 0.20
+  n_clusters: 8
+  cluster_lookback: 120
+  max_single_weight: 0.07
+  hybrid_mode: balanced_50_50
+  pool_archetype: ZZ800
+  enforce_pool_allowlist: true
+regime:
+  expected:
+  - neutral_rotation
+  - bear_defensive
+  - structural_dispersion
+  - bull_trend
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_pit_when_available_else_static_fallback
+evidence:
+  external_project: alpha_governor_v101_research
+  external_evidence_id: alpha_governor_v101_10batch_241factors_fulla
+  experiment_family: alpha_governor_v101
+  final_experiment_id: alpha_governor_v101_defhybrid50_50_limitlock
+  trial_census_status: tracked_10batch_fulla_pending_7y_colab
+  research_period:
+  - 2025-01-01
+  - 2026-12-18
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.20
+  max_single_name_weight: 0.07
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-21 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/alpha_governor_v101_hybrid.py::build_alpha_governor_v101_hybrid
+  notes: "Alpha-Governor v10.1 零依赖静态三轨混合候选策略(Fixes #1-#20，默认0权重观察位，待7年跨熊市Colab验证后决定是否解锁实盘权重)。"

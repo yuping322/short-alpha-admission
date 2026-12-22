@@ -84,6 +84,7 @@ from .strategies import (
     build_alpha_governor_multiasset_3sleeve_v8,
     build_alpha_governor_cluster_v9,
     build_stratified_multifactor_v8b,
+    build_alpha_governor_v101_hybrid,
     build_right_trend_quality_mom_20d,
    build_s5_top2pct,
    build_limit_up_continuation,
@@ -142,6 +143,7 @@ from .strategies import (
     alpha_governor_fortress_v8,
     alpha_governor_multiasset_3sleeve_v8,
     alpha_governor_cluster_v9,
+    alpha_governor_v101_hybrid,
     right_trend_quality_mom_20d,
     stratified_multifactor_v8b,
 )
@@ -1591,6 +1593,32 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             ),
         },
     )
+
+    # Alpha-Governor v10.1 zero-dependency static 3-sleeve offensive + defensive-core hybrid
+    registry[alpha_governor_v101_hybrid.STRATEGY_ID] = StrategySpec(
+        strategy_id=alpha_governor_v101_hybrid.STRATEGY_ID,
+        version=alpha_governor_v101_hybrid.STRATEGY_VERSION,
+        builder=_adapt(build_alpha_governor_v101_hybrid),
+        card_path=cards / f"{alpha_governor_v101_hybrid.STRATEGY_ID}.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=alpha_governor_v101_hybrid.HOLD_DAYS,
+        uses_market_data_provider=True,
+        metadata={
+            "family": alpha_governor_v101_hybrid.FAMILY,
+            "track": "alpha_governor_v101_static_hybrid",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+            "research_evidence": (
+                "Alpha-Governor v10.1 Zero-Dependency Static 3-Sleeve Hybrid (Stage-1 Avoidance + "
+                "Bounded [0,1] Rank + 50% Defensive Core + Pool Allowlist): Full-A 2025-2026 Strict Limit-Lock "
+                "ZZ800 CAGR +15.64%, SR 1.149, Calmar 1.483, MDD -10.55%, Beta 0.66, TO 3.72x; "
+                "survives Top-80 @ 50bps 1-way (+5.08% Jensen Alpha)."
+            ),
+        },
+    )
+
 
     # Right-side trend quality momentum 20d buffered offensive engine (atk_v0200 Gap #1)
     registry[right_trend_quality_mom_20d.STRATEGY_ID] = StrategySpec(
