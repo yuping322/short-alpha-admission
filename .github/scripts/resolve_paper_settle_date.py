@@ -18,6 +18,10 @@ import pandas as pd
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
+class CalendarCoverageError(RuntimeError):
+    """Trade calendar parquet lacks a row for the requested session."""
+
+
 def _last_open_on_or_before(calendar_path: Path, trade_date: str) -> str | None:
     if not calendar_path.is_file():
         return None
@@ -25,9 +29,11 @@ def _last_open_on_or_before(calendar_path: Path, trade_date: str) -> str | None:
     days = pd.to_datetime(calendar["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
     flags = pd.to_numeric(calendar["is_open"], errors="coerce")
     requested_flags = flags[days.eq(trade_date)]
-    # No row (e.g. an expired year-end cache) is not evidence of a holiday.
-    # Keep the requested date so the runner can query and extend the calendar.
-    if requested_flags.empty or not requested_flags.eq(0).all():
+    if requested_flags.empty:
+        raise CalendarCoverageError(
+            f"trade_cal has no row for {trade_date}; refresh calendar before settling paper"
+        )
+    if not requested_flags.eq(0).all():
         return None
     dates = days[flags.eq(1)]
     eligible = dates[dates.le(trade_date)]

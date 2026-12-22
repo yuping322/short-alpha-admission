@@ -11,7 +11,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from quant_core.runtime import AdmissionReceipts, BundleIdentity, LoadedStrategy, RuntimeKernel
+from short_alpha_admission.bundle_runtime import (
+    AdmissionReceipts,
+    BundleIdentity,
+    LoadedStrategy,
+    RuntimeKernel,
+)
 
 
 SAAAdapter = Callable[[Any, Any], Any]

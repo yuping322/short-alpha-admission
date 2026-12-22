@@ -13,10 +13,8 @@ dependencies = [
   "pyarrow>=14",
   "pyyaml>=6",
   "scipy>=1.10",
-  # Pinned to a commit, not a branch: quant-core has no tagged release yet
-  # (see quant-core CHANGELOG.md Batch 15). Bump this SHA deliberately, not
-  # as a side effect of an unrelated change.
-  "quant-core @ git+https://github.com/yuping322/quant-core.git@78f9f45d77fc5c6ca1b8d5abbfccb1ef87f48e15",
+  # Pinned to v1.0.1 (runtime/accounting live in SAA bundle_runtime since 1.0.1).
+  "quant-core @ git+https://github.com/yuping322/quant-core.git@0bd3ea2c0180636ae48a4d5aec25efb2fa031e05",
 ]
 
 [project.optional-dependencies]

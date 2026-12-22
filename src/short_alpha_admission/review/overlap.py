@@ -4,19 +4,23 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-try:
-    from quant_core.evaluation.performance import cumulative_nav, drawdown_series
-except ModuleNotFoundError:  # pragma: no cover - fallback when private quant_core is unavailable
-    from types import SimpleNamespace
+from types import SimpleNamespace
 
-    def cumulative_nav(returns: pd.Series) -> pd.Series:
-        clean = pd.to_numeric(returns, errors="coerce").fillna(0.0)
-        return (1.0 + clean).cumprod()
 
-    def drawdown_series(nav: pd.Series) -> object:
-        running_max = nav.cummax().replace(0.0, np.nan)
-        dd = (nav / running_max - 1.0).fillna(0.0)
-        return SimpleNamespace(series=dd)
+def _cumulative_nav(returns: pd.Series) -> pd.Series:
+    """NAV from simple returns without coercing missing days to zero return.
+
+    quant_core.evaluation.performance.cumulative_nav fills NaN with 0.0 before
+    cumprod, which misstates drawdown overlap on sparse calendarized series.
+    """
+    clean = pd.to_numeric(returns, errors="coerce")
+    return (1.0 + clean).cumprod()
+
+
+def _drawdown_series(nav: pd.Series) -> SimpleNamespace:
+    running_max = nav.cummax().replace(0.0, np.nan)
+    dd = (nav / running_max - 1.0)
+    return SimpleNamespace(series=dd)
 
 
 def _experiment_family(cards: list) -> dict[str, str]:
@@ -88,7 +92,7 @@ def _pair_corr(pair: pd.DataFrame) -> float:
 
 
 def _drawdown(values: pd.Series) -> pd.Series:
-    return drawdown_series(cumulative_nav(values)).series
+    return _drawdown_series(_cumulative_nav(values)).series
 
 
 def pnl_overlap(daily: pd.DataFrame, crash_quantile: float = 0.05, market_quantile: float = 0.10,

@@ -41,6 +41,28 @@ def test_affordability_and_min_lot_and_commission() -> None:
     assert compute_commission_cny(100_000.0, commission_bps=2.5, min_commission_cny=5.0) == pytest.approx(25.0)
 
 
+def test_quant_core_round_to_lot_matches_saa_on_mainboard_and_bse() -> None:
+    pytest.importorskip("quant_core.market_rules.sizing")
+    from quant_core.market_rules.sizing import round_to_lot
+
+    for code, raw, lot in (
+        ("sh.600519", 150.9, 100),
+        ("sz.000001", 99.9, 100),
+    ):
+        saa = float(round_single_entry_shares(raw, code))
+        qc = float(round_to_lot(raw, lot))
+        assert saa == qc
+
+
+def test_star_board_saa_allows_whole_shares_above_lot_quant_core_truncates_to_lots() -> None:
+    pytest.importorskip("quant_core.market_rules.sizing")
+    from quant_core.market_rules.sizing import round_to_lot
+
+    raw, lot = 205.7, 200
+    assert round_single_entry_shares(raw, "sh.688001") == 205
+    assert float(round_to_lot(raw, lot)) == 200.0
+
+
 def test_tranche_divisor_and_dynamic_caps() -> None:
     df = pd.DataFrame({"tranche_divisor": [1, None, 0], "hold_days": [30, 20, 10]})
     div = resolve_tranche_divisor(df)

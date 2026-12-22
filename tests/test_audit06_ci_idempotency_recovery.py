@@ -322,9 +322,10 @@ def test_a06_03b_workflow_settle_resolver_clamps_holidays_and_before_close(tmp_p
     assert date == "2026-12-15"
     assert "after_close_holiday_clamp" in note
 
-    # Year rollover: no row for the requested date must reach the remote calendar lookup.
+    # Stale calendar: missing row for the requested date fails closed (refresh before settle).
     new_year = datetime(2027, 1, 4, 21, 0, tzinfo=resolver.SHANGHAI)
-    assert resolver.resolve("2027-01-04", calendar_path=calendar_path, now=new_year) == ("2027-01-04", "after_close")
+    with pytest.raises(resolver.CalendarCoverageError):
+        resolver.resolve("2027-01-04", calendar_path=calendar_path, now=new_year)
 
     kept, note = resolver.resolve("2026-12-16", calendar_path=calendar_path, now=early, explicit=True)
     assert kept == "2026-12-16"

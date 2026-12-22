@@ -184,15 +184,20 @@ def test_wheels_contain_commands_resources_and_run_without_repository_pythonpath
     # wheels installed below, and PYTHONPATH remains unset.
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
     python = venv / "bin" / "python"
-    parent_site = next(
-        Path(item) for item in sys.path
-        if item.endswith("site-packages") and Path(item).exists()
-    )
+    parent_sites = sorted({
+        Path(item)
+        for item in sys.path
+        if item.endswith(("site-packages", "dist-packages")) and Path(item).is_dir()
+    })
+    assert parent_sites, "wheel test requires host site-packages or dist-packages on sys.path"
     child_site = Path(subprocess.check_output(
         [str(python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
         text=True,
     ).strip())
-    (child_site / "saa-host-dependencies.pth").write_text(str(parent_site) + "\n", encoding="utf-8")
+    (child_site / "saa-host-dependencies.pth").write_text(
+        "\n".join(str(p) for p in parent_sites) + "\n",
+        encoding="utf-8",
+    )
     for wheel in (core_wheel, extension_wheel):
         with zipfile.ZipFile(wheel) as archive:
             archive.extractall(child_site)
