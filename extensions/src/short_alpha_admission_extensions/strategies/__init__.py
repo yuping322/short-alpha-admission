@@ -109,5 +109,6 @@ from .alpha_governor_multiasset_3sleeve_v8 import (
 )
 from .csi500_micro_brar_gate_30d import build_csi500_micro_brar_gate_30d
 from .alpha_governor_cluster_v9 import build_alpha_governor_cluster_v9
+from .stratified_multifactor_v8b import build_stratified_multifactor_v8b
 
 from .right_trend_quality_mom_20d import build_right_trend_quality_mom_20d

@@ -83,6 +83,7 @@ from .strategies import (
     build_alpha_governor_fortress_v8,
     build_alpha_governor_multiasset_3sleeve_v8,
     build_alpha_governor_cluster_v9,
+    build_stratified_multifactor_v8b,
     build_right_trend_quality_mom_20d,
    build_s5_top2pct,
    build_limit_up_continuation,
@@ -142,6 +143,7 @@ from .strategies import (
     alpha_governor_multiasset_3sleeve_v8,
     alpha_governor_cluster_v9,
     right_trend_quality_mom_20d,
+    stratified_multifactor_v8b,
 )
 from .strategies.ind_neutral_quality_cashflow_20d import (
     DEFAULT_HOLD_DAYS as QCF_HOLD_DAYS,
@@ -1564,6 +1566,31 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         },
     )
 
+
+    # V8b Core-4 Stratified Multi-Pool Multi-Factor + Orthogonal MoneyFlow + Causal Crowding Brake
+    registry[stratified_multifactor_v8b.STRATEGY_ID] = StrategySpec(
+        strategy_id=stratified_multifactor_v8b.STRATEGY_ID,
+        version=stratified_multifactor_v8b.STRATEGY_VERSION,
+        builder=_adapt(build_stratified_multifactor_v8b),
+        card_path=cards / f"{stratified_multifactor_v8b.STRATEGY_ID}.yaml",
+        role="Window",
+        default_weight=0.0,
+        entry_model="next_vwap",
+        hold_days=stratified_multifactor_v8b.HOLD_DAYS,
+        uses_market_data_provider=True,
+        metadata={
+            "family": stratified_multifactor_v8b.FAMILY,
+            "track": "stratified_multifactor_v8b",
+            "source_quality": "local_contract_v1",
+            "known_at_policy": "T_after_close",
+            "research_evidence": (
+                "V8b Core-4 Stratified Multi-Pool + 20% Lowdin-Orthogonal MONEY_FLOW + ModBuf45 "
+                "+ Lagged Causal Crowding Brake: 300 real stratified A-shares 10Y OOS (2017-2026) "
+                "MoTO 44.9%, Long CAGR +19.29% (SR 0.86), Beta-Hedged CAGR +14.44% (SR 1.73, MDD -11.77%); "
+                "all +/-30% parameter plateau checks stable."
+            ),
+        },
+    )
 
     # Right-side trend quality momentum 20d buffered offensive engine (atk_v0200 Gap #1)
     registry[right_trend_quality_mom_20d.STRATEGY_ID] = StrategySpec(

@@ -1,0 +1,80 @@
+schema_version: strategy_card/1.1
+strategy_id: stratified_multifactor_v8b
+version: v8b
+display_name: V8b Core-4 分层多因子 + 正交资金流 + 因果拥挤刹车 (ModBuf45 EW)
+status: candidate
+hypothesis:
+  economic_logic: 在满足流动性门槛的可交易股票池中，先按严格因果的截面中位数构造 4 个异质子池（小市值 cap_small、高波动 vol_high、高 Beta beta_high、高波强动量 comp_highvol_momup），在各子池内计算纯量价/换手/成交额及动态谱聚类残差因子并通过滞后 1 期收缩 IR（Shrunk-IR）动态配权，再按 80%/20% 融合 3 个经 Löwdin 对称正交化处理的资金流因子；组合端施加 Top30/Exit60 缓冲、单票<=6%、行业<=20%、月单边换手<=45% 硬约束，并在滞后 1 日拥挤度指标>=1.5 时自动将股票总仓位降至 50%。
+  expected_edge: 分层子池 + 正交资金流显著拓宽收益来源并降低因子共线性，滞后拥挤刹车把 Beta 对冲最大回撤从 -19.62% 压缩至 -11.77%（300 只真实分层 A 股 2017-2026 10 年样本外：月换手 44.9%，纯多头 5bps 年化 +19.29%、Sharpe 0.86；Beta 对冲纯 Alpha 年化 +14.44%、Sharpe 1.73、MDD -11.77%，参数 ±30% 高原检验全部稳定通过）。
+  falsification: 若在 SAA 严格 PIT 与 next_vwap 撮合口径下连续 24 个月滚动样本外无法产生正超额，或换手/拥挤刹车在全 A 实盘口径下导致持续负贡献且与现有纯股核心相关性高于 0.92，则证伪。
+signal_definition:
+  beta: all_a_liq30m_stratified
+  alpha: v8b_c4_mod45_crowd_brake
+  selection: Core-4 分层池 Shrunk-IR 因果配权 + 20% 正交资金流 + ModBuf45 (Top30/Exit60, 单票6%/行业20%/月换手45%) + 滞后拥挤刹车
+  side: long
+  hold_days: 20
+  rebalance: monthly
+  overlay_semantics: crowding_brake_50pct
+parameters:
+  top_n: 30
+  hold_buf: 60
+  hold_days: 20
+  adv_min: 30000000.0
+  ind_cap: 0.20
+  max_single_weight: 0.06
+  max_turnover: 0.45
+  mf_weight: 0.20
+  overlay_mode: crowd_brake
+  crowding_threshold: 1.5
+  crowding_equity_weight: 0.50
+regime:
+  expected:
+  - neutral_rotation
+  - structural_dispersion
+  - trend_expansion
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_vwap
+  alternatives:
+  - next_open
+  - next_close
+  max_participation: 0.02
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: industry_pit
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - st_flag_uses_pit_when_available_else_static_fallback
+evidence:
+  external_project: factor_evaluation_v1_strategy_evolution
+  external_evidence_id: v8b_c4_mod45_crowd_brake_10y_oos_2017_2026
+  experiment_family: stratified_multifactor_v8b
+  final_experiment_id: V8b_C4_Mod45_EW_+CrowdBrake
+  trial_census_status: tracked_10y_oos_dsr_pbo_plateau
+  research_period:
+  - 2017-01-01
+  - 2026-12-18
+expected_defects:
+- static_st
+risk_budget:
+  max_portfolio_weight: 0.15
+  max_single_name_weight: 0.06
+  max_industry_weight: 0.20
+admission:
+  minimum_decision: Watch
+  requested_role: Window
+  hard_blocks: []
+ownership:
+  owner: short_alpha_research
+  created_at: 2026-12-21 00:00:00+08:00
+  code_entrypoint: extensions/src/short_alpha_admission_extensions/strategies/stratified_multifactor_v8b.py::build_stratified_multifactor_v8b
+  notes: "V8b Core-4 分层多因子 + 正交资金流 + 滞后拥挤刹车零外部依赖生产实现（纯 NumPy/Pandas，零 scipy/外部库依赖）。300 只真实分层 A 股 10 年样本外（2017-2026）：月单边换手 44.90%，纯多头 CAGR +19.29% / Sharpe 0.86，Beta 对冲纯 Alpha CAGR +14.44% / Sharpe 1.73 / MDD -11.77%，±30% 参数高原检验（资金流权重/拥挤阈值/换手上限）全部稳定通过。初始以 candidate / default_weight=0.0 接入 SAA 注册表，不影响任何在跑纸盘组合。"
