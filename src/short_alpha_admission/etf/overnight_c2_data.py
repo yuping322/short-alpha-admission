@@ -11,6 +11,7 @@ Data layout under ``<data_root>/orthogonal/``:
 from __future__ import annotations
 
 import json
+import math
 import time
 import urllib.request
 from pathlib import Path
@@ -92,6 +93,44 @@ def _merge_panel(existing_path: Path, fresh: pd.DataFrame) -> pd.DataFrame:
     return combined.reset_index()
 
 
+def _valid_pair(open_price: Any, close_price: Any) -> bool:
+    try:
+        return all(math.isfinite(float(v)) and float(v) > 0 for v in (open_price, close_price))
+    except (TypeError, ValueError):
+        return False
+
+
+def _target_etf_quote(code: str, day: str, token: str | None) -> tuple[float, float, str]:
+    """Use only an exact-session, unadjusted open/close pair. Never carry prices forward."""
+    if token:
+        try:
+            import tushare
+
+            date_key = day.replace("-", "")
+            frame = tushare.pro_api(token, timeout=15).fund_daily(
+                ts_code=code, trade_date=date_key, fields="ts_code,trade_date,open,close",
+            )
+            rows = frame[(frame["ts_code"] == code) & (frame["trade_date"].astype(str) == date_key)]
+            if len(rows) == 1:
+                pair = rows.iloc[0]
+                if _valid_pair(pair["open"], pair["close"]):
+                    return float(pair["open"]), float(pair["close"]), "tushare_fund_daily"
+        except Exception:
+            # Do not log client exceptions containing credentials.
+            pass
+
+    number, exchange = code.split(".")
+    symbol = exchange.lower() + number
+    url = ("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
+           f"?param={symbol},day,{day},{day},5,")
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15) as resp:
+        payload = json.load(resp)
+    matches = [r for r in payload["data"][symbol]["day"] if len(r) >= 3 and r[0] == day]
+    if len(matches) != 1 or not _valid_pair(matches[0][1], matches[0][2]):
+        raise ValueError(f"no valid raw ETF bar for {code} on {day}")
+    return float(matches[0][1]), float(matches[0][2]), "tencent_day"
+
+
 def refresh_overnight_c2_inputs(
     data_root: Path,
     *,
@@ -100,7 +139,7 @@ def refresh_overnight_c2_inputs(
     token: str | None = None,
 ) -> dict[str, Any]:
     """Incrementally fetch & cache C2 ETF OHLC + US SPY/^VIX closes under ``data_root/orthogonal/c2_inputs``."""
-    del token  # Yahoo Finance handles both US & A-share ETF OHLC without extra quota burn
+    target = pd.Timestamp(end).normalize()
     out_dir = c2_inputs_dir(data_root)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -108,15 +147,30 @@ def refresh_overnight_c2_inputs(
     opens_map: dict[str, pd.Series] = {}
     errors: list[str] = []
 
+    sources: dict[str, str] = {}
     for saa_code, yf_sym in C2_ETF_SYMBOLS.items():
         try:
             df = _fetch_yahoo_ohlc(yf_sym, start, end, tz_convert="Asia/Shanghai")
-            if not df.empty:
-                s = df.set_index("trade_date")
-                closes_map[saa_code] = s["close"]
-                opens_map[saa_code] = s["open"]
+            history = df.loc[df["trade_date"] <= target].set_index("trade_date").copy()
         except Exception as exc:
-            errors.append(f"{saa_code}:{exc}")
+            errors.append(f"{saa_code}:yahoo:{type(exc).__name__}")
+            history = pd.DataFrame(columns=["open", "close"], index=pd.DatetimeIndex([], name="trade_date"))
+        if target in history.index and _valid_pair(history.at[target, "open"], history.at[target, "close"]):
+            sources[saa_code] = "yahoo"
+        else:
+            try:
+                opening, closing, source = _target_etf_quote(saa_code, target.date().isoformat(), token)
+            except Exception as exc:
+                errors.append(f"{saa_code}:target:{type(exc).__name__}")
+                continue
+            history.loc[target, ["open", "close"]] = [opening, closing]
+            sources[saa_code] = source
+        closes_map[saa_code] = history["close"].astype(float)
+        opens_map[saa_code] = history["open"].astype(float)
+
+    missing = sorted(set(C2_ETF_SYMBOLS) - set(sources))
+    if missing:
+        raise RuntimeError(f"C2 missing exact ETF open/close on {end}: {missing}. Sources: {sources}. Errors: {errors}")
 
     us_map: dict[str, pd.Series] = {}
     for col, yf_sym in (("SPY", "SPY"), ("VIX", "^VIX")):
@@ -149,6 +203,8 @@ def refresh_overnight_c2_inputs(
         "status": status,
         "c2_dir": str(out_dir),
         "etf_symbols_fetched": sorted(closes_map.keys()),
+        "etf_target_sources": sources,
+        "etf_target_date": target.date().isoformat(),
         "us_series_fetched": sorted(us_map.keys()),
         "errors": errors,
     }
