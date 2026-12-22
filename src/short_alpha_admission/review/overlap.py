@@ -10,11 +10,28 @@ from types import SimpleNamespace
 def _cumulative_nav(returns: pd.Series) -> pd.Series:
     """NAV from simple returns without coercing missing days to zero return.
 
-    quant_core.evaluation.performance.cumulative_nav fills NaN with 0.0 before
-    cumprod, which misstates drawdown overlap on sparse calendarized series.
+    Interior missing returns poison the tail (same policy as
+    ``quant_core.evaluation.performance.cumulative_nav``).
     """
     clean = pd.to_numeric(returns, errors="coerce")
-    return (1.0 + clean).cumprod()
+    out = np.empty(len(clean), dtype=float)
+    acc = 1.0
+    started = False
+    poisoned = False
+    values = clean.to_numpy(dtype=float, copy=False)
+    for i, r in enumerate(values):
+        if poisoned:
+            out[i] = np.nan
+            continue
+        if np.isnan(r):
+            if started:
+                poisoned = True
+            out[i] = np.nan
+            continue
+        started = True
+        acc *= 1.0 + r
+        out[i] = acc
+    return pd.Series(out, index=clean.index, dtype=float)
 
 
 def _drawdown_series(nav: pd.Series) -> SimpleNamespace:

@@ -14,7 +14,7 @@ dependencies = [
   "pyyaml>=6",
   "scipy>=1.10",
   # Pinned to v1.0.1 (runtime/accounting live in SAA bundle_runtime since 1.0.1).
-  "quant-core @ git+https://github.com/yuping322/quant-core.git@0bd3ea2c0180636ae48a4d5aec25efb2fa031e05",
+  "quant-core @ git+https://github.com/yuping322/quant-core.git@703f5c1618b2c46572937d2d6cff98c0497841a1",
 ]
 
 [project.optional-dependencies]

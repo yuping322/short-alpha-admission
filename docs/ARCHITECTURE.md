@@ -119,7 +119,7 @@ Paper 产物 `portfolio_targets.parquet` 与 `risk_projection.parquet` 的字段
 ## 没有的东西
 
 - 本仓库没有 `src/fpe/`，也没有 `fpe` 命令。
-- 没有 `strategy-bundle-contracts` 包，也没有 bundle 目录校验器。`runtime.py` 只包装已安装的 `quant_core.runtime`。
+- 没有 `strategy-bundle-contracts` 包，也没有 bundle 目录校验器。`runtime.py` 是面向应用的薄包装，实际回执门在 `short_alpha_admission.bundle_runtime`（quant-core ≥1.0.1 公共 API 不再包含 `quant_core.runtime` / accounting）。
 - 没有 `portfolio/optimizer.py`。`control/allocation.py` 解析冻结 sleeve 权重。
 - `STOCK_TARGET` 不是当前可执行合同。加载器会拒绝。
 - 核心依赖是 `pyproject.toml` 里锁定的 `quant-core`。`analysis_v2` 只出现在扩展包 bridge，不是核心依赖。

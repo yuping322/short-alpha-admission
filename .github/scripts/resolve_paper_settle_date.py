@@ -19,12 +19,14 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 class CalendarCoverageError(RuntimeError):
-    """Trade calendar parquet lacks a row for the requested session."""
+    """Trade calendar parquet is missing or lacks a row for the requested session."""
 
 
 def _last_open_on_or_before(calendar_path: Path, trade_date: str) -> str | None:
     if not calendar_path.is_file():
-        return None
+        raise CalendarCoverageError(
+            f"trade_cal file missing at {calendar_path}; refresh calendar before settling paper"
+        )
     calendar = pd.read_parquet(calendar_path, columns=["trade_date", "is_open"])
     days = pd.to_datetime(calendar["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
     flags = pd.to_numeric(calendar["is_open"], errors="coerce")
