@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      RUNTIME_TAG: paper-atk-v0201-r1
-      RUNTIME_SHA: 961d5f7c430fc4786c51c476e2255367e53eadff
+      RUNTIME_TAG: paper-atk-v0201-r2
+      RUNTIME_SHA: 254a32b7ddcbea7bbe39fbc2f1542b5e7d0ee03b
       DEFAULT_BOOK: live_attack_v0201
       BOOK: live_attack_v0201
       PROFILE: live_attack_v0201
