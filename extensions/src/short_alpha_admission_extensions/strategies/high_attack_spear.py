@@ -461,9 +461,10 @@ def _build_spear_signals(
 
 def build_spear_ps_mainline_attack(
     root: Path,
-    *,
     start: str,
     end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
     provider: MarketDataProvider | None = None,
     **kwargs,
 ) -> tuple[pd.DataFrame, dict]:
@@ -474,16 +475,17 @@ def build_spear_ps_mainline_attack(
         alpha_tag="ps_revaccel_softmainline_mhclean",
         start=start,
         end=end,
-        provider=provider,
+        provider=data_provider if data_provider is not None else provider,
         **kwargs,
     )
 
 
 def build_spear_dualcore_allattack(
     root: Path,
-    *,
     start: str,
     end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
     provider: MarketDataProvider | None = None,
     **kwargs,
 ) -> tuple[pd.DataFrame, dict]:
@@ -494,16 +496,17 @@ def build_spear_dualcore_allattack(
         alpha_tag="dualcore_ps_mainline_roelowturn_pead",
         start=start,
         end=end,
-        provider=provider,
+        provider=data_provider if data_provider is not None else provider,
         **kwargs,
     )
 
 
 def build_spear_repurchase_mom(
     root: Path,
-    *,
     start: str,
     end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
     provider: MarketDataProvider | None = None,
     **kwargs,
 ) -> tuple[pd.DataFrame, dict]:
@@ -514,16 +517,17 @@ def build_spear_repurchase_mom(
         alpha_tag="ha_repurchase_intensity_mom",
         start=start,
         end=end,
-        provider=provider,
+        provider=data_provider if data_provider is not None else provider,
         **kwargs,
     )
 
 
 def build_spear_unclosed_gap(
     root: Path,
-    *,
     start: str,
     end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
     provider: MarketDataProvider | None = None,
     **kwargs,
 ) -> tuple[pd.DataFrame, dict]:
@@ -534,7 +538,7 @@ def build_spear_unclosed_gap(
         alpha_tag="ha_unclosed_gap_solidbar",
         start=start,
         end=end,
-        provider=provider,
+        provider=data_provider if data_provider is not None else provider,
         **kwargs,
     )
 
