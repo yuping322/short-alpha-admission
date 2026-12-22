@@ -320,6 +320,17 @@ def test_spear_builders_use_canonical_provider_read_and_pit_fina():
     sig5, _ = build_spear_unclosed_gap(PROJECT_ROOT, start=start_str, end=end_str, provider=prov)
     assert not sig5.empty
 
+    # Exercise the actual paper controller protocol, not just keyword-only research calls.
+    from short_alpha_admission_extensions.strategies.high_attack_spear import SPECS
+    registry = build_registry(PROJECT_ROOT)
+    for sid, direct, _ in SPECS:
+        actual, observations = registry[sid].builder(
+            PROJECT_ROOT, start_str, end_str, data_provider=prov,
+        )
+        expected, _ = direct(PROJECT_ROOT, start=start_str, end=end_str, provider=prov)
+        pd.testing.assert_frame_equal(actual, expected)
+        assert isinstance(observations, pd.DataFrame)
+
 
 def test_live_spear_v0200_profile_contract_and_card_caps():
     from short_alpha_admission.config.card_loader import load_card
