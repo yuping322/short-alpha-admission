@@ -64,3 +64,14 @@ def test_runtime_mismatch_stops_before_ledger(tmp_path):
         )
         assert (result.returncode == 0) == match
         assert summary.exists() == match
+
+
+def test_spear_history_warmup_cannot_publish_the_account():
+    doc = yaml.safe_load((WORKFLOWS / "daily_paper_spear_v0200.yml").read_text())
+    assert doc[True]["workflow_dispatch"]["inputs"]["warm_only"]["default"] is False
+    steps = next(iter(doc["jobs"].values()))["steps"]
+    by_id = {step["id"]: step for step in steps if "id" in step}
+    assert "inputs.warm_only == true" in by_id["history"]["if"]
+    assert "inputs.warm_only != true" in by_id["paper"]["if"]
+    backup = next(step for step in steps if "paper_ledger.sh backup" in step.get("run", ""))
+    assert "steps.paper.outcome == 'success'" in backup["if"]
