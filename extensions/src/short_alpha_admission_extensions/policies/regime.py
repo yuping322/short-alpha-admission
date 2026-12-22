@@ -73,7 +73,11 @@ def market_snapshot(prices: pd.DataFrame, trade_date: str | None = None) -> dict
         "schema_version": "market_regime/1.0", "model_version": "short_alpha_regime_v1",
         "status": status, "trade_date": str(latest.trade_date.max().date()),
         "market_phase": phase, "market_phase_label": phase_label,
-        "known_at": f"{latest.trade_date.max().date()}T18:00:00+08:00", "universe_names": int(latest.stock_code.nunique()),
+        "known_at": (
+            str(pd.to_datetime(latest["known_at"], errors="coerce").dropna().max().isoformat())
+            if "known_at" in latest.columns and pd.to_datetime(latest["known_at"], errors="coerce").notna().any()
+            else f"{latest.trade_date.max().date()}T18:00:00+08:00"
+        ), "universe_names": int(latest.stock_code.nunique()),
         "median_ret_5d": ret5, "median_ret_20d": ret20, "limit_up_rate": limit_up_rate,
         "limit_down_rate": limit_down_rate, "total_amount_cny": amount,
         "limit_data_available": limit_data_available,

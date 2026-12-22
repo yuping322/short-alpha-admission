@@ -150,7 +150,7 @@ def build_industry_composite_rotation(
     selected["target_weight"] = 1.0 / selected.groupby("trade_date")["stock_code"].transform("count")
 
     selected["known_at"] = data_provider.known_at(
-        ["stock_daily", "industry_pit", "daily_basic"], selected["trade_date"]
+        ["stock_daily", "industry_pit", "daily_basic", "fina_indicator"], selected["trade_date"]
     )
     signals = normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),

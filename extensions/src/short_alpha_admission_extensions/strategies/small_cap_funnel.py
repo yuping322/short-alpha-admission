@@ -28,6 +28,9 @@ DEFAULT_MAX_PE_TTM = 100.0
 def chronic_loss_risk_mask(panel: pd.DataFrame) -> pd.Series:
     """Flag stocks with chronic-loss / delisting-style fundamental risk (True = risky/exclude).
 
+    Panel-level chronic-loss proxy mask. See also ``st_risk_filter.chronic_loss_risk_mask``
+    for PIT filing rules.
+
     A row is flagged risky when any available profitability check fails:
       - ``pe_ttm <= 0`` or missing (when ``pe_ttm`` column exists)
       - ``roe_waa <= 0`` or missing (when ``roe_waa`` column exists)

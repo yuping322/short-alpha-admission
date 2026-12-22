@@ -856,6 +856,8 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         )
     if profile_id in {"live_pure_equity_v0141_capwt_cand", "live_pure_equity_v0142", "live_pure_equity_v0143", "live_ortho_hybrid_v0143"}:
         execution["min_commission_cny"] = 5.0
+        if profile_id == "live_ortho_hybrid_v0143":
+            execution["scenarios"] = ["next_vwap", "next_open"]
         portfolio_block: dict[str, Any] = {
             "capital_base_cny": 1_000_000,
             "risk_limits": {
@@ -880,6 +882,14 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         }
     elif profile_id in {"live_spear_v0100", "live_spear_v0200"}:
         execution["min_commission_cny"] = 5.0
+        if profile_id == "live_spear_v0200":
+            execution.update(
+                default_entry="next_open",
+                scenarios=["next_open", "next_vwap"],
+                primary_scenario="next_open_15bp_2pct",
+            )
+        else:
+            execution["scenarios"] = ["next_vwap", "next_open"]
         portfolio_block: dict[str, Any] = {
             "capital_base_cny": 1_000_000,
             "risk_limits": {
@@ -892,6 +902,8 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         }
     elif profile_id in {"live_pure_equity_v0140", "live_pure_equity_v0141_e8", "live_ortho_hybrid_v0141"}:
         execution["min_commission_cny"] = 5.0
+        if profile_id == "live_ortho_hybrid_v0141":
+            execution["scenarios"] = ["next_vwap", "next_open"]
         portfolio_block: dict[str, Any] = {
             "capital_base_cny": 1_000_000,
             "risk_limits": {

@@ -1,0 +1,8 @@
+# Single source of truth for public runtime dependencies (used when private quant-core token is absent).
+numpy>=1.24
+pandas>=2.0
+pyarrow>=14
+pyyaml>=6
+scipy>=1.10
+tushare>=1.4
+akshare>=1.14

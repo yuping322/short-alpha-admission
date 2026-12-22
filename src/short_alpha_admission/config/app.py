@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 import hashlib
@@ -231,7 +233,7 @@ def app_config_sha256(config: AppConfig) -> str:
     ).encode("utf-8")).hexdigest()
 
 
-def resolved_trade_date(requested: str | None, data_root: Path | None = None) -> str:
+def resolved_trade_date(requested: str | None, data_root: Path | None = None, *, strict: bool = False) -> str:
     if requested:
         return date.fromisoformat(str(requested)[:10]).isoformat()
     if data_root is not None:
@@ -247,6 +249,9 @@ def resolved_trade_date(requested: str | None, data_root: Path | None = None) ->
                     return eligible.max().date().isoformat()
             except Exception as exc:
                 raise RuntimeError(f"failed to read trade calendar {calendar}: {exc}") from exc
+    if strict:
+        raise FileNotFoundError("trade_cal/all.parquet missing; refusing wall-clock date.today() fallback")
+    logging.getLogger(__name__).warning("trade_cal missing or unreadable under %s; falling back to wall-clock date.today()", data_root)
     return date.today().isoformat()
 
 

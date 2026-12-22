@@ -40,8 +40,16 @@ def main(argv: list[str] | None = None) -> int:
     activation = policy(app.daily.activation_policy)
     book = canonical_output_root(project) / "paper" / book_id
     action = app.paper.action
-    release_text = args.portfolio_release or os.environ.get("SAA_PORTFOLIO_RELEASE")
-    approval_text = args.portfolio_approval or os.environ.get("SAA_PORTFOLIO_APPROVAL")
+    release_text = (
+        args.portfolio_release
+        or os.environ.get("SAA_PORTFOLIO_RELEASE")
+        or os.environ.get("SAA_PORTFOLIO_RELEASE_ROOT")
+    )
+    approval_text = (
+        args.portfolio_approval
+        or os.environ.get("SAA_PORTFOLIO_APPROVAL")
+        or os.environ.get("SAA_PORTFOLIO_RELEASE_ROOT")
+    )
     release_path = Path(release_text).expanduser().resolve() if release_text else None
     approval_path = Path(approval_text).expanduser().resolve() if approval_text else None
     sources["cli"] = {key: value for key, value in {

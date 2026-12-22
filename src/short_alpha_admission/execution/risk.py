@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import json
 import math
 from typing import Any, Sequence
@@ -320,8 +322,8 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
                 )
                 if full_ind is not None and not full_ind.empty:
                     industry = full_ind
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).warning("industry_pit broaden-read failed: %s: %s", type(exc).__name__, exc)
         if industry is None or industry.empty:
             raise ValueError("industry_pit is empty or missing required columns")
         ind = industry.copy()

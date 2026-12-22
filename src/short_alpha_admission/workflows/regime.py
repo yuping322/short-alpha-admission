@@ -25,7 +25,8 @@ def run_regime_check(
     *, project_root: Path, data_root: Path, trade_date: str,
     config: RunConfig, policy: dict, policy_id: str, output: Path,
 ) -> Path:
-    provider = local_provider_from_config(data_root.parent, project_root, config.data)
+    provider_root = data_root.parent if data_root.name == "data" else data_root
+    provider = local_provider_from_config(provider_root, project_root, config.data)
     codes = provider.universe("csi1000", as_of=trade_date)
     start = (pd.Timestamp(trade_date) - timedelta(days=180)).strftime("%Y-%m-%d")
     request = DataRequest.build(start=start, end=trade_date, stock_codes=codes or None)

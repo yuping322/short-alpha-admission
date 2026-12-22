@@ -1,6 +1,8 @@
 """Fail-closed PIT ST reconstruction from Tushare name-change history."""
 from __future__ import annotations
 
+import logging
+
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -203,7 +205,11 @@ def _read_raw_namechange_file(entry_path: Path) -> tuple[str, list, list, list, 
             return None
         data = table.to_pydict()
         return (code, data["name"], data["start_date"], data["end_date"], data["ann_date"])
-    except (OSError, ValueError, KeyError, pa.ArrowException):
+    except (OSError, ValueError, KeyError, pa.ArrowException) as exc:
+        logging.getLogger(__name__).warning(
+            "PIT ST namechange file invalid/skipped (%s): %s: %s",
+            entry_path.name, type(exc).__name__, exc,
+        )
         # Leave invalid/incomplete files out of the consolidated cache so any
         # explicit request for that stock falls back to _load_history() and fails closed.
         return None

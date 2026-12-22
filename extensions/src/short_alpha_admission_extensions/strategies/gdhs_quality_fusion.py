@@ -53,7 +53,8 @@ def build_gdhs_quality_fusion(
     Entry: next_vwap, Hold: 5 days, Role: Window.
     """
     codes, universe_history = load_universe(data_provider, pool, start, end)
-    request = DataRequest.build(start=start, end=end, stock_codes=codes)
+    warmup_start = (pd.Timestamp(start) - pd.Timedelta(days=60)).strftime("%Y-%m-%d")
+    request = DataRequest.build(start=warmup_start, end=end, stock_codes=codes)
     panel = data_provider.read("stock_daily", request)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -110,6 +111,9 @@ def build_gdhs_quality_fusion(
     sources = ["stock_daily", "daily_basic", "gdhs.daily", "fina_indicator"]
     selected["known_at"] = data_provider.known_at(sources, selected["trade_date"])
 
+    selected = selected.loc[pd.to_datetime(selected["trade_date"]) >= pd.Timestamp(start)].copy()
+    if selected.empty:
+        return pd.DataFrame(), pd.DataFrame()
     signals = normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),
         "gdhs_quality_fusion", STRATEGY_VERSION, 5, "window",

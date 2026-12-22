@@ -227,7 +227,7 @@ def take_with_industry_cap(
 def read_dataset(provider: object, dataset: str, request: DataRequest) -> pd.DataFrame:
     try:
         frame = provider.read(dataset, request)
-    except Exception:
+    except (DataContractError, KeyError, NotImplementedError, FileNotFoundError):
         return pd.DataFrame()
     if frame is None or not isinstance(frame, pd.DataFrame):
         return pd.DataFrame()

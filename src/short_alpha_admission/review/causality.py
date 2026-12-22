@@ -46,13 +46,23 @@ class TruncatedProvider:
         ts = min(pd.Timestamp(end).normalize(), self.cutoff)
         return ts.strftime("%Y-%m-%d")
 
-    def read(self, request: Any, *args: Any, **kwargs: Any) -> pd.DataFrame:
-        if hasattr(request, "end"):
-            capped_end = self._cap_end(request.end)
-            if hasattr(request, "__dataclass_fields__"):
+    def _cap_request(self, obj: Any) -> Any:
+        if hasattr(obj, "end"):
+            capped_end = self._cap_end(obj.end)
+            if hasattr(obj, "__dataclass_fields__"):
                 from dataclasses import replace
 
-                request = replace(request, end=capped_end)
+                return replace(obj, end=capped_end)
+        return obj
+
+    def read(self, request: Any, *args: Any, **kwargs: Any) -> pd.DataFrame:
+        request = self._cap_request(request)
+        if args:
+            args = tuple(self._cap_request(a) for a in args)
+        if "request" in kwargs:
+            kwargs["request"] = self._cap_request(kwargs["request"])
+        if "end" in kwargs and kwargs["end"] is not None:
+            kwargs["end"] = self._cap_end(kwargs["end"])
         result = self._provider.read(request, *args, **kwargs)
         if isinstance(result, pd.DataFrame):
             return _truncate_frame(result, self.cutoff)

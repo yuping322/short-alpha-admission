@@ -12,7 +12,7 @@ def load_activation_policy(path: Path | dict[str, Any]) -> dict[str, Any]:
     if isinstance(path, dict):
         return dict(path)
     if not path.exists():
-        return {"schema_version": "strategy_activation/1.0", "policy_version": "missing", "strategies": {}}
+        raise FileNotFoundError(f"Activation policy file not found: {path}")
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 

@@ -263,8 +263,21 @@ def run_one_day(
             },
         }
 
-    if market_status(app.paths.data_root, trade_date) == "CLOSED":
+    mkt_status = market_status(app.paths.data_root, trade_date)
+    if mkt_status == "CLOSED":
         status = "SKIPPED"
+    elif mkt_status != "OPEN":
+        status = "BLOCKED"
+        stages.append({
+            "stage": "market_status",
+            "status": "BLOCKED",
+            "market_status": mkt_status,
+            "reason": "trade_calendar_missing_or_unknown",
+        })
+        errors.append({
+            "stage": "market_status",
+            "error": f"market_status={mkt_status} for {trade_date} (trade calendar missing or date absent)",
+        })
     else:
         try:
             release = load_portfolio_release(release_path, as_of=trade_date)

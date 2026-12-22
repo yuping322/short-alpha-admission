@@ -24,6 +24,8 @@ hold 15 trading days. Daily ``target_weight`` sums to ``exposure_scale``.
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 
 import pandas as pd
@@ -139,7 +141,8 @@ def build_regime_continuous_allocation(
         panel = panel_q
         panel["score"] = (mom_q + lv_q + roe_rk.fillna(0.5)) / 3.0
         source_ids.append("fina_indicator")
-    except ValueError:
+    except ValueError as exc:
+        logging.getLogger(__name__).warning("regime_continuous_allocation ROE leg unavailable: %s", exc)
         panel["score"] = (mom_rk + lv_rk) / 2.0
 
     panel["trade_date"] = pd.to_datetime(panel["trade_date"])

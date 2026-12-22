@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import requests
 
 HOSTS = ("push2his.eastmoney.com", "33.push2his.eastmoney.com")
 FIELDS = ["bar_end", "open", "close", "high", "low", "volume_lots", "amount_cny"]
@@ -20,6 +19,7 @@ def load_bars(code: str, start: str, end: str, cache: Path) -> pd.DataFrame:
     market = {"SH": "1", "SZ": "0"}[exchange]
     path = cache / f"{code}_{start}_{end}.json"
     if not path.is_file():
+        import requests
         lines = []
         for host in HOSTS:
             try:

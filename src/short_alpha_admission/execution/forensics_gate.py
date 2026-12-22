@@ -23,10 +23,18 @@ CODE_TO_GATE_ACTION: dict[int, str] = {v: k for k, v in GATE_ACTION_TO_CODE.item
 
 
 def encode_gate_action(gate_action: str | None) -> int:
-    """Encode Forensics gate string into ordinal integer (0=PASS .. 3=VETO)."""
+    """Encode Forensics gate string into ordinal integer (0=PASS .. 3=VETO).
+
+    Fail-closed on unrecognized non-empty action strings to prevent silent PASS.
+    """
     if gate_action is None or (isinstance(gate_action, float) and np.isnan(gate_action)):
         return 0
-    return GATE_ACTION_TO_CODE.get(str(gate_action).strip().upper(), 0)
+    norm = str(gate_action).strip().upper()
+    if not norm:
+        return 0
+    if norm not in GATE_ACTION_TO_CODE:
+        raise ValueError(f"Unknown forensics gate action: {gate_action!r}")
+    return GATE_ACTION_TO_CODE[norm]
 
 
 def filter_pit_forensics(

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import json
 import shutil
@@ -1430,7 +1432,8 @@ def run_paper_daily(
                             stock_codes=sorted(current_signals["stock_code"].dropna().astype(str).unique().tolist()),
                         ),
                     )
-                except Exception:
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("paper sizing signal price read failed (%s): %s", type(exc).__name__, exc)
                     sig_prices = None
                 try:
                     if "industry" not in current_signals.columns:
@@ -1441,8 +1444,8 @@ def run_paper_daily(
                         if "industry" in ind_out.columns and len(ind_out) == len(current_signals):
                             current_signals = current_signals.copy()
                             current_signals["industry"] = ind_out["industry"].to_numpy()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("paper sizing industry enrichment failed (%s): %s", type(exc).__name__, exc)
                 current_signals = concentrate_signals_for_capital(
                     current_signals,
                     sleeve_budget_cny=sleeve_budget_cny,

@@ -1,10 +1,10 @@
 # 当前运行状态
 
-> 更新于 2026-12-10。本文只描述现行可执行边界；历史方案位于 `docs/archive/`。
+> 更新于 2026-12-22（基线 `main@9884675`）。本文只描述现行可执行边界；历史方案位于 `docs/archive/`。
 
 ## 入口
 
-公开 CLI 提供生产命令及独立的 ETF 研究命令。
+公开 CLI 仅提供 5 个生产命令（见 `src/short_alpha_admission/cli.py`）：
 
 ```text
 daily
@@ -12,12 +12,11 @@ admission
 data-refresh
 paper
 review
-etf
 ```
 
 生产调度只调用 `short-alpha-admission daily`。仓库不再提供 `ops/tools` 可执行入口、二级命令或 `run` 别名。`.github/workflows/daily_paper.yml` 与 `daily_paper_candidate.yml` 是独立模拟调度，不是这个生产入口。目录通过安装位置和 `SAA_PROJECT_ROOT/SAA_DATA_ROOT/SAA_STATE_ROOT` 解析，不作为普通业务参数。
 
-ETF 子命令是 `fetch`、`backtest`、`import-runs`、`compare-book`，不进入生产调度。`compare-book` 可只读验证统一盘中的留现金、固定无权益 ETF、月度动量和月度风险平价。参数见 [命令参考](COMMAND_REFERENCE.md)。
+`etf` 子命令已从核心 CLI 移除；相关研究脚本位于 `scripts/`。参数见 [命令参考](COMMAND_REFERENCE.md)。
 
 ## 配置
 

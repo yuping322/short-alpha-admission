@@ -76,7 +76,12 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
                     "benchmark_csi1000": ("close", "daily_return"),
                     "option_pcr": ("pcr_volume",),
                 }.get(dataset_id, ())
-                missing_required = [column for column in required_columns if column not in frame or frame[column].isna().any()]
+                missing_required = [
+                    column for column in required_columns
+                    if column not in frame
+                    or frame[column].isna().all()
+                    or (len(frame) > 0 and float(frame[column].isna().mean()) > 0.05)
+                ]
                 if dataset_id == "stock_daily" and "pct_change" in frame.columns and frame["pct_change"].isna().mean() > 0.05:
                     missing_required.append("pct_change")
                 if dataset_id == "daily_basic":

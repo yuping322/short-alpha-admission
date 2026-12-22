@@ -169,6 +169,7 @@ def execute_screening(
             failures.append("mean_forward_return_below_minimum")
     return {
         "status": "FAIL" if failures else "PASS",
+        "pit_warning": "optional_screening_uses_non_pit_close_to_close_forward_return_for_diagnostic_only",
         "reason": ";".join(failures) if failures else "screening_thresholds_passed",
         "period": {"start": start, "end": end},
         "thresholds": thresholds,

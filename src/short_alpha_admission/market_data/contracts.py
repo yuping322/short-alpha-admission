@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from dataclasses import asdict, dataclass
 from typing import Iterable
 
@@ -286,3 +288,22 @@ def validate_contract(frame: pd.DataFrame, contract: DatasetContract, source: st
     duplicate_count = int(frame.duplicated(list(contract.primary_key)).sum())
     if duplicate_count:
         raise DataContractError(f"{source} has {duplicate_count} duplicate rows on {contract.primary_key}")
+
+
+def validate_moneyflow_units(frame: pd.DataFrame) -> list[str]:
+    """Validate MONEYFLOW_UNIT_CONTRACT invariants at runtime."""
+    issues: list[str] = []
+    if frame is None or frame.empty:
+        return issues
+    for col, spec in MONEYFLOW_UNIT_CONTRACT.items():
+        if col not in frame.columns:
+            continue
+        vals = pd.to_numeric(frame[col], errors="coerce")
+        if np.isinf(vals).any():
+            issues.append(f"{col}:non_finite")
+        unit = str(spec.get("unit", ""))
+        if unit in {"shares", "lots"} and not col.startswith("net_") and (vals.dropna() < 0).any():
+            issues.append(f"{col}:negative_volume")
+        if unit == "cny" and not col.startswith("net_") and (vals.dropna() < 0).any():
+            issues.append(f"{col}:negative_amount")
+    return issues

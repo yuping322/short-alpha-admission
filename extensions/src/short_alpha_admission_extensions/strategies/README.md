@@ -1,17 +1,98 @@
-# 正式策略实现目录
+# Strategy Modules
 
-这里只放已经纳入统一工程治理的固定策略版本，不放 notebook、参数扫描、失败分支和外部研究 workstream。
+All strategy builders in `short_alpha_admission_extensions.strategies` are registered in `short_alpha_admission_extensions.registry`.
 
-当前实现：
+Current modules (92):
 
-| 模块 | 注册版本 | 状态 | 说明 |
-|---|---|---|---|
-| `e5c.py` | `e5c/d10_v1` | 工程已迁移 | 读取相邻 analysis_v2 factor cache；公式仍是 proxy |
-| `industry_heat_regime.py` | `industry_heat/tradable_diffusion_v1` | 工程已迁移 | registry 默认版本，PIT 行业映射 + 市场 gate |
-| `industry_heat.py` | `industry_heat/focused_d3_v2` | rejected baseline | 只用于专项回归，不是默认 registry 版本 |
-| `lhb.py` | `lhb_overlay/vendor_event_v1` | 工程已迁移 | T+1 VWAP、D3；真实发布时间待审计 |
-| `moneyflow.py` | `moneyflow_repair/v1` | 工程已迁移 | T+1 VWAP、D5；未来收益不进入信号层 |
-
-策略模块只负责构造固定版本信号和观测字段。执行、收益、benchmark、组合、评测和准入决策由公共模块完成。
-
-新策略在外部项目完成研究，冻结后按 [STRATEGY_IMPORT_GUIDE.md](../../../../docs/guides/STRATEGY_IMPORT_GUIDE.md) 迁入。迁入后的最小正式文件是策略模块、strategy card、approved profile 和固定小型测试 fixture；外部研究目录不进入本项目。
+- `alpha_governor_cluster_v9.py`
+- `alpha_governor_fortress_v8.py`
+- `alpha_governor_fortress_v8_lite.py`
+- `alpha_governor_multiasset_3sleeve_v8.py`
+- `alpha_governor_multiasset_3sleeve_v8_lite.py`
+- `alpha_governor_v101_hybrid.py`
+- `board_reject_rebound.py`
+- `breadth_gated_small_cap.py`
+- `broken_board_reversal.py`
+- `c7_regime_adaptive.py`
+- `cascade_sleeve.py`
+- `cgo_disposition.py`
+- `csi300_buffered.py`
+- `csi300_defensive_ortho_buf.py`
+- `csi300_low_turnover.py`
+- `csi300_ortho4_alpha_buf.py`
+- `csi500_ind_pv_val.py`
+- `csi500_micro_brar_gate_30d.py`
+- `csi500_pv_val_ortho_buf.py`
+- `defensive_crowding_filter.py`
+- `e5c.py`
+- `etf_us_overnight_panic_c2.py`
+- `f7_f15_resonance.py`
+- `factor_utils.py`
+- `first_board_low_open.py`
+- `gdhs_factors.py`
+- `gdhs_quality_fusion.py`
+- `gross_profitability.py`
+- `high_attack_spear.py`
+- `hs300_temperature_switch.py`
+- `idx_rebal_semiannual.py`
+- `ind_neutral_quality_cashflow_20d.py`
+- `independent_research.py`
+- `industry_breadth_rotation.py`
+- `industry_composite_rotation.py`
+- `industry_heat_enhanced.py`
+- `industry_heat_regime.py`
+- `industry_reversal.py`
+- `industry_session_split.py`
+- `industry_signals.py`
+- `joinquant_research.py`
+- `jq_complement_common.py`
+- `jq_more.py`
+- `l3a_div_roe_trend_buf.py`
+- `lhb.py`
+- `lhb_cross_sectional.py`
+- `limit_up_continuation.py`
+- `limit_up_ecology.py`
+- `limit_up_leader.py`
+- `linear_trend_momentum.py`
+- `low_turnover_core.py`
+- `lowfreq_capwt_core.py`
+- `ma_consolidation_breakout.py`
+- `market_regime_signals.py`
+- `max_lottery_demand.py`
+- `micro_cap_core.py`
+- `micro_cap_guards.py`
+- `moneyflow.py`
+- `ortho_multifactor_common.py`
+- `oversold_rebound.py`
+- `panic_rebound.py`
+- `pead_profit_gap.py`
+- `pure_small_mv.py`
+- `pv_short_cycle.py`
+- `quality_cashflow_lowvol.py`
+- `quality_factors.py`
+- `regime_continuous_allocation.py`
+- `regime_timing_sleeve.py`
+- `rfscore7_overlays.py`
+- `rfscore7_pb10.py`
+- `right_trend_quality_mom_20d.py`
+- `rolling_ic_fusion.py`
+- `s5_top2pct.py`
+- `size_style_switch.py`
+- `small_cap_div_lowvol.py`
+- `small_cap_enhanced.py`
+- `small_cap_funnel.py`
+- `small_cap_fusion.py`
+- `small_cap_momentum.py`
+- `small_cap_pv_gdhs_v2.py`
+- `small_cap_quality_flow_fusion.py`
+- `small_cap_universe.py`
+- `sniper_panic_pcr_breadth.py`
+- `st_risk_filter.py`
+- `strategy_utils.py`
+- `stratified_multifactor_v8b.py`
+- `sue_pead.py`
+- `tradable_universe.py`
+- `true_sue.py`
+- `v3_plus_csi300.py`
+- `zhihu_gdhs_small_cap.py`
+- `zhihu_momentum_fusion.py`

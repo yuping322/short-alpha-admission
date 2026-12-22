@@ -70,6 +70,9 @@ def test_daily_runs_one_unified_profile_and_book(tmp_path: Path, monkeypatch) ->
     monkeypatch.setattr(
         "short_alpha_admission.workflows.daily.policy", lambda _policy_id: {},
     )
+    monkeypatch.setattr(
+        "short_alpha_admission.workflows.daily.market_status", lambda *_args: "OPEN",
+    )
 
     def refresh(*, date, profile_ids, app):
         calls["refresh_profiles"] = profile_ids
@@ -147,6 +150,9 @@ def test_daily_blocks_before_refresh_when_approval_is_not_bound(
         "short_alpha_admission.workflows.daily.policy", lambda _policy_id: {},
     )
     monkeypatch.setattr(
+        "short_alpha_admission.workflows.daily.market_status", lambda *_args: "OPEN",
+    )
+    monkeypatch.setattr(
         "short_alpha_admission.workflows.daily.run_refresh",
         lambda **_kwargs: (_ for _ in ()).throw(AssertionError("refresh must not run")),
     )
@@ -159,3 +165,22 @@ def test_daily_blocks_before_refresh_when_approval_is_not_bound(
 
     assert payload["status"] == "BLOCKED"
     assert payload["errors"][0]["stage"] == "portfolio_contract"
+
+
+def test_daily_blocks_when_market_status_is_unknown(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SAA_STATE_ROOT", str(tmp_path / "state"))
+    app = default_app_config(tmp_path)
+    runtime = ConfigCatalog.run_config("unified_portfolio_v1", project_root=PROJECT)
+    release, approval = _contracts(tmp_path)
+    monkeypatch.setattr("short_alpha_admission.workflows.daily._runtime", lambda profile_id, _app: runtime)
+    monkeypatch.setattr("short_alpha_admission.workflows.daily.policy", lambda _policy_id: {})
+    monkeypatch.setattr(
+        "short_alpha_admission.workflows.daily.run_refresh",
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("refresh must not run on UNKNOWN")),
+    )
+    manifest = run_one_day(
+        app, "2026-09-08", {}, portfolio_release_path=release, portfolio_approval_path=approval,
+    )
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    assert payload["status"] == "BLOCKED"
+    assert payload["errors"][0]["stage"] == "market_status"

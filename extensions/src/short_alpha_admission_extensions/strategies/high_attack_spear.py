@@ -417,7 +417,7 @@ def _build_spear_signals(
 
                 if len(cand) >= MIN_NAMES:
                     cand_idx = cand.drop_duplicates("stock_code").set_index("stock_code")
-                    chosen_codes, _chosen_weights, chosen_scores = select_buffered_with_industry_cap(
+                    chosen_codes, chosen_scores, _chosen_weights = select_buffered_with_industry_cap(
                         cand_idx["score"],
                         set(),
                         industry=cand_idx["industry"],

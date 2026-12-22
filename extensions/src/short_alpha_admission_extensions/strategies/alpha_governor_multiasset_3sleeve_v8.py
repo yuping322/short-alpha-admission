@@ -95,7 +95,7 @@ def compute_three_sleeve_weights_frame(
     """Compute strictly causal daily sleeve target weights (a_share, overseas, gold, treasury).
 
     At signal date ``t``, only returns up to and including ``t`` are used:
-    - Realized vol uses ``[t - vol_window + 1, t]``.
+    - Realized vol uses ``[t - vol_window, t - 1]`` (excludes same-day return ``t``).
     - Trend gate compares ``nav[t]`` against ``mean(nav[t - ma_window + 1 : t + 1])``.
     """
     idx = a_share_ret.index.intersection(overseas_ret.index).intersection(gold_ret.index).sort_values()
@@ -122,8 +122,8 @@ def compute_three_sleeve_weights_frame(
         else:
             is_rebal = (t >= min_t - 1) and ((t - (min_t - 1)) % max(1, int(rebal_step)) == 0)
 
-        if is_rebal:
-            vols = np.std(s3[:, t - vol_window + 1 : t + 1], axis=1) * np.sqrt(252.0) + 1e-4
+        if is_rebal and t >= 2:
+            vols = np.std(s3[:, max(0, t - vol_window) : t], axis=1) * np.sqrt(252.0) + 1e-4
             if weight_mode == "inv_vol":
                 w_new = 1.0 / vols
                 w_new /= float(w_new.sum())

@@ -55,7 +55,10 @@ def build_right_trend_quality_mom_20d(
     **kwargs: Any,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build strictly causal right-side trend + quality momentum signals (20d periodic)."""
-    del root, pool, kwargs
+    del root, kwargs
+    pool_norm = str(pool or "zz800").strip().lower()
+    if pool_norm not in {"zz800", "all_a", "csi300", "csi500", "csi1000"}:
+        raise ValueError(f"Unsupported pool for {STRATEGY_ID}: {pool!r}")
     lookback_start = (pd.Timestamp(start) - pd.Timedelta(days=260)).strftime("%Y-%m-%d")
     request = DataRequest.build(start=lookback_start, end=end)
 
@@ -66,6 +69,21 @@ def build_right_trend_quality_mom_20d(
     panel["trade_date"] = pd.to_datetime(panel["trade_date"])
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     panel = attach_adjusted_close(panel)
+    if pool_norm != "all_a":
+        from .jq_complement_common import apply_pool, read_dataset
+        _pool_ds = {
+            "zz800": ("index_universe_csi300", "index_universe_csi500"),
+            "csi300": ("index_universe_csi300",),
+            "csi500": ("index_universe_csi500",),
+            "csi1000": ("index_universe_csi1000",),
+        }[pool_norm]
+        _frames = [read_dataset(data_provider, ds, request) for ds in _pool_ds]
+        _frames = [f for f in _frames if not f.empty]
+        if _frames:
+            _univ = pd.concat(_frames, ignore_index=True).drop_duplicates()
+            panel = apply_pool(panel, _univ)
+            if panel.empty:
+                return pd.DataFrame(), pd.DataFrame()
 
     db = data_provider.read("daily_basic", request)
     if not db.empty:
@@ -190,7 +208,7 @@ def build_right_trend_quality_mom_20d(
         STRATEGY_ID,
         entry_model="next_vwap",
     )
-    signals["beta_tag"] = "zz800_sqrtcap_right_trend"
+    signals["beta_tag"] = f"{pool_norm}_sqrtcap_right_trend"
     signals["alpha_tag"] = "right_trend_sharpe_mom_quality"
     signals["capacity_tag"] = "large"
     signals["defect_tags"] = ""

@@ -777,7 +777,14 @@ class LocalTushareProvider:
         if not path.exists():
             return self._empty("option_pcr"), [], ["source_missing"]
         frame = self._date_filter(pd.read_parquet(path), request)
-        result = frame.dropna(subset=["trade_date", "pcr_volume"]).groupby("trade_date", as_index=False).agg(pcr_volume=("pcr_volume", "mean"))
+        clean = frame.dropna(subset=["trade_date", "pcr_volume"])
+        if "underlying" in clean.columns and clean["underlying"].nunique(dropna=True) > 1:
+            result = clean.groupby("trade_date", as_index=False).agg(
+                pcr_volume=("pcr_volume", "mean"),
+                pcr_underlying_count=("underlying", "nunique"),
+            )
+            return result, [path], ["source_publish_time_assumed", "cross_sectional_mean_across_underlyings"]
+        result = clean.groupby("trade_date", as_index=False).agg(pcr_volume=("pcr_volume", "mean"))
         return result, [path], ["source_publish_time_assumed"]
 
     def _lhb_detail_summary(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:

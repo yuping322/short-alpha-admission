@@ -24,6 +24,8 @@ closes below both MA60 and MA120).
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 
 import numpy as np
@@ -228,6 +230,11 @@ def _build_low_turnover_sleeve(
         st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce")
         st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
         work = work.merge(st_df, on=["stock_code", "trade_date"], how="left")
+        if not st_df["is_st_pit"].fillna(False).astype(bool).any() and st_df["stock_code"].nunique() >= 100:
+            logging.getLogger(__name__).warning(
+                "low_turnover_core: st_flags_pit has 0 ST flags across %d stocks; verify PIT ST source",
+                int(st_df["stock_code"].nunique()),
+            )
         default_st = not st_df["is_st_pit"].fillna(False).astype(bool).all()
         work = work.loc[~work["is_st_pit"].fillna(default_st).astype(bool)].copy()
     if work.empty:

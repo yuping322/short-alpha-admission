@@ -12,8 +12,9 @@ import pandas as pd
 
 def double_low(price: pd.Series, conversion_value: pd.Series) -> pd.Series:
     """Standard double-low: price plus conversion premium expressed in points."""
-    premium = (price - conversion_value) / conversion_value
-    return price + premium * 100
+    denom = pd.to_numeric(conversion_value, errors="coerce").replace(0.0, float("nan"))
+    premium = (pd.to_numeric(price, errors="coerce") - denom) / denom
+    return pd.to_numeric(price, errors="coerce") + premium * 100
 
 
 def insider_clusters(

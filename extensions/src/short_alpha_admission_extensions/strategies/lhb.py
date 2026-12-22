@@ -384,6 +384,8 @@ def _composite_gap_gate(events: pd.DataFrame, max_gap: float = 0.05) -> pd.DataF
         result["gap_reject"] = result["_gap_risk_composite"] & result["_gap_risk_large"]
     else:
         result["gap_reject"] = False
+    if "gap_reject" in result.columns:
+        result = result.loc[~result["gap_reject"].fillna(False).astype(bool)].copy()
     return result
 
 # ── Internal helpers ────────────────────────────────────────

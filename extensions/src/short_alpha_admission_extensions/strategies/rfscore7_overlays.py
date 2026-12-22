@@ -71,6 +71,8 @@ def entry_quotes(provider: MarketDataProvider, signals: pd.DataFrame, calendar: 
         path = files.get(code)
         if path is None:
             continue
+        if not Path(path).is_file():
+            continue
         bars = pd.read_parquet(path, columns=["bar_end", "high", "low", "close", "amount_cny", "volume_shares"])
         bars["bar_end"] = pd.to_datetime(bars.bar_end, errors="raise")
         bars = bars.sort_values("bar_end")

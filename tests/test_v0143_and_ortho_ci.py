@@ -103,9 +103,9 @@ def test_local_tushare_provider_wires_c2_and_engine8(tmp_path: Path) -> None:
     # Synthetic Engine 8 CSV in historical format (index, code, ann_date, pre20_ret, unbuyable)
     ev_path = engine8_events_path(data_root)
     ev_df = pd.DataFrame([
-        {"index": "000852", "code": "300750", "ann_date": "2026-06-01", "pre20_ret": 0.02, "unbuyable": False},
-        {"index": "000300", "code": "600519", "ann_date": "2026-06-01", "pre20_ret": -0.05, "unbuyable": False},
-        {"index": "000300", "code": "601318", "ann_date": "2026-06-01", "pre20_ret": 0.12, "unbuyable": False},
+        {"index": "000852", "code": "300750", "ann_date": "2026-06-01", "pre20_ret": 0.02, "adv20_cny": 100_000_000.0, "unbuyable": False},
+        {"index": "000300", "code": "600519", "ann_date": "2026-06-01", "pre20_ret": -0.05, "adv20_cny": 100_000_000.0, "unbuyable": False},
+        {"index": "000300", "code": "601318", "ann_date": "2026-06-01", "pre20_ret": 0.12, "adv20_cny": 100_000_000.0, "unbuyable": False},
     ])
     ev_df.to_csv(ev_path, index=False)
 

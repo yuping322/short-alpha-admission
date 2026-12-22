@@ -316,7 +316,7 @@ def build_sniper_panic_pcr_breadth(
     eval_start = pd.Timestamp(start)
     trigger_dates = {d for d in trigger_dates if d >= eval_start}
     if not trigger_dates:
-        return pd.DataFrame(), prices
+        return pd.DataFrame(), pd.DataFrame()
 
     vol_scale_map = (
         _compute_vol_scale(data_provider, lookback_start, end)
@@ -326,7 +326,7 @@ def build_sniper_panic_pcr_breadth(
     # Restrict to trigger days before merging PIT ROE (fast & exact)
     trig_panel = panel.loc[base_tradable & panel["trade_date"].isin(trigger_dates)].copy()
     if trig_panel.empty:
-        return pd.DataFrame(), prices
+        return pd.DataFrame(), pd.DataFrame()
 
     trig_panel = merge_pit_roe(trig_panel, data_provider, lookback_start, end, strategy_id=STRATEGY_ID)
     if "down_limit" not in trig_panel.columns or trig_panel["down_limit"].isna().all():
@@ -359,7 +359,7 @@ def build_sniper_panic_pcr_breadth(
     )
     elig = trig_panel.loc[stock_mask].copy()
     if elig.empty:
-        return pd.DataFrame(), prices
+        return pd.DataFrame(), pd.DataFrame()
 
     td = elig["trade_date"]
     elig["score"] = (
@@ -369,7 +369,7 @@ def build_sniper_panic_pcr_breadth(
     )
     elig = elig.dropna(subset=["score"]).copy()
     if elig.empty:
-        return pd.DataFrame(), prices
+        return pd.DataFrame(), pd.DataFrame()
 
     parts: list[pd.DataFrame] = []
     for sig_date, grp in elig.groupby("trade_date", sort=True):
@@ -386,7 +386,7 @@ def build_sniper_panic_pcr_breadth(
         parts.append(chosen)
 
     if not parts:
-        return pd.DataFrame(), prices
+        return pd.DataFrame(), pd.DataFrame()
 
     out = pd.concat(parts, ignore_index=True)
     out["rank_pct"] = out.groupby("signal_date")["score"].rank(pct=True)

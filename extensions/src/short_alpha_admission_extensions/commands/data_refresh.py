@@ -2,6 +2,8 @@
 """Refresh canonical daily data required by the forward paper book."""
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -147,8 +149,9 @@ def _bulk_prefill_fina_indicator(
             try:
                 incoming = vip_fn(period=period, fields=FINA_FIELDS)
                 break
-            except Exception:
+            except Exception as exc:
                 if attempt == 2:
+                    logging.getLogger(__name__).warning("bulk fina_indicator VIP prefill failed (%s): %s", type(exc).__name__, exc)
                     return False
                 time.sleep(float(attempt + 1))
         if isinstance(incoming, pd.DataFrame) and not incoming.empty:
@@ -537,7 +540,8 @@ def _bulk_prefill_namechange(
                 end_date=end_date,
                 fields="ts_code,name,start_date,end_date,ann_date,change_reason",
             )
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning("bulk namechange prefill failed (%s): %s", type(exc).__name__, exc)
             return 0
         if isinstance(frame, pd.DataFrame) and not frame.empty:
             frames.append(frame)

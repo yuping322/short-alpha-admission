@@ -383,7 +383,7 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         ),
         "lhb_overlay": StrategySpec(
             strategy_id="lhb_overlay", version="vendor_event_v1", builder=_adapt(build_lhb_overlay, variant="multi_vote_any_two"),
-            card_path=cards / "lhb_overlay.yaml", role="Overlay", default_weight=0.10,
+            card_path=cards / "lhb_overlay.yaml", role="Overlay", default_weight=0.05,
             entry_model="next_vwap", hold_days=3,
             metadata={"source_quality": "local_contract_v1", "family": "lhb_overlay", "known_at_policy": "T_after_close_assumed_lhb", "pit_status": "assumption_pending_source_timestamp"},
             uses_market_data_provider=True,
@@ -1670,12 +1670,18 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
 
 
 def _validate_card(spec: StrategySpec, card: dict[str, object]) -> None:
+    if not card.get("schema_version"):
+        raise ValueError(f"strategy card missing schema_version for {spec.strategy_id}")
     expected = {
+        "strategy_id": spec.strategy_id,
+        "version": spec.version,
         "signal_definition.hold_days": spec.hold_days,
         "execution.entry_model": spec.entry_model,
         "admission.requested_role": spec.role,
     }
     actual = {
+        "strategy_id": card.get("strategy_id"),
+        "version": card.get("version"),
         "signal_definition.hold_days": (card.get("signal_definition") or {}).get("hold_days"),
         "execution.entry_model": (card.get("execution") or {}).get("entry_model"),
         "admission.requested_role": (card.get("admission") or {}).get("requested_role"),

@@ -241,14 +241,28 @@ def build_l3a_div_roe_trend_buf(
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    # Load industry mapping (SW-L1 preferred, fallback stock_basic.industry)
+    # Load industry mapping (PIT industry_pit preferred, fallback stock_basic.industry)
     ind_map: pd.Series | None = None
     try:
-        sb = data_provider.read("stock_basic", DataRequest.build(start=start, end=end, stock_codes=codes))
-        if sb is not None and not sb.empty and "industry" in sb.columns:
-            ind_map = sb.drop_duplicates("stock_code").set_index("stock_code")["industry"].fillna("UNKNOWN")
+        ind_pit = data_provider.read("industry_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
+        if ind_pit is not None and not ind_pit.empty:
+            _icol = "industry_l1" if "industry_l1" in ind_pit.columns else ("industry_l2" if "industry_l2" in ind_pit.columns else None)
+            if _icol is not None:
+                ind_map = (
+                    ind_pit.sort_values("trade_date")
+                    .drop_duplicates("stock_code", keep="last")
+                    .set_index("stock_code")[_icol]
+                    .fillna("UNKNOWN")
+                )
     except Exception:
         ind_map = None
+    if ind_map is None:
+        try:
+            sb = data_provider.read("stock_basic", DataRequest.build(start=start, end=end, stock_codes=codes))
+            if sb is not None and not sb.empty and "industry" in sb.columns:
+                ind_map = sb.drop_duplicates("stock_code").set_index("stock_code")["industry"].fillna("UNKNOWN")
+        except Exception:
+            ind_map = None
 
     panel = apply_pool(panel, hist)
     if panel.empty:

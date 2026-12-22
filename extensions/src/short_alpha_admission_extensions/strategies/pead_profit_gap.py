@@ -27,8 +27,8 @@ Industry restriction: among names passing both filters on trade date
 t, restrict to the 3 ``industry_l2`` (Shenwan L2, via ``industry_pit``)
 groups with the most qualifying names that day (source: "top-3
 industries by count of qualifying gap stocks"). Score: ``netprofit_yoy``
-descending. Top 5, equal weight. Rebalance every 30 calendar days from
-the run's start date (source: 30-day rebalance), hold 30 days.
+descending. Top 5, equal weight. Event signals are evaluated on every
+trading day (avoiding start-date phase dependence) with a 30-day hold.
 
 === PIT caveat (disclosed, same convention as LHB) ===
 
@@ -42,11 +42,9 @@ caveat already applied to the LHB event family in this registry.
 
 === What is NOT modeled ===
 
-The source's exact 30-day-rebalance bookkeeping (what happens to a
-name still eligible at the next rebalance) is not reproduced; this
-port re-evaluates the full universe from scratch on each 30-day
-checkpoint, consistent with how every other window strategy here
-treats rebalance dates as independent cross-sectional snapshots.
+The source's original 30-day cyclical rebalance bookkeeping is replaced
+by daily event evaluation with a 30-day holding window so earnings gaps
+are never skipped due to backtest start-date alignment.
 """
 
 from __future__ import annotations
@@ -68,17 +66,8 @@ STRATEGY_VERSION = "v1"
 
 DEFAULT_TOP_N = 5
 DEFAULT_HOLD_DAYS = 30
-REBALANCE_CYCLE_DAYS = 30
 MIN_NETPROFIT_YOY_PCT = 20.0
 TOP_INDUSTRIES = 3
-
-
-def _cyclical_rebalance_mask(trade_dates: pd.Series, start: str, cycle_days: int = REBALANCE_CYCLE_DAYS) -> pd.Series:
-    """True every `cycle_days`-th unique trade date counted from `start`."""
-    unique_dates = pd.Series(sorted(pd.to_datetime(trade_dates).unique()))
-    unique_dates = unique_dates[unique_dates >= pd.Timestamp(start)]
-    rebalance_dates = set(unique_dates.iloc[::cycle_days])
-    return pd.to_datetime(trade_dates).isin(rebalance_dates)
 
 
 def build_pead_profit_gap(

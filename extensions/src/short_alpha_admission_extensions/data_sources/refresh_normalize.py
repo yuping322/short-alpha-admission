@@ -74,6 +74,8 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         out = frame.copy()
         out["trade_date"] = pd.to_datetime(out.get("trade_date"), errors="coerce")
         out["stock_code"] = out.get("ts_code", out.get("stock_code", pd.Series("", index=out.index))).map(canonical_code)
+        if "l1_name" in out.columns:
+            out["industry_l1"] = out["l1_name"]
         out["industry_l2"] = out.get("l2_name", out.get("industry_l2", pd.Series(index=out.index))).fillna(
             out.get("l1_name", pd.Series(index=out.index))
         )

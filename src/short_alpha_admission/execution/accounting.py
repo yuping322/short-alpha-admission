@@ -94,6 +94,7 @@ def _session_bars(
     bars["_has_market_bar"] = bars["_has_market_bar"].fillna(False).astype(bool)
     bars["stock_code"] = bars.get("stock_code", pd.Series(index=bars.index, dtype=object)).ffill().bfill()
     close = pd.to_numeric(bars.get("close"), errors="coerce")
+    bars["stale_price"] = close.isna() | (~bars["_has_market_bar"])
     bars["close"] = close.ffill().fillna(float(entry_price))
     if "volume" in bars:
         bars.loc[~bars["_has_market_bar"], "volume"] = 0.0

@@ -119,6 +119,7 @@ def _calendar(provider: MarketDataProvider, start: str, end: str | None, benchma
     trade_calendar = provider.read("trade_calendar", request)
     calendar = trade_calendar[trade_calendar["is_open"].astype(int).eq(1)][["trade_date"]].drop_duplicates()
     calendar = calendar.merge(benchmark[["trade_date", "daily_return"]], on="trade_date", how="left", validate="one_to_one")
+    calendar["benchmark_missing"] = calendar["daily_return"].isna()
     calendar["daily_return"] = calendar["daily_return"].fillna(0.0)
     return calendar[["trade_date"]], calendar[["trade_date", "daily_return"]]
 
@@ -1052,7 +1053,9 @@ def run_registered(
         )
         portfolio["cash_weight"] = 1.0 - portfolio["capital_usage"]
         benchmark_map = benchmark.set_index("trade_date")["daily_return"]
-        portfolio["benchmark_return"] = portfolio.trade_date.map(benchmark_map).fillna(0.0)
+        mapped_bench = portfolio.trade_date.map(benchmark_map)
+        portfolio["benchmark_missing"] = mapped_bench.isna()
+        portfolio["benchmark_return"] = mapped_bench.fillna(0.0)
         portfolio["full_benchmark_excess"] = portfolio.net_return - portfolio.benchmark_return
         portfolio["capital_matched_excess"] = portfolio.net_return - portfolio.capital_usage * portfolio.benchmark_return
         portfolio["capital_base_cny"] = config.capital_base_cny
@@ -1389,6 +1392,7 @@ def run_registered(
             "run_status": workflow_run_status,
             "review_decision": review_decision,
             "overall_status": overall_status,
+            "input_fingerprints": [provider_snapshot["snapshot_sha256"]],
             "git": git_state(root), "errors": errors,
         }
         write_json(staging / "manifest.json", manifest)
@@ -1399,6 +1403,11 @@ def run_registered(
                                                    "review_decision": review_decision,
                                                    "overall_status": overall_status})
         manifest["artifacts"] = artifact_hashes(staging)
+        from short_alpha_admission.workflows.integration import validate_manifest
+        missing_manifest_fields = validate_manifest(manifest)
+        if missing_manifest_fields:
+            write_json(staging / "manifest_validation.json", {"status": "INCOMPLETE", "missing_fields": missing_manifest_fields})
+            manifest["artifacts"] = artifact_hashes(staging)
         write_json(staging / "manifest.json", manifest)
         publish_run(staging, final)
         return final

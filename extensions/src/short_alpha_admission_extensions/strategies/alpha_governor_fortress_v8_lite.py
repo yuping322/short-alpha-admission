@@ -252,8 +252,13 @@ def build_alpha_governor_fortress_v8_lite(
         db = db[keep_cols].drop_duplicates(["stock_code", "trade_date"], keep="last")
         px = px.merge(db, on=["stock_code", "trade_date"], how="left")
 
+    from .factor_utils import filter_tradable_pit
+    px = filter_tradable_pit(px, data_provider, start, end)
+    if px.empty:
+        return pd.DataFrame(), pd.DataFrame()
     dates = sorted(px["trade_date"].dropna().unique())
-    rebal_dates = dates[::HOLD_DAYS]
+    date_series = pd.Series(pd.to_datetime(dates))
+    rebal_dates = list(date_series.groupby(date_series.dt.to_period("M")).first().tolist())
     prev_w: dict[str, float] = {}
     rows: list[dict[str, object]] = []
 

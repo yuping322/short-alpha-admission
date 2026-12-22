@@ -93,6 +93,10 @@ def build_industry_reversal(
     selected["known_at"] = data_provider.known_at(
         ["stock_daily", "industry_pit"], selected["trade_date"]
     )
+    from .factor_utils import filter_tradable_pit
+    selected = filter_tradable_pit(selected, data_provider, start, end)
+    if selected.empty:
+        return pd.DataFrame(), pd.DataFrame()
     signals = normalise_signals(
         selected.rename(columns={"trade_date": "signal_date"}),
         "industry_reversal_v1", STRATEGY_VERSION, DEFAULT_HOLD_DAYS, "window",

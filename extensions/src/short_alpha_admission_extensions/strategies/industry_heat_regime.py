@@ -36,6 +36,8 @@ def build_industry_heat_regime(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build the fixed, tradability-first Industry Heat window candidate.
 
+    Industry heat regime helper (distinct from ``industry_heat_enhanced`` composite market gate).
+
     The beta layer keeps the established hot-industry gate.  The alpha layer
     removes locked limit-up names and ranks liquid low-turnover strength.  A
     market trend/PCR gate limits activation to an observable risk-on window.

@@ -198,7 +198,13 @@ def refresh_overnight_c2_inputs(
         merged_u = _merge_panel(us_macro_path, fresh_u)
         atomic_write_parquet(merged_u, us_macro_path)
 
-    status = "COMPLETE" if not errors and closes_map and us_map else ("DEGRADED" if (etf_closes_path.is_file() and us_macro_path.is_file()) else "FAILED")
+    all_etfs_ok = set(C2_ETF_SYMBOLS.keys()).issubset(closes_map.keys())
+    all_us_ok = {"SPY", "VIX"}.issubset(us_map.keys())
+    status = (
+        "COMPLETE"
+        if (not errors and all_etfs_ok and all_us_ok)
+        else ("DEGRADED" if (etf_closes_path.is_file() and us_macro_path.is_file()) else "FAILED")
+    )
     return {
         "status": status,
         "c2_dir": str(out_dir),
@@ -279,8 +285,8 @@ def load_index_rebalance_events_from_root(
     if "trade_date" not in out.columns and "ann_date" in out.columns:
         out["trade_date"] = out["ann_date"]
     if "adv20_cny" not in out.columns:
-        # Default to liquid passing threshold when historical CSV pre-filtered liquidity
-        out["adv20_cny"] = 100_000_000.0
+        # Fail-closed: never fabricate liquidity when adv20_cny is absent
+        out["adv20_cny"] = float("nan")
     if "is_st" not in out.columns:
         if "unbuyable" in out.columns:
             out["is_st"] = out["unbuyable"].astype(str).str.lower().isin(["true", "1"])

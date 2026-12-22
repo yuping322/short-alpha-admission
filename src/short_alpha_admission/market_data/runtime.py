@@ -24,7 +24,7 @@ def local_provider_from_config(root: Path, project_root: Path, data_config: Any)
             root=configured_data_root,
         )
     return provider_from_config(
-        getattr(config, "provider", "default"),
+        config.provider if config is not None else "default",
         root=root,
         project_root=project_root,
         config=config,

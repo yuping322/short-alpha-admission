@@ -270,3 +270,14 @@ def test_report_distinguishes_research_carry_and_rounded_orders(tmp_path: Path) 
     assert "仅观察模式" in md
     assert "买入 **1** 笔" in md and "买单占收盘净资产 **1.49%**" in md
     assert "未下单的标的包括 `sh.600563`" in md
+
+
+def test_daily_paper_candidate_workflow_contract() -> None:
+    import yaml
+
+    wf = Path(__file__).resolve().parents[1] / ".github/workflows/daily_paper_candidate.yml"
+    assert wf.is_file()
+    doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
+    on_block = doc.get("on") or doc.get(True) or {}
+    assert "schedule" in on_block and len(on_block["schedule"]) >= 1
+    assert "jobs" in doc and len(doc["jobs"]) >= 1

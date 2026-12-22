@@ -170,11 +170,15 @@ def build_small_cap_pv_gdhs_v2(
         return pd.DataFrame(), pd.DataFrame()
 
     # SW-L2 industry-neutral z-scoring on each block before 50/25/25 blend.
-    pv_n = industry_neutralize(eligible["pv_raw"], eligible["trade_date"], eligible["industry_l2"])
-    gdhs_n = industry_neutralize(eligible["gdhs_raw"], eligible["trade_date"], eligible["industry_l2"])
-    qual_n = industry_neutralize(eligible["quality_raw"], eligible["trade_date"], eligible["industry_l2"])
+    eligible = industry_neutralize(eligible, "pv_raw", "industry_l2")
+    eligible = industry_neutralize(eligible, "gdhs_raw", "industry_l2")
+    eligible = industry_neutralize(eligible, "quality_raw", "industry_l2")
 
-    eligible["score"] = 0.50 * pv_n + 0.25 * gdhs_n + 0.25 * qual_n
+    eligible["score"] = (
+        0.50 * eligible["pv_raw_neutral"]
+        + 0.25 * eligible["gdhs_raw_neutral"]
+        + 0.25 * eligible["quality_raw_neutral"]
+    )
     eligible = eligible.dropna(subset=["score"]).copy()
     if eligible.empty:
         return pd.DataFrame(), pd.DataFrame()

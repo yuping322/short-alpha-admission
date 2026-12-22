@@ -107,7 +107,11 @@ def test_wheels_contain_commands_resources_and_run_without_repository_pythonpath
     wheel_dir.mkdir()
     build_python = sys.executable
     build_env = os.environ.copy()
-    build_command = [build_python, "-m", "build", "--no-isolation", "--wheel", "--outdir", str(wheel_dir)]
+    has_build = subprocess.run([build_python, "-c", "import build"], check=False, capture_output=True).returncode == 0
+    if has_build:
+        build_command = [build_python, "-m", "build", "--no-isolation", "--wheel", "--outdir", str(wheel_dir)]
+    else:
+        build_command = [build_python, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir", str(wheel_dir), "."]
     try:
         import setuptools  # noqa: F401
     except ModuleNotFoundError:
