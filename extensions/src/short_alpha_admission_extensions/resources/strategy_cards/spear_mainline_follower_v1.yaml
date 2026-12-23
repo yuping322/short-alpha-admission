@@ -1,0 +1,75 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_mainline_follower_v1
+version: v1
+display_name: 高攻击长矛8号：主线行业龙头-跟风基本面扩散(Top10)
+status: candidate
+hypothesis:
+  economic_logic: 面向杠铃结构右端高攻击账户，在60日动量排名前20%的强势主线行业内部，剔除短期放量透支的跟风杂毛，精选趋势未破位(ret_60>0且接近120日新高>0.78)、相对行业龙头滞涨(ind_lead_60-ret_60>0)、具备真实单季营收高增(q_sales_yoy>15%)且20日换手未拥挤(<=85%分位)的补涨标的；Top-10等权、20日调仓、单行业宽松上限40%。
+  expected_edge: Batch 5 方向4全A真PIT(5,280股, 2025-2026)验证Top-10年化+45.86%、Sortino 1.79、Payoff 2.06x、2x成本+40.39%、T+2 +40.57%、50W/100W整手+45.86%/+46.25%(利用率96.5%/97.6%)、300低波相关0.164、与Spear-1相关0.361；9年多周期(2018-2026)年化+10.62%(IS +7.80% / OOS +15.75% / 22-23熊市 -0.84%)；与Spear-1 50/50组合将CAGR从+12.32%抬升至+34.11%、Sortino从0.67翻倍至1.49。
+  falsification: 若在全A真PIT+2x成本(70bp)口径下无法维持显著右尾超额，或Top-10与沪深300低波底仓日收益相关性持续>0.55，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ha_mainline_follower_revgrowth
+  selection: 全A Top-10 等权 20日调仓 宽松单行业<=40% 强势主线行业内未破位滞涨高营收扩散
+  side: long
+  hold_days: 20
+  rebalance: periodic_20d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 20
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+regime:
+  expected:
+  - bull_mainline
+  - structural_growth
+  - sector_diffusion
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  alternatives:
+  - next_vwap
+  max_participation: 0.02
+  allow_renormalize_after_reject: true
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - fina_indicator_must_align_by_ann_date
+evidence:
+  external_project: qsearch_analysis_v2_high_attack_mining
+  external_evidence_id: high_attack_spear_batch5_202612
+  experiment_family: high_attack_spear
+  final_experiment_id: spear_mainline_follower_v1
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-01-02
+  - 2023-12-29
+  validation_period:
+  - 2024-01-02
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-05
+  - 2026-12-18
+expected_defects:
+- high_attack_barbell_right_end
+risk_budget:
+  max_portfolio_weight: 0.50
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks: []

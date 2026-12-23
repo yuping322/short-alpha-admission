@@ -51,6 +51,7 @@ SPEAR4_ID = "spear_repurchase_mom_v1"
 SPEAR5_ID = "spear_unclosed_gap_v1"
 SPEAR6_ID = "spear_small_repurchase_val_rev_v1"
 SPEAR7_ID = "spear_small_earnings_catalyst_v1"
+SPEAR8_ID = "spear_mainline_follower_v1"
 STRATEGY_VERSION = "v1"
 FAMILY = "high_attack_spear"
 HOLD_DAYS = 20
@@ -259,12 +260,53 @@ def compute_spear_factor_panels(
         ).where(cat_gate & crowd_ok)
     )
 
+
+    # Spear-8 (Batch 5 Direction 4 Champion): Mainline Leader-Follower Fundamental Diffusion
+    # Top-20% 60d-momentum industries -> unbroken (ret_60 > 0 & prox_120 > 0.78) relative laggard
+    # vs 95th-percentile industry leader (ind_lead_60 - ret_60 > 0) + q_sales_yoy > 15% + low turnover crowding
+    ret_60 = close.pct_change(60)
+    turn_crowd_85 = (_cs_rank(turn_20) <= 0.85) | turn_20.isna()
+    ind_mom60_stock = pd.DataFrame(np.nan, index=dates, columns=syms, dtype=float)
+    ind_lead60_stock = pd.DataFrame(np.nan, index=dates, columns=syms, dtype=float)
+    if industry_map:
+        ind_ser8 = pd.Series({s: industry_map.get(s, "Unknown") for s in syms})
+        for ind_name, members in ind_ser8.groupby(ind_ser8).groups.items():
+            if ind_name == "Unknown":
+                continue
+            cols = list(members)
+            if len(cols) < 2:
+                continue
+            sub = ret_60[cols]
+            med = sub.median(axis=1)
+            q95 = sub.quantile(0.95, axis=1)
+            ind_mom60_stock[cols] = np.repeat(med.to_numpy()[:, None], len(cols), axis=1)
+            ind_lead60_stock[cols] = np.repeat(q95.to_numpy()[:, None], len(cols), axis=1)
+    ind_mom60_rank = _cs_rank(ind_mom60_stock)
+    laggard_gap = ind_lead60_stock - ret_60
+    spear8_gate = (
+        (ind_mom60_rank >= 0.80)
+        & (laggard_gap > 0.0)
+        & (ret_60 > 0.0)
+        & (prox_120 > 0.78)
+        & (q_sales_yoy > 15.0)
+        & turn_crowd_85
+    )
+    spear8_score = _cs_rank(
+        (
+            0.30 * _cs_rank(laggard_gap.where(spear8_gate))
+            + 0.30 * _cs_rank(q_sales_yoy.clip(-50.0, 300.0).where(spear8_gate))
+            + 0.20 * _cs_rank(prox_120.where(spear8_gate))
+            + 0.20 * _cs_rank((-turn_20).where(spear8_gate)).fillna(0.5)
+        ).where(spear8_gate)
+    )
+
     return {
         "spear1_score": spear1_score,
         "spear4_score": spear4_score,
         "spear5_score": spear5_score,
         "spear6_score": spear6_score,
         "spear7_score": spear7_score,
+        "spear8_score": spear8_score,
         "spear3_score": spear3_score,
         "amt_20": amt_20,
         "s_ps_rev": s_ps_rev,
@@ -628,6 +670,29 @@ def build_spear_small_earnings_catalyst(
     )
 
 
+
+
+def build_spear_mainline_follower(
+    root: Path,
+    start: str,
+    end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
+    provider: MarketDataProvider | None = None,
+    **kwargs,
+) -> tuple[pd.DataFrame, dict]:
+    return _build_spear_signals(
+        root,
+        strategy_id=SPEAR8_ID,
+        score_key="spear8_score",
+        alpha_tag="ha_mainline_follower_revgrowth",
+        start=start,
+        end=end,
+        provider=data_provider if data_provider is not None else provider,
+        **kwargs,
+    )
+
+
 SPECS = (
     (SPEAR1_ID, build_spear_ps_mainline_attack, FAMILY),
     (SPEAR3_ID, build_spear_dualcore_allattack, FAMILY),
@@ -635,4 +700,5 @@ SPECS = (
     (SPEAR5_ID, build_spear_unclosed_gap, FAMILY),
     (SPEAR6_ID, build_spear_small_repurchase_val_rev, FAMILY),
     (SPEAR7_ID, build_spear_small_earnings_catalyst, FAMILY),
+    (SPEAR8_ID, build_spear_mainline_follower, FAMILY),
 )

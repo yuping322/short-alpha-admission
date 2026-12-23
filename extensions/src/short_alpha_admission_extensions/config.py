@@ -276,6 +276,8 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             # - 50/50 Dual-Spear 5Y: Theo +25.4% (0 losing years, MDD -38.2%), Real 50W +22.7%, Real 100W +22.8%.
             {"strategy_id": "spear_small_repurchase_val_rev_v1", "version": "v1", "allocation": 0.50, "enabled": True, "family_id": "high_attack_spear"},
             {"strategy_id": "spear_small_earnings_catalyst_v1", "version": "v1", "allocation": 0.50, "enabled": True, "family_id": "high_attack_spear"},
+            # Shadow observer (0%): Batch 5 Direction 4 Champion (Mainline Leader-Follower Fundamental Diffusion)
+            {"strategy_id": "spear_mainline_follower_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "high_attack_spear"},
         ]
     if profile_id == "live_attack_v0201":
         return [

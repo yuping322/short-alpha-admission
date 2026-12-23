@@ -428,3 +428,67 @@ def test_live_spear_v0300_profile_contract_and_card_caps() -> None:
         assert card.max_portfolio_weight is not None and weight <= card.max_portfolio_weight
     rep_card = load_card(cards_dir / "spear_small_repurchase_val_rev_v1.yaml")
     assert any(src.get("logical_name") == "repurchase" for src in rep_card.data_sources)
+
+
+def test_batch5_spear_mainline_follower_registered_causal_and_shadow() -> None:
+    from short_alpha_admission.config.card_loader import load_card
+    from short_alpha_admission_extensions.config import ConfigCatalog
+    from short_alpha_admission_extensions.registry import build_registry
+    from short_alpha_admission_extensions.strategies.high_attack_spear import (
+        SPEAR8_ID,
+        compute_spear_factor_panels,
+    )
+
+    reg = build_registry(PROJECT_ROOT)
+    assert SPEAR8_ID in reg
+
+    card_path = (
+        PROJECT_ROOT
+        / "extensions/src/short_alpha_admission_extensions/resources/strategy_cards"
+        / f"{SPEAR8_ID}.yaml"
+    )
+    card = load_card(card_path)
+    assert card.strategy_id == SPEAR8_ID
+    assert card.max_portfolio_weight == 0.50
+
+    cfg = ConfigCatalog.run_config("live_spear_v0300", project_root=PROJECT_ROOT)
+    obs_ids = [s.strategy_id for s in cfg.allocations if float(s.allocation) == 0.0 and getattr(s, "observe_when_zero", False)]
+    assert SPEAR8_ID in obs_ids
+
+    # Strict PIT causality check on synthetic 6-industry panel
+    rng = np.random.default_rng(7)
+    dates = pd.bdate_range("2025-01-02", periods=160)
+    syms = [f"{600000 + i:06d}.SH" for i in range(30)]
+    inds = ["电子", "计算机", "电力设备", "医药生物", "机械设备", "汽车"]
+    ind_map = {s: inds[i % len(inds)] for i, s in enumerate(syms)}
+    rows = []
+    for i, s in enumerate(syms):
+        drift = 0.004 if (i % len(inds)) == 0 else 0.001
+        if i == 0:
+            drift = 0.006  # Industry 0 leader
+        px = 10.0 * np.exp(np.cumsum(rng.normal(drift, 0.015, size=len(dates))))
+        for d, p in zip(dates, px):
+            rows.append({
+                "trade_date": d.strftime("%Y-%m-%d"),
+                "stock_code": s,
+                "adj_close": float(p),
+                "adj_high": float(p * 1.02),
+                "amount_cny": 80_000_000.0,
+                "turnover_rate_f_pct": float(1.5 + (i % 5) * 0.4),
+                "q_sales_yoy": float(25.0 + (i % 7) * 5.0),
+                "circ_mv": 1e10,
+                "ps_ttm": 3.0,
+            })
+    daily = pd.DataFrame(rows)
+    base = compute_spear_factor_panels(daily, industry_map=ind_map)
+    assert "spear8_score" in base
+    cutoff = dates[130].strftime("%Y-%m-%d")
+    assert base["spear8_score"].loc[cutoff:].notna().sum().sum() > 0
+
+    pert = daily.copy()
+    pert.loc[pert["trade_date"] > cutoff, "adj_close"] *= 3.5
+    after = compute_spear_factor_panels(pert, industry_map=ind_map)
+    pd.testing.assert_frame_equal(
+        base["spear8_score"].loc[:cutoff],
+        after["spear8_score"].loc[:cutoff],
+    )
