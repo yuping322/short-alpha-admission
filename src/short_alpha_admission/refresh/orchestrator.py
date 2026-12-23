@@ -64,7 +64,7 @@ class DailyRefresh:
 
     @staticmethod
     def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:
-        atomic_write_text(path, json.dumps(payload, indent=2, default=str))
+        atomic_write_text(path, json.dumps(payload, indent=2, default=str, allow_nan=False))
 
     def run(self, trade_date: str, *, datasets: tuple[str, ...] = CORE_DATASETS, publish: bool = True) -> RefreshResult:
         date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")

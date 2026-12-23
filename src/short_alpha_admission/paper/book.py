@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from short_alpha_admission.artifacts.store import computation_source_hash, source_tree_hash, write_json
@@ -40,7 +40,7 @@ def strategy_plugin_hashes(project_root: Path, strategy_ids: list[str]) -> dict[
 
 def _canonical_sha256(value: object) -> str:
     return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     ).hexdigest()
 
 
@@ -99,7 +99,8 @@ def close_book_at_cutover(
     if not successor_book:
         raise ValueError("successor_book is required")
     try:
-        datetime.strptime(cutover_trade_date, "%Y-%m-%d")
+        if len(cutover_trade_date) != 10 or date.fromisoformat(cutover_trade_date).isoformat() != cutover_trade_date:
+            raise ValueError("cutover_trade_date must be YYYY-MM-DD")
     except ValueError as exc:
         raise ValueError("cutover_trade_date must be YYYY-MM-DD") from exc
     book = book.expanduser().resolve()

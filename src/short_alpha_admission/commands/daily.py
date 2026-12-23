@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from short_alpha_admission.infrastructure.files import canonical_json_dumps
+
 import argparse
 import json
 import os
@@ -60,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_preset=args.passport_preset,
     )
     if not passport_ok:
-        print(json.dumps(passport_payload, ensure_ascii=False))
+        print(canonical_json_dumps(passport_payload, ensure_ascii=False, sanitize_non_finite=True))
         return 2
     if args.plan:
         root = canonical_output_root(project)
@@ -93,8 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         portfolio_approval_path=Path(approval_text),
     )
     payload = json.loads(manifest.read_text(encoding="utf-8"))
-    print(json.dumps({"status": payload["status"], "manifest": str(manifest)},
-                     ensure_ascii=False, indent=2))
+    print(canonical_json_dumps({"status": payload["status"], "manifest": str(manifest)},
+                     ensure_ascii=False, indent=2, sanitize_non_finite=True))
     return daily_exit_code(manifest)
 
 

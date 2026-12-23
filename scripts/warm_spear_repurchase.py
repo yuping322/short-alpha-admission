@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from short_alpha_admission.infrastructure.files import canonical_json_dumps
+
 import json
 import os
 from pathlib import Path
@@ -49,7 +51,7 @@ def main() -> None:
     ensure_trade_calendar_bootstrapped(root / "data", trade_date=day)
     source = TushareDailySource(tushare.pro_api(os.environ["TUSHARE_TOKEN"], timeout=45))
     result = warm_window(root, day, DailyRefresh(root, source), sessions=sessions)
-    message = f"SPEAR repurchase history · {json.dumps(result)}"
+    message = f"SPEAR repurchase history · {canonical_json_dumps(result, sanitize_non_finite=True)}"
     print(message)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from short_alpha_admission.infrastructure.files import canonical_json_dumps
+
 import hashlib
-import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -49,7 +50,7 @@ def emit_plan(
     trade_date: str | None, targets: list[str], stages: list[str],
     runtime_configs: list[dict[str, Any]] | None = None,
 ) -> int:
-    print(json.dumps({
+    print(canonical_json_dumps({
         "schema_version": "command_plan/1.0",
         "command": command,
         "write_business_data": False,
@@ -59,7 +60,7 @@ def emit_plan(
         "runtime_configs": runtime_configs or [],
         "targets": targets,
         "stages": stages,
-    }, ensure_ascii=False, indent=2, sort_keys=True))
+    }, ensure_ascii=False, indent=2, sort_keys=True, sanitize_non_finite=True))
     return 0
 
 

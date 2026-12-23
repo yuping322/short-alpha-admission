@@ -191,7 +191,7 @@ def publish_existing_release(root: Path, project_root: Path, profile: RunConfig 
     health_csv = health.to_csv(index=False)
     health_sha256 = _text_sha256(health_csv)
     read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
-    read_set_sha256 = _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True))
+    read_set_sha256 = _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True, allow_nan=False))
     if final.exists():
         manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
         same_identity = (

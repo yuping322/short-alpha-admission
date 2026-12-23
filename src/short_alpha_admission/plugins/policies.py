@@ -11,7 +11,8 @@ def _catalog():
         kind="policy catalog",
         required_methods=("resolve_policy",),
     )
-    assert loaded is not None
+    if loaded is None:
+        raise RuntimeError("policy catalog could not be loaded")
     return loaded[1]
 
 

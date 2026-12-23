@@ -12,7 +12,8 @@ def _catalog():
         kind="strategy catalog",
         required_methods=("build_registry", "resolve_registry"),
     )
-    assert loaded is not None
+    if loaded is None:
+        raise RuntimeError("strategy catalog could not be loaded")
     entry, catalog = loaded
     return catalog, plugin_metadata(entry, catalog)
 

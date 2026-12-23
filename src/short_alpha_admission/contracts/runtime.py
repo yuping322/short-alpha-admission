@@ -71,7 +71,7 @@ def build_runtime_spec(
         raise ValueError(f"entry_model {entry_model} not in allowed {allowed} for {sid}")
 
     # Compute risk_budget_hash from serialized risk_budget block
-    rb_serialized = json.dumps(risk_budget, sort_keys=True, default=str)
+    rb_serialized = json.dumps(risk_budget, sort_keys=True, default=str, allow_nan=False)
     risk_budget_hash = hashlib.sha256(rb_serialized.encode()).hexdigest()
 
     card_role = getattr(card, "role", None)

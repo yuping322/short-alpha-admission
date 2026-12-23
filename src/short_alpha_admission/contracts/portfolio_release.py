@@ -56,8 +56,7 @@ def _canonical_strategy_budget_sha256(
             "cash_weight": cash_weight,
         },
         sort_keys=True,
-        separators=(",", ":"),
-    )
+        separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

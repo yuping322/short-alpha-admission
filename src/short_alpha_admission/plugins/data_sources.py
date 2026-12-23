@@ -12,7 +12,8 @@ def _catalog():
         kind="data-source catalog",
         required_methods=("provider_factory", "normalize", "validate", "publish_dataset"),
     )
-    assert loaded is not None
+    if loaded is None:
+        raise RuntimeError("data-source catalog could not be loaded")
     entry, catalog = loaded
     return catalog, plugin_metadata(entry, catalog)
 
@@ -29,8 +30,8 @@ def provider_from_config(
     if not callable(factory):
         raise TypeError("data-source catalog must expose provider_factory")
     provider = factory(provider_id, root=Path(root), project_root=Path(project_root), config=config)
-    setattr(provider, "plugin_metadata", metadata)
-    setattr(provider, "plugin_api_version", metadata["api_version"])
+    provider.plugin_metadata = metadata
+    provider.plugin_api_version = metadata["api_version"]
     return provider
 
 

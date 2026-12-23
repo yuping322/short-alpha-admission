@@ -63,6 +63,15 @@ def verify_admission_passport(
             errs.append(
                 f"preset {expected_preset!r} not in approved_presets={raw_approved}"
             )
+    elif schema == PORTFOLIO_PASSPORT_SCHEMA and expected_preset is not None:
+        raw_approved = raw.get("approved_presets")
+        if isinstance(raw_approved, list) and raw_approved:
+            if expected_preset not in raw_approved:
+                errs.append(f"preset {expected_preset!r} not in portfolio approved_presets={raw_approved}")
+        else:
+            bound = raw.get("preset") or raw.get("portfolio_id")
+            if not isinstance(bound, str) or bound != expected_preset:
+                errs.append(f"portfolio passport preset {bound!r} does not match expected_preset={expected_preset!r}")
 
     ref_now = now or datetime.now(timezone.utc)
     if ref_now.tzinfo is None:

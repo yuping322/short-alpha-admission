@@ -21,7 +21,7 @@ from short_alpha_admission.contracts.portfolio_release import (
     load_portfolio_approval,
     load_portfolio_release,
 )
-from short_alpha_admission.infrastructure.files import atomic_write_text, sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_text, read_json_dict, sha256_file
 from short_alpha_admission.infrastructure.paths import canonical_output_root
 from short_alpha_admission.plugins.configs import policy, run_config
 from short_alpha_admission.workflows.data_refresh import run_refresh
@@ -139,7 +139,7 @@ def daily_lock(path: Path):
         descriptor.truncate()
         descriptor.write(json.dumps({
             "pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat(),
-        }))
+        }, allow_nan=False))
         descriptor.flush()
         yield
     finally:
@@ -174,7 +174,8 @@ def retry(
                 if deadline is not None and remaining <= 0:
                     raise TimeoutError(f"operation exceeded retry timeout ({timeout_seconds}s)") from exc
                 time.sleep(min(app.retry.delay_seconds, remaining))
-    assert last is not None
+    if last is None:
+        raise RuntimeError("retry completed without executing operation")
     raise last
 
 
@@ -512,12 +513,13 @@ def run_daily(
             )
             if daily_exit_code(result) in {1, 2}:
                 break
-        assert result is not None
+        if result is None:
+            raise RuntimeError("run_daily executed zero dates")
         return result
 
 
 def daily_exit_code(manifest: Path) -> int:
-    status = json.loads(manifest.read_text(encoding="utf-8")).get("status", "FAILED")
+    status = read_json_dict(manifest, default={}).get("status", "FAILED")
     return EXIT_CODES.get(str(status), 1)
 
 

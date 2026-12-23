@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import time
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -21,9 +22,11 @@ DATASET = "index_rebalance_announcements_pit"
 
 
 def _fetch() -> bytes:
+    if urlparse(URL).scheme not in {"http", "https"}:
+        raise ValueError(f"Disallowed URL scheme: {URL}")
     query = {"lang": "cn", "classlist": [], "indexlist": [], "related_topics": [], "typelist": [],
              "page": {"desc": "", "key": "", "page": 1, "rows": 50}}
-    request = Request(URL, data=json.dumps(query).encode(), headers={
+    request = Request(URL, data=json.dumps(query, allow_nan=False).encode(), headers={
         "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SAA-Paper/1.0)",
     })
     for attempt in range(3):
@@ -89,5 +92,5 @@ def check_index_notices(root: Path, day: str) -> str:
         existing = receipt_for(receipts, DATASET, day)
         if existing and existing.get("status") == "PASS":
             return "RECEIPT_EXISTS"
-        atomic_write_text(ledger, json.dumps(append_receipt(receipts, DATASET, receipt), ensure_ascii=False))
+        atomic_write_text(ledger, json.dumps(append_receipt(receipts, DATASET, receipt), ensure_ascii=False, allow_nan=False))
     return "CHECKED_NO_EVENTS"

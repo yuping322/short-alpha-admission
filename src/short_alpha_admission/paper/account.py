@@ -24,11 +24,16 @@ def _allocate_fee(total_fee: float, weights: list[float]) -> list[float]:
     """Allocate order-level commission exactly across legs so sum(fees) == total_fee."""
     if not weights:
         return []
-    total_w = float(sum(weights))
-    if total_fee <= 0.0 or total_w <= 0.0:
+    if not math.isfinite(total_fee) or total_fee <= 0.0:
         return [0.0] * len(weights)
-    out = [total_fee * (float(w) / total_w) for w in weights]
-    out[-1] += total_fee - sum(out)
+    clean_w = [float(w) if (w is not None and math.isfinite(float(w)) and float(w) > 0.0) else 0.0 for w in weights]
+    total_w = float(sum(clean_w))
+    if not math.isfinite(total_w) or total_w <= 0.0:
+        return [0.0] * len(weights)
+    out = [total_fee * (w / total_w) for w in clean_w]
+    residual = total_fee - sum(out)
+    max_idx = max(range(len(clean_w)), key=lambda i: clean_w[i])
+    out[max_idx] += residual
     return out
 
 
@@ -89,12 +94,18 @@ def plan_account(
 
 def _allocate(shares: int, weights: pd.Series) -> list[int]:
     """Allocate integer shares by largest remainder, in persisted row order."""
-    if shares <= 0 or weights.empty or weights.sum() <= 0:
+    if shares <= 0 or weights.empty:
         return [0] * len(weights)
-    exact = weights.to_numpy(dtype=float) * (shares / weights.sum())
+    raw = pd.to_numeric(weights, errors="coerce").to_numpy(dtype=float)
+    clean = np.where(np.isfinite(raw) & (raw > 0.0), raw, 0.0)
+    total_w = float(clean.sum())
+    if not math.isfinite(total_w) or total_w <= 0.0:
+        return [0] * len(weights)
+    exact = clean * (shares / total_w)
     result = np.floor(exact).astype(int)
     remainder = shares - int(result.sum())
-    result[np.argsort(-(exact - result), kind="stable")[:remainder]] += 1
+    if remainder > 0:
+        result[np.argsort(-(exact - result), kind="stable")[:remainder]] += 1
     return result.tolist()
 
 
@@ -131,12 +142,17 @@ def _buy_headroom(
         shares = _allocate(internal, buyers["feasible_portfolio_weight"])
         for buyer, quantity in zip(buyers.itertuples(index=False), shares):
             sleeve_use[buyer.strategy_id] = sleeve_use.get(buyer.strategy_id, 0.0) + quantity * execution_price
-        fractions = buyers.groupby("strategy_id")["feasible_portfolio_weight"].sum()
-        fractions = fractions / fractions.sum()
-        constraints.extend(
-            (equity * sleeve_budgets.get(sid, 0.0) - sleeve_use.get(sid, 0.0)) / fraction
-            for sid, fraction in fractions.items() if fraction > 0
-        )
+        fractions = pd.to_numeric(
+            buyers.groupby("strategy_id")["feasible_portfolio_weight"].sum(),
+            errors="coerce",
+        ).fillna(0.0).clip(lower=0.0)
+        frac_total = float(fractions.sum())
+        if math.isfinite(frac_total) and frac_total > 0.0:
+            fractions = fractions / frac_total
+            constraints.extend(
+                (equity * sleeve_budgets.get(sid, 0.0) - sleeve_use.get(sid, 0.0)) / fraction
+                for sid, fraction in fractions.items() if math.isfinite(fraction) and fraction > 0.0
+            )
     return max(0.0, min(constraints))
 
 
@@ -453,7 +469,7 @@ def settle_account(
                 "requested_notional": float(order.order_notional),
                 "fill_ratio": fill / requested if requested else np.nan,
                 "slippage_bps": 2 * config.fixed_slippage_bps,
-                "strategy_allocations": json.dumps(legs, ensure_ascii=False),
+                "strategy_allocations": json.dumps(legs, ensure_ascii=False, allow_nan=False),
                 "fee_cny": order_buy_fee if buy_fill else order_sell_fee if sell_fill else 0.0,
                 "can_enter": fill > 0, "reject_reason": reason,
                 "execution_status": (
@@ -490,7 +506,8 @@ def settle_account(
     holdings["trade_date"] = today
     holdings["exit_date"] = pd.NaT
     holdings["filled_notional"] = holdings["shares"] * holdings["mark_price"]
-    holdings["weight"] = holdings["filled_notional"] / holdings["capital_base_cny"]
+    h_cap = pd.to_numeric(holdings["capital_base_cny"], errors="coerce")
+    holdings["weight"] = holdings["filled_notional"].div(h_cap.where(h_cap > 0.0)).fillna(0.0)
     holdings["scenario_id"] = config.scenario_id
 
     equity = cash + float(holdings["filled_notional"].sum())
@@ -501,12 +518,15 @@ def settle_account(
         strategy = strategy.groupby(["strategy_id", "strategy_version", "capital_base_cny"], as_index=False).sum()
         strategy["trade_date"] = today
         strategy["scenario_id"] = config.scenario_id
-        strategy["gross_return"] = strategy["gross"] / strategy["capital_base_cny"]
-        strategy["entry_cost_return"] = strategy["entry_fee"] / strategy["capital_base_cny"]
-        strategy["exit_cost_return"] = strategy["exit_fee"] / strategy["capital_base_cny"]
+        s_cap = pd.to_numeric(strategy["capital_base_cny"], errors="coerce").where(
+            pd.to_numeric(strategy["capital_base_cny"], errors="coerce") > 0.0
+        )
+        strategy["gross_return"] = strategy["gross"].div(s_cap).fillna(0.0)
+        strategy["entry_cost_return"] = strategy["entry_fee"].div(s_cap).fillna(0.0)
+        strategy["exit_cost_return"] = strategy["exit_fee"].div(s_cap).fillna(0.0)
         net_cny = strategy["gross"] - strategy["entry_fee"] - strategy["exit_fee"]
-        strategy["net_return"] = net_cny / strategy["capital_base_cny"]
-        strategy["portfolio_contribution"] = net_cny / opening_equity
+        strategy["net_return"] = net_cny.div(s_cap).fillna(0.0)
+        strategy["portfolio_contribution"] = (net_cny / opening_equity) if opening_equity > 0.0 else 0.0
         strategy["measurement_scope"] = "portfolio"
         strategy["filled_notional"] = strategy["buy"]
         strategy["exit_filled_notional"] = strategy["sell"]
@@ -515,7 +535,8 @@ def settle_account(
             raise RuntimeError("account equity and attributed net PnL did not reconcile")
     return holdings, strategy, pd.DataFrame(attribution), {
         "cash_cny": cash, "equity_cny": equity, "opening_equity_cny": opening_equity,
-        "net_return": equity / opening_equity - 1.0, "buy_notional_cny": external_buy,
+        "net_return": (equity / opening_equity - 1.0) if opening_equity > 0.0 else 0.0,
+        "buy_notional_cny": external_buy,
         "sell_notional_cny": external_sell, "fees_cny": entry_fees + exit_fees,
-        "one_way_turnover": (external_buy + external_sell) / (2 * opening_equity),
+        "one_way_turnover": ((external_buy + external_sell) / (2.0 * opening_equity)) if opening_equity > 0.0 else 0.0,
     }

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from short_alpha_admission.infrastructure.files import canonical_json_dumps
+
 import argparse
-import json
 
 from short_alpha_admission.commands._common import (
     emit_plan, project_root, resolve_app_config, resolve_runtime_paths,
@@ -42,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
             stages=["gap_detection", "source_refresh", "slow_pit_refresh", "publish", "verify"],
         )
     result = run_refresh(date=date, profile_ids=profile_ids, app=app)
-    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    print(canonical_json_dumps(result, ensure_ascii=False, indent=2, default=str, sanitize_non_finite=True))
     return 0 if result["status"] in {"COMPLETE", "SKIPPED"} else 2
 
 

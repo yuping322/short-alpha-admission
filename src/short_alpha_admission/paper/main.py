@@ -26,7 +26,7 @@ from short_alpha_admission.market_data import DataRequest, local_provider_from_c
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.infrastructure.paths import data_release_root
 from short_alpha_admission.plugins.configs import run_config as preset_run_config
-from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_parquet, sha256_file
+from short_alpha_admission.infrastructure.files import safe_float, atomic_write_csv, atomic_write_parquet, sha256_file
 from short_alpha_admission.paper import spear
 from short_alpha_admission.paper.account import plan_account, settle_account
 from short_alpha_admission.paper.book import release_manifest, require_book
@@ -88,7 +88,7 @@ def _release_read_set_mismatches(project_root: Path, identity_sha256: str, date:
     expected = payload.get("source_files", [])
     if not isinstance(expected, list):
         return ["release_read_set_invalid"]
-    serialized = json.dumps(expected, ensure_ascii=False, sort_keys=True)
+    serialized = json.dumps(expected, ensure_ascii=False, sort_keys=True, allow_nan=False)
     expected_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
     if payload.get("read_set_sha256") != expected_hash or release.get("read_set_sha256") != expected_hash:
         return ["release_read_set_hash_mismatch"]
@@ -1080,10 +1080,10 @@ def run_paper_daily(
     if state.exists():
         try:
             previous_state_payload = json.loads(state.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
             latest = _latest_committed_session(root_out)
             if latest is None:
-                raise RuntimeError("paper state is invalid and no committed session can repair it")
+                raise RuntimeError("paper state is invalid and no committed session can repair it") from exc
             _ensure_state_from_session(root_out, latest)
             previous_state_payload = json.loads(state.read_text(encoding="utf-8"))
         previous_date_text = previous_state_payload.get("last_trade_date")
@@ -1171,7 +1171,7 @@ def run_paper_daily(
         **({"account_execution": "netted_shares_v1"} if account_execution else {}),
         **({"small_cap_adapter": _small_cap_config_payload(small_cap_config)} if small_cap_config is not None else {}),
         "activation_policy_sha256": (
-            hashlib.sha256(json.dumps(activation_policy, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            hashlib.sha256(json.dumps(activation_policy, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
             if activation_policy is not None else sha256_file(activation_policy_path.resolve()) if activation_policy_path else None
         ),
         "portfolio_release_id": portfolio_release.portfolio_release_id if portfolio_release else None,
@@ -1203,7 +1203,7 @@ def run_paper_daily(
     }
     if spear_rehearsal:
         config_payload["rehearsal_sleeve_caps"] = spear.CAPS
-    config_hash = hashlib.sha256(json.dumps(config_payload, sort_keys=True).encode()).hexdigest()
+    config_hash = hashlib.sha256(json.dumps(config_payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
     computation_contract = {
         "runtime_config_sha256": book_contract.get("config_sha256", book_contract.get("profile_sha256")),
         "profile_sha256": book_contract.get("profile_sha256"),
@@ -1224,7 +1224,7 @@ def run_paper_daily(
         },
     }
     computation_contract_hash = hashlib.sha256(
-        json.dumps(computation_contract, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(computation_contract, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     ).hexdigest()
     existing_manifest = session_final / "manifest.json"
     if existing_manifest.exists():
@@ -1663,7 +1663,7 @@ def run_paper_daily(
                     & prices["stock_code"].astype(str).isin(due_codes)
                 ]
                 for bar in today_bars.itertuples(index=False):
-                    vol = float(getattr(bar, "volume", 0.0) or 0.0)
+                    vol = safe_float(getattr(bar, "volume", 0.0), 0.0)
                     cl = float(getattr(bar, "close", np.nan))
                     dl = float(getattr(bar, "down_limit", np.nan))
                     if vol <= 0.0 or (np.isfinite(cl) and np.isfinite(dl) and dl > 0.0 and cl <= dl * 1.001):
@@ -1697,8 +1697,8 @@ def run_paper_daily(
             # Suppress Day 2+ dust top-ups when a sleeve already holds unexpired positions
             # and its remaining lot-rounding cash is too small for a meaningful position.
             min_topup_cny = max(
-                float(config.portfolio_risk.min_order_notional_cny or 0.0),
-                float(config.portfolio_risk.min_position_notional_cny or 0.0) * 0.6,
+                safe_float(config.portfolio_risk.min_order_notional_cny, 0.0),
+                safe_float(config.portfolio_risk.min_position_notional_cny, 0.0) * 0.6,
             )
             if min_topup_cny > 0.0 and account_snapshot["equity_cny"] > 0.0:
                 rem_cny = available * budget.fillna(0.0) * float(account_snapshot["equity_cny"])
@@ -1754,7 +1754,8 @@ def run_paper_daily(
                     "stock_daily",
                     DataRequest.build(start=date, end=date, stock_codes=net_codes),
                 )
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning("paper ref_prices read failed (%s): %s", type(exc).__name__, exc)
                 ref_prices = None
         if (ref_prices is None or ref_prices.empty) and signal_frames:
             sig_ref = pd.concat(signal_frames, ignore_index=True)
@@ -1815,7 +1816,8 @@ def run_paper_daily(
                 )
                 if sc_adv20_bars is not None and not sc_adv20_bars.empty:
                     sc_ref_prices = sc_adv20_bars
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning("paper small_cap adv20 read failed (%s): %s", type(exc).__name__, exc)
                 sc_adv20_bars = None
         if (sc_ref_prices is None or (isinstance(sc_ref_prices, pd.DataFrame) and sc_ref_prices.empty)) and signal_frames:
             sig_ref = pd.concat(signal_frames, ignore_index=True)
@@ -1829,7 +1831,8 @@ def run_paper_daily(
         if sc_entry_ts is None:
             try:
                 sc_entry_ts = _next_trade_date(provider, pd.Timestamp(date))
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning("paper small_cap next_trade_date failed (%s): %s", type(exc).__name__, exc)
                 sc_entry_ts = None
         sc_full_targets = sc_source_targets if not sc_source_targets.empty else portfolio_targets
         if account_snapshot is not None and not open_portfolio_holdings.empty and "exit_due" in open_portfolio_holdings.columns:

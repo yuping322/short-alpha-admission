@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from functools import partial
 import json
 import os
@@ -31,7 +31,15 @@ from short_alpha_admission.config.runtime import config_sha256
 
 ETF_PNL_FILE = "standalone_strategy_daily_pnl.parquet"
 from short_alpha_admission_extensions.etf.overnight_c2_data import check_engine8_day, refresh_orthogonal_inputs
-from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_parquet, atomic_write_text
+from short_alpha_admission.infrastructure.files import (
+    atomic_write_csv,
+    atomic_write_parquet,
+    atomic_write_text,
+    canonical_json_dumps,
+    read_json_dict,
+    safe_float,
+    safe_int,
+)
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
 from short_alpha_admission.paper.book import release_manifest
 from short_alpha_admission.paper.evidence import session_artifact_issues
@@ -385,8 +393,8 @@ def ensure_index_weights_bootstrapped(
         if path.is_file():
             try:
                 chunks.append(pd.read_parquet(path))
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[warn] run_daily_paper_ci.py:396: {type(exc).__name__}: {exc}", file=sys.stderr)
         for m_end in months:
             m_start = m_end.replace(day=1)
             try:
@@ -611,7 +619,8 @@ def _load_market_snapshot(data_root: Path | None, trade_date: str) -> dict[str, 
                 "ret20": ret20,
                 "above_ma60": above_ma60,
             }
-        except Exception:
+        except Exception as exc:
+            print(f"[warn] run_daily_paper_ci.py:622: {type(exc).__name__}: {exc}", file=sys.stderr)
             continue
 
     pcr_path = data_root / "cross_asset" / "option_pcr.parquet"
@@ -631,8 +640,8 @@ def _load_market_snapshot(data_root: Path | None, trade_date: str) -> dict[str, 
                     "value": cur,
                     "pct60": pct60,
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[warn] run_daily_paper_ci.py:642: {type(exc).__name__}: {exc}", file=sys.stderr)
     return snap
 
 
@@ -647,7 +656,8 @@ def _load_book_nav_history(session_dir: Path, data_root: Path | None) -> pd.Data
             df = pd.read_parquet(p)
             if not df.empty and {"trade_date", "net_return"}.issubset(df.columns):
                 rows.append(df)
-        except Exception:
+        except Exception as exc:
+            print(f"[warn] run_daily_paper_ci.py:658: {type(exc).__name__}: {exc}", file=sys.stderr)
             continue
     if not rows:
         return pd.DataFrame()
@@ -668,8 +678,8 @@ def _load_book_nav_history(session_dir: Path, data_root: Path | None) -> pd.Data
                 bdf = pd.read_parquet(bp)
                 bdf["d"] = pd.to_datetime(bdf["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
                 bench_map = dict(zip(bdf["d"], pd.to_numeric(bdf["daily_return"], errors="coerce")))
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[warn] run_daily_paper_ci.py:679: {type(exc).__name__}: {exc}", file=sys.stderr)
     hist["bench_ret"] = hist["trade_date"].map(bench_map)
     hist["excess_day"] = hist["net_return"] - hist["bench_ret"]
     hist["bench_nav"] = (1.0 + hist["bench_ret"]).cumprod(skipna=False)
@@ -734,7 +744,8 @@ def _compute_stock_shadow_pnl(
                 df = pd.read_parquet(p)
                 if not df.empty:
                     frames.append(df)
-            except Exception:
+            except Exception as exc:
+                print(f"[warn] run_daily_paper_ci.py:745: {type(exc).__name__}: {exc}", file=sys.stderr)
                 continue
     if not frames:
         return {}
@@ -780,8 +791,8 @@ def _compute_stock_shadow_pnl(
                     on=["stock_code", "trade_date"],
                     how="left",
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[warn] run_daily_paper_ci.py:791: {type(exc).__name__}: {exc}", file=sys.stderr)
         cal_df = provider.read("trade_calendar", DataRequest.build(start=start_str, end=trade_date))
         calendar = (
             cal_df.loc[pd.to_numeric(cal_df["is_open"], errors="coerce").eq(1), ["trade_date"]]
@@ -829,8 +840,8 @@ def _compute_stock_shadow_pnl(
             )
             try:
                 atomic_write_parquet(pd.DataFrame(rows_to_save), out_path)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[warn] run_daily_paper_ci.py:840: {type(exc).__name__}: {exc}", file=sys.stderr)
         return out
     except Exception:
         return {}
@@ -1007,11 +1018,11 @@ def render_daily_report_markdown(
             if not dp.empty and "strategy_id" in dp.columns:
                 for _, row in dp.iterrows():
                     dp_map[str(row["strategy_id"])] = {
-                        "net_return": float(pd.to_numeric(row.get("net_return"), errors="coerce") or 0.0),
-                        "capital_usage": float(pd.to_numeric(row.get("capital_usage"), errors="coerce") or 0.0),
+                        "net_return": safe_float(row.get("net_return"), 0.0),
+                        "capital_usage": safe_float(row.get("capital_usage"), 0.0),
                     }
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[warn] run_daily_paper_ci.py:1021: {type(exc).__name__}: {exc}", file=sys.stderr)
 
     ss_path = session_dir / "strategy_status.csv"
     lines.append("## 1. ACTIVE 策略信号与当日收益")
@@ -1028,7 +1039,7 @@ def render_daily_report_markdown(
         for _, row in active_df.iterrows():
             sid = str(row.get("strategy_id", ""))
             st = str(row.get("status", ""))
-            sig_n = int(pd.to_numeric(row.get("current_signal_count", 0), errors="coerce") or 0)
+            sig_n = safe_int(row.get("current_signal_count", 0), 0)
             pnl_info = dp_map.get(sid)
             pos_label = "有新信号" if sig_n > 0 else "无新信号"
             if pnl_info is not None and pd.notna(pnl_info["capital_usage"]):
@@ -1058,7 +1069,7 @@ def render_daily_report_markdown(
             for _, row in shadow_df.iterrows():
                 sid = str(row.get("strategy_id", ""))
                 st = str(row.get("status", ""))
-                sig_n = int(pd.to_numeric(row.get("current_signal_count", 0), errors="coerce") or 0)
+                sig_n = safe_int(row.get("current_signal_count", 0), 0)
                 pnl_info = shadow_pnl_map.get(sid) or dp_map.get(sid)
                 day_r = pnl_info.get("net_return") if pnl_info is not None else None
                 cum_r = pnl_info.get("cum_return") if pnl_info is not None else None
@@ -1161,8 +1172,8 @@ def render_daily_report_markdown(
                 for _, r in df_sub.head(limit).iterrows():
                     code = str(r.get("stock_code", ""))
                     ind = str(r.get("industry", "-"))
-                    cw = float(pd.to_numeric(r.get("current_weight", 0.0), errors="coerce") or 0.0)
-                    tw = float(pd.to_numeric(r.get("target_weight", 0.0), errors="coerce") or 0.0)
+                    cw = safe_float(r.get("current_weight", 0.0), 0.0)
+                    tw = safe_float(r.get("target_weight", 0.0), 0.0)
                     sh = pd.to_numeric(r.get("order_shares"), errors="coerce")
                     sh_text = f"{int(sh):,}" if pd.notna(sh) else "-"
                     notional = float(r["_abs_n"])
@@ -1262,8 +1273,8 @@ def render_daily_report_markdown(
                     reasons_cnt = rejected_rows["reject_reason"].astype(str).value_counts().head(5).to_dict()
                     reasons_fmt = "、".join(f"`{k}` ×{v}" for k, v in reasons_cnt.items())
                     lines.append(f"  - 拦截原因分布：{reasons_fmt}")
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[warn] run_daily_paper_ci.py:1273: {type(exc).__name__}: {exc}", file=sys.stderr)
     lines.append("")
 
     # 6. Shadow & Data Health + Alerts
@@ -1332,8 +1343,8 @@ def render_daily_report_markdown(
                             f"{float(srow.get('notional_cny', 0.0)):,.0f} | {float(srow.get('estimated_fee_cny', 0.0)):.2f} |"
                         )
             lines.append("")
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[warn] run_daily_paper_ci.py:1343: {type(exc).__name__}: {exc}", file=sys.stderr)
 
     lines.append("## 7. 风险与异常告警")
     if alerts:
@@ -1354,7 +1365,7 @@ def _write_step_summary(markdown: str) -> None:
 
 def build_small_cap_config_from_args(args: argparse.Namespace) -> SmallCapConfig | None:
     """Build an opt-in SmallCapConfig from CLI args; returns None when disabled (default)."""
-    budget = float(getattr(args, "small_cap_budget", 0.0) or 0.0)
+    budget = safe_float(getattr(args, "small_cap_budget", 0.0), 0.0)
     if budget <= 0.0:
         return None
     max_pos = int(getattr(args, "small_cap_max_positions", 0) or 0)
@@ -1441,7 +1452,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_preset=args.passport_preset,
     )
     if not _p_ok:
-        print(json.dumps(_p_payload, ensure_ascii=False))
+        print(canonical_json_dumps(_p_payload, ensure_ascii=False, sanitize_non_finite=True))
         return 2
     if args.book == STABLE_BOOK and os.environ.get("SAA_ALLOW_STABLE_REHEARSAL_BOOK", "").strip() != "1":
         parser.error(
@@ -1456,7 +1467,7 @@ def main(argv: list[str] | None = None) -> int:
     date_explicit = bool(args.date.strip())
     trade_date = args.date.strip() or shanghai_today_iso()
     try:
-        if datetime.strptime(trade_date, "%Y-%m-%d").date().isoformat() != trade_date:
+        if date.fromisoformat(trade_date).isoformat() != trade_date:
             raise ValueError
     except ValueError:
         parser.error("--date must be in YYYY-MM-DD format")
@@ -1467,7 +1478,7 @@ def main(argv: list[str] | None = None) -> int:
         date_explicit=date_explicit,
     )
     if settle_note:
-        print(json.dumps({"stage": "settle_window", "status": "CLAMPED", "detail": settle_note}, ensure_ascii=False))
+        print(canonical_json_dumps({"stage": "settle_window", "status": "CLAMPED", "detail": settle_note}, ensure_ascii=False, sanitize_non_finite=True))
         _write_step_summary(f"收盘后结算窗口未到点，已将结算日钳制到 `{trade_date}`（{settle_note}）。")
     state_root = canonical_output_root(project).parent
     book_dir = canonical_output_root(project) / "paper" / args.book
@@ -1576,8 +1587,8 @@ def main(argv: list[str] | None = None) -> int:
                             backfill_start = required_depth_start
                         else:
                             backfill_start = str(sd_dates[-1])[:10]
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[warn] run_daily_paper_ci.py:1587: {type(exc).__name__}: {exc}", file=sys.stderr)
             if not backfill_start:
                 cold_start = True
                 backfill_start = required_depth_start
@@ -1591,7 +1602,7 @@ def main(argv: list[str] | None = None) -> int:
             refresh=True,
         )
         if ortho_status.get("c2_status") != "NOT_USED" or ortho_status.get("engine8_status") != "NOT_USED":
-            print(json.dumps({"stage": "orthogonal_inputs", **ortho_status}, ensure_ascii=False))
+            print(canonical_json_dumps({"stage": "orthogonal_inputs", **ortho_status}, ensure_ascii=False, sanitize_non_finite=True))
             if ortho_status.get("engine8_status") not in {"NOT_USED", "CHECKED_NO_EVENTS", "RECEIPT_EXISTS"}:
                 print("::warning::Engine 8 公告数据待核验，须通过当日数据凭证检查。")
             _write_step_summary(
@@ -1600,7 +1611,7 @@ def main(argv: list[str] | None = None) -> int:
         refresh_res = run_refresh(date=trade_date, profile_ids=[args.profile], app=app)
         refresh_status = str(refresh_res.get("status", "UNKNOWN"))
         print(
-            json.dumps(
+            canonical_json_dumps(
                 {
                     "stage": "data_refresh",
                     "status": refresh_status,
@@ -1610,8 +1621,7 @@ def main(argv: list[str] | None = None) -> int:
                     else None,
                 },
                 ensure_ascii=False,
-                default=str,
-            )
+                default=str, sanitize_non_finite=True)
         )
         if refresh_status not in {"COMPLETE", "DATA_READY", "SKIPPED"}:
             _write_step_summary(f"数据刷新未完成（{trade_date}）\n\n- `{refresh_status}`")
@@ -1633,7 +1643,7 @@ def main(argv: list[str] | None = None) -> int:
             gap_refresh = run_refresh(date=day, profile_ids=[args.profile], app=app)
             gap_status = str(gap_refresh.get("status", "UNKNOWN"))
             print(
-                json.dumps(
+                canonical_json_dumps(
                     {
                         "stage": "data_refresh",
                         "status": gap_status,
@@ -1641,8 +1651,7 @@ def main(argv: list[str] | None = None) -> int:
                         "recovery": True,
                     },
                     ensure_ascii=False,
-                    default=str,
-                )
+                    default=str, sanitize_non_finite=True)
             )
             return gap_status
 
@@ -1790,7 +1799,7 @@ def main(argv: list[str] | None = None) -> int:
     _write_step_summary(report_md)
 
     manifest_path = session_dir / "manifest.json"
-    if not manifest_path.is_file() or json.loads(manifest_path.read_text(encoding="utf-8")).get("status") != "COMPLETE":
+    if not manifest_path.is_file() or read_json_dict(manifest_path, default={}).get("status") != "COMPLETE":
         return 3
     # ETF defense is observational for rehearsal CI: WARN must not fail a COMPLETE paper session.
     # Surface the warning in the step summary; keep exit 0 so scheduled catch-up stays green.

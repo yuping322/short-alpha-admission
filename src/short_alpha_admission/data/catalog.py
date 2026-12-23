@@ -476,5 +476,5 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
 
 def snapshot_json(snapshots: Iterable[SourceSnapshot]) -> dict[str, object]:
     rows = [asdict(item) for item in snapshots]
-    digest = hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(rows, sort_keys=True, default=str, allow_nan=False).encode()).hexdigest()
     return {"schema_version": "data_snapshot/1.0", "snapshot_sha256": digest, "sources": rows}

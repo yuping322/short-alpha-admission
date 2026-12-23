@@ -36,7 +36,10 @@ def _job_params(job: dict) -> dict[str, str]:
 def ledger_inventory():
     for path in sorted(WORKFLOWS.glob("daily_paper*.yml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for job in doc["jobs"].values():
+        jobs = doc.get("jobs") if isinstance(doc, dict) else None
+        if not isinstance(jobs, dict):
+            continue
+        for job in jobs.values():
             env = _job_params(job)
             if env.get("LEDGER_TAG"):
                 yield path.name, env["DEFAULT_BOOK"], env["LEDGER_TAG"], env["LEDGER_ASSET"]
@@ -45,7 +48,11 @@ def ledger_inventory():
 def runtime_pins():
     paths = [*sorted(WORKFLOWS.glob("daily_paper*.yml")), WORKFLOWS / "c2_premarket_gapguard.yml"]
     for path in paths:
-        for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = doc.get("jobs") if isinstance(doc, dict) else None
+        if not isinstance(jobs, dict):
+            continue
+        for job in jobs.values():
             env = _job_params(job)
             if env.get("LEDGER_TAG") or env.get("RUNTIME_TAG"):
                 yield path.name, env["RUNTIME_TAG"], env["RUNTIME_SHA"]
@@ -85,7 +92,8 @@ def verify_runtime_tags() -> int:
 def previous_session(calendar, today: date) -> date:
     flags = {}
     for row in calendar:
-        day = datetime.strptime(str(row["cal_date"]), "%Y%m%d").date()
+        raw_d = str(row["cal_date"]).strip()
+        day = date.fromisoformat(f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}")
         flag = str(row["is_open"])
         if flag not in {"0", "1"} or flags.setdefault(day, flag) != flag:
             raise ValueError(f"Invalid SSE calendar for {day}")

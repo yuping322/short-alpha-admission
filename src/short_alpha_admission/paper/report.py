@@ -6,7 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
-from short_alpha_admission.infrastructure.files import atomic_write_text
+from short_alpha_admission.infrastructure.files import canonical_json_dumps, atomic_write_text, read_json_dict
 from typing import Any
 
 import pandas as pd
@@ -698,10 +698,7 @@ def _book_notice(
             session_manifest = session_dir / "manifest.json"
             if not session_manifest.is_file():
                 continue
-            try:
-                book_kind = json.loads(session_manifest.read_text(encoding="utf-8")).get("book_kind")
-            except (OSError, json.JSONDecodeError):
-                pass
+            book_kind = read_json_dict(session_manifest, default={}).get("book_kind")
             if book_kind:
                 break
     if strategy_count > 1 and book_kind == "REHEARSAL":
@@ -744,7 +741,7 @@ def _manifest_section(manifest: dict[str, Any], evidence_class: str) -> str:
         ("Config SHA256", manifest.get("config_sha256")),
         ("Previous Session", manifest.get("previous_session")),
         ("Accounting Schema", manifest.get("accounting_schema_version")),
-        ("Execution Contract", json.dumps(execution, ensure_ascii=False, sort_keys=True)),
+        ("Execution Contract", canonical_json_dumps(execution, ensure_ascii=False, sort_keys=True, sanitize_non_finite=True)),
         ("Regime Application", regime.get("application")),
         ("Regime Health", regime.get("health_status")),
     ]

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import subprocess
 import uuid
@@ -9,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from short_alpha_admission.infrastructure.files import atomic_write_text, sha256_file as _sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_json, sha256_file as _sha256_file
 
 def source_tree_hash(root: Path) -> str:
     """Hash the installed core package, independent of checkout layout."""
@@ -70,7 +69,7 @@ def git_state(root: Path) -> dict[str, Any]:
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
-    atomic_write_text(path, json.dumps(payload, indent=2, default=str, sort_keys=True))
+    atomic_write_json(path, payload, indent=2, default=str, sort_keys=True, sanitize_non_finite=True)
 
 
 def validate_run_id(run_id: str) -> str:

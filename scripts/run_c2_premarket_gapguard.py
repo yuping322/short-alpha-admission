@@ -14,10 +14,10 @@ Runs before A-share continuous auction (09:26 Asia/Shanghai) for orthogonal hybr
 from __future__ import annotations
 
 import argparse
-import json
 import os
+import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -37,6 +37,8 @@ def _fetch_realtime_159915_quote(trade_date: str) -> dict[str, Any] | None:
     """Fetch 09:25 auction open & prev_close for 159915.SZ via Tencent qt API (fast, no token)."""
     url = "https://qt.gtimg.cn/q=sz159915"
     try:
+        if urllib.parse.urlparse(url).scheme not in {"http", "https"}:
+            raise ValueError(f"Disallowed URL scheme: {url}")
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=10) as resp:
             raw = resp.read().decode("gbk", errors="ignore")
@@ -158,7 +160,11 @@ def main(argv: list[str] | None = None) -> int:
 
     trade_date = args.date.strip() or datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d")
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
-    if datetime.strptime(trade_date, "%Y-%m-%d").date().isoformat() != trade_date or trade_date > now.date().isoformat():
+    try:
+        parsed_date = date.fromisoformat(trade_date)
+    except ValueError:
+        parser.error("Expected a non-future trade date in YYYY-MM-DD")
+    if parsed_date.isoformat() != trade_date or trade_date > now.date().isoformat():
         parser.error("Expected a non-future trade date in YYYY-MM-DD")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         from run_daily_paper_ci import UNKNOWN_CALENDAR, check_a_share_trading_day
@@ -204,12 +210,11 @@ def main(argv: list[str] | None = None) -> int:
         print("::warning::C2 historical replay or delayed run. Review only.")
     if res["action"] in {"DATA_UNAVAILABLE", "PENDING_0925_OPEN"}:
         print("::error::C2 cannot confirm a decision with available data.")
-    print(json.dumps(res, indent=2, ensure_ascii=False))
-
-    from short_alpha_admission.infrastructure.files import atomic_write_text
+    from short_alpha_admission.infrastructure.files import atomic_write_text, canonical_json_dumps
+    print(canonical_json_dumps(res, indent=2, ensure_ascii=False, sanitize_non_finite=True))
 
     if args.output_json:
-        atomic_write_text(Path(args.output_json), json.dumps(res, indent=2, ensure_ascii=False))
+        atomic_write_text(Path(args.output_json), canonical_json_dumps(res, indent=2, ensure_ascii=False, sanitize_non_finite=True))
     if args.output_md:
         atomic_write_text(Path(args.output_md), md)
     summary_env = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()

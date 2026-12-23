@@ -52,33 +52,35 @@ def paper_deviation_attribution(
 
             # Model return: prefer explicit model_return, then backtest_pnl,
             # then entry-price ratio reconstruction.
-            model_return = row.get("model_return", np.nan)
-            paper_return = row.get("net_return", np.nan)
+            raw_model = row.get("model_return", np.nan)
+            raw_paper = row.get("net_return", np.nan)
+            model_return = float(raw_model) if pd.notna(raw_model) else np.nan
+            paper_return = float(raw_paper) if pd.notna(raw_paper) else np.nan
             if pd.isna(model_return):
                 bt_val = backtest_lookup.get((str(sid), pd.Timestamp(td).normalize()))
                 if bt_val is not None:
-                    model_return = bt_val
+                    model_return = float(bt_val)
             if pd.isna(model_return) and "model_entry_price" in row and "paper_entry_price" in row:
                 # Estimate model vs paper gap from entry prices:
                 # 1 + model_ret = (1 + paper_ret) * (paper_price / model_price)
                 model_price = row.get("model_entry_price")
                 paper_price = row.get("paper_entry_price")
-                if pd.notna(model_price) and pd.notna(paper_price) and model_price > 0:
-                    price_ratio = paper_price / model_price - 1.0
+                if pd.notna(model_price) and pd.notna(paper_price) and float(model_price) > 0:
+                    price_ratio = float(paper_price) / float(model_price) - 1.0
                     model_return = (
                         (1.0 + paper_return) * (1.0 + price_ratio) - 1.0
-                        if not np.isnan(paper_return) else np.nan
+                        if pd.notna(paper_return) else np.nan
                     )
                 else:
                     model_return = paper_return
             if pd.isna(model_return) and pd.notna(paper_return):
                 raw_slip_est = row.get("paper_slippage_pnl_impact", np.nan)
                 model_return = (
-                    float(paper_return) + float(raw_slip_est)
-                    if pd.notna(raw_slip_est) else float(paper_return)
+                    paper_return + float(raw_slip_est)
+                    if pd.notna(raw_slip_est) else paper_return
                 )
 
-            total_gap = (paper_return - model_return) if not (np.isnan(paper_return) or np.isnan(model_return)) else np.nan
+            total_gap = (paper_return - model_return) if (pd.notna(paper_return) and pd.notna(model_return)) else np.nan
             raw_slippage = row.get("paper_slippage_pnl_impact", np.nan)
             # paper_slippage_pnl_impact stores positive slippage cost magnitude;
             # its signed contribution to (paper_return - model_return) is negative.
@@ -86,17 +88,25 @@ def paper_deviation_attribution(
             fill_ratio_contrib = np.nan
             rejection_contrib = np.nan
             timing_contrib = np.nan
-            unexplained = total_gap
+            if pd.notna(total_gap):
+                slip_term = slippage_contrib if pd.notna(slippage_contrib) else 0.0
+                unexplained = total_gap - slip_term
+            else:
+                unexplained = np.nan
 
             # If fills are available, compute fill_ratio_contribution
-            if paper_fills is not None and not paper_fills.empty:
+            if (
+                paper_fills is not None
+                and not paper_fills.empty
+                and {"strategy_id", "entry_date"}.issubset(paper_fills.columns)
+            ):
+                entry_dates = pd.to_datetime(paper_fills["entry_date"], errors="coerce").dt.normalize()
                 day_fills = paper_fills[
-                    (paper_fills.get("strategy_id") == sid) &
-                    (pd.to_datetime(paper_fills.get("entry_date", pd.NaT)) == td)
+                    paper_fills["strategy_id"].eq(sid) & entry_dates.eq(pd.Timestamp(td).normalize())
                 ]
                 if not day_fills.empty and "fill_ratio" in day_fills.columns:
-                    avg_fill = day_fills["fill_ratio"].mean()
-                    fill_ratio_contrib = -(1.0 - avg_fill) * model_return if pd.notna(model_return) else np.nan
+                    avg_fill = pd.to_numeric(day_fills["fill_ratio"], errors="coerce").mean()
+                    fill_ratio_contrib = -(1.0 - float(avg_fill)) * model_return if (pd.notna(avg_fill) and pd.notna(model_return)) else np.nan
                     if pd.notna(fill_ratio_contrib) and pd.notna(total_gap):
                         slip_term = slippage_contrib if pd.notna(slippage_contrib) else 0.0
                         unexplained = total_gap - slip_term - fill_ratio_contrib

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import tempfile
 from datetime import datetime, timezone
@@ -11,7 +10,7 @@ from typing import Iterable
 
 import pandas as pd
 
-from short_alpha_admission.infrastructure.files import atomic_write_parquet
+from short_alpha_admission.infrastructure.files import canonical_json_dumps, atomic_write_parquet
 
 DEFAULT_PRODUCTION_FEEDS: tuple[str, ...] = (
     "fulla_daily",
@@ -24,7 +23,7 @@ DEFAULT_PRODUCTION_FEEDS: tuple[str, ...] = (
 
 def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, indent=2, ensure_ascii=False)
+    text = canonical_json_dumps(payload, indent=2, ensure_ascii=False, sanitize_non_finite=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

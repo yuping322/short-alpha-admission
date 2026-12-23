@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from short_alpha_admission.infrastructure.files import canonical_json_dumps
+
 import argparse
 import json
 import os
@@ -68,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_preset=args.passport_preset,
     )
     if not passport_ok:
-        print(json.dumps(passport_payload, ensure_ascii=False))
+        print(canonical_json_dumps(passport_payload, ensure_ascii=False, sanitize_non_finite=True))
         return 2
     if args.plan:
         return emit_plan(
@@ -88,12 +90,12 @@ def main(argv: list[str] | None = None) -> int:
             portfolio_release_path=release_path,
             portfolio_approval_path=approval_path,
         )
-        print(json.dumps({"status": "COMPLETE", "book": str(path), "contract": payload},
-                         ensure_ascii=False, indent=2, default=str))
+        print(canonical_json_dumps({"status": "COMPLETE", "book": str(path), "contract": payload},
+                         ensure_ascii=False, indent=2, default=str, sanitize_non_finite=True))
         return 0
     if action == "check":
         result = book_status(book)
-        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+        print(canonical_json_dumps(result, ensure_ascii=False, indent=2, default=str, sanitize_non_finite=True))
         return 0 if str(result["status"]).startswith("READY") else 2
     effective_book_kind = app.paper.book_kind.upper() if action == "replay" else "FORWARD"
     effective_history_start = None

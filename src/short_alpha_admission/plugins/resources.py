@@ -11,7 +11,8 @@ def extension_resource(*parts: str) -> Path:
         kind="resource catalog",
         required_methods=("resolve",),
     )
-    assert loaded is not None
+    if loaded is None:
+        raise RuntimeError("resource catalog could not be loaded")
     catalog = loaded[1]
     path = Path(catalog.resolve(*parts))
     if not path.exists():

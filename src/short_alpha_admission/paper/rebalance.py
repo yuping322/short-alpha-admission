@@ -1,6 +1,8 @@
 """Sparse-sleeve concentration caps and unified netted delta rebalancing for paper planning."""
 from __future__ import annotations
 
+from short_alpha_admission.infrastructure.files import safe_float, safe_int
+
 import numpy as np
 import pandas as pd
 
@@ -677,13 +679,13 @@ def settle_netted_delta_orders(
             for col in copy_from_exec:
                 if col in erow.index:
                     rec[col] = erow[col]
-            acct_req_notional = float(erow.get("requested_notional", 0.0) or 0.0)
-            acct_req_shares = float(erow.get("requested_shares", 0.0) or 0.0)
-            acct_fill_shares = float(erow.get("filled_shares", 0.0) or 0.0)
-            acct_fill_notional = float(erow.get("filled_notional", 0.0) or 0.0)
-            acct_fill_weight = float(erow.get("filled_weight", 0.0) or 0.0)
-            acct_entry_cost = float(erow.get("entry_cost", 0.0) or 0.0)
-            acct_exit_cost = float(erow.get("exit_cost", 0.0) or 0.0)
+            acct_req_notional = safe_float(erow.get("requested_notional", 0.0), 0.0)
+            acct_req_shares = safe_float(erow.get("requested_shares", 0.0), 0.0)
+            acct_fill_shares = safe_float(erow.get("filled_shares", 0.0), 0.0)
+            acct_fill_notional = safe_float(erow.get("filled_notional", 0.0), 0.0)
+            acct_fill_weight = safe_float(erow.get("filled_weight", 0.0), 0.0)
+            acct_entry_cost = safe_float(erow.get("entry_cost", 0.0), 0.0)
+            acct_exit_cost = safe_float(erow.get("exit_cost", 0.0), 0.0)
 
             sleeve_req_notional = acct_req_notional * share
             sleeve_fill_notional = acct_fill_notional * share
@@ -757,12 +759,9 @@ def _extract_held_shares(
     if isinstance(current_holdings, Mapping):
         out: dict[str, int] = {}
         for code, sh in current_holdings.items():
-            try:
-                qty = int(round(float(sh)))
-                if qty > 0:
-                    out[str(code)] = qty
-            except (TypeError, ValueError):
-                continue
+            qty = safe_int(sh, 0)
+            if qty > 0:
+                out[str(code)] = qty
         return out
     if current_holdings.empty or "stock_code" not in current_holdings.columns:
         return {}
@@ -771,18 +770,20 @@ def _extract_held_shares(
     if share_col is not None:
         hdf["_sh"] = pd.to_numeric(hdf[share_col], errors="coerce").fillna(0.0)
         grouped = hdf.groupby("stock_code", sort=True)["_sh"].sum()
-        return {str(c): int(round(v)) for c, v in grouped.items() if v > 0}
+        return {str(c): qty for c, v in grouped.items() if (qty := safe_int(v, 0)) > 0}
     w_col = next((c for c in ("portfolio_weight", "weight") if c in hdf.columns), None)
     if w_col is None:
         return {}
     hdf["_w"] = pd.to_numeric(hdf[w_col], errors="coerce").fillna(0.0).clip(lower=0.0)
     grouped = hdf.groupby("stock_code", sort=True)["_w"].sum()
-    lot = max(int(lot_size), 1)
+    lot = max(safe_int(lot_size, 1), 1)
+    cap_cny = safe_float(capital_cny, 0.0)
     out_shares: dict[str, int] = {}
     for code, w in grouped.items():
-        px = price_map.get(str(code), 0.0)
-        if w > 1e-12 and px > 0.0:
-            est = int(np.floor((float(w) * float(capital_cny) / px) / lot) * lot)
+        w_val = safe_float(w, 0.0)
+        px = safe_float(price_map.get(str(code), 0.0), 0.0)
+        if w_val > 1e-12 and px > 0.0 and cap_cny > 0.0:
+            est = int(np.floor((w_val * cap_cny / px) / lot) * lot)
             if est > 0:
                 out_shares[str(code)] = est
     return out_shares

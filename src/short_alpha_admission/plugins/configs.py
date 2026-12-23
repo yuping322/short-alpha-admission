@@ -17,7 +17,8 @@ def _catalog():
         kind="runtime-config catalog",
         required_methods=("run_config", "policy", "decision", "profile_ids"),
     )
-    assert loaded is not None
+    if loaded is None:
+        raise RuntimeError("runtime-config catalog could not be loaded")
     return loaded[1]
 
 

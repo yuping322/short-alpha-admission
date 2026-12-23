@@ -69,7 +69,7 @@ class ParameterProfile:
         return self._status
 
     def parameter_hash(self) -> str:
-        serialized = json.dumps(self._parameters, sort_keys=True, default=str)
+        serialized = json.dumps(self._parameters, sort_keys=True, default=str, allow_nan=False)
         return hashlib.sha256(serialized.encode()).hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
@@ -120,5 +120,5 @@ def build_default_profile(
 def profile_hash(profile: ParameterProfile) -> str:
     """Return hash of the profile's full dictionary."""
     return hashlib.sha256(
-        json.dumps(profile.to_dict(), sort_keys=True, default=str).encode()
+        json.dumps(profile.to_dict(), sort_keys=True, default=str, allow_nan=False).encode()
     ).hexdigest()

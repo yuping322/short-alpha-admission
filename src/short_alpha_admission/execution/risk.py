@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import logging
 
-import json
 import math
 from pathlib import Path
 from typing import Any, Sequence
 
 import pandas as pd
 
-from short_alpha_admission.infrastructure.files import atomic_write_text
+from short_alpha_admission.infrastructure.files import canonical_json_dumps, atomic_write_text
 from short_alpha_admission.market_data import DataRequest
 
 
@@ -281,7 +280,7 @@ def project_account_intents(
         axis=1,
     )
     summary["style_bucket_exposures_json"] = summary["signal_date"].map(
-        lambda dt: json.dumps(style_exposures_by_date.get(dt, {}), sort_keys=True, separators=(",", ":"))
+        lambda dt: canonical_json_dumps(style_exposures_by_date.get(dt, {}), sort_keys=True, separators=(",", ":"), sanitize_non_finite=True)
     )
     summary["total_breached"] = summary["signal_date"].isin(total_breached_dates)
     return out, summary
@@ -593,9 +592,8 @@ def write_risk_budget_violations(
             rows.append({"strategy_id": sid, "violation": v})
     atomic_write_text(
         Path(output_path),
-        json.dumps(
+        canonical_json_dumps(
             {"schema_version": "risk_budget_violations/1.0", "violations": rows},
             indent=2,
-            ensure_ascii=False,
-        ),
+            ensure_ascii=False, sanitize_non_finite=True),
     )

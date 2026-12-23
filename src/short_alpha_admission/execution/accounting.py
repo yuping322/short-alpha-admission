@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -114,7 +116,7 @@ def _bar_adjusted_return(
     reported ``pct_change`` (percentage points) when present on an active
     trading bar, and otherwise falls back to raw close-to-close return.
     """
-    if not (raw_close_cur == raw_close_cur):  # suspended / forward-filled bar
+    if math.isnan(raw_close_cur):  # suspended / forward-filled bar
         return 0.0
     if not prev_close:
         return float("nan")
@@ -151,7 +153,8 @@ def _precompute_stock_sessions(
     elif has_amt and has_vol:
         amt_col = "amount_cny" if "amount_cny" in work.columns else "amount"
         amt_s = pd.to_numeric(work[amt_col], errors="coerce")
-        vol_s = pd.to_numeric(work["volume"], errors="coerce").replace(0.0, np.nan)
+        vol_raw = pd.to_numeric(work["volume"], errors="coerce")
+        vol_s = vol_raw.where(vol_raw > 0.0)
         work["_vwap"] = (amt_s / vol_s).fillna(work["_close"])
     else:
         work["_vwap"] = work["_close"]
