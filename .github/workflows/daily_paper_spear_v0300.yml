@@ -33,7 +33,7 @@ jobs:
     with:
       slug: spear-v0300
       runtime_tag: paper-spear-v0300-r1
-      runtime_sha: 14fb2f591586d439936f994cd598f9115bec4288
+      runtime_sha: 4593a54b64df5e85e5ab3f28c14c5f6c5edd2403
       book: live_spear_v0300
       profile: live_spear_v0300
       ledger_tag: paper-state-spear-v0300
