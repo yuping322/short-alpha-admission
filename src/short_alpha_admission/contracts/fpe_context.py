@@ -6,6 +6,8 @@ from datetime import datetime
 import json
 import math
 from pathlib import Path
+
+from short_alpha_admission.infrastructure.files import atomic_write_text
 from typing import Any, Iterable, Mapping
 
 import pandas as pd
@@ -190,6 +192,6 @@ def export_strategy_runtime_context(
     if output_path is not None:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        atomic_write_text(output_path, yaml.safe_dump(payload, sort_keys=False, allow_unicode=True))
 
     return payload

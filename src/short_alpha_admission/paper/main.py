@@ -26,7 +26,7 @@ from short_alpha_admission.market_data import DataRequest, local_provider_from_c
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.infrastructure.paths import data_release_root
 from short_alpha_admission.plugins.configs import run_config as preset_run_config
-from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_parquet, sha256_file
 from short_alpha_admission.paper import spear
 from short_alpha_admission.paper.account import plan_account, settle_account
 from short_alpha_admission.paper.book import release_manifest, require_book
@@ -828,7 +828,7 @@ def _write_rollup(book: Path, *, run_id: str, strategies: list[str]) -> None:
                 if not frame.empty:
                     frames.append(frame)
         output = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-        output.to_parquet(book / target, index=False)
+        atomic_write_parquet(output, book / target)
     health_path = book / "paper_data_health.parquet"
     health = pd.read_parquet(health_path) if health_path.exists() else pd.DataFrame()
 
@@ -842,14 +842,14 @@ def _write_rollup(book: Path, *, run_id: str, strategies: list[str]) -> None:
             from .reconcile import paper_deviation_attribution
             attribution = paper_deviation_attribution(paper_pnl_agg, paper_fills=fills_agg)
             if not attribution.empty:
-                attribution.to_csv(book / "paper_vs_backtest_attribution.csv", index=False)
+                atomic_write_csv(attribution, book / "paper_vs_backtest_attribution.csv")
 
     summary = {
         "session_count": len(sessions),
         "last_trade_date": sessions[-1].name.removeprefix("trade_date=") if sessions else None,
         "blocked_rows": int(health.status.eq("BLOCK").sum()) if not health.empty and "status" in health else 0,
     }
-    pd.DataFrame([summary]).to_csv(book / "paper_rollup_summary.csv", index=False)
+    atomic_write_csv(pd.DataFrame([summary]), book / "paper_rollup_summary.csv")
     manifest = {
         "schema_version": "paper_book/1.0",
         "run_id": run_id,
@@ -1266,7 +1266,7 @@ def run_paper_daily(
     holding_frames: list[pd.DataFrame] = []
     research_signal_frames: list[pd.DataFrame] = []
     research_observation_frames: list[pd.DataFrame] = []
-    health.to_parquet(session / "data_health.parquet", index=False)
+    atomic_write_parquet(health, session / "data_health.parquet")
     blocked = set(health.loc[health.status.eq("BLOCK"), "strategy_id"].unique()) if not health.empty else set()
     card_by_strategy = {spec.strategy_id: card for spec, card in zip(specs, cards)}
     prior_incumbents, recent_stopped_pairs, recorded_shadow_dates = _prior_account_context(root_out)
@@ -1854,8 +1854,8 @@ def run_paper_daily(
             signal_date=date,
             planned_entry_date=sc_entry_ts,
         )
-        small_cap_plan["targets"].to_parquet(session / "small_cap_targets.parquet", index=False)
-        small_cap_plan["orders"].to_parquet(session / "small_cap_orders.parquet", index=False)
+        atomic_write_parquet(small_cap_plan["targets"], session / "small_cap_targets.parquet")
+        atomic_write_parquet(small_cap_plan["orders"], session / "small_cap_orders.parquet")
         write_json(
             session / "small_cap_plan.json",
             {
@@ -1867,15 +1867,17 @@ def run_paper_daily(
             },
         )
 
-    (pd.concat(signal_frames, ignore_index=True) if signal_frames else pd.DataFrame()).to_parquet(
-        session / "signals.parquet", index=False
+    atomic_write_parquet(
+        pd.concat(signal_frames, ignore_index=True) if signal_frames else pd.DataFrame(),
+        session / "signals.parquet",
     )
-    (pd.concat(order_frames, ignore_index=True) if order_frames else pd.DataFrame()).to_parquet(
-        session / "planned_orders.parquet", index=False
+    atomic_write_parquet(
+        pd.concat(order_frames, ignore_index=True) if order_frames else pd.DataFrame(),
+        session / "planned_orders.parquet",
     )
-    portfolio_targets.to_parquet(session / "portfolio_targets.parquet", index=False)
-    netted_orders.to_parquet(session / "netted_orders.parquet", index=False)
-    risk_projection.to_parquet(session / "risk_projection.parquet", index=False)
+    atomic_write_parquet(portfolio_targets, session / "portfolio_targets.parquet")
+    atomic_write_parquet(netted_orders, session / "netted_orders.parquet")
+    atomic_write_parquet(risk_projection, session / "risk_projection.parquet")
     expectations = {
         spec.strategy_id: _signal_expectation(spec, card_by_strategy[spec.strategy_id])
         for spec in specs
@@ -1895,13 +1897,15 @@ def run_paper_daily(
             "FAILED": "FAILED",
             "NOT_RUN": "SKIPPED",
         }.get(str(row.get("status")), "FAILED")
-    (pd.concat(research_signal_frames, ignore_index=True) if research_signal_frames else pd.DataFrame()).to_parquet(
-        session / "research_signals.parquet", index=False
+    atomic_write_parquet(
+        pd.concat(research_signal_frames, ignore_index=True) if research_signal_frames else pd.DataFrame(),
+        session / "research_signals.parquet",
     )
-    (pd.concat(research_observation_frames, ignore_index=True) if research_observation_frames else pd.DataFrame()).to_parquet(
-        session / "research_observations.parquet", index=False
+    atomic_write_parquet(
+        pd.concat(research_observation_frames, ignore_index=True) if research_observation_frames else pd.DataFrame(),
+        session / "research_observations.parquet",
     )
-    pd.concat(fill_frames, ignore_index=True).to_parquet(session / "fills.parquet", index=False) if fill_frames else pd.DataFrame().to_parquet(session / "fills.parquet", index=False)
+    atomic_write_parquet(pd.concat(fill_frames, ignore_index=True) if fill_frames else pd.DataFrame(), session / "fills.parquet")
     # Enhance daily PnL with dual-book fields
     if pnl_frames and fill_frames and account_snapshot is None:
         pnl_all = pd.concat(pnl_frames, ignore_index=True)
@@ -1909,7 +1913,7 @@ def run_paper_daily(
         pnl_all = enhance_daily_pnl(pnl_all, fills_all, capital_base_cny)
         pnl_frames = [pnl_all]
     pnl_session = pd.concat(pnl_frames, ignore_index=True) if pnl_frames else pd.DataFrame()
-    pnl_session.to_parquet(session / "daily_pnl.parquet", index=False)
+    atomic_write_parquet(pnl_session, session / "daily_pnl.parquet")
     if not pnl_session.empty:
         scope_mask = (
             pnl_session["measurement_scope"].eq("portfolio")
@@ -1928,8 +1932,8 @@ def run_paper_daily(
         portfolio_pnl = pd.DataFrame([{
             "trade_date": pd.Timestamp(date), "active_strategy_count": active_count, **account_snapshot,
         }])
-    portfolio_pnl.to_parquet(session / "portfolio_daily_pnl.parquet", index=False)
-    pd.concat(holding_frames, ignore_index=True).to_parquet(session / "holdings.parquet", index=False) if holding_frames else pd.DataFrame().to_parquet(session / "holdings.parquet", index=False)
+    atomic_write_parquet(portfolio_pnl, session / "portfolio_daily_pnl.parquet")
+    atomic_write_parquet(pd.concat(holding_frames, ignore_index=True) if holding_frames else pd.DataFrame(), session / "holdings.parquet")
     summary = pd.DataFrame([{
         "trade_date": date,
         "strategy_count": len(specs),
@@ -1937,8 +1941,8 @@ def run_paper_daily(
         "simulated_order_count": sum(len(frame) for frame in fill_frames),
         "fill_ratio": float(pd.concat(fill_frames, ignore_index=True)["fill_ratio"].mean()) if fill_frames else 0.0,
     }])
-    summary.to_csv(session / "deviation_summary.csv", index=False)
-    pd.DataFrame(strategy_status).to_csv(session / "strategy_status.csv", index=False)
+    atomic_write_csv(summary, session / "deviation_summary.csv")
+    atomic_write_csv(pd.DataFrame(strategy_status), session / "strategy_status.csv")
     has_runnable = any(
         row.get("run_state") in {"ACTIVE", "SHADOW"} and row.get("status") != "OBSERVATION_ONLY"
         for row in strategy_status
@@ -2002,7 +2006,7 @@ def run_paper_daily(
         fills_today = pd.concat(fill_frames, ignore_index=True) if fill_frames else pd.DataFrame()
         broken = reconcile_pending(pending_df, fills_today, date)
         if not broken.empty:
-            broken.to_csv(session / "broken_pending_orders.csv", index=False)
+            atomic_write_csv(broken, session / "broken_pending_orders.csv")
     pending_t_plus_1: list[dict[str, str]] = []
     if order_frames:
         newly_planned = pd.concat(order_frames, ignore_index=True)

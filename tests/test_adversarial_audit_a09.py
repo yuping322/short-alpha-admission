@@ -284,17 +284,3 @@ def test_daily_workflow_retry_exhaustion_and_alert_persistence(tmp_path: Path) -
 # ── A09-11: generate_fixture_csvs.py physical consistency & lockbox check ──
 
 
-def test_generate_fixture_csvs_physical_consistency_and_nonempty_lockbox(tmp_path: Path) -> None:
-    """Synthetic review fixtures must obey gross >= net, valid fill invariants, and non-empty lockbox."""
-    gen_mod = _load_module("generate_fixture_csvs_a09", "tests/generate_fixture_csvs.py")
-    boards = gen_mod._generate_all(tmp_path)
-    pb = boards["period_board"]
-    # Lockbox period (2024-07-01..2024-12-31) must have non-zero observations
-    lockbox_rows = pb[pb["period_label"] == "lockbox"]
-    assert not lockbox_rows.empty
-    assert (lockbox_rows["n_days"] > 0).all()
-    # Execution board must have valid fill rate in [0, 1] and positive non-negative drag
-    eb = boards["execution_cost_board"]
-    assert not eb.empty
-    if "avg_fill_ratio" in eb.columns:
-        assert eb["avg_fill_ratio"].dropna().between(0.0, 1.0).all()

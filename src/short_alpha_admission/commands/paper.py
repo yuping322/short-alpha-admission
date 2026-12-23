@@ -9,6 +9,7 @@ from short_alpha_admission.commands._common import (
     emit_plan, project_root, resolve_app_config, resolve_runtime_paths,
 )
 from short_alpha_admission.config import config_payload, config_sha256, resolved_trade_date
+from short_alpha_admission.config.passport_verify import enforce_admission_passport
 from short_alpha_admission.infrastructure.paths import canonical_output_root
 from short_alpha_admission.plugins.configs import policy, run_config
 from short_alpha_admission.workflows.paper import (
@@ -27,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--book", help="frozen Book ID; defaults to the unified portfolio Book")
     parser.add_argument("--portfolio-release", help="approved FPE portfolio_release.json")
     parser.add_argument("--portfolio-approval", help="approval receipt bound to the release")
+    parser.add_argument("--passport", help="strategy-evaluation strategy/portfolio passport JSON (fail-closed)")
+    parser.add_argument("--passport-preset", help="optional preset name required in strategy passport")
     parser.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
     parser.add_argument("--plan", action="store_true")
     args = parser.parse_args(argv)
@@ -56,8 +59,17 @@ def main(argv: list[str] | None = None) -> int:
         "date": args.date, "book": args.book,
         "portfolio_release": args.portfolio_release,
         "portfolio_approval": args.portfolio_approval,
+        "passport": args.passport,
+        "passport_preset": args.passport_preset,
     }.items() if value is not None}
 
+    passport_ok, passport_payload = enforce_admission_passport(
+        args.passport or os.environ.get("SAA_ADMISSION_PASSPORT"),
+        expected_preset=args.passport_preset,
+    )
+    if not passport_ok:
+        print(json.dumps(passport_payload, ensure_ascii=False))
+        return 2
     if args.plan:
         return emit_plan(
             command="paper", config=app, sources=sources, trade_date=date,

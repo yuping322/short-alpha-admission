@@ -20,7 +20,7 @@ from short_alpha_admission.config.runtime import (
 )
 from short_alpha_admission.market_data import local_provider_from_config
 from short_alpha_admission.infrastructure.paths import data_release_root
-from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_text, sha256_file
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.data.health import source_health
 from short_alpha_admission.contracts.status import (
@@ -230,9 +230,9 @@ def publish_existing_release(root: Path, project_root: Path, profile: RunConfig 
             raise FileExistsError(f"release already exists with another status: {final}")
     staging.mkdir(parents=True, exist_ok=False)
     try:
-        (staging / "source_status.csv").write_text(health_csv, encoding="utf-8")
+        atomic_write_text(staging / "source_status.csv", health_csv)
         coverage = pd.DataFrame(snapshot.get("coverage", []))
-        coverage.to_csv(staging / "coverage.csv", index=False)
+        atomic_write_csv(coverage, staging / "coverage.csv")
         # The release is a content lock, not merely a timestamp.  Paper sessions
         # record this exact manifest and can reject a changed shared cache.
         write_json(staging / "read_set_manifest.json", {

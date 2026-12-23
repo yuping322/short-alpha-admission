@@ -202,17 +202,23 @@ def _precompute_stock_sessions(
         dvals = grp["_down"].to_numpy(dtype=np.float64) if (block_exit_limit_down and has_down) else None
         uvals = grp["_up"].to_numpy(dtype=np.float64) if (block_exit_limit_down and has_up) else None
 
-        def _ok_pair(px_vals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            ol = ok_base.copy()
-            if dvals is not None:
-                bd = np.isfinite(dvals) & np.isfinite(px_vals) & (px_vals <= dvals + 0.005)
+        def _ok_pair(
+            px_vals: np.ndarray,
+            _ok_base: np.ndarray = ok_base,
+            _dvals: np.ndarray | None = dvals,
+            _uvals: np.ndarray | None = uvals,
+            _idxs: np.ndarray = idxs,
+        ) -> tuple[np.ndarray, np.ndarray]:
+            ol = _ok_base.copy()
+            if _dvals is not None:
+                bd = np.isfinite(_dvals) & np.isfinite(px_vals) & (px_vals <= _dvals + 0.005)
                 if bd.any():
-                    ol[idxs[bd]] = False
-            os_ = ok_base.copy()
-            if uvals is not None:
-                bu = np.isfinite(uvals) & np.isfinite(px_vals) & (px_vals >= uvals - 0.005)
+                    ol[_idxs[bd]] = False
+            os_ = _ok_base.copy()
+            if _uvals is not None:
+                bu = np.isfinite(_uvals) & np.isfinite(px_vals) & (px_vals >= _uvals - 0.005)
                 if bu.any():
-                    os_[idxs[bu]] = False
+                    os_[_idxs[bu]] = False
             return ol, os_
 
         ok_long, ok_short = _ok_pair(cvals)

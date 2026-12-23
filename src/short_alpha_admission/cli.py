@@ -13,7 +13,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="short-alpha-admission",
         description="Short Alpha Admission daily runtime",
-        epilog="commands: daily, admission, data-refresh, paper, review",
+        epilog="commands: daily, data-refresh, paper",
     )
     parser.add_argument(
         "--version", action="version", version=f"short-alpha-admission {__version__}",

@@ -1,0 +1,218 @@
+name: Reusable Daily Paper Simulation
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: 'Short workflow slug for cache keys and artifact names'
+        required: true
+        type: string
+      runtime_tag:
+        description: 'Pinned git tag for stable runtime checkout'
+        required: true
+        type: string
+      runtime_sha:
+        description: 'Expected 40-char commit SHA for runtime_tag'
+        required: true
+        type: string
+      book:
+        description: 'Paper book directory name'
+        required: true
+        type: string
+      profile:
+        description: 'Strategy profile id'
+        required: true
+        type: string
+      ledger_tag:
+        description: 'GitHub release tag holding the paper ledger tarball'
+        required: true
+        type: string
+      ledger_asset:
+        description: 'Release asset filename for the paper ledger tarball'
+        required: true
+        type: string
+      data_restore_keys:
+        description: 'Newline-separated cache restore keys for market data'
+        required: true
+        type: string
+      warm_repurchase:
+        description: 'Whether to warm 120-session repurchase history before running'
+        required: false
+        type: boolean
+        default: false
+      warm_only:
+        description: 'Refresh repurchase cache only without settling or publishing'
+        required: false
+        type: boolean
+        default: false
+      initialize:
+        description: 'First run only, initialize the isolated ledger'
+        required: false
+        type: boolean
+        default: false
+      trade_date:
+        description: 'Optional historical open date (YYYY-MM-DD)'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      TUSHARE_TOKEN:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      RUNTIME_TAG: ${{ inputs.runtime_tag }}
+      RUNTIME_SHA: ${{ inputs.runtime_sha }}
+      DEFAULT_BOOK: ${{ inputs.book }}
+      BOOK: ${{ inputs.book }}
+      PROFILE: ${{ inputs.profile }}
+      LEDGER_TAG: ${{ inputs.ledger_tag }}
+      LEDGER_ASSET: ${{ inputs.ledger_asset }}
+      SAA_PROJECT_ROOT: ${{ github.workspace }}
+    steps:
+      - name: Checkout stable runtime
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.RUNTIME_TAG }}
+
+      - name: Verify stable runtime
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [[ "$actual" != "$RUNTIME_SHA" ]]; then
+            echo "::error::$RUNTIME_TAG resolved to $actual, expected $RUNTIME_SHA"
+            exit 1
+          fi
+          echo "Verified $RUNTIME_TAG at $actual"
+          echo "Stable runtime · $RUNTIME_TAG · $actual" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore the isolated ledger
+        id: ledger
+        uses: actions/cache/restore@v5
+        with:
+          path: var/short_alpha_review/paper/${{ inputs.book }}
+          key: saa-paper-state-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: saa-paper-state-${{ inputs.slug }}-
+
+      - name: Verify ledger or explicitly initialize once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INITIALIZE: ${{ inputs.initialize }}
+        run: |
+          if [[ "$INITIALIZE" == true ]]; then
+            tag=$(git ls-remote --tags origin "refs/tags/$LEDGER_TAG")
+            if [[ -n "$tag" || -e "var/short_alpha_review/paper/$BOOK" ]]; then
+              echo "::error::The $BOOK ledger already exists. Rerun without initialize."
+              exit 1
+            fi
+          else
+            bash .github/scripts/paper_ledger.sh restore
+          fi
+
+      - name: Check provisional after-close date
+        id: probe
+        env:
+          REQUESTED: ${{ inputs.trade_date }}
+        run: |
+          export TZ=Asia/Shanghai
+          latest=$(date +%F)
+          if [ "$(date +%H)" -lt 20 ]; then latest=$(date -d yesterday +%F); fi
+          if [[ -n "$REQUESTED" ]]; then
+            [[ "$REQUESTED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$REQUESTED" < "$(date -d "$latest +1 day" +%F)" ]]
+            [[ "$(date -d "$REQUESTED" +%F)" == "$REQUESTED" ]]
+          else
+            while [ "$(date -d "$latest" +%u)" -gt 5 ]; do latest=$(date -d "$latest -1 day" +%F); done
+          fi
+          echo "date=${REQUESTED:-$latest}" >> "$GITHUB_OUTPUT"
+          bash .github/scripts/paper_ledger.sh check "${REQUESTED:-$latest}"
+
+      - uses: actions/setup-python@v6
+        if: inputs.warm_only == true || steps.probe.outputs.skip != 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Install public paper dependencies
+        if: inputs.warm_only == true || steps.probe.outputs.skip != 'true'
+        run: |
+          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
+          python -m pip install --no-deps -e . -e ./extensions
+
+      - name: Restore market data cache
+        if: inputs.warm_only == true || steps.probe.outputs.skip != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: data
+          key: saa-data-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ inputs.data_restore_keys }}
+
+      - name: Resolve the SSE settlement date and verify publication
+        id: settle
+        if: inputs.warm_only == true || steps.probe.outputs.skip != 'true'
+        env:
+          REQUESTED: ${{ steps.probe.outputs.date }}
+          EXPLICIT: ${{ inputs.trade_date != '' }}
+        run: |
+          extra=()
+          if [[ "$EXPLICIT" == true ]]; then extra+=(--explicit); fi
+          python .github/scripts/resolve_paper_settle_date.py --requested "$REQUESTED" "${extra[@]}"
+          day=$(sed -n 's/^date=//p' "$GITHUB_OUTPUT")
+          bash .github/scripts/paper_ledger.sh check "$day"
+
+      - name: Verify or restore the repurchase history
+        id: history
+        if: inputs.warm_repurchase == true && (inputs.warm_only == true || steps.settle.outputs.skip == 'false')
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          DAY: ${{ steps.settle.outputs.date }}
+        run: python scripts/warm_spear_repurchase.py "$DAY" 120
+
+      - name: Refresh data and settle the paper rehearsal
+        id: paper
+        if: inputs.warm_only != true && steps.settle.outputs.skip == 'false'
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          DAY: ${{ steps.settle.outputs.date }}
+        run: |
+          # Record the code that actually ran in the session manifest.
+          GITHUB_SHA="$(git rev-parse HEAD)" python scripts/run_daily_paper_ci.py --profile "$PROFILE" --book "$BOOK" --date "$DAY" --skip-etf
+          if [[ -s "var/short_alpha_review/paper/$BOOK/holidays/$DAY.done" ]]; then
+            echo "holiday=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save resumable market data separately
+        if: always() && (steps.paper.outcome == 'success' || steps.paper.outcome == 'failure' || steps.history.outcome == 'success' || steps.history.outcome == 'failure') && steps.paper.outputs.holiday != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: data
+          key: saa-data-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload daily report and session evidence
+        if: steps.paper.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: daily-paper-${{ inputs.slug }}-report-${{ steps.settle.outputs.date }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            var/daily_reports/
+            var/short_alpha_review/paper/${{ inputs.book }}/state.json
+            var/short_alpha_review/paper/${{ inputs.book }}/sessions/trade_date=${{ steps.settle.outputs.date }}/
+
+      - name: Back up published rehearsal to GitHub Release
+        if: steps.paper.outcome == 'success' && steps.paper.outputs.holiday != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/paper_ledger.sh backup "${{ steps.settle.outputs.date }}"
+
+      - name: Save published ledger cache
+        if: steps.paper.outcome == 'success' && steps.paper.outputs.holiday != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: var/short_alpha_review/paper/${{ inputs.book }}
+          key: saa-paper-state-${{ inputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}

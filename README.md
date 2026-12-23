@@ -27,17 +27,11 @@ export SAA_STATE_ROOT="$PWD/var"
 安装后只使用 `short-alpha-admission`：
 
 ```bash
-# 构建 admission/review 证据 run
-.venv/bin/short-alpha-admission admission --help
-
 # 执行统一组合盘的完整日流程
 .venv/bin/short-alpha-admission daily --help
 
 # 初始化或追加 paper book
 .venv/bin/short-alpha-admission paper --help
-
-# 构建或服务人类 review packet
-.venv/bin/short-alpha-admission review --help
 
 # 刷新并验证日常数据
 .venv/bin/short-alpha-admission data-refresh --help
@@ -150,17 +144,9 @@ var/short_alpha_review/
 
 生产环境应通过 `SAA_STATE_ROOT` 指向独立存储。不得提交本地数据、运行状态、凭证、缓存或构建产物。
 
-## Review Packet
+## 策略准入边界
 
-```bash
-.venv/bin/short-alpha-admission review --run-id <run_id> \
-  --set review.action=packet
-
-# 默认生成统一组合盘的每日只读 review；--open 可在本机打开结果
-.venv/bin/short-alpha-admission review --book unified_portfolio_v1 --open
-```
-
-报告不会修改源 run。缺少关键 artifact 时必须明确显示数据阻断或无结论。
+离线回测审计、多档位准入与组合净额优化统一由 `strategy-evaluation` 负责；SAA 作为 L4 线上模拟盘与实盘前准备验证运行时，仅提供 `daily`、`paper`、`data-refresh` 三个线上命令，并支持通过 `--passport` / `SAA_ADMISSION_PASSPORT` 进行 fail-closed 护照校验。
 
 ## 文档入口
 
@@ -185,7 +171,6 @@ var/short_alpha_review/
 .venv/bin/python -m pytest -q
 .venv/bin/python -m build --wheel .
 .venv/bin/python -m build --wheel extensions
-python dependency/verify_analysis_v2.py --hash-only
 ```
 
 开发和提交规则见 [AGENTS.md](AGENTS.md)。

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import hashlib
 import json
@@ -67,7 +68,7 @@ def check_freshness(
     from short_alpha_admission.market_data.contracts import DataRequest
 
     rules = rules or FRESHNESS_RULES
-    ref_date = pd.Timestamp(trade_date) if trade_date else pd.Timestamp.now()
+    ref_date = pd.Timestamp(trade_date) if trade_date else pd.Timestamp(datetime.now(ZoneInfo("Asia/Shanghai")).date())
     rows = []
 
     for source_name, rule in rules.items():
@@ -306,7 +307,6 @@ def verify_publish_time_assumption(
         status (str): one of "verified", "assumed_unverified", "no_fetch_data".
         detail (str): Human-readable explanation.
     """
-    from zoneinfo import ZoneInfo
 
     result = {
         "verified": False,

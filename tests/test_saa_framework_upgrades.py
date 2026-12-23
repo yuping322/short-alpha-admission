@@ -26,11 +26,6 @@ from short_alpha_admission.paper.monitoring import (
     PoisonGuard,
     SlippageMonitor,
 )
-from short_alpha_admission.review.decision import decision_table
-from short_alpha_admission.review.execution_quality import (
-    evaluate_capital_tier_execution,
-    summarize_capital_tier_gate,
-)
 from short_alpha_admission_extensions.config import plugin as config_plugin
 from short_alpha_admission_extensions.profile_registry import (
     register_profile,
@@ -38,53 +33,6 @@ from short_alpha_admission_extensions.profile_registry import (
 )
 
 
-def test_p0_capital_tier_execution_gate_and_decision_downgrade() -> None:
-    exec_100w = pd.DataFrame(
-        [
-            {"strategy_id": "good_s", "fill_ratio": 0.95, "requested_notional": 100_000.0, "filled_notional": 95_000.0, "reject_reason": ""},
-            {"strategy_id": "good_s", "fill_ratio": 0.90, "requested_notional": 100_000.0, "filled_notional": 90_000.0, "reject_reason": ""},
-            {"strategy_id": "bad_lot_s", "fill_ratio": 0.0, "requested_notional": 5_000.0, "filled_notional": 0.0, "reject_reason": "LOT_TOO_SMALL"},
-            {"strategy_id": "bad_lot_s", "fill_ratio": 0.0, "requested_notional": 5_000.0, "filled_notional": 0.0, "reject_reason": "LOT_TOO_SMALL"},
-        ]
-    )
-    daily_100w = pd.DataFrame(
-        [
-            {"strategy_id": "good_s", "capital_usage": 0.72},
-            {"strategy_id": "bad_lot_s", "capital_usage": 0.03},
-        ]
-    )
-    tier_board = evaluate_capital_tier_execution({"100w": (exec_100w, daily_100w)})
-    gate = summarize_capital_tier_gate(tier_board, required_tiers=("100w",))
-
-    good_row = gate[gate["strategy_id"] == "good_s"].iloc[0]
-    bad_row = gate[gate["strategy_id"] == "bad_lot_s"].iloc[0]
-    assert bool(good_row["capital_tier_passed"]) is True
-    assert bool(bad_row["capital_tier_passed"]) is False
-    assert "lot_too_small_rate_exceeded" in str(bad_row["reason"])
-    assert "capital_usage_below_floor" in str(bad_row["reason"])
-
-    # Verify decision_table honors capital_tier_board without breaking existing callers
-    strategy_board = pd.DataFrame(
-        [
-            {"strategy_id": "bad_lot_s", "strategy_version": "v1", "scenario_id": "base", "sharpe": 1.2, "max_drawdown": -0.05},
-        ]
-    )
-    period_board = pd.DataFrame(
-        [
-            {"strategy_id": "bad_lot_s", "strategy_version": "v1", "scenario_id": "base", "period_label": "oos", "n_days": 120, "mean": 0.001, "sharpe": 1.2, "max_drawdown": -0.05, "active_days": 80},
-        ]
-    )
-    engineering = pd.DataFrame(
-        [{"strategy_id": "bad_lot_s", "strategy_version": "v1", "engineering_status": "PASS", "data_status": "PASS", "trial_census_status": "PASS"}]
-    )
-    dec = decision_table(
-        strategy_board,
-        period_board,
-        engineering,
-        "base",
-        capital_tier_board=gate,
-    )
-    assert "capital_tier_execution_failed" in str(dec.iloc[0]["decision_reason"])
 
 
 def test_p0_dropin_profile_registry_decouples_config_py(tmp_path: Path) -> None:

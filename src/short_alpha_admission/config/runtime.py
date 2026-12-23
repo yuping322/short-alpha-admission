@@ -394,6 +394,8 @@ def load_config(path: Path, *, project_root: Path, run_id: str | None = None,
     project_root = Path(project_root).expanduser().resolve()
     path = resolve_project_path(project_root, path)
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"runtime config must be a YAML mapping: {path}")
     return config_from_mapping(
         raw,
         project_root=project_root,

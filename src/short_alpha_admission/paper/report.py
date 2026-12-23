@@ -3,7 +3,10 @@ from __future__ import annotations
 import html
 import json
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
+
+from short_alpha_admission.infrastructure.files import atomic_write_text
 from typing import Any
 
 import pandas as pd
@@ -239,7 +242,7 @@ tbody tr:hover {{ background: #f7fbfb; }}
 </style>
 </head>
 <body>
-<div class="topbar"><div class="brand">SHORT ALPHA <span>PAPER</span></div><div class="meta"><span>{_esc(run_id)}</span>{'<span>Date: '+_esc(trade_date)+'</span>' if trade_date else ''}<span>Generated {datetime.now().strftime("%Y-%m-%d %H:%M")}</span></div></div>
+<div class="topbar"><div class="brand">SHORT ALPHA <span>PAPER</span></div><div class="meta"><span>{_esc(run_id)}</span>{'<span>Date: '+_esc(trade_date)+'</span>' if trade_date else ''}<span>Generated {datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M CST")}</span></div></div>
 <div class="page">
 <div class="page-heading"><div><div style="color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;">Paper Report</div><h1>{_esc(title)}</h1></div><div class="stamp">auto-generated</div></div>
 <div class="strat-nav">{strat_links}</div>
@@ -986,7 +989,7 @@ def generate_paper_session_report(session_dir: Path, run_id: str = "paper") -> P
                    if len(session_dir.parents) > 3 and session_dir.parents[3].name == "candidate-state" else None),
     )
     out = session_dir / "paper_report.html"
-    out.write_text(html_content, encoding="utf-8")
+    atomic_write_text(out, html_content)
     return out
 
 
@@ -1149,5 +1152,5 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
         sections=sections,
     )
     out = book_dir / "paper_report.html"
-    out.write_text(html_content, encoding="utf-8")
+    atomic_write_text(out, html_content)
     return out

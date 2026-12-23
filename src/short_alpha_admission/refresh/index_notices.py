@@ -64,7 +64,7 @@ def check_index_notices(root: Path, day: str) -> str:
     """Never attest an event file using the absence of an announcement."""
     ledger = root / "source_publish_times.json"
     with receipt_file_lock(ledger):
-        receipts = json.loads(ledger.read_text()) if ledger.exists() else {}
+        receipts = json.loads(ledger.read_text(encoding="utf-8")) if ledger.exists() else {}
         existing = receipt_for(receipts, DATASET, day)
     if existing and existing.get("status") == "PASS":
         return "RECEIPT_EXISTS"
@@ -85,7 +85,7 @@ def check_index_notices(root: Path, day: str) -> str:
         "artifact_sha256": digest, "published_artifacts": [str(evidence.relative_to(root))],
     }
     with receipt_file_lock(ledger):
-        receipts = json.loads(ledger.read_text()) if ledger.exists() else {}
+        receipts = json.loads(ledger.read_text(encoding="utf-8")) if ledger.exists() else {}
         existing = receipt_for(receipts, DATASET, day)
         if existing and existing.get("status") == "PASS":
             return "RECEIPT_EXISTS"

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from short_alpha_admission.infrastructure.files import sha256_file
-
-from short_alpha_admission.infrastructure.files import atomic_write_text
+from short_alpha_admission.infrastructure.files import (
+    atomic_write_csv, atomic_write_parquet, atomic_write_text, sha256_file,
+)
 from .publish import commit_staged_publications
 from .sources import DailySource, fetched_at_utc
 from .receipts import append_receipt, receipt_file_lock
@@ -133,7 +133,7 @@ class DailyRefresh:
                     ).values.tobytes()
                     import hashlib
                     normalized["source_payload_sha256"] = hashlib.sha256(fingerprint).hexdigest()
-                normalized.to_parquet(stage / f"{dataset_id}.parquet", index=False)
+                atomic_write_parquet(normalized, stage / f"{dataset_id}.parquet")
                 check = self.catalog.validate(dataset_id, normalized, date)
                 # A confirmed empty event response is authoritative too.  Keep
                 # its canonical zero-row schema so publication can replace an
@@ -217,9 +217,9 @@ class DailyRefresh:
                 self._write_json_atomic(receipt_path, existing_receipts)
         status = "DATA_READY" if ready else "DATA_BLOCKED"
         board["published"] = board["dataset_id"].isin(published) if ready and publish else False
-        board.to_csv(out / "source_status.csv", index=False)
+        atomic_write_csv(board, out / "source_status.csv")
         coverage = board[["dataset_id", "row_count", "symbol_count", "status", "reason"]]
-        coverage.to_csv(out / "coverage.csv", index=False)
+        atomic_write_csv(coverage, out / "coverage.csv")
         manifest = {
             "schema_version": "daily_refresh/1.1", "trade_date": date, "status": status,
             "source_id": self.source.source_id, "created_at": datetime.now(timezone.utc).isoformat(),

@@ -15,12 +15,30 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
+def _job_params(job: dict) -> dict[str, str]:
+    env = job.get("env") or {}
+    if env:
+        return env
+    params = job.get("with") or {}
+    if not params:
+        return {}
+    return {
+        "DEFAULT_BOOK": params.get("book", ""),
+        "BOOK": params.get("book", ""),
+        "PROFILE": params.get("profile", ""),
+        "LEDGER_TAG": params.get("ledger_tag", ""),
+        "LEDGER_ASSET": params.get("ledger_asset", ""),
+        "RUNTIME_TAG": params.get("runtime_tag", ""),
+        "RUNTIME_SHA": params.get("runtime_sha", ""),
+    }
+
+
 def ledger_inventory():
     for path in sorted(WORKFLOWS.glob("daily_paper*.yml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         for job in doc["jobs"].values():
-            env = job.get("env", {})
-            if "LEDGER_TAG" in env:
+            env = _job_params(job)
+            if env.get("LEDGER_TAG"):
                 yield path.name, env["DEFAULT_BOOK"], env["LEDGER_TAG"], env["LEDGER_ASSET"]
 
 
@@ -28,8 +46,8 @@ def runtime_pins():
     paths = [*sorted(WORKFLOWS.glob("daily_paper*.yml")), WORKFLOWS / "c2_premarket_gapguard.yml"]
     for path in paths:
         for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
-            env = job.get("env", {})
-            if "LEDGER_TAG" in env or "RUNTIME_TAG" in env:
+            env = _job_params(job)
+            if env.get("LEDGER_TAG") or env.get("RUNTIME_TAG"):
                 yield path.name, env["RUNTIME_TAG"], env["RUNTIME_SHA"]
 
 
@@ -124,7 +142,8 @@ def main():
     summary = "\n".join(lines) + "\n"
     print(summary)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary, encoding="utf-8")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+            fh.write(summary)
     return int(failed or len(lines) == 4)
 
 

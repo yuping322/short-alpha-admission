@@ -9,6 +9,7 @@ from short_alpha_admission.commands._common import (
     emit_plan, project_root, resolve_app_config, resolve_runtime_paths,
 )
 from short_alpha_admission.config import config_payload, config_sha256, resolved_trade_date
+from short_alpha_admission.config.passport_verify import enforce_admission_passport
 from short_alpha_admission.infrastructure.paths import canonical_output_root
 from short_alpha_admission.plugins.configs import run_config
 from short_alpha_admission.workflows.daily import daily_exit_code, run_daily
@@ -26,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
         help="approval JSON, or a root containing trade_date=YYYY-MM-DD partitions",
     )
     parser.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
+    parser.add_argument("--passport", help="strategy-evaluation strategy/portfolio passport JSON (fail-closed)")
+    parser.add_argument("--passport-preset", help="optional preset name required in strategy passport")
     parser.add_argument("--plan", action="store_true")
     args = parser.parse_args(argv)
 
@@ -49,7 +52,16 @@ def main(argv: list[str] | None = None) -> int:
         "date": args.date,
         "portfolio_release": args.portfolio_release,
         "portfolio_approval": args.portfolio_approval,
+        "passport": args.passport,
+        "passport_preset": args.passport_preset,
     }.items() if value is not None}
+    passport_ok, passport_payload = enforce_admission_passport(
+        args.passport or os.environ.get("SAA_ADMISSION_PASSPORT"),
+        expected_preset=args.passport_preset,
+    )
+    if not passport_ok:
+        print(json.dumps(passport_payload, ensure_ascii=False))
+        return 2
     if args.plan:
         root = canonical_output_root(project)
         return emit_plan(

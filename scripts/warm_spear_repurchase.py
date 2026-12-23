@@ -19,7 +19,7 @@ def warm_window(root: Path, day: str, refresher: DailyRefresh, sessions: int = 6
     if len(dates) != sessions or dates[-1] != day:
         raise ValueError(f"Need {sessions} completed SSE sessions through {day}")
     receipts = data / "source_publish_times.json"
-    ledger = json.loads(receipts.read_text()) if receipts.is_file() else {}
+    ledger = json.loads(receipts.read_text(encoding="utf-8")) if receipts.is_file() else {}
     fetched = 0
     rows = 0
     for session in dates:
@@ -30,7 +30,7 @@ def warm_window(root: Path, day: str, refresher: DailyRefresh, sessions: int = 6
             # A sparse feed can be blocked even when the overall refresh is ready.
             if result.source_status["status"].tolist() not in (["PASS"], ["WARN"]):
                 raise RuntimeError(f"Repurchase source failed on {session}")
-            ledger = json.loads(receipts.read_text())
+            ledger = json.loads(receipts.read_text(encoding="utf-8"))
             receipt = receipt_for(ledger, "repurchase", session) or {}
             if not overlay.is_file() or receipt.get("status") not in {"PASS", "WARN"}:
                 raise RuntimeError(f"Missing repurchase publication on {session}")
@@ -52,7 +52,7 @@ def main() -> None:
     message = f"SPEAR repurchase history · {json.dumps(result)}"
     print(message)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as out:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
             print(message, file=out)
 
 

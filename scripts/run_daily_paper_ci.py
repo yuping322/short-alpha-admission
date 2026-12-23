@@ -31,7 +31,7 @@ from short_alpha_admission.config.runtime import config_sha256
 
 ETF_PNL_FILE = "standalone_strategy_daily_pnl.parquet"
 from short_alpha_admission_extensions.etf.overnight_c2_data import check_engine8_day, refresh_orthogonal_inputs
-from short_alpha_admission.infrastructure.files import atomic_write_parquet
+from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_parquet, atomic_write_text
 from short_alpha_admission.infrastructure.paths import canonical_output_root, data_release_root
 from short_alpha_admission.paper.book import release_manifest
 from short_alpha_admission.paper.evidence import session_artifact_issues
@@ -1422,6 +1422,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", default=DEFAULT_PROFILE, help="SAA profile preset ID")
     parser.add_argument("--book", default=DEFAULT_REHEARSAL_BOOK, help="Paper book ID")
     parser.add_argument("--skip-refresh", action="store_true", help="Skip Tushare incremental refresh")
+    parser.add_argument("--passport", help="Optional strategy-evaluation passport JSON (fail-closed)")
+    parser.add_argument("--passport-preset", help="Optional preset name required in strategy passport")
     parser.add_argument("--skip-etf", action="store_true", help="Skip ETF defense refresh")
     parser.add_argument("--portfolio-release", default="", help="Optional approved FPE portfolio_release.json")
     parser.add_argument("--portfolio-approval", default="", help="Optional FPE portfolio_approval.json")
@@ -1433,6 +1435,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--small-cap-min-commission", type=float, default=0.0, help="Min commission per order in CNY (default 0.0 for fee-exempt accounts; set 5.0 otherwise)")
     parser.add_argument("--small-cap-cash-sweep", default="511880.SH", help="Idle cash sweep ETF symbol (default 511880.SH; pass 'none' to disable)")
     args = parser.parse_args(argv)
+    from short_alpha_admission.config.passport_verify import enforce_admission_passport
+    _p_ok, _p_payload = enforce_admission_passport(
+        args.passport or os.environ.get("SAA_ADMISSION_PASSPORT"),
+        expected_preset=args.passport_preset,
+    )
+    if not _p_ok:
+        print(json.dumps(_p_payload, ensure_ascii=False))
+        return 2
     if args.book == STABLE_BOOK and os.environ.get("SAA_ALLOW_STABLE_REHEARSAL_BOOK", "").strip() != "1":
         parser.error(
             "the stable rehearsal book is reserved for the daily_paper workflow; "
@@ -1476,10 +1486,10 @@ def main(argv: list[str] | None = None) -> int:
         print(msg)
         reports_dir = state_root / "daily_reports"
         reports_dir.mkdir(parents=True, exist_ok=True)
-        (reports_dir / f"daily_report_{trade_date}.md").write_text(msg, encoding="utf-8")
+        atomic_write_text(reports_dir / f"daily_report_{trade_date}.md", msg)
         holiday_dir = book_dir / "holidays"
         holiday_dir.mkdir(parents=True, exist_ok=True)
-        (holiday_dir / f"{trade_date}.done").write_text(cal_reason, encoding="utf-8")
+        atomic_write_text(holiday_dir / f"{trade_date}.done", cal_reason)
         _write_step_summary(msg)
         return 0
 
@@ -1741,9 +1751,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     dev_summary = _compute_paper_deviation_summary(session_dir, session_dir.parent.parent)
     if not dev_summary.empty:
-        dev_summary.to_csv(reports_dir / f"paper_deviation_summary_{trade_date}.csv", index=False, encoding="utf-8-sig")
+        atomic_write_csv(dev_summary, reports_dir / f"paper_deviation_summary_{trade_date}.csv", encoding="utf-8-sig")
         report_md = report_md + _render_paper_deviation_section(dev_summary)
-    (reports_dir / f"daily_report_{trade_date}.md").write_text(report_md, encoding="utf-8")
+    atomic_write_text(reports_dir / f"daily_report_{trade_date}.md", report_md)
     if etf_out_dir is not None:
         copyfile(etf_out_dir / "etf_targets.parquet", reports_dir / f"etf_targets_{trade_date}.parquet")
         copyfile(etf_out_dir / ETF_PNL_FILE, reports_dir / f"etf_shadow_pnl_{trade_date}.parquet")
@@ -1774,7 +1784,7 @@ def main(argv: list[str] | None = None) -> int:
             df_exp = df_exp.assign(_sort=df_exp[sort_col].abs()).sort_values("_sort", ascending=False).drop(
                 columns=["_sort"]
             )
-        df_exp.to_csv(reports_dir / f"{dst_prefix}_{trade_date}.csv", index=False, encoding="utf-8-sig")
+        atomic_write_csv(df_exp, reports_dir / f"{dst_prefix}_{trade_date}.csv", encoding="utf-8-sig")
 
     print(report_md)
     _write_step_summary(report_md)

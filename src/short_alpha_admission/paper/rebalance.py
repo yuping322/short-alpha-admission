@@ -148,14 +148,14 @@ def concentrate_signals_for_capital(
             else raw_slot
         )
         if price_map:
-            def _affordable(code: str) -> bool:
+            def _affordable(code: str, _budget: float = slot_budget) -> bool:
                 px = price_map.get(str(code))
                 if px is None or px <= 0:
                     return True
                 # Strict 0.98 buffer prevents floor(slot_budget / px) < min_lot (LOT_TOO_SMALL)
                 return is_slot_affordable(
                     px,
-                    slot_budget,
+                    _budget,
                     str(code),
                     lot_size=lot_size,
                     star_lot_size=star_lot_size,

@@ -8,10 +8,8 @@ from .discovery import discover, load
 
 BUILTIN_COMMANDS = {
     "daily": "short_alpha_admission.commands.daily:main",
-    "admission": "short_alpha_admission.commands.admission:main",
     "data-refresh": "short_alpha_admission.commands.data_refresh:main",
     "paper": "short_alpha_admission.commands.paper:main",
-    "review": "short_alpha_admission.commands.review:main",
 }
 COMMAND_GROUP = "short_alpha_admission.commands"
 

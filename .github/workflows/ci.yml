@@ -101,7 +101,7 @@ jobs:
         env:
           SAA_PROJECT_ROOT: ${{ github.workspace }}
         run: |
-          for command in daily admission data-refresh paper review; do
+          for command in daily data-refresh paper; do
             /tmp/saa-venv/bin/short-alpha-admission "$command" --help
           done
 

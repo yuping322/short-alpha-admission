@@ -7,12 +7,55 @@ from pathlib import Path
 
 import pandas as pd
 
-from short_alpha_admission.artifacts import source_tree_hash
+from short_alpha_admission.artifacts import source_tree_hash, write_json
 from short_alpha_admission.config import RunConfig, config_payload, config_sha256
-from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_csv, sha256_file
 from short_alpha_admission.market_data import DataRequest, local_provider_from_config
 from short_alpha_admission.plugins.policies import resolve_policy
-from short_alpha_admission.review.gate import research_activation_plan
+import yaml
+
+
+def research_activation_plan(
+    regime_history: pd.DataFrame,
+    strategy_versions: dict[str, str],
+    policy_path: Path | dict,
+) -> pd.DataFrame:
+    """Build a regime-conditioned activation plan from regime history."""
+    if regime_history.empty:
+        return pd.DataFrame()
+    policy = (
+        dict(policy_path)
+        if isinstance(policy_path, dict)
+        else yaml.safe_load(policy_path.read_text(encoding="utf-8")) if policy_path.exists() else {}
+    )
+    policy = policy if isinstance(policy, dict) else {}
+    strategies = policy.get("strategies", {}) or {}
+    evidence_class = str(policy.get("evidence_class", "research_counterfactual"))
+    gate_mode = (
+        "forward_holdout_candidate"
+        if evidence_class == "forward_holdout_candidate"
+        else "research_counterfactual"
+    )
+    regime = regime_history.copy()
+    regime["trade_date"] = pd.to_datetime(regime["trade_date"], errors="coerce")
+    regime = regime.dropna(subset=["trade_date"]).sort_values("trade_date")
+    rows = []
+    for date, status in regime[["trade_date", "status"]].itertuples(index=False):
+        for sid, version in strategy_versions.items():
+            strategy_rule = strategies.get(sid, {}) or {}
+            rule = (strategy_rule.get("rules", {}) or {}).get(str(status), {}) or {}
+            enabled = bool(rule.get("enabled", False))
+            rows.append({
+                "trade_date": date,
+                "strategy_id": sid,
+                "strategy_version": version,
+                "weight_multiplier": float(rule.get("weight_multiplier", 0.0)) if enabled else 0.0,
+                "regime_status": str(status),
+                "enabled": enabled,
+                "gate_mode": gate_mode,
+                "policy_version": policy.get("policy_version", "unknown"),
+            })
+    return pd.DataFrame(rows)
 
 
 def _canonical_sha(value: object) -> str:
@@ -76,10 +119,8 @@ def run_regime_check(
         }).fillna("WATCH")
         activation["paper_observation_status"] = "BLOCKED_PENDING_REVIEW"
     output.mkdir(parents=True, exist_ok=True)
-    (output / "regime_snapshot.json").write_text(
-        json.dumps(snapshot, ensure_ascii=False, indent=2, default=str), encoding="utf-8",
-    )
-    activation.to_csv(output / "activation_candidate_plan.csv", index=False)
+    write_json(output / "regime_snapshot.json", snapshot)
+    atomic_write_csv(activation, output / "activation_candidate_plan.csv")
     data_snapshot = provider.snapshot()
     manifest = {
         "schema_version": "regime_check/2.0", "trade_date": trade_date,
@@ -97,9 +138,7 @@ def run_regime_check(
             "activation_candidate_plan.csv": sha256_file(output / "activation_candidate_plan.csv"),
         },
     }
-    (output / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8",
-    )
+    write_json(output / "manifest.json", manifest)
     return output
 
 

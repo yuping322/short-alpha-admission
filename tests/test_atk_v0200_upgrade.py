@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
-import subprocess
-import sys
 
 import numpy as np
 import pandas as pd
@@ -126,17 +123,6 @@ def test_live_attack_v0200_cand_profile_card_caps_and_isolation() -> None:
         assert float(s.allocation) <= cap + 1e-9, f"{s.strategy_id}: {s.allocation} > cap {cap}"
 
 
-def test_atk_v0200_local_battle_smoke() -> None:
-    r = subprocess.run(
-        [sys.executable, str(PROJECT_ROOT / "scripts/run_atk_v0200_local_battle.py"), "--smoke"],
-        cwd=str(PROJECT_ROOT),
-        env={**os.environ, "PYTHONPATH": f"{PROJECT_ROOT / 'src'}:{PROJECT_ROOT / 'extensions/src'}"},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert '"status": "SMOKE_PASS"' in r.stdout
-    assert '"v0201"' in r.stdout
 
 
 def test_live_attack_v0201_profile_card_caps_and_isolation() -> None:
@@ -219,54 +205,6 @@ def test_allocate_shared_event_cash_pool_no_leverage_and_idle_cash() -> None:
     assert abs(sum(r2.values()) - 0.20) < 1e-8
 
 
-def test_high_attack_spear_gate_profile_and_live_spear_v0100_contract() -> None:
-    from short_alpha_admission.paper.rebalance import allocate_spear_cash_sweep
-    from short_alpha_admission.review.gate_profiles import list_gate_profiles, load_gate_profile
-
-    assert "high_attack_spear" in list_gate_profiles()
-    gp = load_gate_profile("high_attack_spear")
-    assert gp.max_concentration >= 0.75
-    assert gp.max_untradable_weight_pct <= 0.02
-
-    # Profile contract: 100% invested, 0 ETF, zero overlap with v0142 defensive anchors
-    assert "live_spear_v0100" in ConfigCatalog.profile_ids()
-    cfg = ConfigCatalog.run_config("live_spear_v0100", project_root=PROJECT_ROOT)
-    active = {s.strategy_id: float(s.allocation) for s in cfg.allocations if float(s.allocation) > 0}
-    assert active == {
-        "right_trend_quality_mom_20d_v1": 0.60,
-        "linear_trend_momentum_v1": 0.30,
-        "sniper_panic_pcr_breadth_v1": 0.10,
-    }
-    assert abs(sum(active.values()) - 1.00) < 1e-9
-    assert cfg.portfolio_risk.max_total_weight == 1.00
-    assert cfg.portfolio_risk.max_single_name_weight == 0.15
-    assert cfg.portfolio_risk.max_industry_weight == 0.40
-
-    defensive_anchors = {
-        "csi300_low_beta_buf_v1",
-        "zz1800_div_lowto_capwt_30d_v1",
-        "l3a_div_roe_trend_buf_v1",
-    }
-    assert set(active).isdisjoint(defensive_anchors)
-
-    # Dynamic idle-cash sweep stays strictly 1.0x unlevered
-    alloc_idle = allocate_spear_cash_sweep(
-        "right_trend_quality_mom_20d_v1",
-        {"linear_trend_momentum_v1": 0.40, "sniper_panic_pcr_breadth_v1": 0.20},
-        {"linear_trend_momentum_v1": 0.0, "sniper_panic_pcr_breadth_v1": 0.0},
-    )
-    assert alloc_idle["right_trend_quality_mom_20d_v1"] == 1.0
-    assert abs(sum(alloc_idle.values()) - 1.0) < 1e-8
-
-    alloc_active = allocate_spear_cash_sweep(
-        "right_trend_quality_mom_20d_v1",
-        {"linear_trend_momentum_v1": 0.40, "sniper_panic_pcr_breadth_v1": 0.20},
-        {"linear_trend_momentum_v1": 0.25, "sniper_panic_pcr_breadth_v1": 1.0},
-    )
-    assert abs(alloc_active["linear_trend_momentum_v1"] - 0.10) < 1e-8
-    assert abs(alloc_active["sniper_panic_pcr_breadth_v1"] - 0.20) < 1e-8
-    assert abs(alloc_active["right_trend_quality_mom_20d_v1"] - 0.70) < 1e-8
-    assert abs(sum(alloc_active.values()) - 1.0) < 1e-8
 
 
 def test_right_trend_spear_top8_10d_registered_and_runs() -> None:

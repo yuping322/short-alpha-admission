@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np
@@ -112,38 +111,6 @@ def test_gate3_blocks_when_a_live_engine_is_missing_from_stress(tmp_path: Path) 
     assert report["pure_alpha_gate"]["gates"]["dispersion"] == report["gate3_residual_dispersion"]
 
 
-def test_evidence_script_replays_both_scenarios_and_analyzes_no_decision(tmp_path, monkeypatch) -> None:
-    from scripts import run_ind_neutral_quality_cashflow_evidence as script
-
-    candidate = IND_NEUTRAL_QCF_CANDIDATE_ID
-    monkeypatch.setenv("SAA_PROJECT_ROOT", str(PROJECT_ROOT))
-    monkeypatch.setenv("SAA_DATA_ROOT", str(tmp_path / "market-data"))
-    monkeypatch.setenv("SAA_STATE_ROOT", str(tmp_path))
-
-    def replay(**kwargs):
-        assert kwargs["all_scenarios"] is True
-        config = kwargs["config"]
-        assert {item.scenario_id for item in config.scenarios} == {PRIMARY_SCENARIO, STRESS_SCENARIO}
-        assert Path(config.data.root) == tmp_path / "market-data"
-        run_dir = kwargs["output_root"] / kwargs["run_id"]
-        run_dir.mkdir(parents=True)
-        write_path = run_dir / "manifest.json"
-        write_path.write_text(json.dumps({
-            "preflight_status": "READY",
-            "run_status": "SUCCEEDED",
-            "review_decision": "NO_DECISION",
-        }))
-        peers = [row.strategy_id for row in config.allocations if row.strategy_id != candidate]
-        daily = _synthetic_standalone_daily(candidate_id=candidate, engine_ids=peers)
-        daily.to_parquet(run_dir / "standalone_strategy_daily_pnl.parquet", index=False)
-        return run_dir
-
-    monkeypatch.setattr(script, "run_registered", replay)
-    output = tmp_path / "evidence"
-    assert script.main(["--output", str(output)]) == 0
-    report = json.loads((output / "admission_analysis.json").read_text())
-    assert len(report["gate3_residual_dispersion"]["by_engine"]) == 10
-    assert set(OVERLAP_SHADOW_IDS).issubset(report["overlap"])
 
 
 def test_overlap_uses_primary_holdings_and_reports_signal_overlap(tmp_path: Path) -> None:

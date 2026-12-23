@@ -4,10 +4,12 @@ import logging
 
 import json
 import math
+from pathlib import Path
 from typing import Any, Sequence
 
 import pandas as pd
 
+from short_alpha_admission.infrastructure.files import atomic_write_text
 from short_alpha_admission.market_data import DataRequest
 
 
@@ -142,7 +144,7 @@ def project_account_intents(
     remaining_single = (
         max_single_name_weight - out["stock_code"].map(existing_name_map).fillna(0.0)
     ).clip(lower=0.0)
-    name_scale = (remaining_single / by_name.replace(0, pd.NA)).clip(lower=0.0, upper=1.0).fillna(1.0)
+    name_scale = (remaining_single / by_name.replace(0, float("nan"))).clip(lower=0.0, upper=1.0).fillna(1.0)
     name_mask = by_name.gt(1e-12) & name_scale.lt(1.0 - 1e-12)
     if name_mask.any():
         breached_names = out.loc[name_mask, ["signal_date", "stock_code"]].drop_duplicates()
@@ -170,7 +172,7 @@ def project_account_intents(
             max_industry_weight - valid_industry.map(existing_industry_map).fillna(0.0)
         ).clip(lower=0.0)
         industry_scale = (
-            remaining_industry / by_industry.replace(0, pd.NA)
+            remaining_industry / by_industry.replace(0, float("nan"))
         ).clip(lower=0.0, upper=1.0).fillna(1.0)
         industry_mask = (~missing_ind) & by_industry.gt(1e-12) & industry_scale.lt(1.0 - 1e-12)
         if industry_mask.any():
@@ -214,7 +216,7 @@ def project_account_intents(
             bucket_weights = out["feasible_portfolio_weight"].where(mask, 0.0)
             by_bucket = bucket_weights.groupby(out["signal_date"]).transform("sum")
             bucket_scale = (
-                remaining_bucket / by_bucket.replace(0, pd.NA)
+                remaining_bucket / by_bucket.replace(0, float("nan"))
             ).clip(lower=0.0, upper=1.0).fillna(1.0)
             breach_mask = mask & by_bucket.gt(1e-12) & bucket_scale.lt(1.0 - 1e-12)
             if breach_mask.any():
@@ -231,7 +233,7 @@ def project_account_intents(
 
     by_date = out.groupby("signal_date")["feasible_portfolio_weight"].transform("sum")
     remaining_total = max(0.0, float(max_total_weight) - existing_total)
-    total_scale = (remaining_total / by_date.replace(0, pd.NA)).clip(lower=0.0, upper=1.0).fillna(1.0)
+    total_scale = (remaining_total / by_date.replace(0, float("nan"))).clip(lower=0.0, upper=1.0).fillna(1.0)
     total_mask = by_date.gt(1e-12) & total_scale.lt(1.0 - 1e-12)
     if total_mask.any():
         total_breached_dates = set(out.loc[total_mask, "signal_date"])
@@ -585,14 +587,15 @@ def write_risk_budget_violations(
     output_path: str,
 ) -> None:
     """Write risk budget violations to JSON for run staging."""
-    import json
-
     rows = []
     for sid, vlist in violations.items():
         for v in vlist:
             rows.append({"strategy_id": sid, "violation": v})
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(
+    atomic_write_text(
+        Path(output_path),
+        json.dumps(
             {"schema_version": "risk_budget_violations/1.0", "violations": rows},
-            f, indent=2, ensure_ascii=False,
-        )
+            indent=2,
+            ensure_ascii=False,
+        ),
+    )

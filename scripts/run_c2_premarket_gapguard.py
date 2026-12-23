@@ -206,14 +206,12 @@ def main(argv: list[str] | None = None) -> int:
         print("::error::C2 cannot confirm a decision with available data.")
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
+    from short_alpha_admission.infrastructure.files import atomic_write_text
+
     if args.output_json:
-        p = Path(args.output_json)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(Path(args.output_json), json.dumps(res, indent=2, ensure_ascii=False))
     if args.output_md:
-        p = Path(args.output_md)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(md, encoding="utf-8")
+        atomic_write_text(Path(args.output_md), md)
     summary_env = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if summary_env:
         with open(summary_env, "a", encoding="utf-8") as fh:

@@ -130,7 +130,7 @@ def execute_screening(
                     prices = prices.sort_values(["stock_code", "trade_date"])
                     hold_days = max(1, int(getattr(spec, "hold_days", 1)))
                     prices["screen_forward_return"] = prices.groupby("stock_code")["close"].transform(
-                        lambda values: values.shift(-hold_days) / values - 1.0
+                        lambda values, _hd=hold_days: values.shift(-_hd) / values - 1.0
                     )
                     signal_keys = signals[["signal_date", "stock_code"]].copy()
                     signal_keys["signal_date"] = pd.to_datetime(signal_keys["signal_date"], errors="coerce")

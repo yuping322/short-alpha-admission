@@ -192,8 +192,10 @@ def test_new_github_workflows_are_valid_yaml() -> None:
         assert isinstance(doc, dict) and "jobs" in doc
         if profile is not None:
             job = next(iter(doc["jobs"].values()))
-            assert job["env"]["PROFILE"] == profile
-            assert job["env"]["BOOK"] == profile
+            env = job.get("env") or {}
+            params = job.get("with") or {}
+            assert (env.get("PROFILE") or params.get("profile")) == profile
+            assert (env.get("BOOK") or params.get("book")) == profile
 
 
 def test_source_health_passes_for_c2_and_engine8_on_regular_trade_date(tmp_path: Path) -> None:

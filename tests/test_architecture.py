@@ -152,10 +152,8 @@ def test_wheels_contain_commands_resources_and_run_without_repository_pythonpath
         names = set(archive.namelist())
         assert {
             "short_alpha_admission/commands/daily.py",
-            "short_alpha_admission/commands/admission.py",
             "short_alpha_admission/commands/data_refresh.py",
             "short_alpha_admission/commands/paper.py",
-            "short_alpha_admission/commands/review.py",
             "short_alpha_admission/config/app.py",
             "short_alpha_admission/plugins/commands.py",
             "short_alpha_admission/plugins/configs.py",
@@ -210,7 +208,7 @@ def test_wheels_contain_commands_resources_and_run_without_repository_pythonpath
         encoding="utf-8",
     )
     executable.chmod(0o755)
-    for command in ("daily", "admission", "data-refresh", "paper", "review"):
+    for command in ("daily", "data-refresh", "paper"):
         result = subprocess.run(
             [str(executable), command, "--help"],
             cwd=tmp_path, env=env, check=False, capture_output=True, text=True,

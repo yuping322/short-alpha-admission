@@ -156,7 +156,7 @@ def _next_bar(
         columns={"trade_date": "entry_date", **{source: next_columns[source] for source in available}},
     )
     p = p.merge(next_bars, on=["stock_code", "entry_date"], how="left", validate="many_to_one")
-    for source, target in next_columns.items():
+    for target in next_columns.values():
         if target not in p:
             p[target] = np.nan
     p["signal_amount_cny"] = pd.to_numeric(p["amount_cny"], errors="coerce")
@@ -268,7 +268,7 @@ def apply_execution(
         reject(selected_up_locked & ~liquidation_order, "LIMIT_UP_LOCKED")
         reject(selected_down_locked, "LIMIT_DOWN_LOCKED")
     if config.block_static_st:
-        reject(out["entry_is_st_static"].fillna(False), "ST_BLOCKED_STATIC")
+        reject(out["entry_is_st_static"].astype("boolean").fillna(False).astype(bool), "ST_BLOCKED_STATIC")
     # ── Board-level filters (方向二) ──
     if config.block_b_share:
         stock_code = out["stock_code"].fillna("")

@@ -2,8 +2,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.research_micro_cap_consistency import replay
-from short_alpha_admission.contracts.signals import normalise_signals
 from short_alpha_admission_extensions.research.micro_cap_consistency import consistency_gate, gate_executions
 
 
@@ -50,20 +48,3 @@ def test_gate_exits_next_session_and_keeps_original_entry_sizing():
         gate_executions(baseline, gate.iloc[:-1], dates)
 
 
-def test_replay_charges_early_exit_and_does_not_earn_returns_after_exit():
-    dates = pd.bdate_range("2026-06-01", periods=10)
-    closes = pd.Series([10., 10., 10., 10., 10., 10., 9.8, 9.4, 9.2, 9.2])
-    prices = pd.DataFrame({
-        "trade_date": dates, "stock_code": "sz.000001", "open": closes, "vwap": closes, "close": closes,
-        "pre_close": closes.shift().fillna(10.), "volume": 10_000_000., "amount_cny": 100_000_000.,
-        "up_limit": 11., "down_limit": 8., "is_st_static": False,
-    })
-    signals = normalise_signals(pd.DataFrame({"signal_date": dates[[4, 6]], "stock_code": "sz.000001"}),
-                                "baseline", "v1", 5, "window", "fixture", "fixture", entry_model="next_vwap")
-    gate = pd.DataFrame({"clear": [False] * 5 + [True] * 5, "available": True}, index=dates)
-    results = replay(signals, prices, gate, dates, .0015)
-    baseline, overlay = results["baseline"], results["consistency"]
-    assert overlay.loc[dates[5], "net_return"] == pytest.approx(baseline.loc[dates[5], "net_return"])
-    assert overlay.loc[dates[6], "net_return"] < baseline.loc[dates[6], "net_return"]
-    assert overlay.loc[dates[7]:, "net_return"].eq(0.).all()
-    assert baseline.loc[dates[7], "net_return"] < 0.

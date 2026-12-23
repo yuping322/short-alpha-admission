@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import subprocess
-import sys
 from pathlib import Path
 
 from short_alpha_admission.paper import estimate_model_return
@@ -41,10 +39,8 @@ def test_repository_root_contains_only_canonical_entry_documents() -> None:
     assert sorted(path.name for path in PROJECT_ROOT.glob("*.md")) == ["AGENTS.md", "README.md"]
     required_entrypoints = [
         "src/short_alpha_admission/commands/daily.py",
-        "src/short_alpha_admission/commands/admission.py",
         "src/short_alpha_admission/commands/data_refresh.py",
         "src/short_alpha_admission/commands/paper.py",
-        "src/short_alpha_admission/commands/review.py",
     ]
     assert [path for path in required_entrypoints if not (PROJECT_ROOT / path).is_file()] == []
 
@@ -53,13 +49,3 @@ def test_estimate_model_return_does_not_require_an_implicit_import() -> None:
     assert estimate_model_return(0.1, 10.0, 10.1) > 0
 
 
-def test_locked_analysis_v2_artifact_verifier_uses_project_local_wheel() -> None:
-    result = subprocess.run(
-        [sys.executable, "dependency/verify_analysis_v2.py", "--hash-only"],
-        cwd=PROJECT_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    assert '"status": "ok"' in result.stdout

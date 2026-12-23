@@ -62,8 +62,8 @@ def artifact_hashes(root: Path) -> dict[str, str]:
 
 def git_state(root: Path) -> dict[str, Any]:
     try:
-        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=root, text=True).strip())
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True, timeout=10).strip()
+        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=root, text=True, timeout=10).strip())
     except Exception as exc:
         return {"git_sha": "unknown", "git_dirty": True, "git_error": f"{type(exc).__name__}: {exc}"}
     return {"git_sha": sha, "git_dirty": dirty}

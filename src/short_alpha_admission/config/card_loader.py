@@ -46,6 +46,8 @@ class StrategyCard:
 
 def load_card(path: Path) -> StrategyCard:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"strategy card must be a YAML mapping: {path}")
     digest = sha256_file(path)
     if not raw.get("strategy_id") or not raw.get("version"):
         raise ValueError(f"strategy card identity is incomplete: {path}")

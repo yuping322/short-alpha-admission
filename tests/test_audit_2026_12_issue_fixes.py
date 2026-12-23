@@ -12,7 +12,6 @@ from short_alpha_admission.artifacts.store import git_state
 from short_alpha_admission.config.app import resolved_trade_date
 from short_alpha_admission.execution.forensics_gate import encode_gate_action
 from short_alpha_admission.market_data.contracts import DataRequest, validate_moneyflow_units
-from short_alpha_admission.review.causality import TruncatedProvider
 from short_alpha_admission_extensions.config import ConfigCatalog
 from short_alpha_admission_extensions.etf.overnight_c2_data import (
     engine8_events_path,
@@ -50,18 +49,6 @@ def test_cfg_c001_resolved_trade_date_strict_raises_without_calendar(tmp_path: P
         resolved_trade_date(None, tmp_path, strict=True)
 
 
-def test_rev_c001_causal_proxy_caps_two_arg_read_end() -> None:
-    seen: list[str | None] = []
-
-    class DummyProvider:
-        def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
-            seen.append(request.end)
-            return pd.DataFrame({"trade_date": [pd.Timestamp("2026-01-10")], "close": [10.0]})
-
-    proxy = TruncatedProvider(DummyProvider(), cutoff="2026-01-05")
-    out = proxy.read("stock_daily", DataRequest.build(start="2026-01-01", end="2026-01-20"))
-    assert seen == ["2026-01-05"]
-    assert out.empty
 
 
 def test_ext_d_001_live_spear_v0200_uses_next_open(repo_root: Path) -> None:

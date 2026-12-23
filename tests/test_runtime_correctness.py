@@ -4,7 +4,6 @@ import pandas as pd
 
 from short_alpha_admission.execution.accounting import daily_pnl
 from short_alpha_admission.execution import ExecutionConfig, _next_bar, apply_execution
-from short_alpha_admission.review.combination import combination_board
 
 
 def _prices() -> pd.DataFrame:
@@ -44,14 +43,3 @@ def test_capital_is_clipped_at_entry_without_global_history_rescale():
     assert set(ledger.loc[ledger["capital_scale_factor"].lt(1), "capital_limit_reason"]) == {"ENTRY_CASH_CLIPPED"}
 
 
-def test_add_one_uses_predeclared_nonzero_weight_and_retains_cash():
-    dates = pd.date_range("2026-01-01", periods=4)
-    daily = pd.DataFrame({
-        "trade_date": list(dates) * 2, "strategy_id": ["base"] * 4 + ["candidate"] * 4,
-        "net_return": [0.0] * 4 + [0.01] * 4, "capital_usage": [1.0] * 8,
-    })
-    board = combination_board(daily, {"base": 0.25}, {"candidate": [0.10]})
-    row = board[board["comparison"].eq("add_one")].iloc[0]
-    assert row["candidate_weight"] == 0.10
-    assert row["cash_weight"] == 0.65
-    assert row["delta_total_return_vs_base"] > 0

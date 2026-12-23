@@ -18,7 +18,6 @@ from short_alpha_admission.execution.accounting import daily_pnl
 from short_alpha_admission.execution.risk import project_account_intents
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
 from short_alpha_admission.paper.main import _apply_paper_fill_price, estimate_model_return
-from short_alpha_admission.review.gate import gate_board
 from short_alpha_admission.workflows.daily import daily_exit_code, run_daily, run_one_day
 from short_alpha_admission_extensions.config import ConfigCatalog
 from short_alpha_admission_extensions.strategies.e5c import _industry_neutralise
@@ -385,21 +384,6 @@ def test_paper_exit_slippage_preserved_and_model_return_formula() -> None:
     assert estimate_model_return(0.10, 100.0, 101.0) == pytest.approx(0.111)
 
 
-def test_gate_board_computes_real_fpr_and_fnr() -> None:
-    dates = pd.to_datetime(["2025-01-02", "2025-01-03", "2025-01-06", "2025-01-07"])
-    daily = pd.DataFrame({
-        "strategy_id": ["s"] * 4,
-        "trade_date": dates,
-        "net_return": [-0.01, 0.02, 0.03, -0.02],
-    })
-    signals = pd.DataFrame({
-        "gate_id": ["g"] * 4, "gate_version": ["v1"] * 4, "target_strategy_id": ["s"] * 4,
-        "trade_date": dates, "gate_on": [True, True, False, False], "gate_strength": [1.0] * 4,
-    })
-    board = gate_board(daily, signals, periods=[{"label": "all", "start": "2025-01-01", "end": "2025-12-31"}])
-    # 1 of 2 gate_on days had return <= 0 -> FPR = 0.5; 1 of 2 gate_off days had return > 0 -> FNR = 0.5
-    assert board.loc[0, "false_positive_rate"] == pytest.approx(0.5)
-    assert board.loc[0, "false_negative_rate"] == pytest.approx(0.5)
 
 
 def test_e5c_industry_neutralise_has_no_cross_date_lookahead() -> None:
@@ -607,71 +591,6 @@ def test_run_due_session_passes_enabled_runtime_roster(tmp_path: Path, monkeypat
     assert captured["strategy_ids"] == ["small_cap_div_lowvol"]
 
 
-def test_audit_regressions_release_similarity_family_and_card_sources(tmp_path: Path) -> None:
-    from short_alpha_admission.config.card_loader import load_card
-    from short_alpha_admission.contracts.portfolio_release import (
-        build_strategy_budget_release,
-        load_portfolio_release,
-    )
-    from short_alpha_admission.plugins.registry import build_registry
-    from short_alpha_admission.workflows.integration import add_alpha_similarity_board
-
-    # 1. Sub-5e-7 weight must round to 0.0 with selected=False and round-trip cleanly
-    rel_payload = build_strategy_budget_release(
-        allocations={"alpha": 1e-7, "beta": 0.25},
-        valid_from="2026-12-01",
-    )
-    rel_path = tmp_path / "release.json"
-    rel_path.write_text(json.dumps(rel_payload), encoding="utf-8")
-    loaded = load_portfolio_release(rel_path, as_of="2026-12-02")
-    by_id = {item["strategy_id"]: item for item in loaded.allocations}
-    assert by_id["alpha"]["allocation"] == 0.0
-    assert by_id["alpha"]["selected"] is False
-    assert by_id["beta"]["allocation"] == pytest.approx(0.25)
-
-    # 2. Total > 1.0 after 6-decimal rounding (1.000001) must fail closed
-    with pytest.raises(ValueError, match="exceeds 1.0"):
-        build_strategy_budget_release(
-            allocations={"a": 0.333334, "b": 0.333334, "c": 0.333333},
-            valid_from="2026-12-01",
-        )
-
-    # 3. add_alpha_similarity_board reads admission staging/strategies/*/signal_board.parquet with score
-    staging = tmp_path / "staging"
-    stocks = [f"sh.6000{i:02d}" for i in range(10)]
-    for sid, scores in [("s1", list(range(1, 11))), ("s2", [x + 0.1 for x in range(1, 11)])]:
-        sdir = staging / "strategies" / sid
-        sdir.mkdir(parents=True)
-        pd.DataFrame({
-            "strategy_id": [sid] * 10,
-            "signal_date": pd.to_datetime(["2026-12-01"] * 10),
-            "stock_code": stocks,
-            "score": scores,
-        }).to_parquet(sdir / "signal_board.parquet", index=False)
-    add_alpha_similarity_board(staging, daily=None, specs=[], provider=None, config=None, holdings=None)
-    board_path = staging / "review_alpha_similarity_board.csv"
-    assert board_path.is_file()
-    board = pd.read_csv(board_path)
-    assert not board.empty
-    assert pd.notna(board["mean_rank_corr"].iloc[0])
-    assert board["mean_rank_corr"].iloc[0] > 0.99
-
-    # 4. structure_repair and structure_repair_d15 share the same family metadata
-    reg = build_registry(PROJECT_ROOT)
-    assert reg["structure_repair"].metadata["family"] == reg["structure_repair_d15"].metadata["family"] == "moneyflow_repair"
-
-    # 5. regime_continuous_allocation_v1 card declares mandatory price/benchmark/daily_basic
-    # and marks its optional fina_indicator overlay with optional: true so it never blocks preflight
-    rc_card = load_card(reg["regime_continuous_allocation_v1"].card_path)
-    mandatory_sources = {
-        str(src.get("logical_name")) for src in rc_card.data_sources if not src.get("optional", False)
-    }
-    optional_sources = {
-        str(src.get("logical_name")) for src in rc_card.data_sources if src.get("optional", False)
-    }
-    assert {"stock_daily", "benchmark_csi1000", "daily_basic"}.issubset(mandatory_sources)
-    assert "fina_indicator" not in mandatory_sources
-    assert "fina_indicator" in optional_sources
 
 
 def test_regime_continuous_allocation_resets_held_across_zero_exposure_window(

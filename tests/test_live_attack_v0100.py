@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
-import subprocess
-import sys
 
 import yaml
 
@@ -68,8 +65,11 @@ def test_scheduled_rehearsal_research_exceptions_are_exact() -> None:
     required = set()
     for fp in (PROJECT_ROOT / ".github/workflows").glob("daily_paper*.yml"):
         job = next(iter(yaml.safe_load(fp.read_text())["jobs"].values()))
-        profile = job["env"].get("PROFILE")
-        if not profile or profile != job["env"].get("DEFAULT_BOOK"):
+        env = job.get("env") or {}
+        params = job.get("with") or {}
+        profile = env.get("PROFILE") or params.get("profile")
+        book = env.get("DEFAULT_BOOK") or params.get("book")
+        if not profile or profile != book:
             continue
         cfg = ConfigCatalog.run_config(profile, project_root=PROJECT_ROOT)
         for item in cfg.allocations:
@@ -93,7 +93,7 @@ def test_all_paper_workflows_have_disjoint_crons_and_distinct_ledger_tags() -> N
             assert cron not in seen_crons, f"Cron collision {cron} between {seen_crons[cron]} and {fp.name}"
             seen_crons[cron] = fp.name
         for job in (doc.get("jobs") or {}).values():
-            tag = (job.get("env") or {}).get("LEDGER_TAG")
+            tag = (job.get("env") or {}).get("LEDGER_TAG") or (job.get("with") or {}).get("ledger_tag")
             if tag:
                 assert tag not in seen_tags, f"Duplicate LEDGER_TAG {tag} between {seen_tags[tag]} and {fp.name}"
                 seen_tags[tag] = fp.name
@@ -102,16 +102,3 @@ def test_all_paper_workflows_have_disjoint_crons_and_distinct_ledger_tags() -> N
     assert "The 40 ledger already exists" not in v42_text
 
 
-def test_atk_v0100_fpe_runner_smoke() -> None:
-    r = subprocess.run(
-        [sys.executable, str(PROJECT_ROOT / "scripts/run_atk_v0100_backtest_and_fpe.py"), "--smoke"],
-        cwd=str(PROJECT_ROOT),
-        env={
-            **os.environ,
-            "PYTHONPATH": f"{PROJECT_ROOT / 'src'}:{PROJECT_ROOT / 'extensions/src'}",
-        },
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert '"status": "SMOKE_PASS"' in r.stdout

@@ -317,13 +317,17 @@ def test_daily_paper_bootstraps_csi300_only_for_pure_equity(tmp_path, monkeypatc
 def test_daily_paper_v0140_has_separate_state_and_no_etf():
     workflow = yaml.safe_load((PROJECT_ROOT / ".github/workflows/daily_paper_v0140.yml").read_text())
     job = workflow["jobs"]["daily-paper-v0140"]
-    assert job["env"]["BOOK"] == job["env"]["PROFILE"] == "live_pure_equity_v0140"
-    assert job["env"]["LEDGER_TAG"] == "paper-state-v0140"
-    steps = job["steps"]
+    assert job["uses"] == "./.github/workflows/_daily_paper_reusable.yml"
+    params = job["with"]
+    assert params["book"] == params["profile"] == "live_pure_equity_v0140"
+    assert params["ledger_tag"] == "paper-state-v0140"
+    assert params["slug"] == "v0140"
+    reusable = yaml.safe_load((PROJECT_ROOT / ".github/workflows/_daily_paper_reusable.yml").read_text())
+    steps = next(iter(reusable["jobs"].values()))["steps"]
     run = next(step["run"] for step in steps if step.get("id") == "paper")
     assert '--profile "$PROFILE" --book "$BOOK"' in run and "--skip-etf" in run
     saved = [step["with"]["key"] for step in steps if "cache/save" in step.get("uses", "")]
-    assert len(saved) == 2 and all("v0140-" in key for key in saved)
+    assert len(saved) == 2 and all("${{ inputs.slug }}-" in key for key in saved)
     assert len(workflow[True]["schedule"]) == 3
 
 

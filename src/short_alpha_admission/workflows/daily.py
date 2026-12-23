@@ -21,13 +21,84 @@ from short_alpha_admission.contracts.portfolio_release import (
     load_portfolio_approval,
     load_portfolio_release,
 )
-from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_text, sha256_file
 from short_alpha_admission.infrastructure.paths import canonical_output_root
 from short_alpha_admission.plugins.configs import policy, run_config
 from short_alpha_admission.workflows.data_refresh import run_refresh
 from short_alpha_admission.workflows.paper import ensure_python_book, run_due_session
 from short_alpha_admission.workflows.regime import run_regime_check
-from short_alpha_admission.workflows.review import build_daily_review
+import html
+from short_alpha_admission.workflows.paper import book_status
+
+
+def latest_daily_manifest(project_root: Path) -> Path | None:
+    root = canonical_output_root(project_root) / "daily"
+    paths = sorted(root.glob("trade_date=*/manifest.json"))
+    return paths[-1] if paths else None
+
+
+def build_daily_review(
+    project_root: Path,
+    app: AppConfig,
+    *,
+    book_id: str | None = None,
+    trade_date: str | None = None,
+) -> Path:
+    root = canonical_output_root(project_root)
+    if trade_date is not None:
+        trade_date = str(trade_date)[:10]
+        dated_manifest = root / "daily" / f"trade_date={trade_date}" / "manifest.json"
+        manifest_path = dated_manifest if dated_manifest.is_file() else latest_daily_manifest(project_root)
+    else:
+        manifest_path = latest_daily_manifest(project_root)
+        if manifest_path is not None:
+            daily_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            trade_date = str(
+                daily_manifest.get("trade_date")
+                or manifest_path.parent.name.removeprefix("trade_date=")
+            )
+        else:
+            trade_date = "latest"
+    ids = [book_id or app.daily.portfolio_book]
+    books = [book_status(root / "paper" / item) for item in ids]
+    output = root / "reviews" / "daily" / f"trade_date={trade_date}"
+    output.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": "daily_review/1.0",
+        "trade_date": trade_date,
+        "daily_manifest": str(manifest_path) if manifest_path else None,
+        "books": books,
+        "continuity_policy": "LEGACY_AND_UNIFIED_NAV_MUST_NOT_BE_CHAINED",
+    }
+    write_json(output / "review.json", payload)
+    rows = "".join(
+        "<tr>"
+        + "".join(
+            f"<td>{html.escape(str(value))}</td>"
+            for value in (
+                row.get("book_id"),
+                row.get("status"),
+                row.get("config_id"),
+                row.get("session_count"),
+                row.get("last_trade_date"),
+                (row.get("cutover") or {}).get("status"),
+            )
+        )
+        + "</tr>"
+        for row in books
+    )
+    document = (
+        f"<!doctype html><meta charset='utf-8'><title>Short Alpha Daily Review</title>\n"
+        "<style>body{font:14px system-ui;margin:32px;color:#17242b}"
+        "table{border-collapse:collapse}td,th{border:1px solid #ccd6da;padding:8px}"
+        ".warning{background:#fff2cc;padding:12px}</style>\n"
+        f"<h1>Daily Review · {html.escape(trade_date)}</h1>\n"
+        "<p class='warning'>Cutover 边界：旧正式/候选 Book 与统一组合 Book 的 NAV、持仓和订单不得串联。</p>\n"
+        "<table><thead><tr><th>Book</th><th>状态</th><th>配置</th>"
+        f"<th>Session</th><th>最后日期</th><th>Cutover</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+    atomic_write_text(output / "index.html", document)
+    return output / "index.html"
 
 
 STATUSES = {"COMPLETE", "SKIPPED", "DEGRADED", "BLOCKED", "FAILED"}

@@ -463,7 +463,10 @@ def settle_account(
             })
 
     holdings["mark_price"] = holdings.pop("close")
-    holdings = pd.concat([holdings[holdings["shares"].gt(0)], pd.DataFrame(new_lots)], ignore_index=True)
+    kept_holdings = holdings[holdings["shares"].gt(0)]
+    new_lots_df = pd.DataFrame(new_lots)
+    non_empty_parts = [part for part in (kept_holdings, new_lots_df) if not part.empty]
+    holdings = pd.concat(non_empty_parts, ignore_index=True) if non_empty_parts else kept_holdings.copy()
     holdings["peak_close"] = holdings[["peak_close", "mark_price"]].max(axis=1)
     lot_sl = pd.to_numeric(holdings.get("stop_loss_pct"), errors="coerce").fillna(config.stop_loss_pct)
     lot_ts = pd.to_numeric(holdings.get("trailing_stop_pct"), errors="coerce").fillna(config.trailing_stop_pct)

@@ -9,7 +9,6 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.commands import admission as admission_cmd
 from short_alpha_admission.config.passport_verify import verify_admission_passport
 from short_alpha_admission.execution.sizing import (
     compute_commission_cny,
@@ -149,35 +148,49 @@ def test_reference_bundle_export_and_passport_verification(tmp_path: Path) -> No
     assert any("invalid expires_at" in e for e in bad_ts_res.errors)
 
 
-def test_admission_cli_passport_verification(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
-    pp_path = tmp_path / "cli_passport.json"
-    pp_path.write_text(
+
+
+def test_paper_cli_passport_fail_closed_blocks_invalid_and_missing(tmp_path: Path) -> None:
+    from short_alpha_admission.commands import paper as paper_cmd
+
+    bad_passport = tmp_path / "bad_passport.json"
+    bad_passport.write_text(
         json.dumps(
             {
                 "schema_version": "strategy_passport/1.0",
+                "verdict": "REJECT",
                 "mode": "entrypoint",
-                "verdict": "PASS",
-                "approved_presets": ["compact_10"],
-                "expires_at": future,
+                "approved_presets": ["standard"],
             }
         ),
         encoding="utf-8",
     )
-    rc_ok = admission_cmd.main([
-        "--profile", "compact_10",
-        "--passport", str(pp_path),
-        "--verify-passport-only",
-    ])
-    assert rc_ok == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["valid"] is True
+    assert paper_cmd.main(["--passport", str(bad_passport), "--plan"]) == 2
+    assert paper_cmd.main(["--passport", str(tmp_path / "missing.json"), "--plan"]) == 2
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{not valid json", encoding="utf-8")
+    assert paper_cmd.main(["--passport", str(corrupt), "--plan"]) == 2
 
-    rc_bad = admission_cmd.main([
-        "--profile", "unapproved_preset",
-        "--passport", str(pp_path),
-        "--verify-passport-only",
-    ])
-    assert rc_bad == 2
-    payload_bad = json.loads(capsys.readouterr().out)
-    assert payload_bad["valid"] is False
+
+def test_passport_rejects_string_approved_presets_and_gates_daily_and_ci(tmp_path: Path) -> None:
+    from short_alpha_admission.commands import daily as daily_cmd
+    from scripts import run_daily_paper_ci
+
+    str_presets = tmp_path / "str_presets.json"
+    str_presets.write_text(
+        json.dumps(
+            {
+                "schema_version": "strategy_passport/1.0",
+                "verdict": "PASS",
+                "mode": "entrypoint",
+                "approved_presets": "standard",
+            }
+        ),
+        encoding="utf-8",
+    )
+    res = verify_admission_passport(str_presets, expected_preset="s")
+    assert not res.valid
+    assert any("non-empty list" in e for e in res.errors)
+
+    assert daily_cmd.main(["--passport", str(str_presets), "--plan"]) == 2
+    assert run_daily_paper_ci.main(["--passport", str(str_presets), "--profile", "live_pure_equity_v0142", "--book", "live_pure_equity_v0142"]) == 2

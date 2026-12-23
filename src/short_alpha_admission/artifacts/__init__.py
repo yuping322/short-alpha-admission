@@ -1,5 +1,4 @@
-"""Run artifacts, manifests and baseline comparison."""
+"""Run artifacts and manifests."""
 # ruff: noqa: F401,F403
 
-from .baseline import *
 from .store import *

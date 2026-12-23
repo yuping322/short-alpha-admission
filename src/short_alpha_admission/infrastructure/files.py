@@ -51,4 +51,23 @@ def atomic_write_parquet(frame: pd.DataFrame, target: Path) -> None:
         raise
 
 
-__all__ = ["atomic_write_parquet", "atomic_write_text", "fsync_file", "sha256_file"]
+def atomic_write_csv(
+    frame: pd.DataFrame,
+    target: Path,
+    *,
+    index: bool = False,
+    encoding: str = "utf-8",
+) -> None:
+    """Write CSV completely to a sibling temp file, fsync, and atomically replace."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:12]}.writing")
+    try:
+        frame.to_csv(temporary, index=index, encoding=encoding)
+        fsync_file(temporary)
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+__all__ = ["atomic_write_csv", "atomic_write_parquet", "atomic_write_text", "fsync_file", "sha256_file"]

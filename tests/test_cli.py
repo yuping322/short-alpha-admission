@@ -9,7 +9,6 @@ from short_alpha_admission import __version__
 from short_alpha_admission.cli import main
 from short_alpha_admission.commands.paper import _session_exit_code
 from short_alpha_admission.plugins.commands import BUILTIN_COMMANDS, command_entry_points
-from short_alpha_admission.workflows.admission import exit_code_for_run
 
 
 def test_cli_version_uses_package_version(monkeypatch, capsys) -> None:
@@ -21,7 +20,7 @@ def test_cli_version_uses_package_version(monkeypatch, capsys) -> None:
 
 
 def test_cli_exposes_supported_commands() -> None:
-    expected = {"daily", "admission", "data-refresh", "paper", "review"}
+    expected = {"daily", "data-refresh", "paper"}
     assert set(command_entry_points()) == expected
     assert set(BUILTIN_COMMANDS) == expected
 
@@ -77,20 +76,3 @@ def test_paper_session_exit_code(tmp_path: Path, status: str, expected: int) -> 
     assert _session_exit_code(tmp_path) == expected
 
 
-@pytest.mark.parametrize(
-    ("preflight", "run", "review", "expected"),
-    [
-        ("BLOCKED", None, None, 2),
-        ("READY", "FAILED", None, 3),
-        ("READY", "SUCCEEDED", "NO_DECISION", 4),
-        ("READY", "SUCCEEDED", "REJECT", 0),
-        ("READY", "SUCCEEDED", "OK", 0),
-    ],
-)
-def test_stage_receipt_controls_admission_exit_code(
-    tmp_path: Path, preflight: str, run: str | None, review: str | None, expected: int,
-) -> None:
-    (tmp_path / "manifest.json").write_text(json.dumps({
-        "preflight_status": preflight, "run_status": run, "review_decision": review,
-    }), encoding="utf-8")
-    assert exit_code_for_run(tmp_path) == expected

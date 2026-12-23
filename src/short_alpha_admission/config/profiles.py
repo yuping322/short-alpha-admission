@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal, Mapping
 
 
@@ -29,7 +29,7 @@ class ParameterProfile:
         self._eligible_regimes = tuple(eligible_regimes)
         self._forbidden_regimes = tuple(forbidden_regimes)
         self._evidence_run_id = evidence_run_id
-        self._approved_at = approved_at or datetime.now()
+        self._approved_at = approved_at or datetime.now(timezone.utc)
         self._status = status
 
     @property
