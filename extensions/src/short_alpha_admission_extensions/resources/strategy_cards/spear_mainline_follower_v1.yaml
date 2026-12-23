@@ -73,3 +73,4 @@ admission:
   minimum_decision: NO_DECISION
   requested_role: Window
   hard_blocks: []
+# v2 hotfix (2026-12-23): intra-pool ranking direction aligned with fc v2 (-raw_laggard_score -> near-leader + active turnover).

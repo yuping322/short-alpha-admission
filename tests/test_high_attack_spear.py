@@ -492,3 +492,38 @@ def test_batch5_spear_mainline_follower_registered_causal_and_shadow() -> None:
         base["spear8_score"].loc[:cutoff],
         after["spear8_score"].loc[:cutoff],
     )
+
+
+def test_spear8_v2_near_leader_outranks_deep_laggard() -> None:
+    """v2 hotfix regression: spear8_score promotes near-leaders with active turnover over dead laggards."""
+    dates = pd.bdate_range("2025-01-02", periods=140)
+    syms = [f"{600000 + i:06d}.SH" for i in range(15)]
+    ind_map = {s: f"IND{i // 3}" for i, s in enumerate(syms)}
+    rows = []
+    for i, s in enumerate(syms):
+        if i == 0:
+            slope, tr = 0.0065, 2.5
+        elif i == 1:
+            slope, tr = 0.0055, 2.2  # near-leader, active non-crowded turnover
+        elif i == 2:
+            slope, tr = 0.0020, 0.8  # deep laggard, dead turnover
+        else:
+            slope, tr = 0.0002, 3.0
+        for t, d in enumerate(dates):
+            px = 10.0 * (1.0 + slope * t)
+            rows.append({
+                "trade_date": d.strftime("%Y-%m-%d"),
+                "stock_code": s,
+                "adj_close": float(px),
+                "adj_high": float(px * 1.01),
+                "amount_cny": 80_000_000.0,
+                "turnover_rate_f_pct": tr,
+                "q_sales_yoy": 30.0,
+                "circ_mv": 1e10,
+                "ps_ttm": 3.0,
+            })
+    daily = pd.DataFrame(rows)
+    panels = compute_spear_factor_panels(daily, industry_map=ind_map)
+    last = panels["spear8_score"].iloc[-1]
+    assert np.isfinite(last[syms[1]]) and np.isfinite(last[syms[2]])
+    assert last[syms[1]] > last[syms[2]]

@@ -291,14 +291,15 @@ def compute_spear_factor_panels(
         & (q_sales_yoy > 15.0)
         & turn_crowd_85
     )
-    spear8_score = _cs_rank(
-        (
-            0.30 * _cs_rank(laggard_gap.where(spear8_gate))
-            + 0.30 * _cs_rank(q_sales_yoy.clip(-50.0, 300.0).where(spear8_gate))
-            + 0.20 * _cs_rank(prox_120.where(spear8_gate))
-            + 0.20 * _cs_rank((-turn_20).where(spear8_gate)).fillna(0.5)
-        ).where(spear8_gate)
+    # v2 hotfix: align with factor-compute ha_mainline_follower_revgrowth v2 sign fix
+    # (negate raw laggard composite before cross-sectional ranking so near-leaders + active turnover lead).
+    _spear8_raw = (
+        0.30 * _cs_rank(laggard_gap.where(spear8_gate))
+        + 0.30 * _cs_rank(q_sales_yoy.clip(-50.0, 300.0).where(spear8_gate))
+        + 0.20 * _cs_rank(prox_120.where(spear8_gate))
+        + 0.20 * _cs_rank((-turn_20).where(spear8_gate)).fillna(0.5)
     )
+    spear8_score = _cs_rank((-_spear8_raw).where(spear8_gate))
 
     return {
         "spear1_score": spear1_score,
