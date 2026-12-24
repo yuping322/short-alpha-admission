@@ -278,6 +278,10 @@ def _strategy_rows(profile_id: str, project_root: Path) -> list[dict[str, Any]]:
             {"strategy_id": "spear_small_earnings_catalyst_v1", "version": "v1", "allocation": 0.50, "enabled": True, "family_id": "high_attack_spear"},
             # Shadow observer (0%): Batch 5 Direction 4 Champion (Mainline Leader-Follower Fundamental Diffusion)
             {"strategy_id": "spear_mainline_follower_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "high_attack_spear"},
+            # Shadow observer (0%): Batch 5 Direction 1 Champion (Balance Sheet Active Restocking x AR Inflection, 30d)
+            {"strategy_id": "spear_inv_ar_inflect_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "high_attack_spear"},
+            # Shadow observer (0%): Batch 5 50/50 Independent Dual-Sleeve Ensemble (Mainline + Inv/AR, 30d)
+            {"strategy_id": "spear_batch5_dual_sleeve_v1", "version": "v1", "allocation": 0.0, "enabled": True, "observe_when_zero": True, "family_id": "high_attack_spear"},
         ]
     if profile_id == "live_attack_v0201":
         return [

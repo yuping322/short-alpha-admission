@@ -1,0 +1,80 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_batch5_dual_sleeve_v1
+version: v1
+display_name: 高攻击长矛10号：Batch 5 独立双袖组合(主线龙头+库存应收拐点, 30d)
+status: candidate
+hypothesis:
+  economic_logic: 严格遵守“独立 Sleeve 组合、绝不分数硬混合”纪律，在30日调仓周期下将长矛8号(主线行业近龙头高营收扩散, Top-10, 40%行业上限)与长矛9号(资产负债表主动补库×应收压缩拐点, Top-10, 40%行业上限)各自独立选股后按50%/50%等权合并。
+  expected_edge: 全A真PIT(5,274股, 2025-04~2026-12)四层体系 strategy-evaluation 校验 PASS：30d 单仓 2x成本超额 +23.21%、Newey-West Alpha +24.71% (t=1.59)、换手 7.30x、PBO 0.000、DSR 0.941、50W整手利用率 93.3%。
+  falsification: 若双袖合并后的全A真PIT 2x成本净超额低于单袖均值，或与防御底仓日收益相关性持续>0.55，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ha_batch5_dual_sleeve_50_50
+  selection: 独立50/50双袖等权合并(Spear-8 Top-10 + Spear-9 Top-10) 30日调仓 宽松单行业<=40%
+  side: long
+  hold_days: 30
+  rebalance: periodic_30d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 30
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+regime:
+  expected:
+  - bull_mainline
+  - structural_growth
+  - inventory_restocking
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  alternatives:
+  - next_vwap
+  max_participation: 0.02
+  allow_renormalize_after_reject: true
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: financial_balance
+    known_at: T_after_close
+  - logical_name: financial_income
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - financial_balance_and_income_must_align_by_pub_date
+  - report_date_yoy_must_require_prior_pub_date_le_current_pub_date
+evidence:
+  external_project: qsearch_analysis_v2_high_attack_mining
+  external_evidence_id: high_attack_spear_batch5_202612
+  experiment_family: high_attack_spear
+  final_experiment_id: spear_batch5_dual_sleeve_v1
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-01-02
+  - 2023-12-29
+  validation_period:
+  - 2024-01-02
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-05
+  - 2026-12-18
+expected_defects:
+- high_attack_barbell_right_end
+risk_budget:
+  max_portfolio_weight: 0.50
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks: []

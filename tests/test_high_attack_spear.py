@@ -527,3 +527,119 @@ def test_spear8_v2_near_leader_outranks_deep_laggard() -> None:
     last = panels["spear8_score"].iloc[-1]
     assert np.isfinite(last[syms[1]]) and np.isfinite(last[syms[2]])
     assert last[syms[1]] > last[syms[2]]
+
+
+def test_pit_financial_balance_and_income_provider_contracts(tmp_path: Path) -> None:
+    from short_alpha_admission.market_data import DataRequest
+    from short_alpha_admission.market_data.contracts import canonical_dataset_id, contract_for
+    from short_alpha_admission_extensions.data_sources.local_tushare import LocalTushareProvider
+
+    assert canonical_dataset_id("pit.financial_balance") == "financial_balance"
+    assert canonical_dataset_id("pit.financial_income") == "financial_income"
+    assert "inventory" in contract_for("financial_balance").required_columns
+    assert "operating_revenue" in contract_for("financial_income").required_columns
+
+    bal_dir = tmp_path / "tushare" / "financial_balance"
+    inc_dir = tmp_path / "tushare" / "financial_income"
+    bal_dir.mkdir(parents=True)
+    inc_dir.mkdir(parents=True)
+
+    pd.DataFrame([
+        # Valid 2024Q1
+        {"ts_code": "600000.SH", "f_ann_date": "2024-04-20", "end_date": "2024-03-31", "inventories": 100.0, "accounts_receiv": 50.0},
+        # Invalid lookahead (pub_date < stat_date) must be dropped
+        {"ts_code": "600000.SH", "f_ann_date": "2024-03-01", "end_date": "2024-03-31", "inventories": 999.0, "accounts_receiv": 999.0},
+        # Future publication beyond request.end must be filtered out
+        {"ts_code": "600000.SH", "f_ann_date": "2025-04-25", "end_date": "2025-03-31", "inventories": 140.0, "accounts_receiv": 45.0},
+    ]).to_parquet(bal_dir / "2024.parquet", index=False)
+
+    pd.DataFrame([
+        {"ts_code": "600000.SH", "ann_date": "2024-04-20", "end_date": "2024-03-31", "revenue": 1000.0},
+        {"ts_code": "600000.SH", "ann_date": "2025-04-25", "end_date": "2025-03-31", "revenue": 1200.0},
+    ]).to_parquet(inc_dir / "2024.parquet", index=False)
+
+    prov = LocalTushareProvider(tmp_path)
+    bal = prov.read("financial_balance", DataRequest.build(start="2024-01-01", end="2024-12-31"))
+    inc = prov.read("pit.financial_income", DataRequest.build(start="2024-01-01", end="2024-12-31"))
+    assert len(bal) == 1
+    assert float(bal.iloc[0]["inventory"]) == 100.0
+    assert float(bal.iloc[0]["accounts_receivable"]) == 50.0
+    assert len(inc) == 1
+    assert float(inc.iloc[0]["operating_revenue"]) == 1000.0
+
+
+def test_batch5_spear9_and_spear10_registered_cards_shadow_and_causality() -> None:
+    from short_alpha_admission.config.card_loader import load_card
+    from short_alpha_admission_extensions.config import ConfigCatalog
+    from short_alpha_admission_extensions.registry import build_registry
+    from short_alpha_admission_extensions.strategies.high_attack_spear import (
+        SPEAR9_ID,
+        SPEAR10_ID,
+        _merge_pit_balance_income,
+        compute_spear_factor_panels,
+    )
+
+    reg = build_registry(PROJECT_ROOT)
+    assert SPEAR9_ID in reg
+    assert SPEAR10_ID in reg
+
+    cards_dir = PROJECT_ROOT / "extensions/src/short_alpha_admission_extensions/resources/strategy_cards"
+    for sid in (SPEAR9_ID, SPEAR10_ID):
+        card = load_card(cards_dir / f"{sid}.yaml")
+        assert card.strategy_id == sid
+        assert card.max_portfolio_weight == 0.50
+        src_names = {s.get("logical_name") for s in card.data_sources}
+        assert "financial_balance" in src_names
+        assert "financial_income" in src_names
+
+    cfg = ConfigCatalog.run_config("live_spear_v0300", project_root=PROJECT_ROOT)
+    obs_ids = [s.strategy_id for s in cfg.allocations if float(s.allocation) == 0.0 and getattr(s, "observe_when_zero", False)]
+    assert SPEAR9_ID in obs_ids
+    assert SPEAR10_ID in obs_ids
+
+    # Synthetic strict PIT causality check for report-date YoY merge + spear9_score
+    rng = np.random.default_rng(19)
+    dates = pd.bdate_range("2025-01-02", periods=150)
+    syms = [f"{600000 + i:06d}.SH" for i in range(24)]
+    inds = ["电子", "计算机", "电力设备", "医药生物", "机械设备", "汽车"]
+    ind_map = {s: inds[i % len(inds)] for i, s in enumerate(syms)}
+
+    rows = []
+    bal_rows = []
+    inc_rows = []
+    for i, s in enumerate(syms):
+        px = 10.0 * np.exp(np.cumsum(rng.normal(0.003, 0.015, size=len(dates))))
+        for d, p in zip(dates, px):
+            rows.append({
+                "trade_date": d.strftime("%Y-%m-%d"),
+                "stock_code": s,
+                "adj_close": float(p),
+                "adj_high": float(p * 1.02),
+                "amount_cny": 80_000_000.0,
+                "turnover_rate_f_pct": float(1.5 + (i % 5) * 0.4),
+                "q_sales_yoy": float(22.0 + (i % 6) * 4.0),
+                "circ_mv": float(5e9 + i * 1e9),
+                "ps_ttm": 3.0,
+            })
+        # Prior year 2024Q1 + current year 2025Q1 published 2025-04-20
+        bal_rows.append({"stock_code": s, "pub_date": "2024-04-20", "stat_date": "2024-03-31", "inventory": 100.0, "accounts_receivable": 80.0})
+        bal_rows.append({"stock_code": s, "pub_date": "2025-04-20", "stat_date": "2025-03-31", "inventory": 135.0 + i * 2.0, "accounts_receivable": 75.0 - i * 0.5})
+        inc_rows.append({"stock_code": s, "pub_date": "2024-04-20", "stat_date": "2024-03-31", "operating_revenue": 1000.0})
+        inc_rows.append({"stock_code": s, "pub_date": "2025-04-20", "stat_date": "2025-03-31", "operating_revenue": 1250.0})
+
+    daily = pd.DataFrame(rows)
+    bal_df = pd.DataFrame(bal_rows)
+    inc_df = pd.DataFrame(inc_rows)
+    merged, diag = _merge_pit_balance_income(daily, bal_df, inc_df)
+    assert diag["inv_ar_yoy_rows"] == len(syms)
+    # Before 2025-04-20, inv_rev_yoy must be NaN (strict PIT, no future leak)
+    pre = merged[merged["trade_date"] < pd.Timestamp("2025-04-20")]
+    assert pre["inv_rev_yoy"].isna().all()
+    post = merged[merged["trade_date"] >= pd.Timestamp("2025-04-20")]
+    assert post["inv_rev_yoy"].notna().all()
+
+    p_full = compute_spear_factor_panels(merged, industry_map=ind_map)
+    cutoff = dates[110]
+    p_trunc = compute_spear_factor_panels(merged[merged["trade_date"] <= cutoff].copy(), industry_map=ind_map)
+    assert p_full["spear9_score"].loc[cutoff].notna().sum() >= 6
+    pd.testing.assert_frame_equal(p_full["spear9_score"].loc[:cutoff], p_trunc["spear9_score"].loc[:cutoff])

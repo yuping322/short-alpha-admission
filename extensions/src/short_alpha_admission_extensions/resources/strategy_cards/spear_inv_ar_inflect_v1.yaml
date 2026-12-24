@@ -1,0 +1,80 @@
+schema_version: strategy_card/1.1
+strategy_id: spear_inv_ar_inflect_v1
+version: v1
+display_name: 高攻击长矛9号：资产负债表主动补库×应收压缩拐点(Top10/30d)
+status: candidate
+hypothesis:
+  economic_logic: 面向杠铃结构右端高攻击账户，基于严格真PIT资产负债表与利润表报告期同比，筛选中小盘非拥挤且营收高增(q_sales_yoy>15%)、应收/营收同比压缩(<=+2%)、存货/营收同比扩张(主动补库)并由60日跳过5日干净动量与120日新高接近度确认的景气拐点标的；Top-10等权、30日调仓、单行业宽松上限40%。
+  expected_edge: 全A真PIT(5,274股, 2025-04~2026-12)四层体系 strategy-evaluation 校验 PASS：Top-10 30d 单仓 2x成本超额 +30.09%、Newey-West Alpha +30.52% (t=1.64)、换手 6.67x、PBO 0.000、DSR 0.945、50W整手利用率 98.2%。
+  falsification: 若在全A真PIT+2x成本(70bp)口径下无法维持显著右尾超额，或Top-10与沪深300低波底仓日收益相关性持续>0.55，则证伪。
+signal_definition:
+  beta: all_a
+  alpha: ha_inv_ar_reportdate_yoy
+  selection: 全A Top-10 等权 30日调仓 宽松单行业<=40% 报告期同比主动补库×应收压缩景气拐点
+  side: long
+  hold_days: 30
+  rebalance: periodic_30d
+  overlay_semantics: none
+parameters:
+  pool: all_a
+  top_n: 10
+  hold_days: 30
+  max_industry_weight: 0.40
+  max_single_weight: 0.15
+  min_avg_amount_20d: 30000000
+regime:
+  expected:
+  - structural_growth
+  - inventory_restocking
+  - bull_mainline
+  forbidden:
+  - extreme_liquidity_freeze
+execution:
+  decision_time: T_after_close
+  entry_model: next_open
+  alternatives:
+  - next_vwap
+  max_participation: 0.02
+  allow_renormalize_after_reject: true
+data:
+  sources:
+  - logical_name: stock_daily
+    known_at: T_close
+  - logical_name: daily_basic
+    known_at: T_after_close
+  - logical_name: fina_indicator
+    known_at: T_after_close
+  - logical_name: financial_balance
+    known_at: T_after_close
+  - logical_name: financial_income
+    known_at: T_after_close
+  - logical_name: stock_basic
+    known_at: T_after_close
+  point_in_time_risks:
+  - financial_balance_and_income_must_align_by_pub_date
+  - report_date_yoy_must_require_prior_pub_date_le_current_pub_date
+evidence:
+  external_project: qsearch_analysis_v2_high_attack_mining
+  external_evidence_id: high_attack_spear_batch5_202612
+  experiment_family: high_attack_spear
+  final_experiment_id: spear_inv_ar_inflect_v1
+  trial_census_status: tracked_partial_window
+  research_period:
+  - 2018-01-02
+  - 2023-12-29
+  validation_period:
+  - 2024-01-02
+  - 2025-12-31
+  lockbox_period:
+  - 2026-01-05
+  - 2026-12-18
+expected_defects:
+- high_attack_barbell_right_end
+risk_budget:
+  max_portfolio_weight: 0.50
+  max_single_name_weight: 0.15
+  max_industry_weight: 0.40
+admission:
+  minimum_decision: NO_DECISION
+  requested_role: Window
+  hard_blocks: []

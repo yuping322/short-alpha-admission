@@ -41,6 +41,8 @@ class LocalTushareProvider:
         "rfscore7_pmi",
         "fund_position_disclosures",
         "fina_indicator", "fina.indicator", "lhb_detail_summary", "repurchase",
+        "financial_balance", "pit.financial_balance",
+        "financial_income", "pit.financial_income",
         "us_spy_daily_pit", "cboe_vix_daily_pit", "index_rebalance_announcements_pit",
     }
 
@@ -61,6 +63,10 @@ class LocalTushareProvider:
         "st_flags_pit": ("tushare/namechange",),
         "fina_indicator": ("tushare/fina_indicator",),
         "fina.indicator": ("tushare/fina_indicator",),
+        "financial_balance": ("tushare/financial_balance", "financial_balance"),
+        "pit.financial_balance": ("tushare/financial_balance", "financial_balance"),
+        "financial_income": ("tushare/financial_income", "financial_income"),
+        "pit.financial_income": ("tushare/financial_income", "financial_income"),
         "gdhs.daily": ("tushare/gdhs_daily_rebuilt.parquet",),
         "universe.csi1000_pit": ("tushare/index_weight/csi1000_pit.parquet",),
         "universe_csi1000_pit": ("tushare/index_weight/csi1000_pit.parquet",),
@@ -92,6 +98,10 @@ class LocalTushareProvider:
         "moneyflow": {"trade_date"},
         "fina_indicator": {"stock_code", "pub_date", "stat_date"},
         "fina.indicator": {"stock_code", "pub_date", "stat_date"},
+        "financial_balance": {"stock_code", "pub_date", "stat_date", "inventory", "accounts_receivable"},
+        "pit.financial_balance": {"stock_code", "pub_date", "stat_date", "inventory", "accounts_receivable"},
+        "financial_income": {"stock_code", "pub_date", "stat_date", "operating_revenue"},
+        "pit.financial_income": {"stock_code", "pub_date", "stat_date", "operating_revenue"},
         "lhb_detail_summary": {"上榜日", "代码"},
         "repurchase": {"trade_date", "stock_code"},
         "industry_pit": {"trade_date"},
@@ -302,6 +312,8 @@ class LocalTushareProvider:
             "repurchase": self._repurchase,
            "gdhs_daily": self._gdhs_daily,
             "fina_indicator": self._fina_indicator,
+            "financial_balance": self._financial_balance,
+            "financial_income": self._financial_income,
             "universe_csi1000_pit": self._universe_csi1000_pit,
             "universe_csi500_pit": self._universe_csi500_pit,
            "universe_csi300_pit": self._universe_csi300_pit,
@@ -1027,6 +1039,132 @@ class LocalTushareProvider:
             "assets_to_eqt", "assets_turn", "inv_turn",
         ]
         return frame[[c for c in keep if c in frame.columns]], paths, issues
+
+    def _read_pit_statement(
+        self,
+        request: DataRequest,
+        *,
+        source: str,
+        rel_dirs: tuple[str, ...],
+        column_aliases: dict[str, tuple[str, ...]],
+        value_cols: tuple[str, ...],
+    ) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        """Read PIT quarterly/annual financial statements (balance sheet / income statement).
+
+        Supports both per-stock and multi-stock quarterly/annual parquet layouts under
+        ``tushare/<source>`` or ``<source>`` (plus ``daily_refresh/<source>`` overlays).
+        Enforces strict ``pub_date`` PIT filtering and deduplicates revisions per
+        ``(stock_code, stat_date)`` as of ``request.end``.
+        """
+        paths: list[Path] = []
+        for rel in rel_dirs:
+            d = self.data_root / rel
+            if d.is_dir():
+                paths.extend(sorted(d.glob("*.parquet")))
+                if paths:
+                    break
+        overlay_dir = self.data_root / "daily_refresh" / source
+        if overlay_dir.is_dir():
+            paths.extend(sorted(overlay_dir.glob("*.parquet")))
+        if not paths:
+            return self._empty(source), [], ["no_rows"]
+
+        frames: list[pd.DataFrame] = []
+        for p in paths:
+            try:
+                df = pd.read_parquet(p)
+            except Exception:
+                continue
+            if df is not None and not df.empty:
+                frames.append(df)
+        if not frames:
+            return self._empty(source), paths, ["no_rows"]
+
+        frame = pd.concat(frames, ignore_index=True)
+        for canon, alts in column_aliases.items():
+            if canon not in frame.columns:
+                for alt in alts:
+                    if alt in frame.columns:
+                        frame[canon] = frame[alt]
+                        break
+            else:
+                for alt in alts:
+                    if alt in frame.columns and frame[canon].isna().any():
+                        frame[canon] = frame[canon].combine_first(frame[alt])
+
+        if "stock_code" not in frame.columns or "pub_date" not in frame.columns or "stat_date" not in frame.columns:
+            return self._empty(source), paths, ["missing_key_columns"]
+
+        frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
+        frame = frame[frame["stock_code"].astype(bool)].copy()
+        if request.stock_codes:
+            wanted = {normalize_stock_code(c) for c in request.stock_codes if normalize_stock_code(c)}
+            if wanted:
+                frame = frame[frame["stock_code"].isin(wanted)].copy()
+
+        frame["pub_date"] = pd.to_datetime(frame["pub_date"], errors="coerce")
+        frame["stat_date"] = pd.to_datetime(frame["stat_date"], errors="coerce")
+        issues: list[str] = []
+        missing_pub = int(frame["pub_date"].isna().sum())
+        if missing_pub:
+            issues.append(f"missing_pub_date:{missing_pub}")
+        frame = frame.dropna(subset=["pub_date", "stat_date"]).copy()
+        invalid_pub = frame["pub_date"].lt(frame["stat_date"])
+        if invalid_pub.any():
+            issues.append(f"pub_before_stat:{int(invalid_pub.sum())}")
+            frame = frame.loc[~invalid_pub].copy()
+        if frame.empty:
+            return self._empty(source), paths, issues or ["no_valid_pub_dates"]
+
+        if request.start:
+            frame = frame[frame["pub_date"].ge(pd.Timestamp(request.start))]
+        if request.end:
+            frame = frame[frame["pub_date"].le(pd.Timestamp(request.end))]
+        if frame.empty:
+            return self._empty(source), paths, issues or ["no_rows_in_window"]
+
+        for col in value_cols:
+            if col not in frame.columns:
+                frame[col] = np.nan
+            else:
+                frame[col] = pd.to_numeric(frame[col], errors="coerce")
+
+        frame = (
+            frame.sort_values(["stock_code", "stat_date", "pub_date"])
+            .drop_duplicates(["stock_code", "stat_date"], keep="last")
+            .reset_index(drop=True)
+        )
+        keep = ["stock_code", "pub_date", "stat_date", *value_cols]
+        return frame[keep], paths, issues
+
+    def _financial_balance(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        return self._read_pit_statement(
+            request,
+            source="financial_balance",
+            rel_dirs=("tushare/financial_balance", "financial_balance"),
+            column_aliases={
+                "stock_code": ("ts_code", "symbol"),
+                "pub_date": ("f_ann_date", "ann_date"),
+                "stat_date": ("end_date", "report_date"),
+                "inventory": ("inventories",),
+                "accounts_receivable": ("accounts_receiv",),
+            },
+            value_cols=("inventory", "accounts_receivable"),
+        )
+
+    def _financial_income(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
+        return self._read_pit_statement(
+            request,
+            source="financial_income",
+            rel_dirs=("tushare/financial_income", "financial_income"),
+            column_aliases={
+                "stock_code": ("ts_code", "symbol"),
+                "pub_date": ("f_ann_date", "ann_date"),
+                "stat_date": ("end_date", "report_date"),
+                "operating_revenue": ("revenue", "total_revenue"),
+            },
+            value_cols=("operating_revenue",),
+        )
 
     def _per_stock(self, relative_dir: str, request: DataRequest, *, source: str, aggregate_name: str | None = None) -> tuple[pd.DataFrame, list[Path]]:
         directory = self.data_root / relative_dir

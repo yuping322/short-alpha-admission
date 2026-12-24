@@ -240,6 +240,22 @@ CONTRACTS: dict[str, DatasetContract] = {
         "repurchase_amount=CNY yuan; trade_date=Tushare ann_date (strict PIT announcement date)",
         "WARN",
     ),
+    "financial_balance": DatasetContract(
+        "financial_balance", "market_data/1.0", ("stock_code", "stat_date"),
+        ("stock_code", "pub_date", "stat_date", "inventory", "accounts_receivable"),
+        "T_AFTER_CLOSE_POLICY",
+        "inventory=CNY yuan; accounts_receivable=CNY yuan; "
+        "pub_date=datetime when balance sheet became available; stat_date=fiscal period end date",
+        "WARN",
+    ),
+    "financial_income": DatasetContract(
+        "financial_income", "market_data/1.0", ("stock_code", "stat_date"),
+        ("stock_code", "pub_date", "stat_date", "operating_revenue"),
+        "T_AFTER_CLOSE_POLICY",
+        "operating_revenue=CNY yuan; "
+        "pub_date=datetime when income statement became available; stat_date=fiscal period end date",
+        "WARN",
+    ),
 }
 
 
@@ -262,6 +278,8 @@ ALIASES = {
     "industry_pit.sw2021_membership_daily": "industry_pit",
     "event.lhb": "lhb_detail_summary",
     "event.repurchase": "repurchase",
+    "pit.financial_balance": "financial_balance",
+    "pit.financial_income": "financial_income",
 }
 
 

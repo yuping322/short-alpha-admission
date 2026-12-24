@@ -52,6 +52,9 @@ SPEAR5_ID = "spear_unclosed_gap_v1"
 SPEAR6_ID = "spear_small_repurchase_val_rev_v1"
 SPEAR7_ID = "spear_small_earnings_catalyst_v1"
 SPEAR8_ID = "spear_mainline_follower_v1"
+SPEAR9_ID = "spear_inv_ar_inflect_v1"
+SPEAR10_ID = "spear_batch5_dual_sleeve_v1"
+HOLD_DAYS_30D = 30
 STRATEGY_VERSION = "v1"
 FAMILY = "high_attack_spear"
 HOLD_DAYS = 20
@@ -301,6 +304,39 @@ def compute_spear_factor_panels(
     )
     spear8_score = _cs_rank((-_spear8_raw).where(spear8_gate))
 
+    # --- Spear-9: Batch 5 Direction 1 Champion (Balance Sheet Active Restocking x AR Quality Inflection) ---
+    inv_rev_yoy = _opt_wide("inv_rev_yoy")
+    ar_rev_yoy = _opt_wide("ar_rev_yoy")
+    if inv_rev_yoy.isna().all().all() and "inventory" in daily.columns and "operating_revenue" in daily.columns:
+        _inv = _opt_wide("inventory")
+        _rev = _opt_wide("operating_revenue").where(lambda s: s > 0.0)
+        _inv_r = _inv / _rev
+        inv_rev_yoy = _inv_r - _inv_r.shift(252)
+    if ar_rev_yoy.isna().all().all() and "accounts_receivable" in daily.columns and "operating_revenue" in daily.columns:
+        _ar = _opt_wide("accounts_receivable")
+        _rev = _opt_wide("operating_revenue").where(lambda s: s > 0.0)
+        _ar_r = _ar / _rev
+        ar_rev_yoy = _ar_r - _ar_r.shift(252)
+
+    mv_pct = _cs_rank(circ_mv)
+    mv_smallmid = ((mv_pct >= 0.05) & (mv_pct <= 0.70)) | mv_pct.isna()
+    spear9_gate = (
+        mv_smallmid
+        & turn_crowd_85
+        & (q_sales_yoy > 15.0)
+        & ar_rev_yoy.notna()
+        & (ar_rev_yoy <= 0.02)
+        & inv_rev_yoy.notna()
+        & (ret_60_s5 > 0.0)
+        & prox_120.notna()
+    )
+    spear9_score = (
+        0.30 * _cs_rank(inv_rev_yoy.where(spear9_gate))
+        + 0.20 * _cs_rank((-ar_rev_yoy).where(spear9_gate))
+        + 0.25 * _cs_rank(ret_60_s5.where(spear9_gate))
+        + 0.25 * _cs_rank(prox_120.where(spear9_gate))
+    ).where(spear9_gate)
+
     return {
         "spear1_score": spear1_score,
         "spear4_score": spear4_score,
@@ -308,6 +344,7 @@ def compute_spear_factor_panels(
         "spear6_score": spear6_score,
         "spear7_score": spear7_score,
         "spear8_score": spear8_score,
+        "spear9_score": spear9_score,
         "spear3_score": spear3_score,
         "amt_20": amt_20,
         "s_ps_rev": s_ps_rev,
@@ -377,6 +414,109 @@ def _merge_pit_fina_indicator(
     return merged, diag
 
 
+def _merge_pit_balance_income(
+    daily: pd.DataFrame,
+    balance: pd.DataFrame | None,
+    income: pd.DataFrame | None,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Strictly causal PIT report-date YoY merge of financial_balance & financial_income.
+
+    Computes ``inv_rev_yoy`` and ``ar_rev_yoy`` by matching each fiscal period ``stat_date``
+    with the same fiscal period 1 year earlier (strictly requiring prior ``pub_date <= current pub_date``),
+    then performs backward as-of merge onto ``daily`` on ``pub_date <= trade_date``.
+    """
+    diag: dict[str, object] = {
+        "financial_balance_rows": int(len(balance)) if balance is not None else 0,
+        "financial_income_rows": int(len(income)) if income is not None else 0,
+        "inv_ar_yoy_rows": 0,
+    }
+    if balance is None or balance.empty or income is None or income.empty:
+        return daily, diag
+
+    b = balance.copy()
+    i = income.copy()
+    for df in (b, i):
+        df["pub_date"] = pd.to_datetime(df["pub_date"], errors="coerce")
+        df["stat_date"] = pd.to_datetime(df["stat_date"], errors="coerce")
+    b = b.dropna(subset=["stock_code", "pub_date", "stat_date"]).copy()
+    i = i.dropna(subset=["stock_code", "pub_date", "stat_date"]).copy()
+    if b.empty or i.empty:
+        return daily, diag
+
+    b["inventory"] = pd.to_numeric(b.get("inventory"), errors="coerce")
+    b["accounts_receivable"] = pd.to_numeric(b.get("accounts_receivable"), errors="coerce")
+    i["operating_revenue"] = pd.to_numeric(i.get("operating_revenue"), errors="coerce")
+
+    b = b.sort_values(["stock_code", "stat_date", "pub_date"]).drop_duplicates(["stock_code", "stat_date"], keep="last")
+    i = i.sort_values(["stock_code", "stat_date", "pub_date"]).drop_duplicates(["stock_code", "stat_date"], keep="last")
+
+    stmt = b[["stock_code", "stat_date", "pub_date", "inventory", "accounts_receivable"]].merge(
+        i[["stock_code", "stat_date", "pub_date", "operating_revenue"]],
+        on=["stock_code", "stat_date"],
+        how="inner",
+        suffixes=("_bal", "_inc"),
+    )
+    if stmt.empty:
+        return daily, diag
+
+    stmt["pub_date"] = stmt[["pub_date_bal", "pub_date_inc"]].max(axis=1)
+    rev_pos = stmt["operating_revenue"].where(stmt["operating_revenue"] > 0.0)
+    stmt["inv_rev"] = stmt["inventory"] / rev_pos
+    stmt["ar_rev"] = stmt["accounts_receivable"] / rev_pos
+    stmt["prev_stat_date"] = stmt["stat_date"] - pd.DateOffset(years=1)
+
+    prev = stmt[["stock_code", "stat_date", "pub_date", "inv_rev", "ar_rev", "operating_revenue"]].rename(
+        columns={
+            "stat_date": "prev_stat_date",
+            "pub_date": "prev_pub_date",
+            "inv_rev": "prev_inv_rev",
+            "ar_rev": "prev_ar_rev",
+            "operating_revenue": "prev_operating_revenue",
+        }
+    )
+    joined = stmt.merge(prev, on=["stock_code", "prev_stat_date"], how="left")
+    causal_prev = joined["prev_pub_date"].notna() & (joined["prev_pub_date"] <= joined["pub_date"])
+    joined["inv_rev_yoy"] = np.where(causal_prev, joined["inv_rev"] - joined["prev_inv_rev"], np.nan)
+    joined["ar_rev_yoy"] = np.where(causal_prev, joined["ar_rev"] - joined["prev_ar_rev"], np.nan)
+    joined["rev_yoy_inc"] = np.where(
+        causal_prev & (joined["prev_operating_revenue"] > 0.0),
+        (joined["operating_revenue"] / joined["prev_operating_revenue"] - 1.0) * 100.0,
+        np.nan,
+    )
+    diag["inv_ar_yoy_rows"] = int(joined["inv_rev_yoy"].notna().sum())
+
+    feat_cols = ["inventory", "accounts_receivable", "operating_revenue", "inv_rev_yoy", "ar_rev_yoy", "rev_yoy_inc"]
+    pit = (
+        joined.sort_values(["stock_code", "pub_date", "stat_date"])
+        .drop_duplicates(["stock_code", "pub_date"], keep="last")[["stock_code", "pub_date", *feat_cols]]
+        .sort_values(["pub_date", "stock_code"])
+        .reset_index(drop=True)
+    )
+
+    left = daily.copy()
+    left["trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce")
+    left = left.sort_values(["trade_date", "stock_code"]).reset_index(drop=True)
+    overlap = [c for c in feat_cols if c in left.columns]
+    if overlap:
+        left = left.drop(columns=overlap)
+
+    merged = pd.merge_asof(
+        left,
+        pit,
+        left_on="trade_date",
+        right_on="pub_date",
+        by="stock_code",
+        direction="backward",
+        allow_exact_matches=True,
+    ).drop(columns=["pub_date"], errors="ignore")
+
+    if "q_sales_yoy" not in merged.columns:
+        merged["q_sales_yoy"] = merged["rev_yoy_inc"]
+    else:
+        merged["q_sales_yoy"] = merged["q_sales_yoy"].combine_first(merged["rev_yoy_inc"])
+    return merged, diag
+
+
 def _build_spear_signals(
     root: Path,
     *,
@@ -398,7 +538,8 @@ def _build_spear_signals(
 
     win_start = lookback_start(start, 220)
     win_end = end
-    needs_fundamental = score_key in {"spear1_score", "spear3_score", "spear4_score", "spear6_score", "spear7_score"}
+    needs_fundamental = score_key in {"spear1_score", "spear3_score", "spear4_score", "spear6_score", "spear7_score", "spear8_score", "spear9_score", "spear10_dual"}
+    needs_balance_income = score_key in {"spear9_score", "spear10_dual"}
     needs_repurchase = score_key in {"spear4_score", "spear6_score"}
 
     # Full A is defined by each day's stock bars, not a CSI membership snapshot.
@@ -447,6 +588,16 @@ def _build_spear_signals(
         diagnostics.update(fina_diag)
         datasets.append("fina_indicator")
 
+    # 3b. Load PIT financial_balance & financial_income (Spear-9 / Spear-10)
+    if needs_balance_income:
+        stmt_start = (pd.Timestamp(win_start) - pd.Timedelta(days=760)).strftime("%Y-%m-%d")
+        stmt_req = DataRequest.build(start=stmt_start, end=win_end, stock_codes=codes)
+        bal = provider.read("financial_balance", stmt_req)
+        inc = provider.read("financial_income", stmt_req)
+        daily, bal_diag = _merge_pit_balance_income(daily, bal, inc)
+        diagnostics.update(bal_diag)
+        datasets.extend(["financial_balance", "financial_income"])
+
     # 4. Load PIT repurchase announcements (Spear-4 only)
     if needs_repurchase:
         rep = provider.read("repurchase", req)
@@ -466,14 +617,45 @@ def _build_spear_signals(
     daily = mark_tradable_flags(daily, provider)
 
     panels = compute_spear_factor_panels(daily, industry_map=industry_map)
-    score_wide = panels[score_key]
     amt_20_wide = panels["amt_20"]
+    is_dual_sleeve = (score_key == "spear10_dual")
+    score_wide = None if is_dual_sleeve else panels[score_key]
 
     trade_dates = sorted(daily["trade_date"].unique())
     eval_dates = [d for d in trade_dates if str(d)[:10] >= str(start)[:10] and (end is None or str(d)[:10] <= str(end)[:10])]
 
+    def _pick_single_sleeve(day_df: pd.DataFrame, s_wide: pd.DataFrame, ts_key: pd.Timestamp) -> tuple[dict[str, float], dict[str, float]]:
+        if ts_key not in s_wide.index:
+            return {}, {}
+        tmp = day_df.copy()
+        tmp["score"] = tmp["stock_code"].map(s_wide.loc[ts_key])
+        tmp["amt_20"] = tmp["stock_code"].map(amt_20_wide.loc[ts_key])
+        tmp["industry"] = tmp["stock_code"].map(industry_map).fillna("Unknown")
+        cand = tmp[tmp["score"].notna() & (tmp["amt_20"] >= float(min_avg_amount_20d))].copy()
+        if "excluded_board" in cand.columns:
+            cand = cand[~cand["excluded_board"].fillna(False).astype(bool)]
+        if "is_st" in cand.columns:
+            cand = cand[~cand["is_st"].fillna(False).astype(bool)]
+        if len(cand) < MIN_NAMES:
+            return {}, {}
+        cand_idx = cand.drop_duplicates("stock_code").set_index("stock_code")
+        chosen_codes, chosen_scores, _ = select_buffered_with_industry_cap(
+            cand_idx["score"],
+            set(),
+            industry=cand_idx["industry"],
+            top_n=top_n,
+            exit_rank=top_n,
+            min_names=MIN_NAMES,
+            max_industry_weight=max_industry_weight,
+            max_single_weight=MAX_SINGLE_WEIGHT,
+        )
+        if not chosen_codes:
+            return {}, {}
+        w_eq = 1.0 / float(len(chosen_codes))
+        return {str(c): w_eq for c in chosen_codes}, {str(k): float(v) for k, v in chosen_scores.items()}
+
     chosen_frames: list[pd.DataFrame] = []
-    active_roster: list[str] = []
+    active_weights: dict[str, float] = {}
     active_scores: dict[str, float] = {}
 
     for idx_d, td in enumerate(eval_dates):
@@ -482,45 +664,44 @@ def _build_spear_signals(
         if day_df.empty:
             continue
 
-        if should_refresh or not active_roster:
+        if should_refresh or not active_weights:
             ts_key = pd.Timestamp(td)
-            if ts_key in score_wide.index:
-                s_row = score_wide.loc[ts_key]
-                a_row = amt_20_wide.loc[ts_key]
-                day_df["score"] = day_df["stock_code"].map(s_row)
-                day_df["amt_20"] = day_df["stock_code"].map(a_row)
-                day_df["industry"] = day_df["stock_code"].map(industry_map).fillna("Unknown")
+            if is_dual_sleeve:
+                w1, sc1 = _pick_single_sleeve(day_df, panels["spear8_score"], ts_key)
+                w2, sc2 = _pick_single_sleeve(day_df, panels["spear9_score"], ts_key)
+                combined_w: dict[str, float] = {}
+                combined_sc: dict[str, float] = {}
+                if w1 and w2:
+                    for c, w in w1.items():
+                        combined_w[c] = combined_w.get(c, 0.0) + 0.5 * w
+                        combined_sc[c] = max(combined_sc.get(c, -1e9), sc1.get(c, 0.0))
+                    for c, w in w2.items():
+                        combined_w[c] = combined_w.get(c, 0.0) + 0.5 * w
+                        combined_sc[c] = max(combined_sc.get(c, -1e9), sc2.get(c, 0.0))
+                elif w1:
+                    combined_w, combined_sc = w1, sc1
+                elif w2:
+                    combined_w, combined_sc = w2, sc2
+                if combined_w:
+                    active_weights = combined_w
+                    active_scores = combined_sc
+            else:
+                assert score_wide is not None
+                w_sel, sc_sel = _pick_single_sleeve(day_df, score_wide, ts_key)
+                if w_sel:
+                    active_weights = w_sel
+                    active_scores = sc_sel
 
-                cand = day_df[day_df["score"].notna() & (day_df["amt_20"] >= float(min_avg_amount_20d))].copy()
-                if "excluded_board" in cand.columns:
-                    cand = cand[~cand["excluded_board"].fillna(False).astype(bool)]
-                if "is_st" in cand.columns:
-                    cand = cand[~cand["is_st"].fillna(False).astype(bool)]
-
-                if len(cand) >= MIN_NAMES:
-                    cand_idx = cand.drop_duplicates("stock_code").set_index("stock_code")
-                    chosen_codes, chosen_scores, _chosen_weights = select_buffered_with_industry_cap(
-                        cand_idx["score"],
-                        set(),
-                        industry=cand_idx["industry"],
-                        top_n=top_n,
-                        exit_rank=top_n,
-                        min_names=MIN_NAMES,
-                        max_industry_weight=max_industry_weight,
-                        max_single_weight=MAX_SINGLE_WEIGHT,
-                    )
-                    if chosen_codes:
-                        active_roster = list(chosen_codes)
-                        active_scores = {str(k): float(v) for k, v in chosen_scores.items()}
-
-        if not active_roster or (not emit_daily and not should_refresh):
+        if not active_weights or (not emit_daily and not should_refresh):
             continue
 
-        day_sel = day_df.loc[day_df["stock_code"].isin(active_roster)].drop_duplicates("stock_code").copy()
+        day_sel = day_df.loc[day_df["stock_code"].isin(active_weights)].drop_duplicates("stock_code").copy()
         if day_sel.empty:
             continue
         day_sel["score"] = day_sel["stock_code"].map(active_scores).fillna(0.0).astype(float)
-        day_sel["raw_weight"] = 1.0 / float(len(day_sel))
+        raw_w = day_sel["stock_code"].map(active_weights).fillna(0.0).astype(float)
+        tot_w = float(raw_w.sum())
+        day_sel["raw_weight"] = raw_w / tot_w if tot_w > 0.0 else (1.0 / float(len(day_sel)))
         chosen_frames.append(day_sel)
 
     selected = pd.concat(chosen_frames, ignore_index=True) if chosen_frames else pd.DataFrame()
@@ -694,6 +875,52 @@ def build_spear_mainline_follower(
     )
 
 
+def build_spear_inv_ar_inflect(
+    root: Path,
+    start: str,
+    end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
+    provider: MarketDataProvider | None = None,
+    hold_days: int = HOLD_DAYS_30D,
+    **kwargs,
+) -> tuple[pd.DataFrame, dict]:
+    return _build_spear_signals(
+        root,
+        strategy_id=SPEAR9_ID,
+        score_key="spear9_score",
+        alpha_tag="ha_inv_ar_reportdate_yoy",
+        start=start,
+        end=end,
+        hold_days=hold_days,
+        provider=data_provider if data_provider is not None else provider,
+        **kwargs,
+    )
+
+
+def build_spear_batch5_dual_sleeve(
+    root: Path,
+    start: str,
+    end: str | None = None,
+    *,
+    data_provider: MarketDataProvider | None = None,
+    provider: MarketDataProvider | None = None,
+    hold_days: int = HOLD_DAYS_30D,
+    **kwargs,
+) -> tuple[pd.DataFrame, dict]:
+    return _build_spear_signals(
+        root,
+        strategy_id=SPEAR10_ID,
+        score_key="spear10_dual",
+        alpha_tag="ha_batch5_dual_sleeve_50_50",
+        start=start,
+        end=end,
+        hold_days=hold_days,
+        provider=data_provider if data_provider is not None else provider,
+        **kwargs,
+    )
+
+
 SPECS = (
     (SPEAR1_ID, build_spear_ps_mainline_attack, FAMILY),
     (SPEAR3_ID, build_spear_dualcore_allattack, FAMILY),
@@ -702,4 +929,6 @@ SPECS = (
     (SPEAR6_ID, build_spear_small_repurchase_val_rev, FAMILY),
     (SPEAR7_ID, build_spear_small_earnings_catalyst, FAMILY),
     (SPEAR8_ID, build_spear_mainline_follower, FAMILY),
+    (SPEAR9_ID, build_spear_inv_ar_inflect, FAMILY),
+    (SPEAR10_ID, build_spear_batch5_dual_sleeve, FAMILY),
 )
