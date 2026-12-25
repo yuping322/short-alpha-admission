@@ -16,3 +16,13 @@
 
 - 提交前运行与变更相称的验证，并在提交信息中说明目的。
 - 不提交本地数据、运行状态、凭证或生成的缓存文件。
+
+## 架构冻结与策略准入边界
+
+- **核心运行时冻结（Bug-only）**：`src/short_alpha_admission/` 核心层进入稳定维护期，原则上仅接受 Bug 修复、安全/一致性加固与契约兼容变更，不再新增策略业务逻辑。
+- **持续代码增量范围**：日常新增策略与配置统一落在 `extensions/` 下。
+- **多路生成、单口裁判、零外部依赖落地**：
+  - 多因子类策略优先经 `strategy-builder` 构造与导出；事件、规则、微结构、择时等非多因子策略可按统一契约直接编写。
+  - **所有**进入 `extensions/` 的新策略均须先通过 `strategy-evaluation` 取得有效 `PASS` `StrategyPassport`，且满足 SAA 零外部研究框架依赖约束（不反向导入 `qsearch` / `analysis_v2` / `strategy-builder` / `factor-portfolio-engine`）及 Strategy Card / Profile 契约。
+- **默认数据口与 `quant-core` 锁**：默认数据提供方为 `qdata`（`QDATA_ROOT` / `QDATA_MARKET_DATA_DIR`）；`pyproject.toml` 固定钉锁至已打标签的 `quant-core` 发布提交（当前 `v1.0.2`）。
+

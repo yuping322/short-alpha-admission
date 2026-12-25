@@ -63,8 +63,24 @@ class DailyRefresh:
         self.output_root = output_root or canonical_output_root(self.root) / "daily_refresh_runs"
 
     @staticmethod
+    def _sanitize_json_value(value: object) -> object:
+        if isinstance(value, dict):
+            return {k: DailyRefresh._sanitize_json_value(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [DailyRefresh._sanitize_json_value(v) for v in value]
+        if isinstance(value, float) and (pd.isna(value) or value in (float("inf"), float("-inf"))):
+            return None
+        try:
+            if pd.isna(value):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return value
+
+    @staticmethod
     def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:
-        atomic_write_text(path, json.dumps(payload, indent=2, default=str, allow_nan=False))
+        clean = DailyRefresh._sanitize_json_value(payload)
+        atomic_write_text(path, json.dumps(clean, indent=2, default=str, allow_nan=False))
 
     def run(self, trade_date: str, *, datasets: tuple[str, ...] = CORE_DATASETS, publish: bool = True) -> RefreshResult:
         date = pd.Timestamp(trade_date).strftime("%Y-%m-%d")
