@@ -252,7 +252,10 @@ def load_portfolio_release(
     if not math.isfinite(cash) or cash < -1e-9 or abs(total + cash - 1.0) > 1e-6:
         raise ValueError("Portfolio Release allocations and cash must sum to one")
     raw_audit_total = audit.get("total_allocation", total)
-    if isinstance(raw_audit_total, bool) or abs(float(raw_audit_total) - total) > 1e-6:
+    if isinstance(raw_audit_total, bool):
+        raise ValueError("Portfolio Release audit total does not match allocations")
+    audit_total = float(raw_audit_total)
+    if not math.isfinite(audit_total) or abs(audit_total - total) > 1e-6:
         raise ValueError("Portfolio Release audit total does not match allocations")
     if verify_decision_sha:
         expected_sha = _canonical_strategy_budget_sha256(

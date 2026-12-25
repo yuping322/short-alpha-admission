@@ -1225,11 +1225,12 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
             uses_market_data_provider=True,
         )
     for strategy_id, builder, family in high_attack_spear.SPECS:
-        import inspect
         _hd_param = inspect.signature(builder).parameters.get("hold_days")
         _hold_days = (
             int(_hd_param.default)
-            if _hd_param is not None and isinstance(_hd_param.default, int)
+            if _hd_param is not None
+            and isinstance(_hd_param.default, int)
+            and not isinstance(_hd_param.default, bool)
             else high_attack_spear.HOLD_DAYS
         )
         registry[strategy_id] = StrategySpec(

@@ -254,10 +254,8 @@ def resolve_trade_calendar_path(data_root: Path | None = None) -> Path | None:
             cand = root / rel
             if cand.is_file():
                 return cand
-            if cand.is_dir():
-                files = sorted(cand.glob("*.parquet"))
-                if files:
-                    return files[-1]
+            if cand.is_dir() and any(cand.glob("*.parquet")):
+                return cand
     if data_root is not None:
         legacy = Path(data_root) / "tushare" / "trade_cal" / "all.parquet"
         if legacy.is_file():
@@ -268,9 +266,21 @@ def resolve_trade_calendar_path(data_root: Path | None = None) -> Path | None:
 def _read_trade_calendar_frame(calendar: Path):
     import pandas as pd
 
-    frame = pd.read_parquet(calendar)
+    if calendar.is_dir():
+        files = sorted(calendar.glob("*.parquet"))
+        if not files:
+            raise FileNotFoundError(f"no parquet files under trade calendar directory {calendar}")
+        frame = pd.concat([pd.read_parquet(p) for p in files], ignore_index=True)
+    else:
+        frame = pd.read_parquet(calendar)
     if "trade_date" not in frame.columns and "date" in frame.columns:
         frame = frame.rename(columns={"date": "trade_date"})
+    if "is_open" not in frame.columns and "is_trading_day" in frame.columns:
+        frame["is_open"] = frame["is_trading_day"].astype("boolean").fillna(False).astype(int)
+    if "trade_date" in frame.columns:
+        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+        frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last")
+        frame = frame.sort_values("trade_date").reset_index(drop=True)
     return frame
 
 
@@ -279,12 +289,12 @@ def resolved_trade_date(requested: str | None, data_root: Path | None = None, *,
         return date.fromisoformat(str(requested)[:10]).isoformat()
     if data_root is not None:
         calendar = resolve_trade_calendar_path(Path(data_root))
-        if calendar is not None and calendar.is_file():
+        if calendar is not None and calendar.exists():
             try:
                 import pandas as pd
 
                 frame = _read_trade_calendar_frame(calendar)
-                dates = pd.to_datetime(frame.loc[frame["is_open"].eq(1), "trade_date"], errors="coerce")
+                dates = pd.to_datetime(frame.loc[pd.to_numeric(frame["is_open"], errors="coerce").eq(1), "trade_date"], errors="coerce")
                 shanghai_today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
                 eligible = dates[dates.dt.date <= shanghai_today]
                 if not eligible.empty:

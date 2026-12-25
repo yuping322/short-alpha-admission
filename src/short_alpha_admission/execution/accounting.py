@@ -146,20 +146,21 @@ def _precompute_stock_sessions(
     work["_sidx"] = work["_sidx"].astype(np.int64)
     work["_close"] = pd.to_numeric(work.get("close"), errors="coerce")
     work["_open"] = pd.to_numeric(work["open"], errors="coerce") if "open" in work.columns else work["_close"]
-    has_vol = "volume" in work.columns
+    vol_col = "volume" if "volume" in work.columns else ("volume_shares" if "volume_shares" in work.columns else None)
+    has_vol = vol_col is not None
     has_amt = "amount_cny" in work.columns or "amount" in work.columns
     if "vwap" in work.columns:
         work["_vwap"] = pd.to_numeric(work["vwap"], errors="coerce").fillna(work["_close"])
-    elif has_amt and has_vol:
+    elif has_amt and has_vol and vol_col is not None:
         amt_col = "amount_cny" if "amount_cny" in work.columns else "amount"
         amt_s = pd.to_numeric(work[amt_col], errors="coerce")
-        vol_raw = pd.to_numeric(work["volume"], errors="coerce")
+        vol_raw = pd.to_numeric(work[vol_col], errors="coerce")
         vol_s = vol_raw.where(vol_raw > 0.0)
         work["_vwap"] = (amt_s / vol_s).fillna(work["_close"])
     else:
         work["_vwap"] = work["_close"]
-    if has_vol:
-        work["_vol"] = pd.to_numeric(work["volume"], errors="coerce")
+    if has_vol and vol_col is not None:
+        work["_vol"] = pd.to_numeric(work[vol_col], errors="coerce")
     has_down = "down_limit" in work.columns
     if has_down:
         work["_down"] = pd.to_numeric(work["down_limit"], errors="coerce")

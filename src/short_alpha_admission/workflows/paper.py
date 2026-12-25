@@ -56,7 +56,7 @@ def _last_complete_date(book: Path) -> str | None:
 
 def _next_open_date(data_root: Path, after: str, fallback: str) -> str:
     path = resolve_trade_calendar_path(data_root)
-    if path is not None and path.is_file():
+    if path is not None and path.exists():
         frame = _read_trade_calendar_frame(path)
         values = pd.to_datetime(
             frame.loc[pd.to_numeric(frame["is_open"], errors="coerce").eq(1), "trade_date"],

@@ -349,9 +349,9 @@ def settle_account(
             elif order.action == "BUY":
                 buy_price = model_price * (1.0 + config.fixed_slippage_bps / 10_000)
                 min_comm = float(config.min_commission_cny)
-                cash_for_prop = cash / (buy_price * (1.0 + config.one_way_cost))
+                cash_for_prop = max(0.0, cash) / (buy_price * (1.0 + config.one_way_cost))
                 cash_for_min = max(0.0, cash - min_comm) / buy_price
-                affordable = int(min(cash_for_prop, cash_for_min))
+                affordable = max(0, int(min(cash_for_prop, cash_for_min)))
                 if affordable < filled:
                     capacity_reason = "INSUFFICIENT_CASH"
                     filled = affordable

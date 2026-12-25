@@ -19,6 +19,8 @@ _EVENT_DATASETS = {"lhb_detail_summary", "index_rebalance_announcements_pit", "r
 _CROSS_TIMEZONE_PREOPEN_DATASETS = {"us_spy_daily_pit", "cboe_vix_daily_pit"}
 _PIT_ASOF_DATASETS = {
     "fina_indicator": "pub_date",
+    "financial_balance": "pub_date",
+    "financial_income": "pub_date",
     "universe_csi1000_pit": "snapshot_date",
     "universe_csi500_pit": "snapshot_date",
     "universe_csi300_pit": "snapshot_date",

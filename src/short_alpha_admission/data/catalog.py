@@ -447,8 +447,13 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
             # WARN rather than pretending the timestamp was proven.
             assumption_only = {
                 "lhb_detail_summary",
+                "repurchase",
                 "fina_indicator",
                 "fina.indicator",
+                "financial_balance",
+                "pit.financial_balance",
+                "financial_income",
+                "pit.financial_income",
                 "st_flags_pit",
                 "stock_basic",
                 "universe_csi1000_pit",

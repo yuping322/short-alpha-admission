@@ -137,6 +137,8 @@ def _next_bar(
     p = p.sort_values(["stock_code", "trade_date"])
     if "amount_cny" not in p and "amount" in p:
         p["amount_cny"] = p["amount"]
+    if "volume" not in p and "volume_shares" in p:
+        p["volume"] = p["volume_shares"]
     next_columns = {
         "trade_date": "entry_date",
         "open": "entry_open",

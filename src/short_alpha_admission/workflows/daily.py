@@ -113,7 +113,7 @@ def _runtime(profile_id: str, app: AppConfig):
 
 def market_status(data_root: Path, trade_date: str) -> str:
     path = resolve_trade_calendar_path(data_root)
-    if path is None or not path.is_file():
+    if path is None or not path.exists():
         return "UNKNOWN"
     try:
         frame = _read_trade_calendar_frame(path)
@@ -492,7 +492,7 @@ def run_daily(
                 if payload.get("status") in {"COMPLETE", "SKIPPED"}:
                     completed.append(str(payload.get("trade_date", ""))[:10])
             calendar = resolve_trade_calendar_path(app.paths.data_root) or (app.paths.data_root / "tushare" / "trade_cal" / "all.parquet")
-            if completed and calendar.is_file():
+            if completed and calendar.exists():
                 frame = _read_trade_calendar_frame(calendar)
                 values = pd.to_datetime(
                     frame.loc[

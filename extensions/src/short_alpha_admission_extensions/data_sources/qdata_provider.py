@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import time as _time_module
 from pathlib import Path
 
 import pandas as pd
@@ -23,6 +24,29 @@ ENV_QDATA_ROOT = "QDATA_ROOT"
 ENV_QDATA_MARKET_DATA_DIR = "QDATA_MARKET_DATA_DIR"
 _LAKE_SUBDIRS = ("", "daily", "quarterly", "meta", "event", "macro")
 _YEAR_RE = re.compile(r"(19\d{2}|20\d{2})")
+
+_FINANCIAL_PIT_DATASETS = frozenset({"fina_indicator", "financial_balance", "financial_income"})
+
+_FINANCIAL_COLUMN_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
+    "fina_indicator": {
+        "stock_code": ("ts_code", "symbol"),
+        "pub_date": ("f_ann_date", "ann_date", "announce_date"),
+        "stat_date": ("end_date", "report_date"),
+    },
+    "financial_balance": {
+        "stock_code": ("ts_code", "symbol"),
+        "pub_date": ("f_ann_date", "ann_date", "announce_date"),
+        "stat_date": ("end_date", "report_date"),
+        "inventory": ("inventories",),
+        "accounts_receivable": ("accounts_receiv",),
+    },
+    "financial_income": {
+        "stock_code": ("ts_code", "symbol"),
+        "pub_date": ("f_ann_date", "ann_date", "announce_date"),
+        "stat_date": ("end_date", "report_date"),
+        "operating_revenue": ("revenue", "total_revenue"),
+    },
+}
 
 _SAA_TO_QDATA_TABLES: dict[str, tuple[str, ...]] = {
     "stock_daily": ("stock_daily",),
@@ -95,6 +119,21 @@ def _prune_year_files(files: list[Path], start: str | None, end: str | None) -> 
     return kept or files
 
 
+def _apply_column_aliases(frame: pd.DataFrame, aliases: dict[str, tuple[str, ...]]) -> pd.DataFrame:
+    out = frame.copy()
+    for canon, alts in aliases.items():
+        if canon not in out.columns:
+            for alt in alts:
+                if alt in out.columns:
+                    out[canon] = out[alt]
+                    break
+        else:
+            for alt in alts:
+                if alt in out.columns and out[canon].isna().any():
+                    out[canon] = out[canon].combine_first(out[alt])
+    return out
+
+
 class QDataProvider(LocalTushareProvider):
     """Default qdata-backed provider for SAA with optional fallback to LocalTushareProvider."""
 
@@ -115,11 +154,63 @@ class QDataProvider(LocalTushareProvider):
         self._qdata_datasets: set[str] = set()
         self._fallback_datasets: set[str] = set()
 
+    def source_files(self, logical_name: str) -> list[Path]:
+        if self.qdata_root is not None and self.qdata_root.is_dir():
+            canonical = canonical_dataset_id(logical_name)
+            candidates = _SAA_TO_QDATA_TABLES.get(logical_name) or _SAA_TO_QDATA_TABLES.get(canonical)
+            if candidates:
+                for table_name in candidates:
+                    target = _resolve_qdata_table(self.qdata_root, table_name)
+                    if target is not None:
+                        if target.is_file():
+                            return [target]
+                        return sorted(target.glob("*.parquet"))
+        return super().source_files(logical_name)
+
+    def _filter_financial_pit(
+        self,
+        canonical: str,
+        frame: pd.DataFrame,
+        request: DataRequest,
+    ) -> tuple[pd.DataFrame, list[str]]:
+        """Enforce strict pub_date PIT cutoff, pub_date >= stat_date guard, and revision dedup."""
+        issues: list[str] = []
+        if "pub_date" not in frame.columns:
+            return frame, issues
+        out = frame.copy()
+        out["pub_date"] = pd.to_datetime(out["pub_date"], errors="coerce")
+        missing_pub = int(out["pub_date"].isna().sum())
+        if missing_pub:
+            issues.append(f"missing_pub_date:{missing_pub}")
+        out = out.dropna(subset=["pub_date"]).copy()
+        if "stat_date" in out.columns:
+            out["stat_date"] = pd.to_datetime(out["stat_date"], errors="coerce")
+            invalid_pub = out["stat_date"].notna() & out["pub_date"].lt(out["stat_date"])
+            if invalid_pub.any():
+                issues.append(f"pub_before_stat:{int(invalid_pub.sum())}")
+                out = out.loc[~invalid_pub].copy()
+        if out.empty:
+            return out, issues or ["no_valid_pub_dates"]
+        if request.start:
+            out = out[out["pub_date"].ge(pd.Timestamp(request.start))]
+        if request.end:
+            out = out[out["pub_date"].le(pd.Timestamp(request.end))]
+        if out.empty:
+            return out, issues or ["no_rows"]
+        if canonical in {"financial_balance", "financial_income"}:
+            out = out.dropna(subset=["stat_date"]).copy()
+        if "stock_code" in out.columns and "stat_date" in out.columns:
+            out = (
+                out.sort_values(["stock_code", "stat_date", "pub_date"])
+                .drop_duplicates(["stock_code", "stat_date"], keep="last")
+            )
+        return out.reset_index(drop=True), issues
+
     def _try_read_qdata(
         self,
         canonical: str,
         request: DataRequest,
-    ) -> tuple[pd.DataFrame, list[Path]] | None:
+    ) -> tuple[pd.DataFrame, list[Path], list[str]] | None:
         if self.qdata_root is None or not self.qdata_root.is_dir():
             return None
         candidates = _SAA_TO_QDATA_TABLES.get(canonical)
@@ -142,7 +233,10 @@ class QDataProvider(LocalTushareProvider):
             frame = pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
 
         if frame.empty:
-            return frame, paths
+            return frame, paths, ["no_rows"]
+
+        if canonical in _FINANCIAL_COLUMN_ALIASES:
+            frame = _apply_column_aliases(frame, _FINANCIAL_COLUMN_ALIASES[canonical])
 
         rename_map: dict[str, str] = {}
         if "trade_date" not in frame.columns and "date" in frame.columns:
@@ -171,6 +265,9 @@ class QDataProvider(LocalTushareProvider):
         if rename_map:
             frame = frame.rename(columns=rename_map)
 
+        if canonical == "trade_calendar" and "is_open" not in frame.columns and "is_trading_day" in frame.columns:
+            frame["is_open"] = frame["is_trading_day"].astype("boolean").fillna(False).astype(int)
+
         if canonical == "stock_daily" and "vwap" not in frame.columns:
             if "amount_cny" in frame.columns and "volume_shares" in frame.columns:
                 vol = pd.to_numeric(frame["volume_shares"], errors="coerce")
@@ -186,26 +283,45 @@ class QDataProvider(LocalTushareProvider):
                 wanted = {normalize_stock_code(s) for s in request.stock_codes}
                 frame = frame[frame["stock_code"].isin(wanted)]
 
-        if "trade_date" in frame.columns:
+        issues: list[str] = []
+        if canonical in _FINANCIAL_PIT_DATASETS:
+            frame, pit_issues = self._filter_financial_pit(canonical, frame, request)
+            issues.extend(pit_issues)
+        elif "trade_date" in frame.columns:
             frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
             frame = self._date_filter(frame, request)
 
-        return frame.reset_index(drop=True), paths
+        if frame.empty and "no_rows" not in issues:
+            issues.append("no_rows")
+
+        return frame.reset_index(drop=True), paths, issues
 
     def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
         canonical = canonical_dataset_id(dataset_id)
+        key = (canonical, request.start, request.end, tuple(sorted(request.stock_codes)), tuple(request.columns))
+        if key in self._cache:
+            return self._cache[key].copy()
+
         qdata_hit = self._try_read_qdata(canonical, request)
         if qdata_hit is not None:
-            frame, paths = qdata_hit
-            issues: list[str] = []
-            try:
-                validate_contract(frame, contract_for(canonical), canonical)
+            frame, paths, issues = qdata_hit
+            contract = contract_for(canonical)
+            missing_cols = sorted(set(contract.required_columns) - set(frame.columns))
+            if missing_cols:
+                if not self.fallback_to_local_tushare:
+                    raise DataContractError(
+                        f"{canonical} missing required canonical columns: {missing_cols}"
+                    )
+                # Schema mismatch on an unadapted qdata table: allow fallback to legacy provider.
+            else:
+                # Fail closed on PK nulls/duplicates or integrity errors even when fallback is enabled.
+                validate_contract(frame, contract, canonical)
+                self._fetched_at[canonical] = _time_module.time()
+                self._record_source_file_mtimes(canonical, paths)
                 self._qdata_datasets.add(canonical)
                 self._record(canonical, request, frame, paths, issues)
-                return frame
-            except DataContractError:
-                if not self.fallback_to_local_tushare:
-                    raise
+                self._cache[key] = frame
+                return frame.copy()
 
         if not self.fallback_to_local_tushare:
             raise DataContractError(

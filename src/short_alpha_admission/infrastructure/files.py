@@ -61,6 +61,14 @@ def sanitize_json_value(value: object) -> object:
         return {k: sanitize_json_value(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [sanitize_json_value(v) for v in value]
+    if isinstance(value, pd.DataFrame):
+        return sanitize_json_value(value.to_dict(orient="records"))
+    if isinstance(value, (pd.Series, pd.Index)):
+        return sanitize_json_value(value.tolist())
+    ndim = getattr(value, "ndim", None)
+    tolist_fn = getattr(value, "tolist", None)
+    if isinstance(ndim, int) and ndim > 0 and callable(tolist_fn):
+        return sanitize_json_value(tolist_fn())
     # Handle numpy scalars / pandas NA without importing numpy at module import time
     item_fn = getattr(value, "item", None)
     if callable(item_fn):
@@ -73,7 +81,10 @@ def sanitize_json_value(value: object) -> object:
         except (TypeError, ValueError):
             scalar = value
     try:
-        if pd.isna(value):  # type: ignore[arg-type]
+        na_val = pd.isna(value)  # type: ignore[arg-type]
+        if isinstance(na_val, bool) and na_val:
+            return None
+        if hasattr(na_val, "item") and bool(na_val.item()):
             return None
     except (TypeError, ValueError):
         pass
