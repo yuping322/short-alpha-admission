@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from short_alpha_admission_extensions.profile_registry import (
     registered_profile_ids,
     resolve_registered_profile,
@@ -957,7 +959,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         "schema_version": "runtime_config/2.0",
         "mode": mode,
         "config_id": profile_id,
-        "data": {"provider": "local_tushare", "root": "data", "strict": True},
+        "data": {"provider": os.environ.get("SAA_DATA_PROVIDER", "qdata"), "root": "data", "strict": True},
         "run": run,
         "strategies": _strategy_rows(profile_id, project_root),
         "periods": deepcopy(_PERIODS),

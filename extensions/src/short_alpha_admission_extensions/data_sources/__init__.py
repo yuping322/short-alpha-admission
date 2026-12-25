@@ -1,29 +1,41 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 from .local_tushare import LocalTushareProvider
+from .qdata_provider import QDataProvider
+
+ENV_DATA_PROVIDER = "SAA_DATA_PROVIDER"
 
 
 class DataSourceCatalog:
     plugin_api_version = "1"
     catalog_id = "short_alpha_admission_extensions"
-    version = "0.1.1"
-    default_provider_id = "local_tushare"
+    version = "0.2.0"
+    default_provider_id = "qdata"
 
     def provider_factory(self, provider_id: str, *, root: Path, project_root: Path, config: Any):
-        if provider_id == "default":
-            provider_id = self.default_provider_id
-        if provider_id != "local_tushare":
+        if provider_id in {"default", ""}:
+            provider_id = os.environ.get(ENV_DATA_PROVIDER, self.default_provider_id).strip() or self.default_provider_id
+        if provider_id not in {"qdata", "local_tushare"}:
             raise KeyError(f"unsupported data provider: {provider_id}")
         configured_data_root = getattr(config, "root", None)
         data_root = Path(configured_data_root).expanduser() if configured_data_root else Path(root) / "data"
         if not data_root.is_absolute():
             data_root = (Path(project_root) / data_root).resolve()
+        strict = bool(getattr(config, "strict", True))
+        if provider_id == "qdata":
+            return QDataProvider(
+                data_root,
+                qdata_root=getattr(config, "qdata_root", None),
+                strict=strict,
+                fallback_to_local_tushare=bool(getattr(config, "fallback_to_local_tushare", True)),
+            )
         return LocalTushareProvider(
             data_root,
-            strict=bool(getattr(config, "strict", True)),
+            strict=strict,
         )
 
     @staticmethod
@@ -56,7 +68,7 @@ plugin = DataSourceCatalog()
 
 __all__ = [
     "AkshareLHBSource", "AksharePCRSource", "DataSourceCatalog",
-    "LocalTushareProvider", "TushareDailySource", "plugin",
+    "LocalTushareProvider", "QDataProvider", "TushareDailySource", "plugin",
 ]
 
 

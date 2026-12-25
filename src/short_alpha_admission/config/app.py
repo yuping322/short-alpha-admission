@@ -234,16 +234,56 @@ def app_config_sha256(config: AppConfig) -> str:
     ).encode("utf-8")).hexdigest()
 
 
+def resolve_trade_calendar_path(data_root: Path | None = None) -> Path | None:
+    """Resolve qdata trading_calendar first, falling back to legacy tushare/trade_cal/all.parquet."""
+    roots: list[Path] = []
+    for env_key in ("QDATA_ROOT", "QDATA_MARKET_DATA_DIR"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            roots.append(Path(env_val).expanduser())
+    if data_root is not None:
+        roots.append(Path(data_root))
+    for root in roots:
+        for rel in (
+            Path("market_data") / "meta" / "trading_calendar.parquet",
+            Path("market_data") / "meta" / "trading_calendar",
+            Path("meta") / "trading_calendar.parquet",
+            Path("meta") / "trading_calendar",
+            Path("trading_calendar.parquet"),
+        ):
+            cand = root / rel
+            if cand.is_file():
+                return cand
+            if cand.is_dir():
+                files = sorted(cand.glob("*.parquet"))
+                if files:
+                    return files[-1]
+    if data_root is not None:
+        legacy = Path(data_root) / "tushare" / "trade_cal" / "all.parquet"
+        if legacy.is_file():
+            return legacy
+    return None
+
+
+def _read_trade_calendar_frame(calendar: Path):
+    import pandas as pd
+
+    frame = pd.read_parquet(calendar)
+    if "trade_date" not in frame.columns and "date" in frame.columns:
+        frame = frame.rename(columns={"date": "trade_date"})
+    return frame
+
+
 def resolved_trade_date(requested: str | None, data_root: Path | None = None, *, strict: bool = False) -> str:
     if requested:
         return date.fromisoformat(str(requested)[:10]).isoformat()
     if data_root is not None:
-        calendar = Path(data_root) / "tushare" / "trade_cal" / "all.parquet"
-        if calendar.is_file():
+        calendar = resolve_trade_calendar_path(Path(data_root))
+        if calendar is not None and calendar.is_file():
             try:
                 import pandas as pd
 
-                frame = pd.read_parquet(calendar, columns=["trade_date", "is_open"])
+                frame = _read_trade_calendar_frame(calendar)
                 dates = pd.to_datetime(frame.loc[frame["is_open"].eq(1), "trade_date"], errors="coerce")
                 shanghai_today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
                 eligible = dates[dates.dt.date <= shanghai_today]

@@ -1,0 +1,225 @@
+"""qdata-first read-only provider for SAA with switchable LocalTushare fallback."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import pandas as pd
+
+from short_alpha_admission.data import normalize_stock_code
+from short_alpha_admission.market_data.contracts import (
+    DataContractError,
+    DataRequest,
+    canonical_dataset_id,
+    contract_for,
+    validate_contract,
+)
+
+from .local_tushare import LocalTushareProvider
+
+ENV_QDATA_ROOT = "QDATA_ROOT"
+ENV_QDATA_MARKET_DATA_DIR = "QDATA_MARKET_DATA_DIR"
+_LAKE_SUBDIRS = ("", "daily", "quarterly", "meta", "event", "macro")
+_YEAR_RE = re.compile(r"(19\d{2}|20\d{2})")
+
+_SAA_TO_QDATA_TABLES: dict[str, tuple[str, ...]] = {
+    "stock_daily": ("stock_daily",),
+    "daily_basic": ("daily_basic", "stock_valuation"),
+    "daily_basic.turnover_rate_f": ("daily_basic", "stock_valuation"),
+    "stk_limit": ("stk_limit_price", "stk_limit"),
+    "moneyflow": ("money_flow", "moneyflow"),
+    "lhb_detail_summary": ("dragon_tiger_detail", "dragon_tiger"),
+    "repurchase": ("repurchase",),
+    "stock_basic": ("stock_info", "stock_basic", "fulla_stock_info"),
+    "st_flags_pit": ("name_history", "st_history"),
+    "fina_indicator": ("fina_indicator", "finance_indicators"),
+    "fina.indicator": ("fina_indicator", "finance_indicators"),
+    "financial_balance": ("financial_balance",),
+    "pit.financial_balance": ("financial_balance",),
+    "financial_income": ("financial_income",),
+    "pit.financial_income": ("financial_income",),
+    "trade_calendar": ("trading_calendar",),
+    "etf_daily": ("etf_hist",),
+}
+
+
+def resolve_qdata_root(
+    qdata_root: str | Path | None = None,
+    *,
+    data_root: Path | None = None,
+) -> Path | None:
+    """Resolve qdata root from explicit path, QDATA_ROOT, QDATA_MARKET_DATA_DIR, or data_root."""
+    if qdata_root is not None:
+        raw = str(qdata_root).strip()
+        if raw:
+            return Path(raw).expanduser()
+    env_val = os.environ.get(ENV_QDATA_ROOT) or os.environ.get(ENV_QDATA_MARKET_DATA_DIR)
+    if env_val and env_val.strip():
+        return Path(env_val.strip()).expanduser()
+    if data_root is not None and (data_root / "market_data").is_dir():
+        return data_root
+    return None
+
+
+def _resolve_qdata_table(qdata_root: Path, table_name: str) -> Path | None:
+    for base in (qdata_root / "market_data", qdata_root):
+        for sub in _LAKE_SUBDIRS:
+            cand = base / sub / table_name if sub else base / table_name
+            if cand.is_dir() and any(cand.glob("*.parquet")):
+                return cand
+            pfile = cand.with_suffix(".parquet")
+            if pfile.is_file():
+                return pfile
+    return None
+
+
+def _prune_year_files(files: list[Path], start: str | None, end: str | None) -> list[Path]:
+    lo = pd.Timestamp(start).year if start else None
+    hi = pd.Timestamp(end).year if end else None
+    if lo is None and hi is None:
+        return files
+    kept: list[Path] = []
+    for path in files:
+        m = _YEAR_RE.search(path.stem)
+        if not m:
+            kept.append(path)
+            continue
+        yr = int(m.group(1))
+        if lo is not None and yr < lo - 1:
+            continue
+        if hi is not None and yr > hi:
+            continue
+        kept.append(path)
+    return kept or files
+
+
+class QDataProvider(LocalTushareProvider):
+    """Default qdata-backed provider for SAA with optional fallback to LocalTushareProvider."""
+
+    provider_id = "qdata"
+    api_version = "1.0"
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        qdata_root: str | Path | None = None,
+        strict: bool = True,
+        fallback_to_local_tushare: bool = True,
+    ) -> None:
+        super().__init__(root, strict=strict)
+        self.qdata_root = resolve_qdata_root(qdata_root, data_root=self.data_root)
+        self.fallback_to_local_tushare = bool(fallback_to_local_tushare)
+        self._qdata_datasets: set[str] = set()
+        self._fallback_datasets: set[str] = set()
+
+    def _try_read_qdata(
+        self,
+        canonical: str,
+        request: DataRequest,
+    ) -> tuple[pd.DataFrame, list[Path]] | None:
+        if self.qdata_root is None or not self.qdata_root.is_dir():
+            return None
+        candidates = _SAA_TO_QDATA_TABLES.get(canonical)
+        if not candidates:
+            return None
+        target: Path | None = None
+        for table_name in candidates:
+            target = _resolve_qdata_table(self.qdata_root, table_name)
+            if target is not None:
+                break
+        if target is None:
+            return None
+
+        if target.is_file():
+            paths = [target]
+            frame = pd.read_parquet(target)
+        else:
+            all_files = sorted(target.glob("*.parquet"))
+            paths = _prune_year_files(all_files, request.start, request.end)
+            frame = pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
+
+        if frame.empty:
+            return frame, paths
+
+        rename_map: dict[str, str] = {}
+        if "trade_date" not in frame.columns and "date" in frame.columns:
+            rename_map["date"] = "trade_date"
+        if "stock_code" not in frame.columns:
+            for col in ("symbol", "ts_code", "etf_code"):
+                if col in frame.columns:
+                    rename_map[col] = "stock_code"
+                    break
+        if canonical == "stock_daily":
+            if "volume_shares" not in frame.columns:
+                if "volume" in frame.columns:
+                    rename_map["volume"] = "volume_shares"
+                elif "vol" in frame.columns:
+                    rename_map["vol"] = "volume_shares"
+            if "amount_cny" not in frame.columns:
+                if "amount" in frame.columns:
+                    rename_map["amount"] = "amount_cny"
+                elif "amt" in frame.columns:
+                    rename_map["amt"] = "amount_cny"
+        else:
+            if "volume" not in frame.columns and "vol" in frame.columns:
+                rename_map["vol"] = "volume"
+            if "amount" not in frame.columns and "amt" in frame.columns:
+                rename_map["amt"] = "amount"
+        if rename_map:
+            frame = frame.rename(columns=rename_map)
+
+        if canonical == "stock_daily" and "vwap" not in frame.columns:
+            if "amount_cny" in frame.columns and "volume_shares" in frame.columns:
+                vol = pd.to_numeric(frame["volume_shares"], errors="coerce")
+                amt = pd.to_numeric(frame["amount_cny"], errors="coerce")
+                close = pd.to_numeric(frame.get("close"), errors="coerce")
+                frame["vwap"] = amt.div(vol.where(vol > 0)).fillna(close)
+            elif "close" in frame.columns:
+                frame["vwap"] = pd.to_numeric(frame["close"], errors="coerce")
+
+        if "stock_code" in frame.columns:
+            frame["stock_code"] = frame["stock_code"].map(normalize_stock_code)
+            if request.stock_codes:
+                wanted = {normalize_stock_code(s) for s in request.stock_codes}
+                frame = frame[frame["stock_code"].isin(wanted)]
+
+        if "trade_date" in frame.columns:
+            frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+            frame = self._date_filter(frame, request)
+
+        return frame.reset_index(drop=True), paths
+
+    def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
+        canonical = canonical_dataset_id(dataset_id)
+        qdata_hit = self._try_read_qdata(canonical, request)
+        if qdata_hit is not None:
+            frame, paths = qdata_hit
+            issues: list[str] = []
+            try:
+                validate_contract(frame, contract_for(canonical), canonical)
+                self._qdata_datasets.add(canonical)
+                self._record(canonical, request, frame, paths, issues)
+                return frame
+            except DataContractError:
+                if not self.fallback_to_local_tushare:
+                    raise
+
+        if not self.fallback_to_local_tushare:
+            raise DataContractError(
+                f"qdata table unavailable for dataset={canonical!r} under {self.qdata_root} "
+                "(enable fallback_to_local_tushare or switch provider to 'local_tushare')"
+            )
+        self._fallback_datasets.add(canonical)
+        return super().read(dataset_id, request)
+
+    def snapshot(self) -> dict[str, object]:
+        payload = super().snapshot()
+        payload["provider_id"] = self.provider_id
+        payload["qdata_root"] = str(self.qdata_root) if self.qdata_root else None
+        payload["fallback_to_local_tushare"] = self.fallback_to_local_tushare
+        payload["qdata_datasets"] = sorted(self._qdata_datasets)
+        payload["fallback_datasets"] = sorted(self._fallback_datasets)
+        return payload

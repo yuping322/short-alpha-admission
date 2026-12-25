@@ -13,6 +13,7 @@ from typing import Callable
 import pandas as pd
 
 from short_alpha_admission.artifacts.store import write_json
+from short_alpha_admission.config.app import _read_trade_calendar_frame, resolve_trade_calendar_path
 from short_alpha_admission.config import (
     AppConfig, app_config_payload, app_config_sha256, config_payload, config_sha256,
 )
@@ -111,11 +112,11 @@ def _runtime(profile_id: str, app: AppConfig):
 
 
 def market_status(data_root: Path, trade_date: str) -> str:
-    path = data_root / "tushare" / "trade_cal" / "all.parquet"
-    if not path.is_file():
+    path = resolve_trade_calendar_path(data_root)
+    if path is None or not path.is_file():
         return "UNKNOWN"
     try:
-        frame = pd.read_parquet(path, columns=["trade_date", "is_open"])
+        frame = _read_trade_calendar_frame(path)
         rows = frame[pd.to_datetime(frame["trade_date"], errors="coerce").dt.date.eq(
             pd.Timestamp(trade_date).date()
         )]
@@ -490,9 +491,9 @@ def run_daily(
                     continue
                 if payload.get("status") in {"COMPLETE", "SKIPPED"}:
                     completed.append(str(payload.get("trade_date", ""))[:10])
-            calendar = app.paths.data_root / "tushare" / "trade_cal" / "all.parquet"
+            calendar = resolve_trade_calendar_path(app.paths.data_root) or (app.paths.data_root / "tushare" / "trade_cal" / "all.parquet")
             if completed and calendar.is_file():
-                frame = pd.read_parquet(calendar, columns=["trade_date", "is_open"])
+                frame = _read_trade_calendar_frame(calendar)
                 values = pd.to_datetime(
                     frame.loc[
                         pd.to_numeric(frame["is_open"], errors="coerce").eq(1),

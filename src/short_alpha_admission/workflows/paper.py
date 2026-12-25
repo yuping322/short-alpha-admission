@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from short_alpha_admission.config import AppConfig, RunConfig
+from short_alpha_admission.config.app import _read_trade_calendar_frame, resolve_trade_calendar_path
 from short_alpha_admission.infrastructure.paths import canonical_output_root
 from short_alpha_admission.paper.book import (
     book_metadata_path,
@@ -54,9 +55,9 @@ def _last_complete_date(book: Path) -> str | None:
 
 
 def _next_open_date(data_root: Path, after: str, fallback: str) -> str:
-    path = data_root / "tushare" / "trade_cal" / "all.parquet"
-    if path.is_file():
-        frame = pd.read_parquet(path, columns=["trade_date", "is_open"])
+    path = resolve_trade_calendar_path(data_root)
+    if path is not None and path.is_file():
+        frame = _read_trade_calendar_frame(path)
         values = pd.to_datetime(
             frame.loc[pd.to_numeric(frame["is_open"], errors="coerce").eq(1), "trade_date"],
             errors="coerce",
