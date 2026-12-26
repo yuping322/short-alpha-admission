@@ -2,6 +2,9 @@ name: C2 Pre-Market 09:26 GapGuard Check (v0.1.41-B & v0.1.43-B)
 
 on:
   schedule:
+    # Probe for multi-hour Actions delays, then a normal pre-warm.
+    - cron: '8 19 * * 0-4'
+    - cron: '53 0 * * 1-5'
     # Shanghai weekdays 09:26 CST (01:26 UTC), right after A-share 09:25 call auction open.
     - cron: '26 1 * * 1-5'
   workflow_dispatch:
@@ -22,7 +25,7 @@ jobs:
   c2-gapguard:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 55
     env:
       RUNTIME_TAG: paper-c2-r1
       RUNTIME_SHA: 9c8c59d40974ddee413a5c912005d55e2cfd9c19
@@ -41,26 +44,98 @@ jobs:
           echo "Verified $RUNTIME_TAG at $actual"
           echo "Stable runtime · $RUNTIME_TAG · $actual" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Select Shanghai premarket window
+        id: window
+        env:
+          TZ: Asia/Shanghai
+          CRON: ${{ github.event.schedule }}
+        run: |
+          day=$(date +%F)
+          target=$(date -d "$day 09:26" +%s)
+          delta=$((target - $(date +%s)))
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          if [[ -n "$CRON" && "$CRON" != '26 1 * * 1-5' ]] && (( delta > 2400 || delta <= -240 )); then
+            echo "Probe outside warm-up window. Primary schedule remains active." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check for on-time result
+        if: github.event_name == 'schedule' && steps.window.outputs.run == 'yes'
+        id: prior
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/c2-on-time
+          key: c2-on-time-${{ env.RUNTIME_SHA }}-${{ steps.window.outputs.day }}
+
+      - name: Show earlier successful run
+        if: steps.prior.outputs.cache-hit == 'true'
+        run: cat "$RUNNER_TEMP/c2-on-time" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/setup-python@v6
+        if: steps.window.outputs.run == 'yes' && steps.prior.outputs.cache-hit != 'true'
         with:
           python-version: '3.12'
 
       - name: Install lightweight dependencies
+        if: steps.window.outputs.run == 'yes' && steps.prior.outputs.cache-hit != 'true'
         run: |
           python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'scipy>=1.10' 'pyyaml>=6' 'tushare>=1.4' 'six>=1.16'
           python -m pip install --no-deps -e . -e ./extensions
 
       - name: Run C2 09:25 GapGuard & MA60 Bond-Park Check
+        if: steps.window.outputs.run == 'yes' && steps.prior.outputs.cache-hit != 'true'
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           REQ_DATE: ${{ inputs.trade_date }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            wait_seconds=$(( ${{ steps.window.outputs.target }} - $(date +%s) ))
+            if (( wait_seconds > 0 )); then sleep "$wait_seconds"; fi
+            REQ_DATE="${{ steps.window.outputs.day }}"
+          fi
           extra=()
           if [[ -n "$REQ_DATE" ]]; then extra+=(--date "$REQ_DATE"); fi
           python scripts/run_c2_premarket_gapguard.py \
             "${extra[@]}" \
             --output-json var/c2_premarket/c2_decision.json \
             --output-md var/c2_premarket/c2_decision.md
+
+      - name: Verify completion time and label late artifacts
+        if: always() && hashFiles('var/c2_premarket/c2_decision.json') != ''
+        id: result
+        run: |
+          python - <<'PYTHON'
+          import json, os
+          from datetime import datetime, time
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          p = Path("var/c2_premarket/c2_decision.json")
+          data = json.loads(p.read_text())
+          now = datetime.now(ZoneInfo("Asia/Shanghai"))
+          start = datetime.fromisoformat(data["checked_at"])
+          timely = (start.date() == now.date() and time(9, 25) <= start.time()
+                    and now.time() < time(9, 30) and not data["review_only"])
+          data.update(completed_at=now.isoformat(), review_only=not timely)
+          p.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+          if not timely:
+              msg = "C2 盘前窗口未命中，仅供复盘。"
+              md = p.with_suffix(".md")
+              md.write_text(msg + "\n\n" + md.read_text())
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                  print("\n## " + msg, file=out)
+              if os.environ["GITHUB_EVENT_NAME"] == "schedule":
+                  raise SystemExit(msg)
+          PYTHON
+          echo "C2 completed in window · [run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" > "$RUNNER_TEMP/c2-on-time"
+
+      - name: Record on-time scheduled success
+        if: success() && github.event_name == 'schedule' && steps.result.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/c2-on-time
+          key: c2-on-time-${{ env.RUNTIME_SHA }}-${{ steps.window.outputs.day }}
 
       - name: Upload C2 Pre-Market Decision Artifact
         if: always() && hashFiles('var/c2_premarket/c2_decision.json') != ''
