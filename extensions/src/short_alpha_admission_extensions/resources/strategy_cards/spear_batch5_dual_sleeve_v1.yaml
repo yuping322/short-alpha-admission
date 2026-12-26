@@ -2,10 +2,10 @@ schema_version: strategy_card/1.1
 strategy_id: spear_batch5_dual_sleeve_v1
 version: v1
 display_name: 高攻击长矛10号：Batch 5 独立双袖组合(主线龙头+库存应收拐点, 30d)
-status: candidate
+status: archived_no_alpha
 hypothesis:
   economic_logic: 严格遵守“独立 Sleeve 组合、绝不分数硬混合”纪律，在30日调仓周期下将长矛8号(主线行业近龙头高营收扩散, Top-10, 40%行业上限)与长矛9号(资产负债表主动补库×应收压缩拐点, Top-10, 40%行业上限)各自独立选股后按50%/50%等权合并。
-  expected_edge: 全A真PIT(5,274股, 2025-04~2026-12)四层体系 strategy-evaluation 校验 PASS：30d 单仓 2x成本超额 +23.21%、Newey-West Alpha +24.71% (t=1.59)、换手 7.30x、PBO 0.000、DSR 0.941、50W整手利用率 93.3%。
+  expected_edge: 【9年全A真PIT被Spear-8拖累归档】2018-2026 全A真PIT(5,473股) Top-10 50/50双袖 Net 2x 仅 +6.30%(NW t=+0.71, PBO 0.586, MDD -49.31%)，显著弱于单袖 Spear-9(+16.80%, NW t=+2.19)，已从 live_spear_v0300 影子观察移除。
   falsification: 若双袖合并后的全A真PIT 2x成本净超额低于单袖均值，或与防御底仓日收益相关性持续>0.55，则证伪。
 signal_definition:
   beta: all_a
@@ -77,4 +77,5 @@ risk_budget:
 admission:
   minimum_decision: NO_DECISION
   requested_role: Window
-  hard_blocks: []
+  hard_blocks:
+  - diluted_by_spear8_failed_9y_is

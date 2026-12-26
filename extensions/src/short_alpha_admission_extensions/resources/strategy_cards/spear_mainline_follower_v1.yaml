@@ -2,10 +2,10 @@ schema_version: strategy_card/1.1
 strategy_id: spear_mainline_follower_v1
 version: v1
 display_name: 高攻击长矛8号：主线行业龙头-跟风基本面扩散(Top10)
-status: candidate
+status: archived_no_alpha
 hypothesis:
   economic_logic: 面向杠铃结构右端高攻击账户，在60日动量排名前20%的强势主线行业内部，剔除短期放量透支的跟风杂毛，精选趋势未破位(ret_60>0且接近120日新高>0.78)、相对行业龙头滞涨(ind_lead_60-ret_60>0)、具备真实单季营收高增(q_sales_yoy>15%)且20日换手未拥挤(<=85%分位)的补涨标的；Top-10等权、20日调仓、单行业宽松上限40%。
-  expected_edge: Batch 5 方向4全A真PIT(5,280股, 2025-2026)验证Top-10年化+45.86%、Sortino 1.79、Payoff 2.06x、2x成本+40.39%、T+2 +40.57%、50W/100W整手+45.86%/+46.25%(利用率96.5%/97.6%)、300低波相关0.164、与Spear-1相关0.361；9年多周期(2018-2026)年化+10.62%(IS +7.80% / OOS +15.75% / 22-23熊市 -0.84%)；与Spear-1 50/50组合将CAGR从+12.32%抬升至+34.11%、Sortino从0.67翻倍至1.49。
+  expected_edge: 【9年全A真PIT证伪归档】2018-2026 全A真PIT(5,473股, Top-10/30d) Net 2x 仅 +0.89%(跑输全A等权 -2.61%)、IS(2018-2023) -5.78%、熊市(2022-2023) -12.32%、NW Alpha -0.57% (t=-0.08)、PBO 0.929、去最佳年累计超额 -42.9%，已从 live_spear_v0300 影子观察移除。
   falsification: 若在全A真PIT+2x成本(70bp)口径下无法维持显著右尾超额，或Top-10与沪深300低波底仓日收益相关性持续>0.55，则证伪。
 signal_definition:
   beta: all_a
@@ -72,5 +72,6 @@ risk_budget:
 admission:
   minimum_decision: NO_DECISION
   requested_role: Window
-  hard_blocks: []
+  hard_blocks:
+  - failed_9y_fulla_is
 # v2 hotfix (2026-12-23): intra-pool ranking direction aligned with fc v2 (-raw_laggard_score -> near-leader + active turnover).

@@ -451,9 +451,12 @@ def test_batch5_spear_mainline_follower_registered_causal_and_shadow() -> None:
     assert card.strategy_id == SPEAR8_ID
     assert card.max_portfolio_weight == 0.50
 
+    import yaml
+    assert yaml.safe_load(card_path.read_text(encoding="utf-8"))["status"] == "archived_no_alpha"
+
     cfg = ConfigCatalog.run_config("live_spear_v0300", project_root=PROJECT_ROOT)
     obs_ids = [s.strategy_id for s in cfg.allocations if float(s.allocation) == 0.0 and getattr(s, "observe_when_zero", False)]
-    assert SPEAR8_ID in obs_ids
+    assert SPEAR8_ID not in obs_ids
 
     # Strict PIT causality check on synthetic 6-industry panel
     rng = np.random.default_rng(7)
@@ -592,10 +595,14 @@ def test_batch5_spear9_and_spear10_registered_cards_shadow_and_causality() -> No
         assert "financial_balance" in src_names
         assert "financial_income" in src_names
 
+    import yaml
+    assert yaml.safe_load((cards_dir / f"{SPEAR9_ID}.yaml").read_text(encoding="utf-8"))["status"] == "candidate"
+    assert yaml.safe_load((cards_dir / f"{SPEAR10_ID}.yaml").read_text(encoding="utf-8"))["status"] == "archived_no_alpha"
+
     cfg = ConfigCatalog.run_config("live_spear_v0300", project_root=PROJECT_ROOT)
     obs_ids = [s.strategy_id for s in cfg.allocations if float(s.allocation) == 0.0 and getattr(s, "observe_when_zero", False)]
     assert SPEAR9_ID in obs_ids
-    assert SPEAR10_ID in obs_ids
+    assert SPEAR10_ID not in obs_ids
 
     # Synthetic strict PIT causality check for report-date YoY merge + spear9_score
     rng = np.random.default_rng(19)
