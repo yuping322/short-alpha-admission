@@ -355,3 +355,34 @@ def test_reconcile_handles_none_returns_missing_fill_cols_and_subtracts_slippage
     assert float(attr.iloc[0]["slippage_contribution"]) == pytest.approx(-0.002, abs=1e-12)
     assert float(attr.iloc[0]["unexplained"]) == pytest.approx(0.0, abs=1e-12)
     assert pd.isna(attr.iloc[1]["unexplained"])
+
+
+def test_zero_external_research_framework_imports_in_core_and_extensions() -> None:
+    """Neither SAA core src/ nor extensions/ may import external research frameworks."""
+    bridge = (
+        ROOT
+        / "extensions"
+        / "src"
+        / "short_alpha_admission_extensions"
+        / "integrations"
+        / "analysis_v2_bridge.py"
+    )
+    assert not bridge.exists(), f"Legacy analysis_v2 bridge must remain removed: {bridge}"
+
+    forbidden = ("analysis_v2", "qsearch", "strategy_builder", "fpe", "factor_evaluation")
+    ext_src = ROOT / "extensions" / "src" / "short_alpha_admission_extensions"
+    violations: list[str] = []
+    for base in (SRC, ext_src):
+        for py_file in sorted(base.rglob("*.py")):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                mods: list[str] = []
+                if isinstance(node, ast.Import):
+                    mods = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    mods = [node.module]
+                for mod in mods:
+                    if any(mod == pkg or mod.startswith(f"{pkg}.") for pkg in forbidden):
+                        violations.append(f"{py_file.relative_to(ROOT)}:{node.lineno} imports {mod}")
+    assert not violations, f"Forbidden external research framework imports found: {violations}"
+

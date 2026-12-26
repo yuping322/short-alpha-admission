@@ -3,8 +3,6 @@ from __future__ import annotations
 from importlib.metadata import EntryPoint
 import json
 from pathlib import Path
-import sys
-import types
 
 import pandas as pd
 import pytest
@@ -27,7 +25,6 @@ from short_alpha_admission.plugins.discovery import (
     plugin_metadata,
 )
 from short_alpha_admission.workflows.daily import portfolio_session_check
-from short_alpha_admission_extensions.integrations import analysis_v2_bridge
 
 
 def _write_release_and_approval(
@@ -334,65 +331,3 @@ def test_a01_08_plugin_metadata_hashes_package_submodules(
     h2 = plugin_metadata(ep, object())["source_hash"]
     assert h1 and h2 and h1 != h2
 
-
-# ---------------------------------------------------------------------------
-# A01-10 & A01-11 (P1): analysis_v2 bridge transitive import, version gate, rf=0.0, NaN-safe
-# ---------------------------------------------------------------------------
-def test_a01_10_11_analysis_v2_bridge_handles_transitive_import_version_and_nan(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # 1. Transitive ModuleNotFoundError (e.g., missing quant_core inside analysis_v2) -> OptionalDependencyMissing -> None
-    fake_pkg = types.ModuleType("analysis_v2")
-    fake_integ = types.ModuleType("analysis_v2.integrations")
-    fake_sa = types.ModuleType("analysis_v2.integrations.short_alpha")
-
-    def _boom_import():
-        raise ModuleNotFoundError("No module named 'quant_core'", name="quant_core")
-
-    class _RaisingModule(types.ModuleType):
-        def __getattr__(self, item):
-            _boom_import()
-
-    monkeypatch.setitem(sys.modules, "analysis_v2", fake_pkg)
-    monkeypatch.setitem(sys.modules, "analysis_v2.integrations", fake_integ)
-    monkeypatch.setitem(sys.modules, "analysis_v2.integrations.short_alpha", _RaisingModule("analysis_v2.integrations.short_alpha"))
-    assert analysis_v2_bridge.optional_contract_info() is None
-    assert analysis_v2_bridge.optional_calculate_metrics(pd.Series([0.01, -0.01])) is None
-
-    # 2. Version drift must fail closed
-    class _Info:
-        package_version = "9.9.9"
-        api_version = "1.0"
-
-    fake_sa.get_contract_info = lambda: _Info()
-    monkeypatch.setitem(sys.modules, "analysis_v2.integrations.short_alpha", fake_sa)
-    with pytest.raises(RuntimeError, match="2.0.1"):
-        analysis_v2_bridge.contract_info()
-
-    # 3. Valid version passes risk_free_rate=0.0 explicitly and sanitizes NaN/Inf to None
-    class _GoodInfo:
-        package_version = "2.0.1"
-        api_version = "1.0"
-
-    captured_kwargs: dict[str, object] = {}
-
-    class _RawMetrics:
-        def __init__(self) -> None:
-            self.total_return = 0.05
-            self.calmar_ratio = float("nan")
-            self.sortino_ratio = float("inf")
-
-    def _fake_calc(values, **kwargs):
-        captured_kwargs.update(kwargs)
-        return _RawMetrics()
-
-    fake_sa.get_contract_info = lambda: _GoodInfo()
-    fake_sa.calculate_metrics = _fake_calc
-    res = analysis_v2_bridge.calculate_metrics(pd.Series([0.01, 0.02]))
-    assert captured_kwargs.get("risk_free_rate") == 0.0
-    assert res.total_return == pytest.approx(0.05)
-    assert res.calmar_ratio is None
-    assert res.sortino_ratio is None
-    # Must serialize as strict RFC 8259 JSON (allow_nan=False)
-    serialized = json.dumps(res.__dict__, allow_nan=False)
-    assert "NaN" not in serialized and "Infinity" not in serialized

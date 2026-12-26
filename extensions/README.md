@@ -7,7 +7,6 @@
 - `src/short_alpha_admission_extensions/strategies/`：具体策略 builder；
 - `src/short_alpha_admission_extensions/data_sources/`：具体供应商和本地数据适配器；
 - `src/short_alpha_admission_extensions/policies/`：可版本化的策略控制政策；
-- `src/short_alpha_admission_extensions/integrations/`：外部系统 bridge；
 - `src/short_alpha_admission_extensions/research/`：仅保留历史/回归用研究辅助代码，不能被 profile 当作运行阶段，也不会授予 `RESEARCH` 状态；
 - `resources/strategy_cards/`：策略卡；
 - `resources/profiles/`：策略 profile；

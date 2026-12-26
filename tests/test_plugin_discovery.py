@@ -24,11 +24,11 @@ def test_installed_extension_metadata_exposes_all_catalogs() -> None:
         "short_alpha_admission.data_sources",
         "short_alpha_admission.policies",
         "short_alpha_admission.coordination",
-        "short_alpha_admission.integrations",
         "short_alpha_admission.resources",
         "short_alpha_admission.configs",
     }
     assert all(discovery.discover(group) for group in expected)
+    assert discovery.discover("short_alpha_admission.integrations") == ()
     assert discovery.discover("short_alpha_admission.commands") == ()
 
 
