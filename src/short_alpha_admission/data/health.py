@@ -40,7 +40,36 @@ def _raw_refresh_health(provider, dataset_id: str, date: str) -> tuple[str, str]
         # Abstract/in-memory providers have no local raw-cache boundary.  The
         # receipt requirement applies to the production local-data provider.
         return None
+    qdata_root = getattr(provider, "qdata_root", None)
+    qdata_served = (
+        getattr(provider, "provider_id", None) == "qdata"
+        and dataset_id in getattr(provider, "_qdata_datasets", ())
+    )
+    if qdata_served and qdata_root is not None:
+        for manifest_cand in (
+            qdata_root / "manifest.json",
+            qdata_root / "market_data" / "manifest.json",
+        ):
+            if manifest_cand.is_file():
+                try:
+                    mpayload = json.loads(manifest_cand.read_text(encoding="utf-8"))
+                    obs_raw = mpayload.get("generated_at") or mpayload.get("updated_at")
+                    if obs_raw:
+                        obs_ts = pd.Timestamp(obs_raw)
+                        if obs_ts.tzinfo is not None:
+                            obs_ts = obs_ts.tz_convert("Asia/Shanghai").tz_localize(None)
+                        if obs_ts.normalize() < pd.Timestamp(date).normalize():
+                            return "BLOCK", f"{dataset_id}_qdata_manifest_stale"
+                        return "PASS", f"{dataset_id}_qdata_observed_at:{obs_ts.isoformat()}"
+                    return "PASS", f"{dataset_id}_qdata_manifest_present"
+                except (OSError, ValueError, json.JSONDecodeError):
+                    break
+
     path = data_root / "tushare" / receipt_names[dataset_id]
+    if not path.is_file() and qdata_root is not None:
+        qreceipt = qdata_root / receipt_names[dataset_id]
+        if qreceipt.is_file():
+            path = qreceipt
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         observed = pd.Timestamp(payload["observed_at"])
