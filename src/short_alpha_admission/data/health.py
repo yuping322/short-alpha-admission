@@ -46,14 +46,15 @@ def _raw_refresh_health(provider, dataset_id: str, date: str) -> tuple[str, str]
         and dataset_id in getattr(provider, "_qdata_datasets", ())
     )
     if qdata_served and qdata_root is not None:
-        for manifest_cand in (
+        pinned = getattr(provider, "qdata_manifest", None)
+        for manifest_cand in (pinned,) if pinned else (
             qdata_root / "manifest.json",
             qdata_root / "market_data" / "manifest.json",
         ):
             if manifest_cand.is_file():
                 try:
                     mpayload = json.loads(manifest_cand.read_text(encoding="utf-8"))
-                    obs_raw = mpayload.get("generated_at") or mpayload.get("updated_at")
+                    obs_raw = mpayload.get("created_at") or mpayload.get("generated_at") or mpayload.get("updated_at")
                     if obs_raw:
                         obs_ts = pd.Timestamp(obs_raw)
                         if obs_ts.tzinfo is not None:
@@ -61,9 +62,14 @@ def _raw_refresh_health(provider, dataset_id: str, date: str) -> tuple[str, str]
                         if obs_ts.normalize() < pd.Timestamp(date).normalize():
                             return "BLOCK", f"{dataset_id}_qdata_manifest_stale"
                         return "PASS", f"{dataset_id}_qdata_observed_at:{obs_ts.isoformat()}"
+                    if pinned:
+                        return "BLOCK", f"{dataset_id}_qdata_manifest_timestamp_missing"
                     return "PASS", f"{dataset_id}_qdata_manifest_present"
                 except (OSError, ValueError, json.JSONDecodeError):
                     break
+
+        if pinned:
+            return "BLOCK", f"{dataset_id}_qdata_manifest_unreadable"
 
     path = data_root / "tushare" / receipt_names[dataset_id]
     if not path.is_file() and qdata_root is not None:

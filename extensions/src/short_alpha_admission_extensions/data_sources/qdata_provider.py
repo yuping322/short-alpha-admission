@@ -18,6 +18,8 @@ from short_alpha_admission.market_data.contracts import (
     validate_contract,
 )
 
+from short_alpha_admission.qdata_snapshot import open_snapshot, publication, query_frame
+
 from .local_tushare import LocalTushareProvider
 
 ENV_QDATA_ROOT = "QDATA_ROOT"
@@ -82,7 +84,7 @@ def resolve_qdata_root(
     env_val = os.environ.get(ENV_QDATA_ROOT) or os.environ.get(ENV_QDATA_MARKET_DATA_DIR)
     if env_val and env_val.strip():
         return Path(env_val.strip()).expanduser()
-    if data_root is not None and (data_root / "market_data").is_dir():
+    if data_root is not None and any((data_root / d).is_dir() for d in ("market_data", "canonical", "snapshots")):
         return data_root
     return None
 
@@ -150,15 +152,32 @@ class QDataProvider(LocalTushareProvider):
     ) -> None:
         super().__init__(root, strict=strict)
         self.qdata_root = resolve_qdata_root(qdata_root, data_root=self.data_root)
+        self.qdata_manifest = publication(self.qdata_root)
+        self._v2 = open_snapshot(self.qdata_manifest) if self.qdata_manifest else None
+        if self._v2:
+            self.qdata_root = self._v2.root
         self.fallback_to_local_tushare = bool(fallback_to_local_tushare)
         self._qdata_datasets: set[str] = set()
         self._fallback_datasets: set[str] = set()
+
+    def _v2_source(self, candidates: tuple[str, ...]) -> tuple[str, list[Path]] | None:
+        for table in candidates:
+            parts = self._v2.catalog.snapshot_partitions(self._v2.resolved_snapshot_id, table)
+            if parts:
+                files = [Path(part["path"]) for part in parts]
+                return table, [path / "data.parquet" if path.is_dir() else path for path in files]
+        return None
 
     def source_files(self, logical_name: str) -> list[Path]:
         if self.qdata_root is not None and self.qdata_root.is_dir():
             canonical = canonical_dataset_id(logical_name)
             candidates = _SAA_TO_QDATA_TABLES.get(logical_name) or _SAA_TO_QDATA_TABLES.get(canonical)
             if candidates:
+                if self._v2:
+                    source = self._v2_source(candidates)
+                    if source and canonical not in self._fallback_datasets:
+                        return source[1]
+                    return super().source_files(logical_name) if self.fallback_to_local_tushare else []
                 for table_name in candidates:
                     target = _resolve_qdata_table(self.qdata_root, table_name)
                     if target is not None:
@@ -216,21 +235,37 @@ class QDataProvider(LocalTushareProvider):
         candidates = _SAA_TO_QDATA_TABLES.get(canonical)
         if not candidates:
             return None
-        target: Path | None = None
-        for table_name in candidates:
-            target = _resolve_qdata_table(self.qdata_root, table_name)
-            if target is not None:
-                break
-        if target is None:
-            return None
-
-        if target.is_file():
-            paths = [target]
-            frame = pd.read_parquet(target)
+        if self._v2:
+            source = self._v2_source(candidates)
+            if not source:
+                return None
+            table_name, paths = source
+            frame = query_frame(self._v2, table_name, request.start, request.end)
+            if canonical == "stk_limit":
+                frame = frame.rename(columns={"limit_up_price": "up_limit", "limit_down_price": "down_limit"})
+            if canonical == "trade_calendar":
+                # qdata publishes a single mainland exchange calendar.
+                frame["exchange"] = "SSE"
+            if table_name == "daily_basic":
+                frame = frame.rename(columns={"turnover_rate_f": "turnover_rate_f_pct"})
+                if "circ_mv" in frame:
+                    frame["circ_mv_cny"] = pd.to_numeric(frame["circ_mv"], errors="coerce") * 10000
         else:
-            all_files = sorted(target.glob("*.parquet"))
-            paths = _prune_year_files(all_files, request.start, request.end)
-            frame = pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
+            target: Path | None = None
+            for table_name in candidates:
+                target = _resolve_qdata_table(self.qdata_root, table_name)
+                if target is not None:
+                    break
+            if target is None:
+                return None
+
+            if target.is_file():
+                paths = [target]
+                frame = pd.read_parquet(target)
+            else:
+                all_files = sorted(target.glob("*.parquet"))
+                paths = _prune_year_files(all_files, request.start, request.end)
+                frame = pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
 
         if frame.empty:
             return frame, paths, ["no_rows"]
@@ -334,6 +369,7 @@ class QDataProvider(LocalTushareProvider):
     def snapshot(self) -> dict[str, object]:
         payload = super().snapshot()
         payload["provider_id"] = self.provider_id
+        payload["qdata_snapshot_id"] = self.qdata_manifest.stem if self.qdata_manifest else None
         payload["qdata_root"] = str(self.qdata_root) if self.qdata_root else None
         payload["fallback_to_local_tushare"] = self.fallback_to_local_tushare
         payload["qdata_datasets"] = sorted(self._qdata_datasets)

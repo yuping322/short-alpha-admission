@@ -243,7 +243,12 @@ def resolve_trade_calendar_path(data_root: Path | None = None) -> Path | None:
             roots.append(Path(env_val).expanduser())
     if data_root is not None:
         roots.append(Path(data_root))
+    from short_alpha_admission.qdata_snapshot import publication
+
     for root in roots:
+        manifest = publication(root)
+        if manifest is not None:
+            return manifest
         for rel in (
             Path("market_data") / "meta" / "trading_calendar.parquet",
             Path("market_data") / "meta" / "trading_calendar",
@@ -266,7 +271,13 @@ def resolve_trade_calendar_path(data_root: Path | None = None) -> Path | None:
 def _read_trade_calendar_frame(calendar: Path):
     import pandas as pd
 
-    if calendar.is_dir():
+    if calendar.suffix == ".json":
+        from short_alpha_admission.qdata_snapshot import open_snapshot, query_frame
+
+        frame = query_frame(open_snapshot(calendar), "trading_calendar")
+        if frame.empty:
+            raise ValueError(f"Missing trading_calendar in {calendar}")
+    elif calendar.is_dir():
         files = sorted(calendar.glob("*.parquet"))
         if not files:
             raise FileNotFoundError(f"no parquet files under trade calendar directory {calendar}")
