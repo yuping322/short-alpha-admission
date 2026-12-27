@@ -105,11 +105,11 @@ def build_size_style_switch(
     scores = pd.concat([large_score, small_score], axis=1).dropna().reset_index()
     if "index" in scores.columns:
         scores = scores.rename(columns={"index": "trade_date"})
-    scores["side"] = [
+    scores["style_side"] = [
         _style_side(large, small)
         for large, small in zip(scores["large_score"], scores["small_score"], strict=True)
     ]
-    scores = scores.loc[scores["side"].notna()].copy()
+    scores = scores.loc[scores["style_side"].notna()].copy()
     if scores.empty:
         return pd.DataFrame(), pd.DataFrame()
 
@@ -136,7 +136,7 @@ def build_size_style_switch(
         for trade_date, group in large_universe.groupby("trade_date", sort=False)
     }
     for trade_date, day in panel.groupby("trade_date", sort=True):
-        side = str(day["side"].iloc[0])
+        side = str(day["style_side"].iloc[0])
         if side == "large":
             large_codes = members_by_date.get(pd.Timestamp(trade_date), set())
             book = day.loc[day["stock_code"].isin(large_codes)].copy()
@@ -160,7 +160,6 @@ def build_size_style_switch(
         if book.empty:
             continue
         book["score"] = book["large_score"] if side == "large" else book["small_score"]
-        book["style_side"] = side
         selected_days.append(book)
         del trade_date
     if not selected_days:
