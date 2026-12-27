@@ -1667,6 +1667,13 @@ def build_registry(project_root: Path) -> dict[str, StrategySpec]:
         },
     )
 
+    from .builder_handover import exported_specs
+
+    for exported in exported_specs(project_root):
+        if exported.strategy_id in registry:
+            raise ValueError(f"duplicate exported strategy: {exported.strategy_id}")
+        registry[exported.strategy_id] = exported
+
     return {
         sid: replace(
             spec,

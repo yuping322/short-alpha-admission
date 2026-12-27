@@ -12,8 +12,10 @@ import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import yaml
+
 from short_alpha_admission.config.runtime import RunConfig, StrategyAllocation, validate_config
-from short_alpha_admission.infrastructure.files import sha256_file
+from short_alpha_admission.infrastructure.files import canonical_json_dumps, sha256_file
 
 
 _ACCEPTED_STATUSES = {
@@ -183,6 +185,48 @@ def build_portfolio_approval(
     }
 
 
+def _fpe_budget_digest(path: Path, release: dict[str, Any]) -> str:
+    """Rebuild FPE portfolio_decision_core/2.0 from its published run bundle."""
+    def digest(value: Any) -> str:
+        data = canonical_json_dumps(value, separators=(",", ":"))
+        return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+    try:
+        receipt = json.loads(path.with_name("optimizer_receipt.json").read_text(encoding="utf-8"))
+        spec = yaml.safe_load(
+            (path.parent.parent / "request" / "resolved_run_spec.yaml").read_text(encoding="utf-8")
+        )
+    except (OSError, yaml.YAMLError, ValueError) as exc:
+        raise ValueError("Strict FPE verification requires the optimizer receipt and resolved run spec") from exc
+    if (not isinstance(receipt, dict) or receipt.get("schema_version") != "optimizer_receipt/1.0"
+            or digest(receipt) != release["optimizer_receipt_sha256"]):
+        raise ValueError("FPE optimizer receipt does not match Portfolio Release")
+    if not isinstance(spec, dict) or spec.get("schema_version") != "run_spec/2.0":
+        raise ValueError("Invalid FPE resolved run spec")
+    for key in ("run_id", "portfolio_release_id", "decision_sha256", "policy_sha256"):
+        if not release.get(key) or receipt.get(key) != release[key]:
+            raise ValueError(f"FPE optimizer receipt mismatch: {key}")
+    if release.get("valid_until") is not None:
+        raise ValueError("FPE decision core does not bind valid_until")
+    try:
+        context = {key: spec[key] for key in (
+            "run_id", "decision_at", "known_at_cutoff", "valid_from", "decision_level", "seed"
+        )}
+        context["policy_sha256"] = release["policy_sha256"]
+        if (any(context[key] != release[key] for key in ("run_id", "valid_from", "decision_level"))
+                or context["decision_at"] != release["created_at"] or context["seed"] != receipt["seed"]):
+            raise ValueError("FPE resolved run spec does not match Portfolio Release")
+        return digest({
+            "schema_version": "portfolio_decision_core/2.0",
+            "context": context,
+            "component": receipt["component"],
+            "input_hashes": receipt["input_hashes"],
+            "solution": {key: release[key] for key in ("status", "allocations", "cash_weight")},
+        })
+    except KeyError as exc:
+        raise ValueError(f"Incomplete FPE decision inputs: {exc}") from exc
+
+
 def load_portfolio_release(
     path: Path, *, as_of: str | None = None, verify_decision_sha: bool = False,
 ) -> PortfolioRelease:
@@ -258,13 +302,16 @@ def load_portfolio_release(
     if not math.isfinite(audit_total) or abs(audit_total - total) > 1e-6:
         raise ValueError("Portfolio Release audit total does not match allocations")
     if verify_decision_sha:
-        expected_sha = _canonical_strategy_budget_sha256(
-            policy_sha256=policy_sha,
-            valid_from=valid_from,
-            valid_until=valid_until,
-            allocations=normalized,
-            cash_weight=cash,
-        )
+        if "optimizer_receipt_sha256" in raw:
+            expected_sha = _fpe_budget_digest(path, raw)
+        else:
+            expected_sha = _canonical_strategy_budget_sha256(
+                policy_sha256=policy_sha,
+                valid_from=valid_from,
+                valid_until=valid_until,
+                allocations=normalized,
+                cash_weight=cash,
+            )
         if expected_sha != decision_sha:
             raise ValueError("Portfolio Release decision_sha256 does not match canonical payload")
     return PortfolioRelease(

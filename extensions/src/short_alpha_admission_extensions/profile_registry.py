@@ -77,10 +77,10 @@ def discover_dropin_profiles(*, force: bool = False) -> tuple[str, ...]:
     return tuple(_REGISTRY.keys())
 
 
-def registered_profile_ids() -> tuple[str, ...]:
+def registered_profile_ids(*, source: str | None = None) -> tuple[str, ...]:
     """Return all registered drop-in profile IDs in deterministic registration order."""
     discover_dropin_profiles()
-    return tuple(_REGISTRY.keys())
+    return tuple(key for key, spec in _REGISTRY.items() if source is None or spec.source == source)
 
 
 def resolve_registered_profile(profile_id: str, project_root: Path) -> dict[str, Any] | None:
