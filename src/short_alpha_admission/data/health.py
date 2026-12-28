@@ -54,19 +54,30 @@ def _raw_refresh_health(provider, dataset_id: str, date: str) -> tuple[str, str]
             if manifest_cand.is_file():
                 try:
                     mpayload = json.loads(manifest_cand.read_text(encoding="utf-8"))
-                    obs_raw = mpayload.get("created_at") or mpayload.get("generated_at") or mpayload.get("updated_at")
-                    if obs_raw:
-                        obs_ts = pd.Timestamp(obs_raw)
-                        if obs_ts.tzinfo is not None:
-                            obs_ts = obs_ts.tz_convert("Asia/Shanghai").tz_localize(None)
-                        if obs_ts.normalize() < pd.Timestamp(date).normalize():
-                            return "BLOCK", f"{dataset_id}_qdata_manifest_stale"
-                        return "PASS", f"{dataset_id}_qdata_observed_at:{obs_ts.isoformat()}"
-                    if pinned:
-                        return "BLOCK", f"{dataset_id}_qdata_manifest_timestamp_missing"
-                    return "PASS", f"{dataset_id}_qdata_manifest_present"
                 except (OSError, ValueError, json.JSONDecodeError):
-                    break
+                    return "BLOCK", f"{dataset_id}_qdata_manifest_invalid"
+                if not isinstance(mpayload, dict):
+                    return "BLOCK", f"{dataset_id}_qdata_manifest_invalid"
+                if mpayload.get("status") not in (None, "PASS", "COMMITTED"):
+                    return "BLOCK", f"{dataset_id}_qdata_manifest_incomplete"
+                obs_raw = (
+                    mpayload.get("created_at")
+                    or mpayload.get("generated_at")
+                    or mpayload.get("updated_at")
+                )
+                if not obs_raw:
+                    return "BLOCK", f"{dataset_id}_qdata_manifest_timestamp_missing"
+                try:
+                    obs_ts = pd.Timestamp(obs_raw)
+                except (TypeError, ValueError):
+                    return "BLOCK", f"{dataset_id}_qdata_manifest_invalid_timestamp"
+                if pd.isna(obs_ts):
+                    return "BLOCK", f"{dataset_id}_qdata_manifest_invalid_timestamp"
+                if obs_ts.tzinfo is not None:
+                    obs_ts = obs_ts.tz_convert("Asia/Shanghai").tz_localize(None)
+                if obs_ts.normalize() < pd.Timestamp(date).normalize():
+                    return "BLOCK", f"{dataset_id}_qdata_manifest_stale"
+                return "PASS", f"{dataset_id}_qdata_observed_at:{obs_ts.isoformat()}"
 
         if pinned:
             return "BLOCK", f"{dataset_id}_qdata_manifest_unreadable"
@@ -78,10 +89,17 @@ def _raw_refresh_health(provider, dataset_id: str, date: str) -> tuple[str, str]
             path = qreceipt
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        observed = pd.Timestamp(payload["observed_at"])
+        if not isinstance(payload, dict):
+            return "BLOCK", f"{dataset_id}_raw_refresh_receipt_missing_or_invalid"
+        obs_val = payload["observed_at"]
+        if not obs_val:
+            return "BLOCK", f"{dataset_id}_raw_refresh_receipt_missing_or_invalid"
+        observed = pd.Timestamp(obs_val)
+        if pd.isna(observed):
+            return "BLOCK", f"{dataset_id}_raw_refresh_receipt_missing_or_invalid"
         if observed.tzinfo is not None:
             observed = observed.tz_convert("Asia/Shanghai").tz_localize(None)
-    except (OSError, KeyError, ValueError, json.JSONDecodeError):
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
         return "BLOCK", f"{dataset_id}_raw_refresh_receipt_missing_or_invalid"
     complete = (
         payload.get("holdernumber_complete") is True

@@ -468,7 +468,7 @@ def settle_account(
                 "filled_notional": (total_buy_val if buy_fill else total_sell_val if sell_fill else 0.0),
                 "requested_notional": float(order.order_notional),
                 "fill_ratio": fill / requested if requested else np.nan,
-                "slippage_bps": 2 * config.fixed_slippage_bps,
+                "slippage_bps": 2 * config.fixed_slippage_bps if fill > 0 else 0.0,
                 "strategy_allocations": json.dumps(legs, ensure_ascii=False, allow_nan=False),
                 "fee_cny": order_buy_fee if buy_fill else order_sell_fee if sell_fill else 0.0,
                 "can_enter": fill > 0, "reject_reason": reason,

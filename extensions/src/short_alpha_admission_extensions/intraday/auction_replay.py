@@ -240,10 +240,12 @@ def run_auction_replay(
                 candidates.sort(key=lambda item: (-item[0], item[1]))
                 free_slots = int(cfg.max_positions) - len(positions)
                 # Compute current equity for position sizing before entries
-                pos_mv = sum(
-                    int(p["shares"]) * bar_map.get((today, c), {"open": float(p["entry_price"])})["open"]
-                    for c, p in positions.items()
-                )
+                pos_mv = 0.0
+                for c, p in positions.items():
+                    _b = bar_map.get((today, c))
+                    _op = _b["open"] if _b is not None else float("nan")
+                    _px = _op if (np.isfinite(_op) and _op > 0.0) else float(p["entry_price"])
+                    pos_mv += int(p["shares"]) * _px
                 equity_est = cash + pos_mv
                 target_slot_cny = equity_est * float(cfg.max_position_weight)
 
@@ -280,7 +282,7 @@ def run_auction_replay(
             if pos["entry_date"] == today:
                 continue  # Strict A-share T+1
             bar = bar_map.get((today, code))
-            if bar is None or bar["volume"] <= 0.0:
+            if bar is None or not np.isfinite(bar["volume"]) or bar["volume"] <= 0.0:
                 pos["hold_days"] = int(pos["hold_days"]) + 1
                 continue
 
@@ -300,40 +302,45 @@ def run_auction_replay(
 
             # 09:30 stop check
             px_0930 = chk["px_0930"]
-            dn_lock_0930 = np.isfinite(dn_lim) and px_0930 <= dn_lim * 1.002
-            if not dn_lock_0930 and px_0930 <= entry_px * (1.0 - float(cfg.stop_loss_pct)):
-                exit_px, exit_reason, exit_cp = px_0930, "stop_loss_0930", "09:30"
+            if np.isfinite(px_0930) and px_0930 > 0.0:
+                dn_lock_0930 = np.isfinite(dn_lim) and px_0930 <= dn_lim * 1.002
+                if not dn_lock_0930 and px_0930 <= entry_px * (1.0 - float(cfg.stop_loss_pct)):
+                    exit_px, exit_reason, exit_cp = px_0930, "stop_loss_0930", "09:30"
 
             # 11:25 profit-take or stop check (only if not sealed at limit-up)
             if exit_px is None:
                 px_1125 = chk["px_1125"]
-                up_lock_1125 = np.isfinite(up_lim) and px_1125 >= up_lim * 0.998
-                dn_lock_1125 = np.isfinite(dn_lim) and px_1125 <= dn_lim * 1.002
-                if not up_lock_1125 and not dn_lock_1125:
-                    if px_1125 >= entry_px * (1.0 + float(cfg.profit_take_pct)):
-                        exit_px, exit_reason, exit_cp = px_1125, "profit_take_1125", "11:25"
-                    elif px_1125 <= entry_px * (1.0 - float(cfg.stop_loss_pct)):
-                        exit_px, exit_reason, exit_cp = px_1125, "stop_loss_1125", "11:25"
+                if np.isfinite(px_1125) and px_1125 > 0.0:
+                    up_lock_1125 = np.isfinite(up_lim) and px_1125 >= up_lim * 0.998
+                    dn_lock_1125 = np.isfinite(dn_lim) and px_1125 <= dn_lim * 1.002
+                    if not up_lock_1125 and not dn_lock_1125:
+                        if px_1125 >= entry_px * (1.0 + float(cfg.profit_take_pct)):
+                            exit_px, exit_reason, exit_cp = px_1125, "profit_take_1125", "11:25"
+                        elif px_1125 <= entry_px * (1.0 - float(cfg.stop_loss_pct)):
+                            exit_px, exit_reason, exit_cp = px_1125, "stop_loss_1125", "11:25"
 
             # 14:50 end-of-day state transition
             if exit_px is None:
                 px_1450 = chk["px_1450"]
-                up_lock_1450 = np.isfinite(up_lim) and px_1450 >= up_lim * 0.998
-                dn_lock_1450 = np.isfinite(dn_lim) and px_1450 <= dn_lim * 1.002
-                if dn_lock_1450:
-                    # Limit-down locked: cannot sell, carry over to next session.
-                    pos["last_state"] = "limit_down_locked"
-                elif up_lock_1450 and int(pos["hold_days"]) < int(cfg.max_hold_days):
-                    # Sealed at limit-up: hold into next session.
-                    pos["last_state"] = "limit_up_hold"
+                if not np.isfinite(px_1450) or px_1450 <= 0.0:
+                    pos["last_state"] = "missing_1450_price"
                 else:
-                    exit_px = px_1450
-                    exit_cp = "14:50"
-                    exit_reason = (
-                        "max_hold_exit_1450"
-                        if int(pos["hold_days"]) >= int(cfg.max_hold_days)
-                        else "eod_1450_exit"
-                    )
+                    up_lock_1450 = np.isfinite(up_lim) and px_1450 >= up_lim * 0.998
+                    dn_lock_1450 = np.isfinite(dn_lim) and px_1450 <= dn_lim * 1.002
+                    if dn_lock_1450:
+                        # Limit-down locked: cannot sell, carry over to next session.
+                        pos["last_state"] = "limit_down_locked"
+                    elif up_lock_1450 and int(pos["hold_days"]) < int(cfg.max_hold_days):
+                        # Sealed at limit-up: hold into next session.
+                        pos["last_state"] = "limit_up_hold"
+                    else:
+                        exit_px = px_1450
+                        exit_cp = "14:50"
+                        exit_reason = (
+                            "max_hold_exit_1450"
+                            if int(pos["hold_days"]) >= int(cfg.max_hold_days)
+                            else "eod_1450_exit"
+                        )
 
             if exit_px is not None:
                 fill_px = exit_px * (1.0 - slip_rate)
@@ -362,7 +369,8 @@ def run_auction_replay(
         eod_mv = 0.0
         for code, pos in positions.items():
             bar = bar_map.get((today, code))
-            mark_px = bar["close"] if bar is not None else float(pos["entry_price"])
+            _cl = bar["close"] if bar is not None else float("nan")
+            mark_px = _cl if (np.isfinite(_cl) and _cl > 0.0) else float(pos["entry_price"])
             eod_mv += int(pos["shares"]) * mark_px
         nav_rows.append({
             "trade_date": today,

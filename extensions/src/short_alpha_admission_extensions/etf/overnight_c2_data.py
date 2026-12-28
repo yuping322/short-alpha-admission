@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import math
 import time
+from datetime import date
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -41,10 +43,20 @@ def engine8_events_path(data_root: Path) -> Path:
     return Path(data_root) / "orthogonal" / "index_rebalance_events.csv"
 
 
+def _validate_http_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Unsupported or invalid URL scheme: {url!r}")
+    return url
+
+
 def _fetch_yahoo_ohlc(symbol: str, start: str, end: str, *, tz_convert: str | None = None, retries: int = 3) -> pd.DataFrame:
     t1 = int(pd.Timestamp(start).timestamp())
     t2 = int((pd.Timestamp(end) + pd.Timedelta(days=3)).timestamp())
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?period1={t1}&period2={t2}&interval=1d"
+    safe_sym = urllib.parse.quote(str(symbol).strip(), safe="^.-")
+    url = _validate_http_url(
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{safe_sym}?period1={t1}&period2={t2}&interval=1d"
+    )
     last_exc: Exception | None = None
     for attempt in range(retries):
         try:
@@ -102,11 +114,12 @@ def _valid_pair(open_price: Any, close_price: Any) -> bool:
 
 def _target_etf_quote(code: str, day: str, token: str | None) -> tuple[float, float, str]:
     """Use only an exact-session, unadjusted open/close pair. Never carry prices forward."""
+    day_iso = date.fromisoformat(str(day).strip()).isoformat()
     if token:
         try:
             import tushare
 
-            date_key = day.replace("-", "")
+            date_key = day_iso.replace("-", "")
             frame = tushare.pro_api(token, timeout=15).fund_daily(
                 ts_code=code, trade_date=date_key, fields="ts_code,trade_date,open,close",
             )
@@ -120,14 +133,16 @@ def _target_etf_quote(code: str, day: str, token: str | None) -> tuple[float, fl
             pass
 
     number, exchange = code.split(".")
-    symbol = exchange.lower() + number
-    url = ("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
-           f"?param={symbol},day,{day},{day},5,")
+    symbol = urllib.parse.quote(exchange.lower() + number, safe="")
+    url = _validate_http_url(
+        "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
+        f"?param={symbol},day,{day_iso},{day_iso},5,"
+    )
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15) as resp:
         payload = json.load(resp)
-    matches = [r for r in payload["data"][symbol]["day"] if len(r) >= 3 and r[0] == day]
+    matches = [r for r in payload["data"][symbol]["day"] if len(r) >= 3 and r[0] == day_iso]
     if len(matches) != 1 or not _valid_pair(matches[0][1], matches[0][2]):
-        raise ValueError(f"no valid raw ETF bar for {code} on {day}")
+        raise ValueError(f"no valid raw ETF bar for {code} on {day_iso}")
     return float(matches[0][1]), float(matches[0][2]), "tencent_day"
 
 
