@@ -93,3 +93,17 @@ def test_evidence_sidecar_is_bound_to_immutable_manifest(tmp_path: Path) -> None
     manifest["created_at"] = "2026-07-24T18:00:00+08:00"
     (session / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     assert session_evidence_class(session) == SAME_DAY_FORWARD
+
+
+def test_legacy_labels_cannot_promote_catchup_or_ambiguous_times(tmp_path):
+    for i, timestamp in enumerate(("2026-07-24T16:00:00Z", "2026-07-24T18:00", "", "bad")):
+        session = _session(tmp_path / str(i), "2026-07-24", timestamp)
+        manifest = session / "manifest.json"
+        payload = json.loads(manifest.read_text())
+        payload["evidence_class"] = SAME_DAY_FORWARD
+        manifest.write_text(json.dumps(payload))
+        (session / "evidence_classification.json").write_text(json.dumps({
+            "evidence_class": SAME_DAY_FORWARD, "session_manifest_sha256": sha256_file(manifest)
+        }))
+        assert not is_qualifying_forward_session(session)
+        assert session_evidence_class(session) != SAME_DAY_FORWARD

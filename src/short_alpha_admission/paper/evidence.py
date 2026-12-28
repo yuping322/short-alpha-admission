@@ -51,8 +51,9 @@ def evidence_class_for_timestamp(
         observed = pd.Timestamp(created_at)
         if pd.isna(observed):
             return UNCLASSIFIED
-        if observed.tzinfo is not None:
-            observed = observed.tz_convert(SHANGHAI)
+        if observed.tzinfo is None:
+            return UNCLASSIFIED
+        observed = observed.tz_convert(SHANGHAI)
         observed_date = observed.date()
         expected_date = pd.Timestamp(trade_date).date()
     except (TypeError, ValueError):
@@ -81,8 +82,6 @@ def session_evidence_class(session: Path) -> str:
     if not manifest_path.is_file():
         return UNCLASSIFIED
     sidecar = _classification_sidecar(session, manifest_path)
-    if sidecar:
-        return sidecar
     try:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -90,8 +89,12 @@ def session_evidence_class(session: Path) -> str:
     if not isinstance(payload, dict):
         return UNCLASSIFIED
     explicit = str(payload.get("evidence_class", ""))
-    if explicit in {SAME_DAY_FORWARD, HISTORICAL_CATCHUP, REHEARSAL, UNCLASSIFIED}:
-        return explicit
+    # Historical labels may disqualify a session, never promote a replay.
+    for label in (explicit, sidecar):
+        if label in {HISTORICAL_CATCHUP, REHEARSAL, UNCLASSIFIED}:
+            return label
+        if label and label != SAME_DAY_FORWARD:
+            return UNCLASSIFIED
     trade_date = str(payload.get("trade_date") or session.name.removeprefix("trade_date="))[:10]
     return evidence_class_for_timestamp(
         trade_date,
