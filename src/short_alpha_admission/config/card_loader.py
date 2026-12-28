@@ -44,6 +44,23 @@ class StrategyCard:
         return list(self.raw.get("data", {}).get("sources", []))
 
 
+def resolve_observation_card(raw: dict[str, Any]) -> dict[str, Any]:
+    """Resolve execution, role and data policies locally, preserving signed bytes."""
+    if raw.get("handover_schema") != "builder_observation/1.0":
+        return raw
+    from short_alpha_admission.market_data.contracts import contract_for
+
+    timing = raw["strategy_card"]["execution_timing"]
+    model = {"t_close_to_t1_open": "next_open", "t_close_to_t1_vwap": "next_vwap"}.get(timing)
+    if not model or raw["execution"]["entry_model"] != model:
+        raise ValueError("Inconsistent observation execution model")
+    sources = [
+        {**item, "known_at": contract_for(item["logical_name"]).known_at_policy}
+        for item in raw["data"]["sources"]
+    ]
+    return {**raw, "admission": {"requested_role": "Window"}, "data": {"sources": sources}}
+
+
 def load_card(path: Path) -> StrategyCard:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
@@ -51,6 +68,7 @@ def load_card(path: Path) -> StrategyCard:
     digest = sha256_file(path)
     if not raw.get("strategy_id") or not raw.get("version"):
         raise ValueError(f"strategy card identity is incomplete: {path}")
+    raw = resolve_observation_card(raw)
     return StrategyCard(str(raw["strategy_id"]), str(raw["version"]), path, raw, digest)
 
 

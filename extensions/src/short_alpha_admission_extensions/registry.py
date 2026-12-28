@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import yaml
+from short_alpha_admission.config.card_loader import load_card
 
 from short_alpha_admission.contracts.strategy import StrategyBuilder, StrategySpec
 from short_alpha_admission.plugins.resources import extension_resources_root
@@ -1724,7 +1724,7 @@ def resolve_registry(project_root: Path, strategy_ids: list[str] | None = None) 
         spec = registry[sid]
         if not spec.card_path.exists():
             raise FileNotFoundError(f"strategy card missing: {spec.card_path}")
-        card = yaml.safe_load(spec.card_path.read_text(encoding="utf-8")) or {}
+        card = load_card(spec.card_path).raw
         _validate_card(spec, card)
     return [registry[sid] for sid in selected]
 

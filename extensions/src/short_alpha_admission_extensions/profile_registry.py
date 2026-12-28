@@ -92,6 +92,12 @@ def resolve_registered_profile(profile_id: str, project_root: Path) -> dict[str,
     mapping = spec.builder(project_root)
     if not isinstance(mapping, dict):
         raise TypeError(f"profile builder for {profile_id!r} must return dict, got {type(mapping).__name__}")
+    if spec.source == "strategy-builder":
+        strategies = mapping.get("strategies", [])
+        if len(strategies) != 1 or strategies[0]["strategy_id"] != mapping["strategy_id"]:
+            raise ValueError("Observation profile must reference one exported strategy")
+        if strategies[0].get("allocation") != 0 or strategies[0].get("observe_when_zero") is not True:
+            raise ValueError("Builder exports must start in zero-weight observation")
     return mapping
 
 

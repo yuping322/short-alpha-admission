@@ -403,19 +403,17 @@ def _refresh_profile_slow_pit(
     token = _token(project)
     if not token:
         raise RuntimeError("TUSHARE_TOKEN is required for profile slow PIT refresh")
-    import tushare as ts
-
-    ts.set_token(token)
+    from qdata.providers.daily_refresh import tushare_client
     if "gdhs_daily" in datasets:
         from short_alpha_admission_extensions.data_sources.gdhs_refresh import refresh_gdhs
 
         result = refresh_gdhs(
-            data_root, refresh=True, through_date=through_date, skip_if_current=True,
+            data_root, token=token, refresh=True, through_date=through_date, skip_if_current=True,
         )
         print(f"profile PIT: gdhs_daily status={result.status}", flush=True)
     if "fina_indicator" in datasets:
         payload = refresh_fina_indicator(
-            ts.pro_api(token, timeout=60), data_root, through_date, skip_if_current=True,
+            tushare_client(token, timeout=60), data_root, through_date, skip_if_current=True,
         )
         print(
             f"profile PIT: fina_indicator status={payload['status']} "
@@ -795,11 +793,9 @@ def run_runtime_refresh(
         token = _token(project)
         if not token:
             raise RuntimeError("TUSHARE_TOKEN is required for GDHS refresh")
-        import tushare as ts
         from short_alpha_admission_extensions.data_sources.gdhs_refresh import refresh_gdhs
-        ts.set_token(token)
         result = refresh_gdhs(
-            data_root, refresh=True, through_date=trade_date,
+            data_root, token=token, refresh=True, through_date=trade_date,
             skip_if_current=settings.skip_if_current,
             max_stocks=settings.max_stocks,
             sleep_seconds=settings.sleep_seconds,
@@ -810,9 +806,9 @@ def run_runtime_refresh(
         token = _token(project)
         if not token:
             raise RuntimeError("TUSHARE_TOKEN is required for fundamentals refresh")
-        import tushare as ts
+        from qdata.providers.daily_refresh import tushare_client
         payload = refresh_fina_indicator(
-            ts.pro_api(token, timeout=60), data_root, trade_date,
+            tushare_client(token, timeout=60), data_root, trade_date,
             sleep_seconds=settings.sleep_seconds,
             max_stocks=settings.max_stocks,
             skip_if_current=settings.skip_if_current,
@@ -837,10 +833,10 @@ def run_runtime_refresh(
     if not token:
         raise RuntimeError("TUSHARE_TOKEN is required for daily data refresh")
     try:
-        import tushare as ts
+        from qdata.providers.daily_refresh import tushare_client
     except ModuleNotFoundError as exc:
         raise RuntimeError("the optional 'tushare' dependency is required") from exc
-    tushare = TushareDailySource(ts.pro_api(token, timeout=60))
+    tushare = TushareDailySource(tushare_client(token, timeout=60))
     routes = {
         dataset: tushare
         for dataset in selected

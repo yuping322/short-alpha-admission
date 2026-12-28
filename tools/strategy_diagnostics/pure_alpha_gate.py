@@ -1,4 +1,4 @@
-"""One admission ruler for pure-alpha candidates.
+"""Offline pure-alpha diagnostics. These results cannot authorize deployment.
 
 The four gates are fail-closed. A missing engine panel, an incomplete factor
 set, or an accounting mode below the asset-class standard cannot pass.
@@ -244,6 +244,7 @@ def evaluate_gate(sample: GateSeries) -> dict:
     verdict = "PASS" if all(gate["pass"] for gate in (gate1, gate2, gate3, gate4)) else "FAIL"
     return {
         "strategy_id": sample.strategy_id,
+        "research_only": True,
         "verdict": verdict,
         "gates": {"pit_cost": gate1, "turnover_or_frequency": gate2, "dispersion": gate3, "pure_alpha": gate4},
     }

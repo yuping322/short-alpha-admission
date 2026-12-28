@@ -16,7 +16,9 @@ from short_alpha_admission.infrastructure.files import read_json_dict, sha256_fi
 from short_alpha_admission.market_data import DataRequest
 
 from .profile_registry import registered_profile_ids, resolve_registered_profile
-from .strategies.jq_complement_common import attach_known_at
+from short_alpha_admission.config.card_loader import resolve_observation_card
+from short_alpha_admission.market_data.contracts import latest_feed_policy, policy_known_at
+from short_alpha_admission.market_data.provider import MarketDataProvider
 
 
 def _verified_card(path: Path, profile: dict) -> dict:
@@ -29,6 +31,12 @@ def _verified_card(path: Path, profile: dict) -> dict:
             or not passport.get("expires_at") or card["strategy_id"] != profile["strategy_id"]
             or card["preset"] != profile["preset"]):
         raise ValueError("Invalid exported strategy admission")
+    card = resolve_observation_card(card)
+    default_entry = profile.get("execution", {}).get("default_entry")
+    if (card["admission"]["requested_role"] != "Window"
+            or (card.get("handover_schema") and not default_entry)
+            or (default_entry and card["execution"]["entry_model"] != default_entry)):
+        raise ValueError("Invalid observation profile")
     return card
 
 
@@ -47,8 +55,26 @@ def exported_specs(project_root: Path):
             hold_days=card["signal_definition"]["hold_days"],
             entry_model=card["execution"]["entry_model"], uses_market_data_provider=True,
             metadata={"family": card["family_id"], "source_quality": "local_contract_v1",
-                      "known_at_policy": "T_after_close", "logic_sha256": card["logic_sha256"]},
+                      "known_at_policy": latest_feed_policy([row["logical_name"] for row in card["data"]["sources"]]), "logic_sha256": card["logic_sha256"]},
         )
+
+
+def _known_at(provider, datasets, dates):
+    earliest = policy_known_at(datasets, dates)
+    implementation = getattr(type(provider), "known_at", None)
+    if implementation is None or implementation is MarketDataProvider.known_at:
+        if datasets != ["stock_daily"]:
+            raise ValueError("Additional feeds require explicit known_at evidence")
+        return earliest
+    stamped = pd.Series(provider.known_at(datasets, dates))
+    if len(stamped) != len(dates) or stamped.isna().any():
+        raise ValueError("Incomplete known_at evidence")
+    stamped.index = dates.index
+    stamped = pd.to_datetime(stamped, errors="raise")
+    if stamped.dt.tz is None:
+        raise ValueError("Timezone required for feed known_at")
+    stamped = stamped.dt.tz_convert("Asia/Shanghai")
+    return stamped.where(stamped >= earliest, earliest)
 
 
 def _build(root, start, end, *, data_provider, path, profile):
@@ -110,7 +136,7 @@ def _build(root, start, end, *, data_provider, path, profile):
             or (frame.groupby("date").target_weight.sum() > 1.000001).any()):
         raise ValueError("Invalid exported strategy weights")
     frame = frame.rename(columns={"date": "trade_date"})
-    frame = attach_known_at(frame, data_provider, datasets)
+    frame["known_at"] = _known_at(data_provider, datasets, frame["trade_date"])
     signals = normalise_signals(
         frame.rename(columns={"trade_date": "signal_date"}), sid, card["version"],
         strategy.hold_days, "window", "local_contract_v1", sid,

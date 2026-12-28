@@ -9,7 +9,9 @@ import pandas as pd
 from typing import Mapping, Sequence
 
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
-from short_alpha_admission.execution.sizing import is_slot_affordable
+from short_alpha_admission.execution.sizing import (
+    is_slot_affordable, is_star_code, is_bse_code, min_entry_lot, whole_shares,
+)
 from short_alpha_admission.execution.small_cap_adapter import (
     SmallCapConfig,
     build_small_cap_rebalance_plan,
@@ -374,16 +376,16 @@ def plan_netted_delta_orders(
         d_notional = dw * cap
         px = px_map.get(code, np.nan)
         reason = ""
-        is_star = code.startswith(("sh.688", "sh.689")) and len(code) == 9
-        is_bse = code.startswith(("bj.43", "bj.83", "bj.87", "bj.88", "bj.92")) and len(code) == 9
+        is_star = is_star_code(code)
+        is_bse = is_bse_code(code)
         increment = 1 if (is_star or is_bse) else lot
-        minimum = 200 if is_star else lot
+        minimum = min_entry_lot(code, lot_size=lot)
         if np.isfinite(px) and px > 0:
-            t_shares = float(np.floor((t_notional / px + 1e-9) / increment) * increment)
+            t_shares = float((whole_shares(t_notional / px) // increment) * increment)
             if code in current_shares_explicit:
                 c_shares = float(current_shares_explicit[code])
             else:
-                c_shares = float(np.floor((c_notional / px + 1e-9) / increment) * increment)
+                c_shares = float((whole_shares(c_notional / px) // increment) * increment)
             if is_locked_unsellable:
                 t_shares = c_shares
                 d_shares = 0.0
@@ -783,7 +785,7 @@ def _extract_held_shares(
         w_val = safe_float(w, 0.0)
         px = safe_float(price_map.get(str(code), 0.0), 0.0)
         if w_val > 1e-12 and px > 0.0 and cap_cny > 0.0:
-            est = int(np.floor((w_val * cap_cny / px) / lot) * lot)
+            est = int((whole_shares(w_val * cap_cny / px) // lot) * lot)
             if est > 0:
                 out_shares[str(code)] = est
     return out_shares

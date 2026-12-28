@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from short_alpha_admission_extensions.research.candidate_admission_evidence import (
+from tools.strategy_diagnostics.candidate_admission_evidence import (
     PRIMARY_SCENARIO,
     STRESS_SCENARIO,
     analyze_admission_run,

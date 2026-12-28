@@ -325,3 +325,23 @@ def validate_moneyflow_units(frame: pd.DataFrame) -> list[str]:
         if unit == "cny" and not col.startswith("net_") and (vals.dropna() < 0).any():
             issues.append(f"{col}:negative_amount")
     return issues
+
+
+POLICY_HOURS = {
+    "T_PREOPEN": 8,
+    "T_CLOSE": 16,
+    "T_AFTER_CLOSE_POLICY": 20,
+    "STATIC_SNAPSHOT": 20,
+    "SNAPSHOT_ASOF_APPROXIMATE": 20,
+}
+
+
+def latest_feed_policy(dataset_ids: list[str]) -> str:
+    """Resolve the most conservative availability policy across required feeds."""
+    return max((contract_for(name).known_at_policy for name in dataset_ids), key=POLICY_HOURS.__getitem__)
+
+
+def policy_known_at(dataset_ids: list[str], dates: pd.Series) -> pd.Series:
+    hour = POLICY_HOURS[latest_feed_policy(dataset_ids)]
+    base = pd.to_datetime(dates, errors="raise").dt.normalize()
+    return base.dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=hour)

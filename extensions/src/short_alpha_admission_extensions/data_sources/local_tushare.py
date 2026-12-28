@@ -17,6 +17,7 @@ from short_alpha_admission.market_data.contracts import (
     ReadRecord,
     canonical_dataset_id,
     contract_for,
+    policy_known_at,
     validate_contract,
 )
 from short_alpha_admission.data import is_a_share_stock_code, normalize_stock_code
@@ -119,14 +120,6 @@ class LocalTushareProvider:
         "rfscore7_minute_bars": {"bar_end", "high", "low", "close", "amount_cny", "volume_shares"},
         "fund_position_disclosures": set(contract_for("fund_position_disclosures").required_columns),
         "ah_share_comparison": set(contract_for("ah_share_comparison").required_columns),
-    }
-
-    _POLICY_HOURS = {
-        "T_PREOPEN": 8,
-        "T_CLOSE": 16,
-        "T_AFTER_CLOSE_POLICY": 20,
-        "STATIC_SNAPSHOT": 20,
-        "SNAPSHOT_ASOF_APPROXIMATE": 20,
     }
 
     def __init__(self, root: Path, *, strict: bool = True) -> None:
@@ -494,10 +487,7 @@ class LocalTushareProvider:
         return frame, paths, issues
 
     def known_at(self, dataset_ids: list[str], dates: pd.Series) -> pd.Series:
-        policies = [contract_for(dataset_id).known_at_policy for dataset_id in dataset_ids]
-        hour = max(self._POLICY_HOURS[policy] for policy in policies)
-        base = pd.to_datetime(dates, errors="coerce")
-        return base.dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=hour)
+        return policy_known_at(dataset_ids, dates)
 
     def snapshot(self) -> dict[str, object]:
         source_files = []

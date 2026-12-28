@@ -31,11 +31,14 @@ def paper_deviation_attribution(
         slippage_contribution, fill_ratio_contribution, rejection_contribution,
         timing_contribution, unexplained
     """
-    if paper_pnl.empty:
+    if paper_pnl.empty or not {"trade_date", "strategy_id"}.issubset(paper_pnl.columns):
         return pd.DataFrame()
 
     paper = paper_pnl.copy()
-    paper["trade_date"] = pd.to_datetime(paper["trade_date"])
+    paper["trade_date"] = pd.to_datetime(paper["trade_date"], format="mixed", errors="coerce")
+    paper = paper.dropna(subset=["trade_date"])
+    if paper.empty:
+        return pd.DataFrame()
 
     backtest_lookup: dict[tuple[str, pd.Timestamp], float] = {}
     if backtest_pnl is not None and not backtest_pnl.empty and {"strategy_id", "trade_date", "net_return"}.issubset(backtest_pnl.columns):
@@ -65,7 +68,13 @@ def paper_deviation_attribution(
                 # 1 + model_ret = (1 + paper_ret) * (paper_price / model_price)
                 model_price = row.get("model_entry_price")
                 paper_price = row.get("paper_entry_price")
-                if pd.notna(model_price) and pd.notna(paper_price) and float(model_price) > 0:
+                if (
+                    pd.notna(model_price)
+                    and pd.notna(paper_price)
+                    and np.isfinite(float(model_price))
+                    and np.isfinite(float(paper_price))
+                    and float(model_price) > 0
+                ):
                     price_ratio = float(paper_price) / float(model_price) - 1.0
                     model_return = (
                         (1.0 + paper_return) * (1.0 + price_ratio) - 1.0

@@ -295,9 +295,21 @@ def _read_trade_calendar_frame(calendar: Path):
     return frame
 
 
+def _parse_iso_date_strict(value: object) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+
+
 def resolved_trade_date(requested: str | None, data_root: Path | None = None, *, strict: bool = False) -> str:
     if requested:
-        return date.fromisoformat(str(requested)[:10]).isoformat()
+        return _parse_iso_date_strict(requested).isoformat()
     if data_root is not None:
         calendar = resolve_trade_calendar_path(Path(data_root))
         if calendar is not None and calendar.exists():

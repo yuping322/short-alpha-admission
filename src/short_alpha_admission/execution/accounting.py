@@ -118,7 +118,7 @@ def _bar_adjusted_return(
     """
     if math.isnan(raw_close_cur):  # suspended / forward-filled bar
         return 0.0
-    if not prev_close:
+    if not math.isfinite(prev_close) or prev_close <= 0.0:
         return float("nan")
     if adj_cur == adj_cur and adj_cur > 0.0 and last_adj == last_adj and last_adj > 0.0:
         return (raw_close_cur * adj_cur) / (prev_close * last_adj) - 1.0
@@ -395,7 +395,7 @@ def daily_pnl(
                     ffill_c = float(rc)
                 close = ffill_c
                 if day_index == 0:
-                    bar_ret = close / entry_price - 1.0 if entry_price else float("nan")
+                    bar_ret = close / entry_price - 1.0 if (math.isfinite(entry_price) and entry_price > 0.0) else float("nan")
                 else:
                     bar_ret = _bar_adjusted_return(rc, prev_c, adj_cur, last_adj, pct_cur)
                 if bar_ret == bar_ret:
@@ -488,7 +488,7 @@ def daily_pnl(
                     close = float(epx)
 
             if day_index == 0:
-                price_return = close / previous_price - 1.0 if previous_price else np.nan
+                price_return = close / previous_price - 1.0 if (math.isfinite(previous_price) and previous_price > 0.0) else np.nan
             else:
                 price_return = _bar_adjusted_return(bar_px, previous_price, adj_cur, last_adj, pct_cur)
             gross_return = -price_return if is_short else price_return

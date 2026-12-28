@@ -14,7 +14,8 @@ from short_alpha_admission_extensions.profile_registry import register_profile, 
 from short_alpha_admission_extensions.registry import resolve_registry
 
 
-def test_builder_export_observation_and_integrity(tmp_path, monkeypatch):
+@pytest.mark.parametrize("runtime_resolved", [False, True])
+def test_builder_export_observation_and_integrity(tmp_path, monkeypatch, runtime_resolved):
     sid = "sample_handover"
     pid = sid + "_std"
     source = tmp_path / "strategies" / f"{sid}.py"
@@ -33,9 +34,16 @@ def test_builder_export_observation_and_integrity(tmp_path, monkeypatch):
                                expires_at="2099-01-01T00:00:00Z"),
         module_sha256=sha256_file(source), logic_sha256="a" * 64,
     )
+    if runtime_resolved:
+        del evidence["admission"]
+        evidence["handover_schema"] = "builder_observation/1.0"
+        evidence["strategy_card"]["execution_timing"] = "t_close_to_t1_vwap"
     path.write_text(json.dumps(evidence))
     profile = dict(strategy_id=sid, preset="std", evidence_sha256=sha256_file(path),
                    strategies=[dict(strategy_id=sid, allocation=0, observe_when_zero=True)])
+
+    if runtime_resolved:
+        profile["execution"] = {"default_entry": "next_vwap"}
 
     def weights(ctx):
         assert len(ctx.market_data) == 1
@@ -53,6 +61,8 @@ def test_builder_export_observation_and_integrity(tmp_path, monkeypatch):
         assert cfg.allocations[0].participation_role == "OBSERVATION"
         spec, = resolve_registry(tmp_path, [sid])
         assert load_card(spec.card_path).entry_model == spec.entry_model
+        assert load_card(spec.card_path).role == spec.role == "Window"
+        assert json.loads(path.read_text()) == evidence
         args = (tmp_path, "2026-12-21", "2026-12-21")
         signals, daily = spec.builder(*args, data_provider=provider)
         validate_signals(signals)

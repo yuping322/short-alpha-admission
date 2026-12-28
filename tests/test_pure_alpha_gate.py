@@ -13,7 +13,7 @@ from short_alpha_admission_extensions.research.event_formulas import (
     margin_liquidation_rebound,
     slow_bleed_first_yang,
 )
-from short_alpha_admission_extensions.research.pure_alpha_gate import (
+from tools.strategy_diagnostics.pure_alpha_gate import (
     GateSeries,
     evaluate_gate,
     factor_alpha,

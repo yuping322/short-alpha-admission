@@ -1552,7 +1552,8 @@ def main(argv: list[str] | None = None) -> int:
     refresh_status = "SKIPPED"
     cold_start = False
     backfill_start = ""
-    if committed_session.is_dir():
+    session_committed = (committed_session / "manifest.json").is_file()
+    if session_committed:
         refresh_status = "REUSED_SESSION"
     elif not args.skip_refresh:
         if not os.environ.get("TUSHARE_TOKEN", "").strip():
@@ -1634,7 +1635,7 @@ def main(argv: list[str] | None = None) -> int:
     if cold_start and backfill_start and not previous_receipts:
         effective_history_start = max(str(runtime.start)[:10], backfill_start)
 
-    if previous_receipts and not committed_session.is_dir() and not (release_path or approval_path):
+    if previous_receipts and not session_committed and not (release_path or approval_path):
         def refresh_rehearsal_day(day: str) -> str:
             if args.skip_refresh:
                 return "SKIPPED"
@@ -1677,9 +1678,10 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_etf and args.profile not in PURE_EQUITY_PROFILES:
         token = os.environ.get("TUSHARE_TOKEN", "").strip()
         etf_targets, etf_status, etf_out_dir = refresh_etf_snapshot(
-            root=etf_base_dir, trade_date=trade_date, token=token, refresh=not args.skip_refresh,
+            root=etf_base_dir, trade_date=trade_date, token=token,
+            refresh=(not args.skip_refresh and not session_committed),
         )
-    if committed_session.is_dir():
+    if session_committed:
         session_dir = committed_session
         manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
         book_kind = str(manifest["book_kind"])

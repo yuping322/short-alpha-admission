@@ -157,6 +157,7 @@ def analyze_admission_run(
 
     comparisons = _overlap(run_dir, daily, candidate_id, (*engine_ids, *shadow_ids))
     return {
+        "research_only": True,
         "run_dir": str(run_dir),
         "candidate_id": candidate_id,
         "engine_ids": list(engine_ids),
@@ -188,12 +189,12 @@ def _json_values(value: Any) -> Any:
 def render_evidence_markdown(report: dict[str, Any]) -> str:
     g3 = report["gate3_residual_dispersion"]
     lines = [
-        f"# Admission 回放 · {report['candidate_id']}",
+        f"# 离线研究诊断 · {report['candidate_id']}",
         "",
         f"- 运行目录 `{report['run_dir']}`",
         f"- 20bp 主场景 `{report['primary_scenario']}`，25bp 压力场景 `{report['stress_scenario']}`",
-        f"- Pure-alpha 四门判定 **{report['pure_alpha_gate']['verdict']}**",
-        f"- Gate 3（{len(report['engine_ids'])} 个 ACTIVE）**{'PASS' if g3['pass'] else 'FAIL'}**，{g3['reason']}",
+        f"- 仅供研究，不能替代策略准入凭证。Pure-alpha 四项诊断 **{report['pure_alpha_gate']['verdict']}**",
+        f"- 研究 Gate 3 残差分散度（{len(report['engine_ids'])} 个 ACTIVE）**{'PASS' if g3['pass'] else 'FAIL'}**，{g3['reason']}",
         f"- CSI1000 残差相关均值 {_format(g3.get('mean'), '.3f')}，最大值 {_format(g3.get('max'), '.3f')}",
         "",
         "## 分段历史回放",

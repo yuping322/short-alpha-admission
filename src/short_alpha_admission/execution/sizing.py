@@ -41,6 +41,13 @@ def min_entry_lot(
     return int(lot_size)
 
 
+def whole_shares(raw: float) -> int:
+    """Allow one representable step for division rounding at an integer."""
+    if not math.isfinite(raw) or raw <= 0:
+        return 0
+    return math.floor(math.nextafter(raw, math.inf))
+
+
 def round_a_share_entry_shares(
     shares: pd.Series,
     stock_codes: pd.Series,
@@ -56,9 +63,11 @@ def round_a_share_entry_shares(
     - BSE (`bj.43/83/87/88/92*`): minimum `lot_size` (100 shares), 1-share increment above.
     """
     codes = stock_codes.astype(str)
-    star = codes.str.fullmatch(r"sh\.68[89]\d{3}")
-    bse = codes.str.fullmatch(r"bj\.(?:43|83|87|88|92)\d{4}")
-    whole_shares = np.floor(pd.to_numeric(shares, errors="coerce").fillna(0.0).clip(lower=0.0))
+    star = codes.str.fullmatch(STAR_PATTERN)
+    bse = codes.str.fullmatch(BSE_PATTERN)
+    raw = pd.to_numeric(shares, errors="coerce").astype(float)
+    raw = raw.where(np.isfinite(raw) & (raw > 0), 0.0)
+    whole_shares = np.floor(np.nextafter(raw, np.inf))
     base = (np.floor(whole_shares / lot_size) * lot_size).where(
         ~bse,
         whole_shares.where(whole_shares.ge(lot_size), 0.0),
@@ -79,7 +88,7 @@ def round_single_entry_shares(
     """Scalar exchange-compliant A-share entry share rounding matching `round_a_share_entry_shares`."""
     if not math.isfinite(raw_shares) or raw_shares <= 0.0:
         return 0
-    whole = int(math.floor(raw_shares))
+    whole = whole_shares(raw_shares)
     if is_star_code(stock_code):
         return whole if whole >= star_lot_size else 0
     if is_bse_code(stock_code):

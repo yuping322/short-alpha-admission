@@ -35,7 +35,7 @@ def _cumulative_nav(returns: pd.Series) -> pd.Series:
 
 
 def _drawdown_series(nav: pd.Series) -> SimpleNamespace:
-    running_max = nav.cummax().replace(0.0, np.nan)
+    running_max = nav.cummax().clip(lower=1.0)
     dd = (nav / running_max - 1.0)
     return SimpleNamespace(series=dd)
 

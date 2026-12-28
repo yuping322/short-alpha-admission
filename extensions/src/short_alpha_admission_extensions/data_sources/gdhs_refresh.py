@@ -619,6 +619,7 @@ class GDHSRefreshResult:
 def refresh_gdhs(
     data_root: Path,
     *,
+    token: str | None = None,
     refresh: bool = False,
     skip_download: bool = False,
     without_top10: bool = False,
@@ -658,7 +659,7 @@ def refresh_gdhs(
             else None
         )
     else:
-        import tushare
+        from qdata.providers.daily_refresh import tushare_client
         raw_stage_dir = Path(tempfile.mkdtemp(prefix=".gdhs_raw_refresh_", dir=raw_path.parent))
         staged_raw_path = raw_stage_dir / raw_path.name
         staged_top10_path = raw_stage_dir / top10_raw_path.name
@@ -668,14 +669,14 @@ def refresh_gdhs(
             shutil.copy2(top10_raw_path, staged_top10_path)
         try:
             raw = _download_raw(
-                tushare.pro_api(timeout=60),
+                tushare_client(token, timeout=60),
                 codes,
                 staged_raw_path,
                 refresh=refresh,
                 sleep_seconds=sleep_seconds,
             )
             top10_raw = None if without_top10 else _download_top10_raw(
-                tushare.pro_api(timeout=60),
+                tushare_client(token, timeout=60),
                 codes,
                 staged_top10_path,
                 refresh=refresh,

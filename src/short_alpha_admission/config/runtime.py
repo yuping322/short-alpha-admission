@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 import hashlib
 import json
 import math
@@ -26,7 +26,12 @@ class PeriodSpec:
             if not isinstance(pair, (list, tuple)) or len(pair) != 2:
                 raise ValueError(f"{name} period must contain start and end")
             try:
-                start, end = (date.fromisoformat(str(value)[:10]) for value in pair)
+                start, end = (
+                    value.date() if isinstance(value, datetime)
+                    else value if isinstance(value, date)
+                    else date.fromisoformat(str(value).strip())
+                    for value in pair
+                )
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{name} period must contain valid ISO dates") from exc
             if start > end:
