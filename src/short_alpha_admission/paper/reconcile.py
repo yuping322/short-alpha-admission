@@ -177,17 +177,17 @@ def reconcile_pending(
             )
             if pd.isna(settled_date) or settled_date.normalize() != today:
                 continue
-            key = (str(frow.get("strategy_id", "")), str(frow.get("stock_code", "")))
+            key: tuple[str, ...] = (str(frow.get("strategy_id", "")), str(frow.get("stock_code", "")))
             if use_tranche:
-                key += (str(frow.get("tranche_id", "")),)
+                key = (*key, str(frow.get("tranche_id", "")))
             fill_keys[key] += 1
 
     broken = []
     for _, drow in due.iterrows():
-        key = (str(drow.get("strategy_id", "")), str(drow.get("stock_code", "")))
+        key_d: tuple[str, ...] = (str(drow.get("strategy_id", "")), str(drow.get("stock_code", "")))
         if use_tranche:
-            key += (str(drow.get("tranche_id", "")),)
-        if fill_keys[key] <= 0:
+            key_d = (*key_d, str(drow.get("tranche_id", "")))
+        if fill_keys[key_d] <= 0:
             broken.append(drow.to_dict())
         else:
             fill_keys[key] -= 1

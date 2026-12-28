@@ -154,7 +154,7 @@ def build_limit_up_leader(
     daily_max = locked_panel.groupby("trade_date")["board_height"].transform("max")
     is_leader = locked_panel["board_height"] >= daily_max
     selected = locked_panel[is_leader].copy()
-    if require_market_gate:
+    if require_market_gate and market_gate_ok is not None:
         gate_mask = market_gate_ok.reindex(selected.index).fillna(False)
         selected = selected[gate_mask].copy()
     if selected.empty:

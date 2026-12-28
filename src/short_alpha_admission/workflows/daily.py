@@ -49,7 +49,7 @@ def build_daily_review(
     if trade_date is not None:
         trade_date = str(trade_date)[:10]
         dated_manifest = root / "daily" / f"trade_date={trade_date}" / "manifest.json"
-        manifest_path = dated_manifest if dated_manifest.is_file() else latest_daily_manifest(project_root)
+        manifest_path = dated_manifest if dated_manifest.is_file() else None
     else:
         manifest_path = latest_daily_manifest(project_root)
         if manifest_path is not None:
@@ -381,12 +381,13 @@ def run_one_day(
                     app,
                     timeout_seconds=app.retry.refresh_timeout_seconds,
                 )
-                stages.append({"stage": "data_refresh", **refreshed})
-                if refreshed.get("status") != "COMPLETE":
+                refreshed_dict = refreshed if isinstance(refreshed, dict) else {"status": str(refreshed)}
+                stages.append({"stage": "data_refresh", **refreshed_dict})
+                if refreshed_dict.get("status") != "COMPLETE":
                     status = "BLOCKED"
                     errors.append({
                         "stage": "data_refresh",
-                        "error": f"data_refresh returned status={refreshed.get('status')}",
+                        "error": f"data_refresh returned status={refreshed_dict.get('status')}",
                     })
             except Exception as exc:
                 status = "BLOCKED"
@@ -443,11 +444,11 @@ def run_one_day(
                 })
                 if check["status"] != "PASS":
                     status = "BLOCKED"
+                    raw_check_errors = check.get("errors")
+                    check_errors = raw_check_errors if isinstance(raw_check_errors, (list, tuple)) else []
                     errors.append({
                         "stage": "portfolio_paper",
-                        "error": "portfolio_session_check failed: " + ";".join(
-                            str(item) for item in (check.get("errors") or [])
-                        ),
+                        "error": "portfolio_session_check failed: " + ";".join(str(item) for item in check_errors),
                     })
             except Exception as exc:
                 status = "BLOCKED"
@@ -455,7 +456,11 @@ def run_one_day(
                     "stage": "portfolio_paper", "error": f"{type(exc).__name__}: {exc}",
                 })
         if status == "COMPLETE" and app.daily.generate_review:
-            write_json(manifest_path, _build_payload())
+            write_json(output / "resolved_config.json", app_config_payload(app))
+            write_json(output / "config_sources.json", config_sources)
+            pending_payload = _build_payload()
+            pending_payload["status"] = "REVIEW_PENDING"
+            write_json(manifest_path, pending_payload)
             try:
                 review = build_daily_review(
                     project, app, book_id=app.daily.portfolio_book, trade_date=trade_date,
@@ -467,9 +472,9 @@ def run_one_day(
                     "stage": "review", "error": f"{type(exc).__name__}: {exc}",
                 })
 
-    write_json(manifest_path, _build_payload())
     write_json(output / "resolved_config.json", app_config_payload(app))
     write_json(output / "config_sources.json", config_sources)
+    write_json(manifest_path, _build_payload())
     write_alert(root, trade_date, status, errors, app)
     return manifest_path
 

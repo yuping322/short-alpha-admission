@@ -91,7 +91,7 @@ def _coef_block_sha256(artifact: dict[str, object]) -> str:
         "feature_order": artifact.get("feature_order"),
         "targets": artifact.get("targets"),
     }
-    payload = json.dumps(block, sort_keys=True, separators=(",", ":")).encode()
+    payload = json.dumps(block, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return hashlib.sha256(payload).hexdigest()
 
 

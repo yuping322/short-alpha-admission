@@ -29,6 +29,7 @@ def load_universe(
         # 400 calendar days; use a conservative common envelope so helpers can
         # enforce membership before any cross-sectional factor is computed.
         history_start = (pd.Timestamp(start) - pd.Timedelta(days=800)).strftime("%Y-%m-%d")
+        assert callable(history_reader)
         history = history_reader(pool, history_start, end)
         required = {"snapshot_date", "stock_code"}
         if not isinstance(history, pd.DataFrame) or history.empty or not required.issubset(history.columns):

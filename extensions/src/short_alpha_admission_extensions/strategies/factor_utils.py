@@ -1,7 +1,7 @@
 """Shared factor transforms used by registered extension strategies."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -49,7 +49,7 @@ def attach_adjusted_close(panel: pd.DataFrame) -> pd.DataFrame:
 
 def filter_tradable_pit(
     panel: pd.DataFrame,
-    data_provider: object,
+    data_provider: Any,
     start: str,
     end: str | None,
 ) -> pd.DataFrame:
@@ -459,7 +459,7 @@ def merge_complete_features(
 
 def merge_pit_roe(
     panel: pd.DataFrame,
-    data_provider: object,
+    data_provider: Any,
     lookback_start: str,
     end: str | None,
     *,

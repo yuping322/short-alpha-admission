@@ -1,5 +1,6 @@
 """Point-in-time RFScore7/PB10 and its STR ranking comparison."""
 from __future__ import annotations
+from typing import Any
 
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def financial_score_history(financials: pd.DataFrame) -> pd.DataFrame:
     data["quarter"] = data.stat_date.dt.to_period("Q")
     result = []
     for code, statements in data.groupby("stock_code", sort=False):
-        reports = {}
+        reports: dict[Any, Any] = {}
         for pub, update in statements.groupby("pub_date", sort=False):
             reports.update((row.quarter, row) for row in update.itertuples(index=False))
             latest = max(reports)
@@ -44,31 +45,36 @@ def financial_score_history(financials: pd.DataFrame) -> pd.DataFrame:
             values = [np.nan] * len(QUALITY_COLUMNS)
             if all(q is not None for q in quarters):
                 now, last, _, _, year, year_prior = quarters
+                assert now is not None and last is not None and year is not None and year_prior is not None
+                q_list: list[Any] = list(quarters)
                 with np.errstate(divide="ignore", invalid="ignore"):
                     metrics = np.asarray([
                         now.roa_pct, year.roa_pct, now.gross_margin_pct, year.gross_margin_pct,
                         now.non_current_liabilities_cny, last.non_current_liabilities_cny,
                         now.revenue_cny, year.revenue_cny,
-                        *[q.total_assets_cny for q in quarters],
-                        *[q.operating_cashflow_cny for q in quarters[:4]],
-                    ], dtype=float)
-                    if np.isfinite(metrics).all() and all(q.total_assets_cny > 0 for q in quarters):
-                        ocfoa = sum(q.operating_cashflow_cny for q in quarters[:4]) / np.mean(
-                            [q.total_assets_cny for q in quarters[:4]],
-                        )
-                        current_turn = now.revenue_cny / np.mean([now.total_assets_cny, last.total_assets_cny])
-                        prior_turn = year.revenue_cny / np.mean([year.total_assets_cny, year_prior.total_assets_cny])
-                        roa_delta = now.roa_pct - year.roa_pct
-                        margin_delta = now.gross_margin_pct - year.gross_margin_pct
-                        turnover_delta = current_turn - prior_turn
-                        leverage_delta = (
+                        *[q.total_assets_cny for q in q_list],
+                        *[q.operating_cashflow_cny for q in q_list[:4]],
+                    ], dtype=np.float64)
+                    if np.isfinite(metrics).all() and all(q.total_assets_cny > 0 for q in q_list):
+                        ocfoa = float(sum(q.operating_cashflow_cny for q in q_list[:4]) / np.mean(
+                            [q.total_assets_cny for q in q_list[:4]],
+                        ))
+                        current_turn = float(now.revenue_cny / np.mean([now.total_assets_cny, last.total_assets_cny]))
+                        prior_turn = float(year.revenue_cny / np.mean([year.total_assets_cny, year_prior.total_assets_cny]))
+                        roa_delta = float(now.roa_pct - year.roa_pct)
+                        margin_delta = float(now.gross_margin_pct - year.gross_margin_pct)
+                        turnover_delta = float(current_turn - prior_turn)
+                        leverage_delta = float(
                             now.non_current_liabilities_cny / now.total_assets_cny
                             - last.non_current_liabilities_cny / last.total_assets_cny
                         )
-                        score = sum(map(int, (now.roa_pct > 0, roa_delta > 0, ocfoa > 0,
-                                              ocfoa > now.roa_pct / 100, leverage_delta < 0,
-                                              margin_delta > 0, turnover_delta > 0)))
-                        values = [score, now.roa_pct, ocfoa, margin_delta, turnover_delta]
+                        flags = (
+                            now.roa_pct > 0, roa_delta > 0, ocfoa > 0,
+                            ocfoa > now.roa_pct / 100, leverage_delta < 0,
+                            margin_delta > 0, turnover_delta > 0,
+                        )
+                        score = sum(1 for flag in flags if flag)
+                        values = [float(score), float(now.roa_pct), ocfoa, margin_delta, turnover_delta]
             result.append((code, pub, latest.end_time.normalize(), *values))
     return pd.DataFrame(result, columns=["stock_code", "pub_date", "stat_date", *QUALITY_COLUMNS])
 

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Any
 
 from pathlib import Path
 
@@ -214,7 +215,7 @@ _FILTER_PRESETS: dict[str, dict[str, object]] = {
 
 # ── Composite filter implementations ───────────────────────
 
-def _eval_condition(df: pd.DataFrame, column: str, operator: str, value: object) -> pd.Series:
+def _eval_condition(df: pd.DataFrame, column: str, operator: str, value: Any) -> pd.Series:
     """Evaluate a single filter condition returning a boolean Series."""
     if operator == "isin_best":
         return df[column].isin(_BEST_REASONS)
@@ -302,7 +303,7 @@ def _apply_composite_filter(events: pd.DataFrame, composite_type: str, params: d
     return events.copy()
 
 
-def _apply_preset_to_events(events: pd.DataFrame, preset: dict[str, object]) -> pd.DataFrame:
+def _apply_preset_to_events(events: pd.DataFrame, preset: dict[str, Any]) -> pd.DataFrame:
     """Apply a preset (filter chain, composite, or hybrid) to events."""
     if events.empty:
         return events.copy()

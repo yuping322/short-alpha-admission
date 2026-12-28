@@ -5,6 +5,7 @@ a change here cannot move a live signal.
 """
 
 from __future__ import annotations
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -139,7 +140,7 @@ def classify_temperature(close: pd.Series) -> pd.Series:
     return pd.Series(labels, index=close.index, dtype="object")
 
 
-def attach_known_at(frame: pd.DataFrame, provider: object, datasets: list[str]) -> pd.DataFrame:
+def attach_known_at(frame: pd.DataFrame, provider: Any, datasets: list[str]) -> pd.DataFrame:
     out = frame.copy()
     implementation = getattr(type(provider), "known_at", None)
     if implementation is None or implementation is MarketDataProvider.known_at:
@@ -161,7 +162,7 @@ def emit_signals(
     defect_tags: str,
     beta_tag: str,
     alpha_tag: str,
-    provider: object,
+    provider: Any,
     datasets: list[str],
     daily_columns: dict[str, str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -224,7 +225,7 @@ def take_with_industry_cap(
     return day.loc[chosen].copy()
 
 
-def read_dataset(provider: object, dataset: str, request: DataRequest) -> pd.DataFrame:
+def read_dataset(provider: Any, dataset: str, request: DataRequest) -> pd.DataFrame:
     try:
         frame = provider.read(dataset, request)
     except (DataContractError, KeyError, NotImplementedError, FileNotFoundError):
@@ -235,7 +236,7 @@ def read_dataset(provider: object, dataset: str, request: DataRequest) -> pd.Dat
 
 
 def load_price_panel(
-    provider: object,
+    provider: Any,
     start: str,
     end: str | None,
     *,
@@ -273,12 +274,12 @@ def load_price_panel(
     return prices.reset_index(drop=True), request
 
 
-def attach_fina(panel: pd.DataFrame, provider: object, end: str | None, columns: tuple[str, ...], codes: list[str] | None) -> pd.DataFrame:
+def attach_fina(panel: pd.DataFrame, provider: Any, end: str | None, columns: tuple[str, ...], codes: list[str] | None) -> pd.DataFrame:
     request = DataRequest.build(start="2010-01-01", end=end, stock_codes=codes or ())
     return merge_quality_into_panel(panel, provider, request, required_columns=columns)
 
 
-def universe_codes(provider: object, pool: str, start: str, end: str | None) -> tuple[list[str], pd.DataFrame]:
+def universe_codes(provider: Any, pool: str, start: str, end: str | None) -> tuple[list[str], pd.DataFrame]:
     codes, history = load_universe(provider, pool, start, end)
     return list(codes), history
 
@@ -287,7 +288,7 @@ def apply_pool(panel: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
     return apply_universe_history(panel, history)
 
 
-def with_industry(panel: pd.DataFrame, provider: object, request: DataRequest) -> pd.DataFrame:
+def with_industry(panel: pd.DataFrame, provider: Any, request: DataRequest) -> pd.DataFrame:
     """Attach SW L2 membership.
 
     Names Shenwan never classifies (most Beijing listings) are removed before
@@ -315,7 +316,7 @@ def with_industry(panel: pd.DataFrame, provider: object, request: DataRequest) -
     return attach_industry(scoped, provider, industry_request)
 
 
-def mark_tradable_flags(panel: pd.DataFrame, provider: object) -> pd.DataFrame:
+def mark_tradable_flags(panel: pd.DataFrame, provider: Any) -> pd.DataFrame:
     """Flag STAR/Beijing boards and static ST names. Missing stock_basic is not a name."""
     out = panel.copy()
     out["excluded_board"] = excluded_board(out["stock_code"])

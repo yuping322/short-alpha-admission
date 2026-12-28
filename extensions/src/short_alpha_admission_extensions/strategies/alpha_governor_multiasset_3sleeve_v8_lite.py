@@ -9,6 +9,7 @@ Strategy ID: ``alpha_governor_multiasset_3sleeve_v8_lite``
 """
 
 from __future__ import annotations
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -139,7 +140,7 @@ def build_alpha_governor_multiasset_3sleeve_v8_lite(
     *,
     start: str,
     end: str,
-    data_provider: object,
+    data_provider: Any,
     sleeves: tuple[str, ...] = DEFAULT_SLEEVES,
     treasury_symbol: str = DEFAULT_TREASURY,
     vol_window: int = 60,

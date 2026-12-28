@@ -4,7 +4,7 @@ import logging
 
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 import hashlib
 import json
 import math
@@ -318,7 +318,7 @@ def resolved_trade_date(requested: str | None, data_root: Path | None = None, *,
 
                 frame = _read_trade_calendar_frame(calendar)
                 dates = pd.to_datetime(frame.loc[pd.to_numeric(frame["is_open"], errors="coerce").eq(1), "trade_date"], errors="coerce")
-                shanghai_today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+                shanghai_today = datetime.now(SHANGHAI_TZ).date()
                 eligible = dates[dates.dt.date <= shanghai_today]
                 if not eligible.empty:
                     return eligible.max().date().isoformat()
@@ -326,7 +326,7 @@ def resolved_trade_date(requested: str | None, data_root: Path | None = None, *,
                 raise RuntimeError(f"failed to read trade calendar {calendar}: {exc}") from exc
     if strict:
         raise FileNotFoundError("trade_cal/all.parquet missing; refusing wall-clock date fallback")
-    shanghai_today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    shanghai_today = datetime.now(SHANGHAI_TZ).date()
     logging.getLogger(__name__).warning("trade_cal missing or unreadable under %s; falling back to Asia/Shanghai today", data_root)
     return shanghai_today.isoformat()
 

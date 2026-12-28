@@ -64,6 +64,7 @@ jobs:
           ref: refs/tags/${{ env.RUNTIME_TAG }}
       - name: Verify stable runtime
         run: |
+          set -euo pipefail
           actual=$(git rev-parse HEAD)
           if [[ "$actual" != "$RUNTIME_SHA" ]]; then
             echo "::error::$RUNTIME_TAG resolved to $actual, expected $RUNTIME_SHA"
@@ -76,6 +77,7 @@ jobs:
           TRADE_DATE: ${{ inputs.trade_date }}
           CODE_REF: ${{ inputs.code_ref }}
         run: |
+          set -euo pipefail
           [[ "$BOOK" =~ ^[a-zA-Z0-9_-]+$ ]]
           [[ -z "$TRADE_DATE" || "$TRADE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
           if [[ "$BOOK" == "$DEFAULT_BOOK" && "$PROFILE" != "live_low_turnover_v1" ]]; then
@@ -113,6 +115,7 @@ jobs:
         env:
           INPUT_DATE: ${{ inputs.trade_date }}
         run: |
+          set -euo pipefail
           if [ -n "$INPUT_DATE" ]; then
             echo "date=$INPUT_DATE" >> "$GITHUB_OUTPUT"
             echo "explicit=true" >> "$GITHUB_OUTPUT"
@@ -140,6 +143,7 @@ jobs:
         id: already_ran
         if: github.event_name == 'schedule' || inputs.verify_only
         run: |
+          set -euo pipefail
           bash "$RUNNER_TEMP/paper_ledger.sh" check "${{ steps.settle_probe.outputs.date }}"
           if [[ "${{ inputs.verify_only }}" == true ]]; then
             grep -qx 'skip=true' "$GITHUB_OUTPUT" || { echo "::error::No verified publication for this day"; exit 1; }
@@ -155,6 +159,7 @@ jobs:
         id: secret_check
         if: steps.already_ran.outputs.skip != 'true'
         run: |
+          set -euo pipefail
           echo "has_quant_core=${{ secrets.QUANT_CORE_CHECKOUT_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
           echo "has_tushare=${{ secrets.TUSHARE_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
 
@@ -166,12 +171,14 @@ jobs:
       - name: Install short-alpha-admission and extensions (full with quant-core)
         if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core == 'true'
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install -e '.' -e './extensions[ops]'
 
       - name: Install short-alpha-admission and extensions (public runtime deps without private quant-core)
         if: steps.already_ran.outputs.skip != 'true' && steps.secret_check.outputs.has_quant_core != 'true'
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
           python -m pip install --no-deps -e '.' -e './extensions'
@@ -190,6 +197,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if [ ! -f data/source_publish_times.json ]; then
             if gh release view data-seed-v1 -R "${{ github.repository }}" >/dev/null 2>&1; then
               echo "Restoring initial PIT market data snapshot from private release data-seed-v1..."
@@ -208,6 +216,7 @@ jobs:
           REQUESTED: ${{ steps.settle_probe.outputs.date }}
           EXPLICIT: ${{ steps.settle_probe.outputs.explicit }}
         run: |
+          set -euo pipefail
           extra=()
           if [ "$EXPLICIT" = "true" ]; then extra+=(--explicit); fi
           python "$RUNNER_TEMP/resolve_paper_settle_date.py" --requested "$REQUESTED" "${extra[@]}"
@@ -225,6 +234,7 @@ jobs:
           SAA_PROJECT_ROOT: ${{ github.workspace }}
           SAA_ALLOW_STABLE_REHEARSAL_BOOK: '1'
         run: |
+          set -euo pipefail
           TARGET_DATE="${{ steps.settle.outputs.date }}"
           args=(--profile "$PROFILE" --book "$BOOK" --date "$TARGET_DATE")
           if [ "${{ inputs.skip_refresh }}" = "true" ]; then

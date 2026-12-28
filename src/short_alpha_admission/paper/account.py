@@ -320,7 +320,7 @@ def settle_account(
     by_stock = {str(row["stock_code"]): row for row in executions}
     attribution = []
     external_buy = external_sell = entry_fees = exit_fees = 0.0
-    new_lots = []
+    new_lots: list[dict[str, object]] = []
 
     for order in orders.sort_values("action", ascending=False, kind="stable").itertuples(index=False) if not orders.empty else ():
         code = str(order.stock_code)

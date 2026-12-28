@@ -21,6 +21,7 @@ otherwise occur); callers still own the final signal-date PIT check.
 """
 
 from __future__ import annotations
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -31,7 +32,7 @@ from .factor_utils import attach_complete_industry
 MA_BREADTH_WINDOW = 20
 
 
-def attach_industry(panel: pd.DataFrame, data_provider: object, request: object) -> pd.DataFrame:
+def attach_industry(panel: pd.DataFrame, data_provider: Any, request: object) -> pd.DataFrame:
     """Left-merge SW L2 industry membership onto a daily stock panel.
 
     Membership must cover every stock/date row; missing evidence is blocking.

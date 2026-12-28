@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+from short_alpha_admission.infrastructure.files import atomic_write_text
 from typing import Any
 
 import numpy as np
@@ -228,7 +230,7 @@ def render_evidence_markdown(report: dict[str, Any]) -> str:
         )
     lines.extend(["", "## 四门明细", ""])
     for name, payload in report["pure_alpha_gate"]["gates"].items():
-        details = json.dumps(_json_values(payload), ensure_ascii=False, indent=2)
+        details = json.dumps(_json_values(payload), ensure_ascii=False, indent=2, allow_nan=False)
         lines.extend([f"### {name}", "", "```json", details, "```", ""])
     return "\n".join(lines)
 
@@ -236,4 +238,4 @@ def render_evidence_markdown(report: dict[str, Any]) -> str:
 def write_evidence_bundle(report: dict[str, Any], *, output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     write_json(output_dir / "admission_analysis.json", _json_values(report))
-    (output_dir / "GATE3_OVERLAP_REPORT.md").write_text(render_evidence_markdown(report), encoding="utf-8")
+    atomic_write_text(output_dir / "GATE3_OVERLAP_REPORT.md", render_evidence_markdown(report))

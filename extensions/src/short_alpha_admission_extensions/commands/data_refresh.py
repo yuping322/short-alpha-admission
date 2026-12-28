@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Refresh canonical daily data required by the forward paper book."""
 from __future__ import annotations
+from typing import Any
 
 import logging
 
@@ -14,6 +15,7 @@ import time
 from pathlib import Path
 
 import pandas as pd
+from short_alpha_admission.infrastructure.files import atomic_write_json, atomic_write_parquet, atomic_write_text
 
 from short_alpha_admission.data import normalize_stock_code
 from short_alpha_admission.config import RefreshConfig, RunConfig, load_config
@@ -111,9 +113,7 @@ def _fina_refresh_stage(
 
 
 def _write_empty_marker(path: Path) -> None:
-    temporary = path.with_suffix(path.suffix + ".writing")
-    temporary.write_text("", encoding="utf-8")
-    os.replace(temporary, path)
+    atomic_write_text(path, "", encoding="utf-8")
 
 
 def _quarter_periods(start_ts: pd.Timestamp, end_ts: pd.Timestamp) -> list[str]:
@@ -128,7 +128,7 @@ def _quarter_periods(start_ts: pd.Timestamp, end_ts: pd.Timestamp) -> list[str]:
 
 
 def _bulk_prefill_fina_indicator(
-    pro: object,
+    pro: Any,
     output_dir: Path,
     data_stage: Path,
     empty_stage: Path,
@@ -187,14 +187,12 @@ def _bulk_prefill_fina_indicator(
             normalised = _normalise_fina(
                 pd.concat([existing, normalised], ignore_index=True), code,
             )
-        temporary = staged_path.with_suffix(staged_path.suffix + ".writing")
-        normalised.to_parquet(temporary, index=False)
-        os.replace(temporary, staged_path)
+        atomic_write_parquet(normalised, staged_path)
     return True
 
 
 def _refresh_fina_indicator_locked(
-    pro: object,
+    pro: Any,
     data_root: Path,
     through_date: str,
     *,
@@ -294,9 +292,7 @@ def _refresh_fina_indicator_locked(
                 normalised = _normalise_fina(
                     pd.concat([existing, normalised], ignore_index=True), code,
                 )
-            temporary = staged_path.with_suffix(staged_path.suffix + ".writing")
-            normalised.to_parquet(temporary, index=False)
-            os.replace(temporary, staged_path)
+            atomic_write_parquet(normalised, staged_path)
         completed = completed_before + queried - len(errors)
         if completed % 250 == 0 or completed == len(codes):
             print(
@@ -345,6 +341,8 @@ def _refresh_fina_indicator_locked(
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
             stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary, receipt_path)
     finally:
         if os.path.exists(temporary):
@@ -354,7 +352,7 @@ def _refresh_fina_indicator_locked(
 
 
 def refresh_fina_indicator(
-    pro: object,
+    pro: Any,
     data_root: Path,
     through_date: str,
     *,
@@ -465,7 +463,7 @@ def _normalise_namechange_history(frame: pd.DataFrame, stock_code: str) -> pd.Da
     return out
 
 
-def _refresh_stock_basic(pro: object, data_root: Path) -> pd.DataFrame:
+def _refresh_stock_basic(pro: Any, data_root: Path) -> pd.DataFrame:
     """Refresh the security master before resolving per-stock PIT inputs."""
     frames: list[pd.DataFrame] = []
     fields = (
@@ -483,9 +481,7 @@ def _refresh_stock_basic(pro: object, data_root: Path) -> pd.DataFrame:
     master = master.dropna(subset=["stock_code"]).sort_values("stock_code").reset_index(drop=True)
     path = data_root / "tushare" / "stock_basic" / "static.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
-    writing = path.with_suffix(path.suffix + ".writing")
-    master.to_parquet(writing, index=False)
-    os.replace(writing, path)
+    atomic_write_parquet(master, path)
     return master
 
 
@@ -518,7 +514,7 @@ def _stock_codes_for_refresh_dates(
 
 
 def _bulk_prefill_namechange(
-    pro: object,
+    pro: Any,
     output_dir: Path,
     missing: list[str],
     *,
@@ -560,7 +556,7 @@ def _bulk_prefill_namechange(
         normalised = normalised.drop_duplicates(["stock_code", "start_date", "name"], keep="last")
         writing = path.with_suffix(path.suffix + ".writing")
         try:
-            normalised.to_parquet(writing, index=False)
+            atomic_write_parquet(normalised, writing)
             if _valid_namechange_history(writing):
                 os.replace(writing, path)
                 repaired += 1
@@ -572,7 +568,7 @@ def _bulk_prefill_namechange(
 
 
 def _refresh_missing_namechange(
-    pro: object,
+    pro: Any,
     data_root: Path,
     codes: list[str],
     *,
@@ -625,7 +621,7 @@ def _refresh_missing_namechange(
         normalised = _normalise_namechange_history(frame, code)
         writing = path.with_suffix(path.suffix + ".writing")
         try:
-            normalised.to_parquet(writing, index=False)
+            atomic_write_parquet(normalised, writing)
             if not _valid_namechange_history(writing):
                 raise ValueError("invalid_history")
             os.replace(writing, path)
@@ -659,7 +655,7 @@ def _refresh_missing_namechange(
 
 
 def _sync_pit_dependencies(
-    pro: object, data_root: Path, dates: list[str], *, max_workers: int = 4,
+    pro: Any, data_root: Path, dates: list[str], *, max_workers: int = 4,
 ) -> int:
     master = _refresh_stock_basic(pro, data_root)
     codes = _stock_codes_for_refresh_dates(data_root, dates, master)
@@ -760,9 +756,7 @@ def _record_lhb_alert(project: Path, release: Path, trade_date: str) -> None:
         "release": str(release),
         "source_rows": rows[["status", "reason", "row_count"]].to_dict(orient="records"),
     }
-    temporary = path.with_suffix(path.suffix + ".writing")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    os.replace(temporary, path)
+    atomic_write_json(path, payload, indent=2, sort_keys=False)
 
 
 def run_runtime_refresh(

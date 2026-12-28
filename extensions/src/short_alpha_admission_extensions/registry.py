@@ -1699,9 +1699,9 @@ def _validate_card(spec: StrategySpec, card: dict[str, object]) -> None:
     actual = {
         "strategy_id": card.get("strategy_id"),
         "version": card.get("version"),
-        "signal_definition.hold_days": (card.get("signal_definition") or {}).get("hold_days"),
-        "execution.entry_model": (card.get("execution") or {}).get("entry_model"),
-        "admission.requested_role": (card.get("admission") or {}).get("requested_role"),
+        "signal_definition.hold_days": sig_def.get("hold_days") if isinstance((sig_def := card.get("signal_definition")), dict) else None,
+        "execution.entry_model": exec_def.get("entry_model") if isinstance((exec_def := card.get("execution")), dict) else None,
+        "admission.requested_role": adm_def.get("requested_role") if isinstance((adm_def := card.get("admission")), dict) else None,
     }
     mismatches = [
         f"{field}: card={actual[field]!r}, registry={value!r}"

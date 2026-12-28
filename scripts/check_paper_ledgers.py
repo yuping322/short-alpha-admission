@@ -90,7 +90,7 @@ def verify_runtime_tags() -> int:
 
 
 def previous_session(calendar, today: date) -> date:
-    flags = {}
+    flags: dict[date, str] = {}
     for row in calendar:
         raw_d = str(row["cal_date"]).strip()
         if len(raw_d) != 8 or not raw_d.isdigit():

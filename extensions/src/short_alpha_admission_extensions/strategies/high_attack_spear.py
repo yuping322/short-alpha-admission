@@ -544,7 +544,8 @@ def _build_spear_signals(
 
     # Full A is defined by each day's stock bars, not a CSI membership snapshot.
     if pool == "all_a":
-        codes, membership = [], pd.DataFrame()
+        codes: list[str] = []
+        membership = pd.DataFrame()
     else:
         codes, membership = universe_codes(provider, pool, win_start, win_end)
     daily, req = load_price_panel(

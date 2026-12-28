@@ -10,6 +10,7 @@ import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from short_alpha_admission.data import normalize_stock_code
@@ -22,7 +23,8 @@ from short_alpha_admission.market_data import local_provider_from_config
 from short_alpha_admission.infrastructure.paths import data_release_root
 from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_text, read_json_dict, sha256_file
 from short_alpha_admission.plugins.registry import resolve_registry
-from short_alpha_admission.data.health import source_health
+from short_alpha_admission.market_data.contracts import validate_moneyflow_units
+from short_alpha_admission.data.health import scan_unadjusted_price_jumps, source_health, validate_stock_daily_contract
 from short_alpha_admission.contracts.status import (
     PreflightStatus, derive_overall_status, validate_stage_state,
 )
@@ -88,12 +90,46 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
                     for val_col in ("pb", "pe_ttm"):
                         if val_col in frame.columns and frame[val_col].isna().all():
                             missing_required.append(val_col)
+                integrity_issue: str | None = None
+                if "stock_code" in frame.columns and "trade_date" in frame.columns:
+                    if frame["stock_code"].isna().any() or frame["trade_date"].isna().any():
+                        integrity_issue = "mandatory_null_primary_key"
+                    elif frame.duplicated(["stock_code", "trade_date"]).any():
+                        integrity_issue = "mandatory_duplicate_primary_key"
+                if integrity_issue is None and dataset_id == "stock_daily":
+                    ohlc = {c: pd.to_numeric(frame[c], errors="coerce") for c in ("open", "high", "low", "close") if c in frame}
+                    if len(ohlc) < 4 or (
+                        any(
+                            (frame[c].notna() & s.isna()).any()
+                            or (~np.isfinite(s.dropna())).any()
+                            or (s.dropna() <= 0).any()
+                            for c, s in ohlc.items()
+                        )
+                        or (ohlc["high"] < ohlc["low"]).fillna(False).any()
+                    ):
+                        integrity_issue = "mandatory_invalid_ohlc"
+                    else:
+                        contract_report = validate_stock_daily_contract(frame)
+                        if not contract_report.get("passed", True):
+                            issues = contract_report.get("issues", [])
+                            integrity_issue = "mandatory_stock_daily_contract:" + ",".join(str(x) for x in issues[:3])
+                        elif "trade_date" in frame.columns and frame["trade_date"].nunique() >= 2:
+                            jumps = scan_unadjusted_price_jumps(frame)
+                            if not jumps.empty:
+                                integrity_issue = f"mandatory_unadjusted_price_jump:{len(jumps)}"
+                elif integrity_issue is None and dataset_id == "moneyflow":
+                    mf_issues = validate_moneyflow_units(frame)
+                    if mf_issues:
+                        integrity_issue = "mandatory_invalid_moneyflow_units:" + ",".join(mf_issues[:3])
+
                 if pd.isna(max_date) or max_date < pd.Timestamp(date):
                     status, reason = "BLOCK", "mandatory_source_stale"
                 elif coverage < 0.95:
                     status, reason = "BLOCK", f"mandatory_coverage_below_95pct:{coverage:.3f}"
                 elif missing_required:
                     status, reason = "BLOCK", "mandatory_required_values_missing:" + ",".join(missing_required)
+                elif integrity_issue is not None:
+                    status, reason = "BLOCK", integrity_issue
                 else:
                     status, reason = "PASS", "current_trade_date_present"
             rows.append({
@@ -119,7 +155,7 @@ def _resolved_config(project_root: Path, source: RunConfig | Path) -> tuple[RunC
     return load_config(path, project_root=project_root), sha256_file(path), path.name
 
 
-def profile_requirements(project_root: Path, profile: RunConfig | Path) -> tuple[object, list, list]:
+def profile_requirements(project_root: Path, profile: RunConfig | Path) -> tuple[RunConfig, list, list]:
     config, _identity, _config_id = _resolved_config(project_root, profile)
     ids = [item.strategy_id for item in config.allocations if item.is_runnable]
     if not ids:

@@ -7,7 +7,8 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from typing import Any
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 
 import numpy as np
 import pandas as pd
@@ -586,7 +587,7 @@ def _chain_session_nav(book: Path, daily: pd.DataFrame, trade_date: str) -> pd.D
 
 def _annotate_daily_run_state(
     daily: pd.DataFrame,
-    specs: list[object],
+    specs: list[Any],
     states: dict[str, str],
     weights: dict[str, float],
     *,
@@ -742,7 +743,18 @@ def _settle_pending_orders(
     is_shadow = scoped["strategy_id"].map(lambda sid: states.get(str(sid), "ACTIVE") == "SHADOW")
     if "portfolio_weight" in scoped.columns:
         pw_num = pd.to_numeric(scoped["portfolio_weight"], errors="coerce").fillna(0.0)
-        is_shadow = is_shadow & pw_num.le(1e-12)
+        action_is_sell = (
+            scoped["action"].astype(str).str.strip().str.upper().eq("SELL")
+            if "action" in scoped.columns
+            else pd.Series(False, index=scoped.index)
+        )
+        liq_flag = (
+            scoped["liquidate"].map(lambda v: bool(v) if pd.notna(v) else False).astype(bool)
+            if "liquidate" in scoped.columns
+            else pd.Series(False, index=scoped.index)
+        )
+        is_cutover_liq = action_is_sell | liq_flag
+        is_shadow = is_shadow & (~is_cutover_liq | pw_num.le(1e-12))
     active_orders = scoped[~is_shadow].copy()
     shadow_orders = scoped[is_shadow].copy()
 
@@ -1059,7 +1071,7 @@ def run_paper_daily(
             raise RuntimeError("forward paper book does not freeze history_start; start a new book")
         if str(frozen_history_start)[:10] != str(history_start)[:10]:
             raise RuntimeError("paper history_start changed after book freeze; start a new book")
-        execution_contract = {
+        execution_contract: dict[str, Any] = {
             "one_way_cost": cost,
             "paper_slippage_bps": paper_slippage_bps,
             "capital_base_cny": capital_base_cny,
@@ -1109,7 +1121,7 @@ def run_paper_daily(
     regime_check_dir = regime_check_dir.expanduser().resolve() if regime_check_dir else None
     regime_manifest = regime_check_dir / "manifest.json" if regime_check_dir else None
     regime_payload = {}
-    if regime_check_dir and not regime_manifest.exists():
+    if regime_manifest is not None and not regime_manifest.exists():
         raise RuntimeError(f"regime check manifest is missing: {regime_manifest}")
     if regime_manifest:
         try:
@@ -1257,11 +1269,11 @@ def run_paper_daily(
         # documented same-day retry path.
         interrupted = root_out / "sessions" / ".interrupted"
         interrupted.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%dT%H%M%S%f")
+        stamp = datetime.now(SHANGHAI_TZ).strftime("%Y%m%dT%H%M%S%f")
         session_final.replace(interrupted / f"{session_final.name}.{stamp}")
     staging_root = root_out / "sessions" / ".staging"
     staging_root.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%dT%H%M%S%f")
+    stamp = datetime.now(SHANGHAI_TZ).strftime("%Y%m%dT%H%M%S%f")
     session = staging_root / f"{session_final.name}.{stamp}"
     session.mkdir(parents=True, exist_ok=False)
     if regime_check_dir:
@@ -1274,7 +1286,8 @@ def run_paper_daily(
         ):
             source = regime_check_dir / source_name
             if source.exists():
-                shutil.copy2(source, session / target_name)
+                from short_alpha_admission.infrastructure.files import atomic_copy_file
+                atomic_copy_file(source, session / target_name)
     signal_frames: list[pd.DataFrame] = []
     order_frames: list[pd.DataFrame] = []
     fill_frames: list[pd.DataFrame] = []
@@ -2008,7 +2021,7 @@ def run_paper_daily(
         session_preflight_status, session_run_status, session_review_decision,
         allow_in_progress=True,
     )
-    created_at = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
+    created_at = datetime.now(SHANGHAI_TZ).isoformat()
     previous_state: dict[str, object] = {}
     if state.exists():
         try:
@@ -2129,7 +2142,7 @@ def run_paper_daily(
         **(
             {
                 "small_cap_order_plan": {
-                    **small_cap_plan["summary"],
+                    **(small_cap_plan["summary"] if isinstance(small_cap_plan["summary"], dict) else {}),
                     "cash_sweep": small_cap_plan["cash_sweep"],
                 }
             }

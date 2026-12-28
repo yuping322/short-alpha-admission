@@ -118,7 +118,9 @@ def _bar_adjusted_return(
     """
     if math.isnan(raw_close_cur):  # suspended / forward-filled bar
         return 0.0
-    if not math.isfinite(raw_close_cur) or not math.isfinite(prev_close) or prev_close <= 0.0:
+    if not math.isfinite(raw_close_cur) or raw_close_cur <= 0.0:
+        return float("nan")
+    if not prev_close or not math.isfinite(prev_close) or prev_close <= 0.0:
         return float("nan")
     if math.isfinite(adj_cur) and adj_cur > 0.0 and math.isfinite(last_adj) and last_adj > 0.0:
         return (raw_close_cur * adj_cur) / (prev_close * last_adj) - 1.0
@@ -132,7 +134,7 @@ def _precompute_stock_sessions(
     sessions: pd.DatetimeIndex,
     block_exit_limit_down: bool,
     block_exit_suspended: bool,
-) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray]]]:
     """Pre-align each stock's close, corporate-action fields, and exit flags onto ``sessions``."""
     n_sessions = len(sessions)
     if n_sessions == 0 or prices.empty:
@@ -150,15 +152,16 @@ def _precompute_stock_sessions(
     has_vol = vol_col is not None
     has_amt = "amount_cny" in work.columns or "amount" in work.columns
     if "vwap" in work.columns:
-        raw_v = pd.to_numeric(work["vwap"], errors="coerce")
-        work["_vwap"] = raw_v.where(np.isfinite(raw_v) & (raw_v > 0.0)).fillna(work["_close"])
+        vwap_s = pd.to_numeric(work["vwap"], errors="coerce")
+        work["_vwap"] = vwap_s.where(np.isfinite(vwap_s) & vwap_s.gt(0.0)).fillna(work["_close"])
     elif has_amt and has_vol and vol_col is not None:
         amt_col = "amount_cny" if "amount_cny" in work.columns else "amount"
         amt_raw = pd.to_numeric(work[amt_col], errors="coerce")
         amt_s = amt_raw.where(np.isfinite(amt_raw) & (amt_raw > 0.0))
         vol_raw = pd.to_numeric(work[vol_col], errors="coerce")
         vol_s = vol_raw.where(np.isfinite(vol_raw) & (vol_raw > 0.0))
-        work["_vwap"] = (amt_s / vol_s).fillna(work["_close"])
+        calc_vwap = amt_s / vol_s
+        work["_vwap"] = calc_vwap.where(np.isfinite(calc_vwap) & calc_vwap.gt(0.0)).fillna(work["_close"])
     else:
         work["_vwap"] = work["_close"]
     if has_vol and vol_col is not None:
@@ -344,7 +347,7 @@ def daily_pnl(
         stop_loss_pct = float(getattr(order, "stop_loss_pct", 0.0)) if has_stop else 0.0
         trailing_stop_pct = float(getattr(order, "trailing_stop_pct", 0.0)) if has_trail else 0.0
         window = getattr(order, "ma_stop_window", None)
-        ma_stop_window = 0 if pd.isna(window) else int(window)
+        ma_stop_window = 0 if window is None or pd.isna(window) else int(window)
 
         tranche_id = (
             str(order.tranche_id)

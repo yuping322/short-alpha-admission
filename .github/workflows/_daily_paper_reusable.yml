@@ -84,6 +84,7 @@ jobs:
 
       - name: Verify stable runtime
         run: |
+          set -euo pipefail
           actual=$(git rev-parse HEAD)
           if [[ "$actual" != "$RUNTIME_SHA" ]]; then
             echo "::error::$RUNTIME_TAG resolved to $actual, expected $RUNTIME_SHA"
@@ -105,6 +106,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INITIALIZE: ${{ inputs.initialize }}
         run: |
+          set -euo pipefail
           if [[ "$INITIALIZE" == true ]]; then
             tag=$(git ls-remote --tags origin "refs/tags/$LEDGER_TAG")
             if [[ -n "$tag" || -e "var/short_alpha_review/paper/$BOOK" ]]; then
@@ -120,6 +122,7 @@ jobs:
         env:
           REQUESTED: ${{ inputs.trade_date }}
         run: |
+          set -euo pipefail
           export TZ=Asia/Shanghai
           latest=$(date +%F)
           if [ "$(date +%H)" -lt 20 ]; then latest=$(date -d yesterday +%F); fi
@@ -140,6 +143,7 @@ jobs:
       - name: Install public paper dependencies
         if: inputs.warm_only == true || steps.probe.outputs.skip != 'true'
         run: |
+          set -euo pipefail
           python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'pyyaml>=6' 'scipy>=1.10' 'tushare>=1.4' 'akshare>=1.14'
           python -m pip install --no-deps -e . -e ./extensions
 
@@ -158,6 +162,7 @@ jobs:
           REQUESTED: ${{ steps.probe.outputs.date }}
           EXPLICIT: ${{ inputs.trade_date != '' }}
         run: |
+          set -euo pipefail
           extra=()
           if [[ "$EXPLICIT" == true ]]; then extra+=(--explicit); fi
           python .github/scripts/resolve_paper_settle_date.py --requested "$REQUESTED" "${extra[@]}"
@@ -179,6 +184,7 @@ jobs:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           DAY: ${{ steps.settle.outputs.date }}
         run: |
+          set -euo pipefail
           # Record the code that actually ran in the session manifest.
           GITHUB_SHA="$(git rev-parse HEAD)" python scripts/run_daily_paper_ci.py --profile "$PROFILE" --book "$BOOK" --date "$DAY" --skip-etf
           if [[ -s "var/short_alpha_review/paper/$BOOK/holidays/$DAY.done" ]]; then

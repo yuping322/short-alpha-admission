@@ -10,7 +10,7 @@ import math
 from pathlib import Path
 import re
 from typing import Any
-from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 
 import yaml
 
@@ -180,7 +180,7 @@ def build_portfolio_approval(
         "policy_sha256": release.policy_sha256,
         "portfolio_release_sha256": release.file_sha256,
         "approved_by": approver,
-        "approved_at": approved_at or datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(),
+        "approved_at": approved_at or datetime.now(SHANGHAI_TZ).isoformat(),
         "broker_live_eligible": False,
     }
 

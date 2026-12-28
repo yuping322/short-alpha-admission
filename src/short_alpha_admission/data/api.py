@@ -66,10 +66,14 @@ def is_a_share_stock_code(value: object) -> bool:
 
 
 def zscore(values: pd.Series) -> pd.Series:
-    std = values.std(ddof=0)
-    if not np.isfinite(std) or std == 0:
-        return pd.Series(0.0, index=values.index)
-    return (values - values.mean()) / std
+    numeric = pd.to_numeric(values, errors="coerce").astype(float)
+    clean = numeric.replace([np.inf, -np.inf], np.nan)
+    with np.errstate(over="ignore", invalid="ignore"):
+        std = clean.std(ddof=0)
+        mean = clean.mean()
+    if not np.isfinite(std) or std == 0 or not np.isfinite(mean):
+        return pd.Series(0.0, index=values.index, dtype=float)
+    return (clean - mean) / std
 
 
 __all__ = ["is_a_share_stock_code", "normalize_stock_code", "require_unique", "zscore"]

@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+from short_alpha_admission.infrastructure.files import atomic_write_parquet
 
 from .strategies.e5c import (
     compute_cross_strategy_synergy,
@@ -51,7 +52,7 @@ def coordinate_signals(
     target_dir = staging / "strategies" / "e5c"
     target_dir.mkdir(parents=True, exist_ok=True)
     for name, frame in pending:
-        frame.to_parquet(target_dir / name, index=False)
+        atomic_write_parquet(frame, target_dir / name)
     result = dict(core_signals)
     result["e5c"] = candidate
     return result, []

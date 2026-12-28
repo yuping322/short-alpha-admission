@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 
 import hashlib
 import json
@@ -67,11 +69,11 @@ def check_freshness(
     """Return per-logical-source PASS/WARN/BLOCK with last_available_date."""
     from short_alpha_admission.market_data.contracts import DataRequest
 
-    rules = rules or FRESHNESS_RULES
-    ref_date = pd.Timestamp(trade_date) if trade_date else pd.Timestamp(datetime.now(ZoneInfo("Asia/Shanghai")).date())
-    rows = []
+    active_rules: dict[str, Any] = rules if rules is not None else FRESHNESS_RULES
+    ref_date = pd.Timestamp(trade_date) if trade_date else pd.Timestamp(datetime.now(SHANGHAI_TZ).date())
+    rows: list[dict[str, Any]] = []
 
-    for source_name, rule in rules.items():
+    for source_name, rule in active_rules.items():
         required_gap = int(rule.get("required_gap_calendar_days", 5))
         block_older = int(rule.get("block_if_older_than", 10))
         try:
@@ -135,7 +137,7 @@ def check_freshness(
 
 def map_freshness_to_hard_blocks(freshness: pd.DataFrame) -> list[str]:
     """Map data freshness failures to activation hard_blocks."""
-    blocks = []
+    blocks: list[str] = []
     if freshness.empty:
         return blocks
     blocked = freshness[freshness.status.eq("BLOCK")]
@@ -177,8 +179,8 @@ def _date_range(paths: list[Path]) -> tuple[str | None, str | None]:
             continue
     if not values:
         return None, None
-    values = pd.to_datetime(values)
-    return str(values.min().date()), str(values.max().date())
+    parsed_dates = pd.to_datetime(values)
+    return str(parsed_dates.min().date()), str(parsed_dates.max().date())
 
 
 def _paths_for_source(root: Path, logical_name: str, provider: object = None) -> list[Path]:
@@ -308,7 +310,7 @@ def verify_publish_time_assumption(
         detail (str): Human-readable explanation.
     """
 
-    result = {
+    result: dict[str, object] = {
         "verified": False,
         "actual_fetch_ts": snapshot.actual_fetch_ts,
         "market_close_ts": None,
@@ -427,7 +429,8 @@ def snapshot_sources(root: Path, cards: Iterable[StrategyCard], start: str, end:
         if "assumed" in str(known_at) or name in {"lhb_detail_summary", "option_pcr"}:
             status = "WARN" if status == "PASS" else status
             issues.append("source_publish_time_assumed")
-        pit_issues, actual_fetch_ts = _pit_timestamp_check(name, known_at, provider) if provider is not None else ([], None)
+        known_at_str = str(known_at) if known_at is not None else None
+        pit_issues, actual_fetch_ts = _pit_timestamp_check(name, known_at_str, provider) if provider is not None else ([], None)
         for pi in pit_issues:
             if pi not in issues:
                 issues.append(pi)

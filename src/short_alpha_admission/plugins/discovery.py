@@ -84,7 +84,8 @@ def plugin_metadata(entry_point: EntryPoint, catalog: Any) -> dict[str, str]:
     source_hash = ""
     try:
         module = importlib.import_module(entry_point.value.split(":", 1)[0])
-        source = Path(module.__file__) if getattr(module, "__file__", None) else None
+        mod_file = getattr(module, "__file__", None)
+        source = Path(mod_file) if isinstance(mod_file, str) and mod_file else None
         if source and source.is_file():
             digest = hashlib.sha256()
             is_package = source.name == "__init__.py" or (source.parent / "__init__.py").is_file()

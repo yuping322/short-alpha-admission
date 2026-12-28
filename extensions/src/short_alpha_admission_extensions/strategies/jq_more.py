@@ -58,7 +58,8 @@ def _emit(selected, provider, strategy_id, datasets, defect_tags, alpha_tag, bet
 
 
 def _load(provider, start, end, *, pool: str | None, lookback: int, with_sw: bool):
-    codes, history = ([], pd.DataFrame())
+    codes: list[str] = []
+    history = pd.DataFrame()
     if pool:
         codes, history = universe_codes(provider, pool, start, end)
     panel, request = load_price_panel(

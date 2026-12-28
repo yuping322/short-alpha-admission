@@ -56,16 +56,17 @@ def read_book_closure(book: Path) -> dict:
     if not isinstance(payload, dict):
         return {"status": "INVALID_CLOSURE", "reason": "invalid_json"}
     book_root = book.expanduser().resolve()
-    orders_path = (
+    raw_orders_path = (
         book_root
         / str(payload.get("cancelled_orders_path", "cancelled_at_cutover.csv"))
     ).resolve()
+    orders_path: Path | None = raw_orders_path
     state_path = book_root / "state.json"
     reasons = []
     if payload.get("status") != "CLOSED_AT_CUTOVER":
         reasons.append("invalid_status")
     try:
-        orders_path.relative_to(book_root)
+        raw_orders_path.relative_to(book_root)
     except ValueError:
         reasons.append("cancelled_orders_path_outside_book")
         orders_path = None
@@ -335,7 +336,7 @@ def require_book(
     if (profile_path is None) == (config is None):
         raise ValueError("provide exactly one of profile_path or config")
     actual_runtime_sha = (
-        config_sha256(config) if config is not None else sha256_file(profile_path.resolve())
+        config_sha256(config) if config is not None else (sha256_file(profile_path.resolve()) if profile_path is not None else '')
     )
     expected_runtime_sha = payload.get("config_sha256") or payload.get("profile_sha256")
     if expected_runtime_sha != actual_runtime_sha:
@@ -356,7 +357,7 @@ def require_book(
     if require_forward and (activation_policy_path or activation_policy is not None):
         actual_policy_sha = (
             _canonical_sha256(activation_policy) if activation_policy is not None
-            else sha256_file(activation_policy_path.resolve())
+            else (sha256_file(activation_policy_path.resolve()) if activation_policy_path is not None else '')
         )
         if payload.get("activation_policy_sha256") != actual_policy_sha:
             raise RuntimeError("activation policy changed after book freeze; start a new book")

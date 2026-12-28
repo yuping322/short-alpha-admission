@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 
 import pandas as pd
 
@@ -14,7 +14,7 @@ from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.artifacts import write_json
 
 
-SHANGHAI = ZoneInfo("Asia/Shanghai")
+SHANGHAI = SHANGHAI_TZ
 SAME_DAY_FORWARD = "same_day_forward"
 HISTORICAL_CATCHUP = "historical_catchup"
 UNCLASSIFIED = "unclassified"
@@ -180,9 +180,10 @@ def session_artifact_issues(
     if undeclared:
         issues.append({"reason": "unhashed_session_artifacts", "artifacts": undeclared})
     if require_forward_context:
-        regime_manifest = (session / "regime_check_manifest.json").resolve()
+        raw_regime_manifest = (session / "regime_check_manifest.json").resolve()
+        regime_manifest: Path | None = raw_regime_manifest
         try:
-            regime_manifest.relative_to(session_root)
+            raw_regime_manifest.relative_to(session_root)
         except ValueError:
             regime_manifest = None
         if regime_manifest is not None and regime_manifest.is_file():

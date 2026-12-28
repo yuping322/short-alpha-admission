@@ -168,7 +168,7 @@ def build_three_sleeve_ma60_targets(
 
     if a_share_returns is not None:
         r_a = a_share_returns.reindex(calendar).fillna(0.0)
-        a_targets = (a_share_code,)
+        a_targets: tuple[str, ...] = (a_share_code,)
     else:
         avail_a = tuple(c for c in a_share_proxy_etfs if c in closes.columns)
         if not avail_a:

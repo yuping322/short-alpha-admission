@@ -61,6 +61,7 @@ jobs:
       - name: Install public dependencies without quant-core
         if: steps.quant_core_token.outputs.value != 'true'
         run: |
+          set -euo pipefail
           python -m pip install -r requirements-public.txt \
             'pytest>=8' 'ruff>=0.4' 'build>=1.2' 'setuptools>=68'
           python -m pip install --no-deps -e . -e ./extensions
@@ -94,6 +95,7 @@ jobs:
       - name: Install wheels without quant-core
         if: steps.quant_core_token.outputs.value != 'true'
         run: |
+          set -euo pipefail
           /tmp/saa-venv/bin/pip install -r requirements-public.txt
           /tmp/saa-venv/bin/pip install --no-deps dist/*.whl extensions/dist/*.whl
       - working-directory: /tmp
@@ -102,6 +104,7 @@ jobs:
         env:
           SAA_PROJECT_ROOT: ${{ github.workspace }}
         run: |
+          set -euo pipefail
           for command in daily data-refresh paper; do
             /tmp/saa-venv/bin/short-alpha-admission "$command" --help
           done

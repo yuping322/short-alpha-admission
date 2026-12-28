@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 
 from short_alpha_admission.infrastructure.files import atomic_write_text
 from short_alpha_admission.refresh.receipts import append_receipt, receipt_file_lock, receipt_for
@@ -89,7 +89,7 @@ def check_index_notices(root: Path, day: str) -> str:
     if existing and existing.get("status") == "PASS":
         return "RECEIPT_EXISTS"
     now = datetime.now(timezone.utc)
-    local = now.astimezone(ZoneInfo("Asia/Shanghai"))
+    local = now.astimezone(SHANGHAI_TZ)
     if day > local.date().isoformat() or (day == local.date().isoformat() and local.hour < 20):
         raise ValueError("CSI checks require a completed after-close session")
     raw = _fetch()

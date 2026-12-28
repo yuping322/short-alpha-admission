@@ -297,7 +297,7 @@ def project_account_intents(
     return out, summary
 
 
-def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFrame:
+def attach_pit_industry(holdings: pd.DataFrame, provider: Any) -> pd.DataFrame:
     """Attach the industry known on each holding date without failing open.
 
     Supports both daily-expanded and compact change-event ``industry_pit``
@@ -308,6 +308,10 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
     out = holdings.drop(columns=["industry", "industry_data_issue"], errors="ignore").copy()
     dates = pd.to_datetime(out["trade_date"], errors="coerce")
     codes = sorted(out["stock_code"].dropna().astype(str).unique())
+    if dates.isna().all() or not codes:
+        out["industry"] = "UNKNOWN"
+        out["industry_data_issue"] = "invalid_or_empty_trade_dates"
+        return out
     try:
         industry = provider.read(
             "industry_pit",
@@ -387,7 +391,7 @@ def attach_pit_industry(holdings: pd.DataFrame, provider: object) -> pd.DataFram
 
 def attach_pit_style_metrics(
     holdings: pd.DataFrame,
-    provider: object,
+    provider: Any,
     style_bucket_limits: Sequence[Any],
 ) -> pd.DataFrame:
     """Attach PIT coarse style metrics needed by ``style_bucket_limits``.
@@ -405,6 +409,11 @@ def attach_pit_style_metrics(
     dates = pd.to_datetime(out["trade_date"], errors="coerce")
     out["trade_date"] = dates
     codes = sorted(out["stock_code"].dropna().astype(str).unique())
+    if dates.isna().all() or not codes:
+        for col in needed:
+            out[col] = pd.NA
+        out["style_data_issue"] = "invalid_or_empty_trade_dates"
+        return out
     issues: list[str] = []
 
     daily_basic_cols = [col for col in ("circ_mv_cny", "turnover_rate_f_pct", "pb") if col in needed]

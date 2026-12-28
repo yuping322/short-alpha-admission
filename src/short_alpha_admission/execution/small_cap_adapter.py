@@ -249,17 +249,19 @@ def build_small_cap_rebalance_plan(
 
     prices: dict[str, float] = {}
     for k, v in (price_map or {}).items():
+        if v is None or isinstance(v, bool):
+            continue
         try:
             fv = float(v)
         except (TypeError, ValueError):
             continue
-        if math.isfinite(fv) and fv > 0.0:
+        if np.isfinite(fv) and fv > 0:
             prices[str(k)] = fv
     if not candidates.empty and {"stock_code", price_col}.issubset(candidates.columns):
-        for row in candidates[["stock_code", price_col]].itertuples(index=False):
-            px = pd.to_numeric(pd.Series([row[1]]), errors="coerce").iloc[0]
+        px_series = pd.to_numeric(candidates[price_col], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+        for code, px in zip(candidates["stock_code"].astype(str).tolist(), px_series.tolist()):
             if np.isfinite(px) and px > 0:
-                prices.setdefault(str(row[0]), float(px))
+                prices.setdefault(code, float(px))
 
     target_shares_map = {
         str(row.stock_code): int(row.target_shares) for row in targets.itertuples(index=False)

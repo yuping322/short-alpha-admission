@@ -13,7 +13,7 @@ class ResourceCatalog:
     def resolve(*parts: str) -> Path:
         if any(not part or part in {".", ".."} or "/" in part or "\\" in part for part in parts):
             raise ValueError(f"invalid extension resource path: {parts!r}")
-        return Path(resources.files("short_alpha_admission_extensions") / "resources").joinpath(*parts)
+        return Path(str(resources.files("short_alpha_admission_extensions") / "resources")).joinpath(*parts)
 
 
 plugin = ResourceCatalog()

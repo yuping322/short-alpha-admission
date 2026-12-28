@@ -36,6 +36,7 @@ case "$1" in
     fi
     # Extract separately so a partial cache cannot be merged into the snapshot.
     work=$(mktemp -d)
+    trap 'rm -rf "${work:-}"' EXIT
     if ! gh release download "$LEDGER_TAG" -R "$GITHUB_REPOSITORY" -p "$LEDGER_ASSET" -D "$work"; then
       echo "::error::Cannot recover $BOOK from cache or $LEDGER_TAG. Refusing to start an empty book."
       exit 1
@@ -77,7 +78,9 @@ case "$1" in
       [[ -s "$session/paper_report.html" ]] || exit 1
       jq -e --arg day "$day" '.trade_date == $day and .status == "COMPLETE"' "$session/manifest.json" >/dev/null
       mkdir -p published
-      sha256sum "$session/manifest.json" "$session/paper_report.html" "$session/portfolio_daily_pnl.parquet" > "published/$day.sha256"
+      tmp_sha="published/.$day.sha256.$$.tmp"
+      sha256sum "$session/manifest.json" "$session/paper_report.html" "$session/portfolio_daily_pnl.parquet" > "$tmp_sha"
+      mv -f "$tmp_sha" "published/$day.sha256"
     )
     paths=("$book")
     if [[ -d var/etf_defense ]]; then paths+=(var/etf_defense); fi

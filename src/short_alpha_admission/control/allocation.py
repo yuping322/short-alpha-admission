@@ -66,7 +66,7 @@ def allocation_ledger(
     multipliers: dict[str, float] = {}
     reasons: dict[str, str] = {}
     has_activation = activation is not None and not activation.empty
-    if has_activation:
+    if has_activation and activation is not None:
         rows = activation
         if trade_date is not None and "trade_date" in rows:
             rows = rows[rows["trade_date"].astype(str).str[:10].eq(str(trade_date)[:10])]

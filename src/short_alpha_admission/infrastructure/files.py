@@ -5,11 +5,13 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 
@@ -166,8 +168,42 @@ def read_json_dict(path: Path, *, default: dict[str, Any] | None = None) -> dict
     return parsed
 
 
+def _reject_non_finite_inf(frame: pd.DataFrame, target: Path) -> None:
+    """Fail closed if any numeric or object column in *frame* contains +inf or -inf."""
+    if frame.empty:
+        return
+    bad_cols: list[str] = []
+    num_df = frame.select_dtypes(include=[np.number])
+    for col in num_df.columns:
+        arr = num_df[col].to_numpy(dtype=float, na_value=np.nan)
+        if np.isinf(arr).any():
+            bad_cols.append(str(col))
+    obj_df = frame.select_dtypes(include=["object"])
+    for col in obj_df.columns:
+        if any(isinstance(v, (float, np.floating)) and math.isinf(float(v)) for v in obj_df[col].tolist()):
+            bad_cols.append(str(col))
+    if bad_cols:
+        raise ValueError(
+            f"Refusing to persist non-finite (+/-inf) values to {target.name} in columns: {bad_cols}"
+        )
+
+
+def atomic_copy_file(src: Path, dst: Path) -> None:
+    """Copy *src* to a unique sibling temp file, fsync, and atomically replace *dst*."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    temporary = dst.with_name(f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:12]}.writing")
+    try:
+        shutil.copyfile(src, temporary)
+        fsync_file(temporary)
+        os.replace(temporary, dst)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def atomic_write_parquet(frame: pd.DataFrame, target: Path) -> None:
     """Write completely before atomically replacing the visible parquet."""
+    _reject_non_finite_inf(frame, target)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:12]}.writing")
     try:
@@ -187,6 +223,7 @@ def atomic_write_csv(
     encoding: str = "utf-8",
 ) -> None:
     """Write CSV completely to a sibling temp file, fsync, and atomically replace."""
+    _reject_non_finite_inf(frame, target)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:12]}.writing")
     try:
@@ -199,6 +236,7 @@ def atomic_write_csv(
 
 
 __all__ = [
+    "atomic_copy_file",
     "atomic_write_csv",
     "atomic_write_json",
     "atomic_write_parquet",

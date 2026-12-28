@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -10,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from short_alpha_admission.infrastructure.files import (
+    atomic_copy_file,
     atomic_write_csv,
     atomic_write_parquet,
     atomic_write_text,
@@ -108,7 +108,7 @@ class DailyRefresh:
                 self._write_json_atomic(archived, prior)
                 progress = out / "publish_progress.json"
                 if progress.exists():
-                    shutil.copy2(progress, attempts / f"publish_progress_{stamp}.json")
+                    atomic_copy_file(progress, attempts / f"publish_progress_{stamp}.json")
         self._write_json_atomic(out / "manifest.json", {
             "schema_version": "daily_refresh/1.1", "trade_date": date,
             "status": "RUNNING", "source_id": self.source.source_id,
@@ -196,10 +196,16 @@ class DailyRefresh:
                 existing_receipts: dict[str, object] = {}
                 if receipt_path.exists():
                     try:
-                        loaded_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
-                        existing_receipts = loaded_receipts if isinstance(loaded_receipts, dict) else {}
-                    except (OSError, json.JSONDecodeError):
-                        existing_receipts = {}
+                        parsed_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError) as exc:
+                        raise RuntimeError(
+                            f"Corrupt or unreadable source publication receipt ledger: {receipt_path}"
+                        ) from exc
+                    if not isinstance(parsed_receipts, dict):
+                        raise RuntimeError(
+                            f"Invalid source publication receipt ledger (expected JSON object): {receipt_path}"
+                        )
+                    existing_receipts = parsed_receipts
                 # A source may be successfully queried yet legitimately
                 # return no event rows.  Keep that observation separate from
                 # the parquet publication so a downstream event strategy can

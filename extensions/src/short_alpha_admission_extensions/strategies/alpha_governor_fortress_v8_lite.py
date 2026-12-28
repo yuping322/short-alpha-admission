@@ -12,7 +12,7 @@ Alpha-Governor v8.0 pure-equity strategy:
 from __future__ import annotations
 
 import math
-from typing import Mapping
+from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
@@ -210,7 +210,7 @@ def build_alpha_governor_fortress_v8_lite(
     *,
     start: str,
     end: str,
-    data_provider: object,
+    data_provider: Any,
     engine: str = "eq_blend",
     min_amount_cny: float = 30_000_000.0,
     top_n: int = 30,

@@ -36,6 +36,7 @@ jobs:
           ref: refs/tags/${{ env.RUNTIME_TAG }}
       - name: Verify stable runtime
         run: |
+          set -euo pipefail
           actual=$(git rev-parse HEAD)
           if [[ "$actual" != "$RUNTIME_SHA" ]]; then
             echo "::error::$RUNTIME_TAG resolved to $actual, expected $RUNTIME_SHA"
@@ -50,6 +51,7 @@ jobs:
           TZ: Asia/Shanghai
           CRON: ${{ github.event.schedule }}
         run: |
+          set -euo pipefail
           day=$(date +%F)
           target=$(date -d "$day 09:26" +%s)
           delta=$((target - $(date +%s)))
@@ -81,6 +83,7 @@ jobs:
       - name: Install lightweight dependencies
         if: steps.window.outputs.run == 'yes' && steps.prior.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
           python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'scipy>=1.10' 'pyyaml>=6' 'tushare>=1.4' 'six>=1.16'
           python -m pip install --no-deps -e . -e ./extensions
 
@@ -90,6 +93,7 @@ jobs:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           REQ_DATE: ${{ inputs.trade_date }}
         run: |
+          set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
             wait_seconds=$(( ${{ steps.window.outputs.target }} - $(date +%s) ))
             if (( wait_seconds > 0 )); then sleep "$wait_seconds"; fi
@@ -106,6 +110,7 @@ jobs:
         if: always() && hashFiles('var/c2_premarket/c2_decision.json') != ''
         id: result
         run: |
+          set -euo pipefail
           python - <<'PYTHON'
           import json, os
           from datetime import datetime, time

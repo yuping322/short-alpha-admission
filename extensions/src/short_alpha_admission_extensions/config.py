@@ -885,7 +885,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         }
     elif profile_id in {"live_attack_v0100", "live_attack_v0200_cand", "live_attack_v0201"}:
         execution["min_commission_cny"] = 5.0
-        portfolio_block: dict[str, Any] = {
+        portfolio_block = {
             "capital_base_cny": 1_000_000,
             "risk_limits": {
                 "max_total_weight": 0.90,
@@ -905,7 +905,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
             )
         else:
             execution["scenarios"] = ["next_vwap", "next_open"]
-        portfolio_block: dict[str, Any] = {
+        portfolio_block = {
             "capital_base_cny": 1_000_000,
             "risk_limits": {
                 "max_total_weight": 1.00,
@@ -919,7 +919,7 @@ def _mapping(profile_id: str, project_root: Path) -> dict[str, Any]:
         execution["min_commission_cny"] = 5.0
         if profile_id == "live_ortho_hybrid_v0141":
             execution["scenarios"] = ["next_vwap", "next_open"]
-        portfolio_block: dict[str, Any] = {
+        portfolio_block = {
             "capital_base_cny": 1_000_000,
             "risk_limits": {
                 "max_total_weight": 0.90,
@@ -1106,7 +1106,8 @@ class ConfigCatalog:
     @staticmethod
     def policy(policy_id: str) -> dict[str, Any]:
         try:
-            return deepcopy(_POLICIES[policy_id])
+            raw_pol = _POLICIES[policy_id]
+            return deepcopy(raw_pol) if isinstance(raw_pol, dict) else {}
         except KeyError as exc:
             raise KeyError(f"unknown Python policy preset: {policy_id}") from exc
 

@@ -14,6 +14,7 @@ and avoid all 6 common JoinQuant backtest pitfalls:
 """
 
 from __future__ import annotations
+from typing import Any
 
 from dataclasses import dataclass
 
@@ -194,7 +195,7 @@ def run_auction_replay(
 
     cash = float(cfg.initial_cash_cny)
     slip_rate = float(cfg.slippage_bps) / 10_000.0
-    positions: dict[str, dict[str, object]] = {}
+    positions: dict[str, dict[str, Any]] = {}
     trade_log: list[dict[str, object]] = []
     nav_rows: list[dict[str, object]] = []
 

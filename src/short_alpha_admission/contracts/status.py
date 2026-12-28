@@ -5,7 +5,7 @@ from enum import Enum
 try:  # Python 3.11+
     from enum import StrEnum as _StrEnum
 except ImportError:  # Python 3.10/3.9 compatibility for the current project env
-    class _StrEnum(str, Enum):
+    class _StrEnum(str, Enum):  # type: ignore[no-redef]
         pass
 
 

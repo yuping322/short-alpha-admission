@@ -14,11 +14,10 @@ import json
 import math
 import os
 from pathlib import Path
-from shutil import copyfile
 import sys
 from typing import Any
 from uuid import UUID
-from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 
 import pandas as pd
 
@@ -33,6 +32,7 @@ from short_alpha_admission.config.runtime import config_sha256
 ETF_PNL_FILE = "standalone_strategy_daily_pnl.parquet"
 from short_alpha_admission_extensions.etf.overnight_c2_data import check_engine8_day, refresh_orthogonal_inputs
 from short_alpha_admission.infrastructure.files import (
+    atomic_copy_file,
     atomic_write_csv,
     atomic_write_parquet,
     atomic_write_text,
@@ -55,7 +55,6 @@ from short_alpha_admission.workflows.paper import (
     run_due_session,
 )
 
-SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_PROFILE = "live_low_turnover_v1"
 DEFAULT_REHEARSAL_BOOK = "live_low_turnover_v1_candidate"
 PURE_EQUITY_PROFILE = "live_pure_equity_v0140"
@@ -361,7 +360,7 @@ def ensure_index_weights_bootstrapped(
     if not token:
         return
 
-    specs = (
+    specs: tuple[tuple[str, Path], ...] = (
         ("000852.SH", out_dir / "csi1000_pit.parquet"),
         ("000905.SH", out_dir / "csi500_pit.parquet"),
     )
@@ -1788,8 +1787,8 @@ def main(argv: list[str] | None = None) -> int:
         report_md = report_md + _render_paper_deviation_section(dev_summary)
     atomic_write_text(reports_dir / f"daily_report_{trade_date}.md", report_md)
     if etf_out_dir is not None:
-        copyfile(etf_out_dir / "etf_targets.parquet", reports_dir / f"etf_targets_{trade_date}.parquet")
-        copyfile(etf_out_dir / ETF_PNL_FILE, reports_dir / f"etf_shadow_pnl_{trade_date}.parquet")
+        atomic_copy_file(etf_out_dir / "etf_targets.parquet", reports_dir / f"etf_targets_{trade_date}.parquet")
+        atomic_copy_file(etf_out_dir / ETF_PNL_FILE, reports_dir / f"etf_shadow_pnl_{trade_date}.parquet")
 
     # Export Excel-friendly UTF-8-BOM CSV copies enriched with Chinese stock names & contributing strategies
     name_map = _load_stock_name_map(app.paths.data_root)

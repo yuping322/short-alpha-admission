@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 import json
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 from pathlib import Path
 
 from short_alpha_admission.infrastructure.files import canonical_json_dumps, atomic_write_text, read_json_dict
@@ -242,7 +242,7 @@ tbody tr:hover {{ background: #f7fbfb; }}
 </style>
 </head>
 <body>
-<div class="topbar"><div class="brand">SHORT ALPHA <span>PAPER</span></div><div class="meta"><span>{_esc(run_id)}</span>{'<span>Date: '+_esc(trade_date)+'</span>' if trade_date else ''}<span>Generated {datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M CST")}</span></div></div>
+<div class="topbar"><div class="brand">SHORT ALPHA <span>PAPER</span></div><div class="meta"><span>{_esc(run_id)}</span>{'<span>Date: '+_esc(trade_date)+'</span>' if trade_date else ''}<span>Generated {datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M CST")}</span></div></div>
 <div class="page">
 <div class="page-heading"><div><div style="color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;">Paper Report</div><h1>{_esc(title)}</h1></div><div class="stamp">auto-generated</div></div>
 <div class="strat-nav">{strat_links}</div>

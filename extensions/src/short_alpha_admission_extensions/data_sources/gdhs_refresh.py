@@ -136,6 +136,8 @@ def _write_refresh_receipt(
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
             stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
@@ -568,8 +570,9 @@ def _flush_chunk(
     if chunk_dir is None:
         return
     chunk_dir.mkdir(parents=True, exist_ok=True)
+    from short_alpha_admission.infrastructure.files import atomic_write_parquet
     out = chunk_dir / f"chunk_{chunk_index:04d}.parquet"
-    chunk.to_parquet(out, index=False)
+    atomic_write_parquet(chunk, out)
 
 
 
@@ -663,10 +666,11 @@ def refresh_gdhs(
         raw_stage_dir = Path(tempfile.mkdtemp(prefix=".gdhs_raw_refresh_", dir=raw_path.parent))
         staged_raw_path = raw_stage_dir / raw_path.name
         staged_top10_path = raw_stage_dir / top10_raw_path.name
+        from short_alpha_admission.infrastructure.files import atomic_copy_file
         if raw_path.is_file():
-            shutil.copy2(raw_path, staged_raw_path)
+            atomic_copy_file(raw_path, staged_raw_path)
         if top10_raw_path.is_file():
-            shutil.copy2(top10_raw_path, staged_top10_path)
+            atomic_copy_file(top10_raw_path, staged_top10_path)
         try:
             raw = _download_raw(
                 tushare_client(token, timeout=60),

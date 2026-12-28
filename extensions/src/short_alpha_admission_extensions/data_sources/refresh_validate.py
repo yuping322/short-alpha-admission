@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
+from short_alpha_admission.market_data.contracts import validate_moneyflow_units
 
 
 @dataclass(frozen=True)
@@ -54,8 +56,15 @@ def validate(dataset_id: str, frame: pd.DataFrame, trade_date: str) -> Validatio
         return Validation("BLOCK", "response_contains_wrong_trade_date", len(frame), 0)
     if dataset_id == "stock_daily":
         ohlc = {c: pd.to_numeric(frame[c], errors="coerce") for c in ("open", "high", "low", "close") if c in frame}
-        if len(ohlc) < 4 or any(s.isna().any() for s in ohlc.values()) or (ohlc["close"] <= 0).any() or (ohlc["high"] < ohlc["low"]).any():
+        if (
+            len(ohlc) < 4
+            or any(s.isna().any() or (~np.isfinite(s)).any() or (s <= 0).any() for s in ohlc.values())
+            or (ohlc["high"] < ohlc["low"]).any()
+        ):
             return Validation("BLOCK", "invalid_ohlc", len(frame), frame["stock_code"].nunique())
+    if dataset_id == "moneyflow":
+        if validate_moneyflow_units(frame):
+            return Validation("BLOCK", "invalid_moneyflow_units", len(frame), int(frame["stock_code"].nunique()) if "stock_code" in frame else 0)
     if dataset_id == "stk_limit":
         up = pd.to_numeric(frame.get("up_limit"), errors="coerce")
         down = pd.to_numeric(frame.get("down_limit"), errors="coerce")

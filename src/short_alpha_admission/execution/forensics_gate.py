@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.infrastructure.dates import normalize_trade_date_series
+
 GATE_ACTION_TO_CODE: dict[str, int] = {
     "PASS": 0,
     "WATCH": 1,
@@ -117,20 +119,38 @@ def apply_forensics_gate(
                 mapped = out[stock_col].astype(str).map(action_map).fillna("PASS")
                 out["forensics_gate_action"] = mapped
                 out["forensics_gate_code"] = mapped.map(encode_gate_action).astype(int)
-        elif date_col in out.columns:
-            sig_dates = pd.to_datetime(out[date_col], errors="coerce").dt.normalize()
-            for dt in sig_dates.dropna().unique():
-                mask = sig_dates.eq(dt)
-                pit = filter_pit_forensics(forensics_df, dt, stock_col=stock_col, ann_date_col=ann_date_col)
-                if pit.empty or action_col not in pit.columns:
-                    continue
-                action_map = {
-                    str(code): _normalize_action(act)
-                    for code, act in zip(pit[stock_col], pit[action_col])
-                }
-                mapped = out.loc[mask, stock_col].astype(str).map(action_map).fillna("PASS")
-                out.loc[mask, "forensics_gate_action"] = mapped
-                out.loc[mask, "forensics_gate_code"] = mapped.map(encode_gate_action).astype(int)
+        elif date_col in out.columns and action_col in forensics_df.columns and ann_date_col in forensics_df.columns:
+            sig_dates = normalize_trade_date_series(out[date_col])
+            valid_mask = sig_dates.notna().to_numpy()
+            fwork = forensics_df[[stock_col, ann_date_col, action_col]].copy()
+            fwork[stock_col] = fwork[stock_col].astype(str)
+            fwork["_ann_dt"] = normalize_trade_date_series(fwork[ann_date_col])
+            fwork = fwork.dropna(subset=["_ann_dt"]).sort_values(["_ann_dt", stock_col], kind="mergesort")
+            fwork = fwork.drop_duplicates(subset=[stock_col, "_ann_dt"], keep="last")
+            if valid_mask.any() and not fwork.empty:
+                pos_idx = np.flatnonzero(valid_mask)
+                left = pd.DataFrame({
+                    "_pos": pos_idx,
+                    stock_col: out[stock_col].astype(str).to_numpy()[pos_idx],
+                    "_sig_dt": sig_dates.to_numpy()[pos_idx],
+                }).sort_values(["_sig_dt", stock_col], kind="mergesort")
+                merged = pd.merge_asof(
+                    left,
+                    fwork[[stock_col, "_ann_dt", action_col]],
+                    left_on="_sig_dt",
+                    right_on="_ann_dt",
+                    by=stock_col,
+                    direction="backward",
+                    allow_exact_matches=False,
+                )
+                mapped = merged[action_col].fillna("PASS").astype(str).str.upper()
+                actions_arr = out["forensics_gate_action"].to_numpy(dtype=object, copy=True)
+                codes_arr = out["forensics_gate_code"].to_numpy(dtype=int, copy=True)
+                target_pos = merged["_pos"].to_numpy(dtype=int)
+                actions_arr[target_pos] = mapped.to_numpy()
+                codes_arr[target_pos] = mapped.map(encode_gate_action).astype(int).to_numpy()
+                out["forensics_gate_action"] = actions_arr
+                out["forensics_gate_code"] = codes_arr
 
     veto_mask = out["forensics_gate_code"].eq(GATE_ACTION_TO_CODE["VETO"])
     reduce_mask = out["forensics_gate_code"].eq(GATE_ACTION_TO_CODE["REDUCE"])

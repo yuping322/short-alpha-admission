@@ -10,6 +10,7 @@ Quality scoring components:
 """
 
 from __future__ import annotations
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -23,7 +24,7 @@ QUALITY_SCORE_COLUMNS = ("roe_waa", "netprofit_yoy", "ocf_to_profit")
 
 def merge_quality_into_panel(
     panel: pd.DataFrame,
-    data_provider: object,
+    data_provider: Any,
     request: object,
     *,
     required_columns: tuple[str, ...],

@@ -7,6 +7,7 @@ on the strategy card. This module does not call the quality-cashflow builder.
 """
 
 from __future__ import annotations
+from typing import Any
 
 from pathlib import Path
 
@@ -68,7 +69,7 @@ def build_gross_profitability(
     start: str,
     end: str | None,
     *,
-    data_provider: object,
+    data_provider: Any,
     top_n: int = TOP_N,
     per_industry: int = PER_INDUSTRY,
     **kwargs,

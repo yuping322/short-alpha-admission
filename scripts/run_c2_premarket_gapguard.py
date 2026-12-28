@@ -21,7 +21,7 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 
 import pandas as pd
 
@@ -173,8 +173,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-md", default="", help="Optional path to write Markdown summary")
     args = parser.parse_args(argv)
 
-    trade_date = args.date.strip() or datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d")
-    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    trade_date = args.date.strip() or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    now = datetime.now(SHANGHAI_TZ)
     try:
         parsed_date = date.fromisoformat(trade_date)
     except ValueError:

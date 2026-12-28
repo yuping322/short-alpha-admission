@@ -6,6 +6,8 @@ import math
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.infrastructure.dates import normalize_trade_date_series
+
 from short_alpha_admission.execution.sizing import round_a_share_entry_shares
 
 from short_alpha_admission.data import require_unique
@@ -69,9 +71,9 @@ class ExecutionConfig:
                 raise ValueError(f"{name} must be non-negative")
             if upper is not None and value > upper:
                 raise ValueError(f"{name} must be <= {upper}")
-            if name in {"stop_loss_pct", "trailing_stop_pct"} and value >= upper:
+            if upper is not None and name in {"stop_loss_pct", "trailing_stop_pct"} and value >= upper:
                 raise ValueError(f"{name} must be < {upper}")
-            if name in {"one_way_cost", "max_open_gap", "fixed_slippage_bps", "sell_stamp_duty_rate"} and value >= upper:
+            if upper is not None and name in {"one_way_cost", "max_open_gap", "fixed_slippage_bps", "sell_stamp_duty_rate"} and value >= upper:
                 raise ValueError(f"{name} must be < {upper}")
         if self.entry_model not in {"next_open", "next_vwap", "next_close"}:
             raise ValueError(f"unsupported entry model: {self.entry_model}")
@@ -152,7 +154,8 @@ def _next_bar(
     }
     open_dates = _open_dates(p, calendar)
     next_session = pd.Series(open_dates[1:].to_numpy(), index=open_dates[:-1])
-    p["entry_date"] = pd.to_datetime(p["trade_date"], errors="coerce").map(next_session)
+    p["trade_date"] = normalize_trade_date_series(p["trade_date"])
+    p["entry_date"] = p["trade_date"].map(next_session)
     available = [source for source in next_columns if source != "trade_date" and source in p.columns]
     next_bars = p[["stock_code", "trade_date", *available]].rename(
         columns={"trade_date": "entry_date", **{source: next_columns[source] for source in available}},
@@ -161,10 +164,14 @@ def _next_bar(
     for target in next_columns.values():
         if target not in p:
             p[target] = np.nan
-    p["signal_amount_cny"] = pd.to_numeric(p["amount_cny"], errors="coerce")
+    p["signal_amount_cny"] = pd.to_numeric(p["amount_cny"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    shifted_amt = p.groupby("stock_code", sort=False)["signal_amount_cny"].shift(1)
     p["signal_adv20_cny"] = (
-        p.groupby("stock_code", group_keys=False)["amount_cny"]
-        .transform(lambda s: s.shift(1).rolling(20, min_periods=5).mean())
+        shifted_amt.groupby(p["stock_code"], sort=False)
+        .rolling(20, min_periods=5)
+        .mean()
+        .droplevel(0)
+        .reindex(p.index)
     )
     p["capacity_amount_cny"] = p["signal_adv20_cny"].fillna(p["signal_amount_cny"])
 
@@ -212,7 +219,9 @@ def apply_execution(
     if signals.empty:
         return signals.copy()
     bars = _next_bar(prices, config, calendar)
-    out = signals.merge(
+    sig_in = signals.copy()
+    sig_in["signal_date"] = normalize_trade_date_series(sig_in["signal_date"])
+    out = sig_in.merge(
         bars,
         left_on=["stock_code", "signal_date"],
         right_on=["stock_code", "trade_date"],
@@ -245,8 +254,9 @@ def apply_execution(
         out["requested_weight"] = out["requested_notional"] / config.capital_base_cny
     out["requested_shares"] = round_entry_shares(requested_shares, out["stock_code"], config.lot_size)
     liquidate = out.get("liquidate", pd.Series(False, index=out.index)).fillna(False)
+    safe_req_shares = pd.to_numeric(requested_shares, errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0)
     safe_liq_shares = pd.Series(
-        np.where(np.isfinite(requested_shares) & (requested_shares > 0.0), np.floor(requested_shares), 0.0),
+        np.where(safe_req_shares > 0.0, np.floor(safe_req_shares), 0.0),
         index=out.index,
         dtype=float,
     )

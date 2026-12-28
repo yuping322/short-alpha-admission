@@ -7,7 +7,10 @@ from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
+
+from short_alpha_admission.infrastructure.dates import normalize_trade_date_series
 
 from short_alpha_admission.contracts.signals import normalise_signals, validate_signals
 from short_alpha_admission.contracts.strategy import StrategySpec
@@ -99,7 +102,9 @@ def _build(root, start, end, *, data_provider, path, profile):
     panel = data_provider.read("stock_daily", request).copy()
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
-    panel["date"] = pd.to_datetime(panel["trade_date"], errors="raise").dt.normalize()
+    panel["date"] = normalize_trade_date_series(panel["trade_date"])
+    if panel["date"].isna().any():
+        raise ValueError("Invalid market data trade_date")
     panel = panel.loc[panel.date >= pd.Timestamp(start)].copy()
     if end is not None:
         panel = panel.loc[panel.date <= pd.Timestamp(end)].copy()
@@ -127,12 +132,18 @@ def _build(root, start, end, *, data_provider, path, profile):
     if weights.empty:
         return pd.DataFrame(), pd.DataFrame()
     frame = weights[["date", "symbol", "weight"]].copy()
-    frame["date"] = pd.to_datetime(frame.date, errors="raise")
-    if not pd.MultiIndex.from_frame(frame[["date", "symbol"]]).isin(keys).all():
+    frame["date"] = normalize_trade_date_series(frame["date"])
+    if frame["date"].isna().any():
+        raise ValueError("Invalid exported strategy signal date")
+    sig_keys = pd.MultiIndex.from_frame(frame[["date", "symbol"]])
+    if not sig_keys.is_unique:
+        raise ValueError("Duplicate exported strategy signals for same date/symbol")
+    if not sig_keys.isin(keys).all():
         raise ValueError("Exported signals outside supplied market data")
     frame["stock_code"] = frame.pop("symbol").map(normalize_stock_code)
     frame["target_weight"] = pd.to_numeric(frame.pop("weight"), errors="raise")
-    if (frame.target_weight.isna().any() or (frame.target_weight < 0).any()
+    if (frame.target_weight.isna().any() or (~np.isfinite(frame.target_weight)).any()
+            or (frame.target_weight < 0).any()
             or (frame.groupby("date").target_weight.sum() > 1.000001).any()):
         raise ValueError("Invalid exported strategy weights")
     frame = frame.rename(columns={"date": "trade_date"})

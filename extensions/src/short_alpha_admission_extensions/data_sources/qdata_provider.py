@@ -161,6 +161,8 @@ class QDataProvider(LocalTushareProvider):
         self._fallback_datasets: set[str] = set()
 
     def _v2_source(self, candidates: tuple[str, ...]) -> tuple[str, list[Path]] | None:
+        if self._v2 is None:
+            return None
         for table in candidates:
             parts = self._v2.catalog.snapshot_partitions(self._v2.resolved_snapshot_id, table)
             if parts:

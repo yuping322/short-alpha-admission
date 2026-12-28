@@ -178,7 +178,7 @@ class LocalTushareProvider:
         universe = str(spec.get("coverage_universe", ""))
         if not universe:
             return ["pit_coverage_universe_not_declared"]
-        lookback_days = int(spec.get("coverage_lookback_calendar_days", 0))
+        lookback_days = int(spec.get("coverage_lookback_calendar_days", 0) or 0)  # type: ignore[call-overload]
         coverage_start = str((pd.Timestamp(start) - pd.Timedelta(days=lookback_days)).date())
         if universe == "stock_daily":
             history = self.read("stock_daily", DataRequest.build(coverage_start, end))
@@ -545,7 +545,7 @@ class LocalTushareProvider:
             rows.append({"dataset_id": dataset_id, "reference_dataset": "stock_daily", "coverage": coverage,
                          "status": "PASS" if coverage >= 0.98 else "WARN", "reference_rows": len(reference_keys),
                          "covered_rows": len(covered_keys), "request_start": start, "request_end": end,
-                         "requested_symbols": len(codes)})
+                         "requested_symbols": len(codes) if isinstance(codes, (list, tuple, set)) else 0})
         self._coverage_cache_signature = signature
         self._coverage_cache = list(rows)
         return rows
