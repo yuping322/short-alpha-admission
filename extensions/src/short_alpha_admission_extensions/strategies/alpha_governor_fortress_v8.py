@@ -48,6 +48,7 @@ from .jq_complement_common import (
     signal_window,
     with_industry,
 )
+from .ortho_multifactor_common import wide_panel as _wide
 
 STRATEGY_ID = "alpha_governor_fortress_v8"
 STRATEGY_VERSION = "v8"
@@ -110,21 +111,6 @@ CONSUMER_KEYWORDS: tuple[str, ...] = (
     "服装", "商贸", "零售", "旅游", "酒店", "农业", "养殖", "传媒",
     "家居", "日化", "美容", "汽车服务", "农林牧渔", "轻工制造", "社会服务", "家用电器",
 )
-
-
-def _wide(panel: pd.DataFrame, column: str) -> pd.DataFrame:
-    if column not in panel.columns:
-        return pd.DataFrame()
-    return (
-        panel.pivot_table(
-            index="trade_date",
-            columns="stock_code",
-            values=column,
-            aggfunc="last",
-        )
-        .sort_index()
-        .apply(pd.to_numeric, errors="coerce")
-    )
 
 
 def _cs_rank_pct(df: pd.DataFrame) -> pd.DataFrame:
