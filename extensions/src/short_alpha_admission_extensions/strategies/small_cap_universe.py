@@ -34,9 +34,9 @@ def load_universe(
         if not isinstance(history, pd.DataFrame) or history.empty or not required.issubset(history.columns):
             raise ValueError(f"{pool} point-in-time universe history is required")
         snapshots = pd.to_datetime(history["snapshot_date"], errors="coerce")
-        start_ts = pd.Timestamp(start)
-        latest_before = snapshots.loc[snapshots.le(start_ts)].max()
-        mask = snapshots.ge(start_ts)
+        warmup_ts = pd.Timestamp(start) - pd.Timedelta(days=400)
+        latest_before = snapshots.loc[snapshots.le(warmup_ts)].max()
+        mask = snapshots.ge(warmup_ts)
         if pd.notna(latest_before):
             mask = mask | snapshots.eq(latest_before)
         signal_members = history.loc[mask, "stock_code"]

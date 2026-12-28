@@ -68,6 +68,8 @@ def _classification_sidecar(session: Path, manifest: Path) -> str | None:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+    if not isinstance(payload, dict):
+        return None
     if payload.get("session_manifest_sha256") != sha256_file(manifest):
         return None
     value = str(payload.get("evidence_class", ""))
@@ -84,6 +86,8 @@ def session_evidence_class(session: Path) -> str:
     try:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        return UNCLASSIFIED
+    if not isinstance(payload, dict):
         return UNCLASSIFIED
     explicit = str(payload.get("evidence_class", ""))
     if explicit in {SAME_DAY_FORWARD, HISTORICAL_CATCHUP, REHEARSAL, UNCLASSIFIED}:
@@ -187,7 +191,9 @@ def session_artifact_issues(
             except (OSError, json.JSONDecodeError):
                 issues.append({"reason": "invalid_regime_manifest"})
             else:
-                if regime_payload.get("status") == "BLOCK":
+                if not isinstance(regime_payload, dict):
+                    issues.append({"reason": "invalid_regime_manifest"})
+                elif regime_payload.get("status") == "BLOCK":
                     issues.append({"reason": "regime_data_blocked"})
     return issues
 
@@ -199,6 +205,8 @@ def is_qualifying_forward_session(session: Path) -> bool:
     try:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
         return False
     session_date = session.name.removeprefix("trade_date=")[:10]
     manifest_date = str(payload.get("trade_date", ""))[:10]

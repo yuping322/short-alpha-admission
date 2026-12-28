@@ -7,6 +7,7 @@ dependencies. Enforces strict ``ann_date < asof_date`` PIT filtering and maps
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -84,6 +85,8 @@ def apply_forensics_gate(
     When ``asof_date`` is omitted and ``date_col`` exists on ``signals``, PIT
     filtering is applied per signal date strictly enforcing ``ann_date < signal_date``.
     """
+    if not math.isfinite(float(reduce_multiplier)) or float(reduce_multiplier) < 0.0:
+        raise ValueError(f"reduce_multiplier must be finite and non-negative, got {reduce_multiplier!r}")
     if signals is None or signals.empty:
         empty_summary = {
             "input_count": 0,
@@ -100,10 +103,17 @@ def apply_forensics_gate(
     out["forensics_gate_code"] = 0
 
     if forensics_df is not None and not forensics_df.empty and stock_col in out.columns and stock_col in forensics_df.columns:
+        def _normalize_action(raw_val: object) -> str:
+            code_num = encode_gate_action(None if pd.isna(raw_val) else str(raw_val))
+            return CODE_TO_GATE_ACTION[code_num]
+
         if asof_date is not None:
             pit = filter_pit_forensics(forensics_df, asof_date, stock_col=stock_col, ann_date_col=ann_date_col)
             if not pit.empty and action_col in pit.columns:
-                action_map = dict(zip(pit[stock_col].astype(str), pit[action_col].astype(str).str.upper()))
+                action_map = {
+                    str(code): _normalize_action(act)
+                    for code, act in zip(pit[stock_col], pit[action_col])
+                }
                 mapped = out[stock_col].astype(str).map(action_map).fillna("PASS")
                 out["forensics_gate_action"] = mapped
                 out["forensics_gate_code"] = mapped.map(encode_gate_action).astype(int)
@@ -114,7 +124,10 @@ def apply_forensics_gate(
                 pit = filter_pit_forensics(forensics_df, dt, stock_col=stock_col, ann_date_col=ann_date_col)
                 if pit.empty or action_col not in pit.columns:
                     continue
-                action_map = dict(zip(pit[stock_col].astype(str), pit[action_col].astype(str).str.upper()))
+                action_map = {
+                    str(code): _normalize_action(act)
+                    for code, act in zip(pit[stock_col], pit[action_col])
+                }
                 mapped = out.loc[mask, stock_col].astype(str).map(action_map).fillna("PASS")
                 out.loc[mask, "forensics_gate_action"] = mapped
                 out.loc[mask, "forensics_gate_code"] = mapped.map(encode_gate_action).astype(int)
@@ -131,7 +144,8 @@ def apply_forensics_gate(
     pass_count = int(pass_mask.sum())
 
     if weight_col in out.columns:
-        out[weight_col] = pd.to_numeric(out[weight_col], errors="coerce").fillna(0.0)
+        w_num = pd.to_numeric(out[weight_col], errors="coerce")
+        out[weight_col] = w_num.where(np.isfinite(w_num), 0.0)
         if reduce_mask.any():
             out.loc[reduce_mask, weight_col] = out.loc[reduce_mask, weight_col] * float(reduce_multiplier)
         if not drop_veto and veto_mask.any():

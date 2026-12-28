@@ -53,7 +53,7 @@ def build_daily_review(
     else:
         manifest_path = latest_daily_manifest(project_root)
         if manifest_path is not None:
-            daily_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            daily_manifest = read_json_dict(manifest_path, default={})
             trade_date = str(
                 daily_manifest.get("trade_date")
                 or manifest_path.parent.name.removeprefix("trade_date=")
@@ -183,7 +183,7 @@ def retry(
 def portfolio_session_check(session: Path, app: AppConfig) -> dict[str, object]:
     book_cfg_path = session.parent.parent / "book_config.json"
     if book_cfg_path.is_file():
-        book_cfg = json.loads(book_cfg_path.read_text(encoding="utf-8"))
+        book_cfg = read_json_dict(book_cfg_path)
         frozen = book_cfg.get("execution_contract") or {}
         if "min_active_fill_ratio" in frozen and frozen["min_active_fill_ratio"] != app.paper.min_active_fill_ratio:
             raise RuntimeError("paper execution contract changed after book freeze; start a new book")
@@ -192,7 +192,7 @@ def portfolio_session_check(session: Path, app: AppConfig) -> dict[str, object]:
             and frozen["max_active_lot_too_small_ratio"] != app.paper.max_active_lot_too_small_ratio
         ):
             raise RuntimeError("paper execution contract changed after book freeze; start a new book")
-    manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
+    manifest = read_json_dict(session / "manifest.json")
     errors = []
     if manifest.get("status") != "COMPLETE":
         errors.append(f"session_status:{manifest.get('status')}")
@@ -268,7 +268,7 @@ def write_alert(root: Path, trade_date: str, status: str, errors: list[dict], ap
             "errors": errors, "updated_at": datetime.now(timezone.utc).isoformat(),
         })
     elif path.is_file() and app.alerts.recover_on_success:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = read_json_dict(path, default={})
         if payload.get("status") == "OPEN":
             payload.update({
                 "status": "RECOVERED",
@@ -294,8 +294,9 @@ def run_one_day(
     release_sha256 = sha256_file(release_path) if release_path.is_file() else None
     approval_sha256 = sha256_file(approval_path) if approval_path.is_file() else None
     if manifest_path.is_file():
-        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-        existing_portfolio = existing.get("portfolio") or {}
+        existing = read_json_dict(manifest_path, default={})
+        raw_existing_portfolio = existing.get("portfolio")
+        existing_portfolio = raw_existing_portfolio if isinstance(raw_existing_portfolio, dict) else {}
         if (
             existing.get("status") in {"COMPLETE", "SKIPPED"}
             and existing.get("config_sha256") == app_config_sha256(app)
@@ -400,9 +401,7 @@ def run_one_day(
                     trade_date=trade_date, config=active_portfolio, policy=activation,
                     policy_id=app.daily.activation_policy, output=regime_dir,
                 )
-                regime_manifest = json.loads(
-                    (regime_dir / "manifest.json").read_text(encoding="utf-8")
-                )
+                regime_manifest = read_json_dict(regime_dir / "manifest.json")
                 stages.append({
                     "stage": "regime", "status": regime_manifest.get("status"),
                     "output": str(regime_dir),
@@ -485,10 +484,7 @@ def run_daily(
         if app.daily.catch_up:
             completed: list[str] = []
             for path in sorted((root / "daily").glob("trade_date=*/manifest.json")):
-                try:
-                    payload = json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    continue
+                payload = read_json_dict(path, default={})
                 if payload.get("status") in {"COMPLETE", "SKIPPED"}:
                     completed.append(str(payload.get("trade_date", ""))[:10])
             calendar = resolve_trade_calendar_path(app.paths.data_root) or (app.paths.data_root / "tushare" / "trade_cal" / "all.parquet")

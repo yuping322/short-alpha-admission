@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -22,7 +24,7 @@ def market_phase(status: str) -> tuple[str, str]:
 
 def _classify_regime(ret5: float, limit_up_rate: float, limit_down_rate: float, limit_data_available: bool) -> str:
     """Frozen v1 regime classifier shared by snapshot and history paths."""
-    if pd.isna(ret5):
+    if pd.isna(ret5) or not np.isfinite(float(ret5)):
         return "UNKNOWN"
     if not limit_data_available:
         if ret5 <= -0.05:
@@ -54,8 +56,8 @@ def market_snapshot(prices: pd.DataFrame, trade_date: str | None = None) -> dict
     if frame.empty:
         return {"schema_version": "market_regime/1.0", "status": "UNKNOWN", "reason": "no_data_at_trade_date", "is_fitted": False}
     grouped = frame.groupby("stock_code", sort=False)
-    frame["ret_5d"] = grouped["close"].pct_change(5)
-    frame["ret_20d"] = grouped["close"].pct_change(20)
+    frame["ret_5d"] = grouped["close"].pct_change(5, fill_method=None).replace([np.inf, -np.inf], np.nan)
+    frame["ret_20d"] = grouped["close"].pct_change(20, fill_method=None).replace([np.inf, -np.inf], np.nan)
     latest = frame[frame.trade_date.eq(frame.trade_date.max())].copy()
     ret5 = float(latest["ret_5d"].median()) if latest["ret_5d"].notna().any() else np.nan
     ret20 = float(latest["ret_20d"].median()) if latest["ret_20d"].notna().any() else np.nan
@@ -147,8 +149,8 @@ def regime_history(
         all_prices = all_prices.dropna(subset=["stock_code", "trade_date"])
         all_prices = all_prices.sort_values(["stock_code", "trade_date"])
         grouped = all_prices.groupby("stock_code", sort=False)
-        all_prices["ret_5d"] = grouped["close"].pct_change(5)
-        all_prices["ret_20d"] = grouped["close"].pct_change(20)
+        all_prices["ret_5d"] = grouped["close"].pct_change(5, fill_method=None).replace([np.inf, -np.inf], np.nan)
+        all_prices["ret_20d"] = grouped["close"].pct_change(20, fill_method=None).replace([np.inf, -np.inf], np.nan)
         if not universe_history.empty:
             all_prices = apply_universe_history(all_prices, universe_history)
         if not all_limits.empty:
@@ -271,10 +273,17 @@ def activation_plan(snapshot: dict, decisions: pd.DataFrame, policy: dict | None
             hard_blocks.append("admission_not_validated")
         if not bool(strategy_rule.get("current_production_eligible", False)):
             hard_blocks.append("production_not_eligible")
-        enabled = bool(rule.get("enabled", False)) and not hard_blocks
+        try:
+            raw_mult = float(rule.get("weight_multiplier", 0.0))
+        except (TypeError, ValueError):
+            raw_mult = float("nan")
+        if not math.isfinite(raw_mult):
+            hard_blocks.append("invalid_weight_multiplier")
+            raw_mult = 0.0
+        enabled = bool(rule.get("enabled", False)) and raw_mult > 0.0 and not hard_blocks
         # Recommendation is policy-derived; never encode a stale strategy
         # roster in the regime engine.
-        if not bool(rule.get("enabled", False)) or float(rule.get("weight_multiplier", 0.0)) <= 0:
+        if not bool(rule.get("enabled", False)) or raw_mult <= 0.0:
             recommended_action = "PAUSE" if status == "STRESS" else "WATCH"
         elif hard_blocks:
             recommended_action = "WATCH"
@@ -285,7 +294,7 @@ def activation_plan(snapshot: dict, decisions: pd.DataFrame, policy: dict | None
             "strategy_id": sid, "strategy_version": row.get("strategy_version"),
             "market_status": status, "enabled": enabled,
             "recommended_action": recommended_action,
-            "weight_multiplier": float(rule.get("weight_multiplier", 0.0)) if enabled else 0.0,
+            "weight_multiplier": raw_mult if enabled else 0.0,
             "profile_id": rule.get("profile_id"), "hard_blocks": ";".join(hard_blocks),
             "reason_codes": "policy_enabled" if enabled else "default_disabled_or_blocked",
             "policy_version": policy.get("policy_version", "not_loaded"),

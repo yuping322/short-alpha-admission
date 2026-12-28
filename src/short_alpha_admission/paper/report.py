@@ -1033,10 +1033,12 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
         if session_manifest.exists():
             try:
                 payload = json.loads(session_manifest.read_text(encoding="utf-8"))
-                manifest_warn_count += sum(
-                    str(read.get("status", "")).upper() == "WARN" or bool(read.get("issues"))
-                    for read in ((payload.get("data_snapshot") or {}).get("reads") or [])
-                )
+                if isinstance(payload, dict):
+                    manifest_warn_count += sum(
+                        str(read.get("status", "")).upper() == "WARN" or bool(read.get("issues"))
+                        for read in ((payload.get("data_snapshot") or {}).get("reads") or [])
+                        if isinstance(read, dict)
+                    )
             except (OSError, json.JSONDecodeError):
                 pass
     status_df = pd.concat(status_frames, ignore_index=True) if status_frames else pd.DataFrame()
@@ -1046,10 +1048,15 @@ def generate_paper_book_report(book_dir: Path, run_id: str = "paper") -> Path:
         s = _read_csv_or_empty(rp)
         if not s.empty:
             summary = s.iloc[0].to_dict()
-    manifest = {}
+    manifest: dict[str, Any] = {}
     mp = book_dir / "manifest.json"
     if mp.exists():
-        manifest = json.loads(mp.read_text(encoding="utf-8"))
+        try:
+            loaded_manifest = json.loads(mp.read_text(encoding="utf-8"))
+            if isinstance(loaded_manifest, dict):
+                manifest = loaded_manifest
+        except (OSError, json.JSONDecodeError):
+            pass
     strategy_ids = sorted(set(
         [s["strategy_id"] for s in manifest.get("strategies", [])]
         + (status_df["strategy_id"].astype(str).tolist() if "strategy_id" in status_df else [])

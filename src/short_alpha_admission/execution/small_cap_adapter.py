@@ -72,7 +72,7 @@ class SmallCapConfig:
 
 def _estimate_fee_cny(notional_cny: float, side: str, config: SmallCapConfig) -> float:
     abs_notional = abs(float(notional_cny))
-    if abs_notional <= 0.0:
+    if not math.isfinite(abs_notional) or abs_notional <= 0.0:
         return 0.0
     commission = max(abs_notional * config.commission_rate, config.min_commission_cny)
     stamp = abs_notional * config.sell_stamp_duty_rate if side == "SELL" else 0.0
@@ -247,7 +247,14 @@ def build_small_cap_rebalance_plan(
         industry_col=industry_col,
     )
 
-    prices: dict[str, float] = {str(k): float(v) for k, v in (price_map or {}).items() if float(v) > 0}
+    prices: dict[str, float] = {}
+    for k, v in (price_map or {}).items():
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(fv) and fv > 0.0:
+            prices[str(k)] = fv
     if not candidates.empty and {"stock_code", price_col}.issubset(candidates.columns):
         for row in candidates[["stock_code", price_col]].itertuples(index=False):
             px = pd.to_numeric(pd.Series([row[1]]), errors="coerce").iloc[0]

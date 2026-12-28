@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 import hashlib
 
-import numpy as np
 import pandas as pd
 
 from short_alpha_admission.data import is_a_share_stock_code
@@ -49,7 +48,7 @@ def _stock_day(frame: pd.DataFrame, dataset_id: str) -> pd.DataFrame:
         volume = pd.to_numeric(out.get("volume"), errors="coerce")
         amount = pd.to_numeric(out.get("amount"), errors="coerce")
         if "vwap" not in out:
-            out["vwap"] = amount / volume.replace(0, np.nan)
+            out["vwap"] = amount.where(amount > 0) / volume.where(volume > 0)
         cols = ["stock_code", "trade_date", "open", "high", "low", "close", "volume", "amount", "pct_change", "vwap", "pre_close"]
     elif dataset_id == "stk_limit":
         cols = ["stock_code", "trade_date", "pre_close", "up_limit", "down_limit"]

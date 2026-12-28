@@ -325,7 +325,8 @@ def _pending_state_from_session(session: Path, *, config_sha256: str | None = No
     manifest: dict[str, object] = {}
     if manifest_path.exists():
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            loaded_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = loaded_manifest if isinstance(loaded_manifest, dict) else {}
         except (OSError, json.JSONDecodeError):
             manifest = {}
     orders_path = session / "planned_orders.parquet"
@@ -374,6 +375,8 @@ def _verified_committed_sessions(book: Path) -> list[Path]:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"paper session manifest is invalid: {candidate}") from exc
+        if not isinstance(manifest, dict):
+            raise RuntimeError(f"paper session manifest is invalid: {candidate}")
         expected_date = candidate.name.removeprefix("trade_date=")[:10]
         if str(manifest.get("trade_date", ""))[:10] != expected_date:
             raise RuntimeError(f"paper session date does not match directory: {candidate}")
@@ -396,7 +399,8 @@ def _ensure_state_from_session(book: Path, session: Path, *, config_sha256: str 
     current: dict[str, object] = {}
     if state_path.exists():
         try:
-            current = json.loads(state_path.read_text(encoding="utf-8"))
+            loaded_state = json.loads(state_path.read_text(encoding="utf-8"))
+            current = loaded_state if isinstance(loaded_state, dict) else {}
         except (OSError, json.JSONDecodeError):
             current = {}
     latest = _latest_committed_session(book) or session
@@ -962,11 +966,11 @@ def _prior_small_cap_holdings(book: Path, date: str) -> dict[str, int]:
         frame = pd.read_parquet(path)
         if frame.empty or not {"stock_code", "target_shares"}.issubset(frame.columns):
             return {}
-        shares = pd.to_numeric(frame["target_shares"], errors="coerce").fillna(0)
+        shares = pd.to_numeric(frame["target_shares"], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0)
         return {
             str(code): int(round(sh))
             for code, sh in zip(frame["stock_code"].astype(str), shares)
-            if sh > 0
+            if np.isfinite(sh) and sh > 0
         }
     return {}
 
@@ -1080,12 +1084,17 @@ def run_paper_daily(
     if state.exists():
         try:
             previous_state_payload = json.loads(state.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            if not isinstance(previous_state_payload, dict):
+                raise ValueError("paper state payload must be a JSON object")
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
             latest = _latest_committed_session(root_out)
             if latest is None:
                 raise RuntimeError("paper state is invalid and no committed session can repair it") from exc
             _ensure_state_from_session(root_out, latest)
-            previous_state_payload = json.loads(state.read_text(encoding="utf-8"))
+            repaired_state = json.loads(state.read_text(encoding="utf-8"))
+            if not isinstance(repaired_state, dict):
+                raise RuntimeError("repaired paper state payload is invalid") from exc
+            previous_state_payload = repaired_state
         previous_date_text = previous_state_payload.get("last_trade_date")
         previous_date = pd.Timestamp(previous_date_text)
         if previous_date > pd.Timestamp(date):
@@ -1107,6 +1116,8 @@ def run_paper_daily(
             regime_payload = json.loads(regime_manifest.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"regime check manifest is invalid: {regime_manifest}") from exc
+        if not isinstance(regime_payload, dict):
+            raise RuntimeError(f"regime check manifest is invalid: {regime_manifest}")
     regime_manifest_hash = sha256_file(regime_manifest) if regime_manifest else None
     if account_execution and (
         book_kind.upper() not in {"REHEARSAL", "FORWARD"} or not configured_entry_model or config.portfolio_risk.style_bucket_limits
@@ -1228,7 +1239,12 @@ def run_paper_daily(
     ).hexdigest()
     existing_manifest = session_final / "manifest.json"
     if existing_manifest.exists():
-        existing = json.loads(existing_manifest.read_text(encoding="utf-8"))
+        try:
+            existing = json.loads(existing_manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"paper session manifest is invalid: {session_final}") from exc
+        if not isinstance(existing, dict):
+            raise RuntimeError(f"paper session manifest is invalid: {session_final}")
         if existing.get("config_sha256") == config_hash:
             _ensure_state_from_session(root_out, session_final, config_sha256=config_hash)
             _write_rollup(root_out, run_id=run_id, strategies=[spec.strategy_id for spec in specs])
@@ -1996,7 +2012,8 @@ def run_paper_daily(
     previous_state: dict[str, object] = {}
     if state.exists():
         try:
-            previous_state = json.loads(state.read_text(encoding="utf-8"))
+            loaded_prev = json.loads(state.read_text(encoding="utf-8"))
+            previous_state = loaded_prev if isinstance(loaded_prev, dict) else {}
         except (OSError, json.JSONDecodeError):
             previous_state = {}
     # Reconcile the prior session before replacing the state with the orders

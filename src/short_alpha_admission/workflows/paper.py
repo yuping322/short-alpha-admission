@@ -49,6 +49,8 @@ def _last_complete_date(book: Path) -> str | None:
             payload = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
+        if not isinstance(payload, dict):
+            continue
         if payload.get("status") == "COMPLETE":
             dates.append(str(payload.get("trade_date") or manifest.parent.name.removeprefix("trade_date="))[:10])
     return max(dates) if dates else None
@@ -181,7 +183,12 @@ def book_status(book: Path) -> dict[str, object]:
     config_path = book / "book_config.json"
     if not config_path.is_file():
         return {"status": "MISSING_BOOK", "book": str(book), "session_count": 0}
-    payload = json.loads(config_path.read_text(encoding="utf-8"))
+    try:
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"status": "INVALID_BOOK_CONFIG", "book": str(book), "book_id": book.name, "session_count": 0}
+    if not isinstance(payload, dict):
+        return {"status": "INVALID_BOOK_CONFIG", "book": str(book), "book_id": book.name, "session_count": 0}
     sessions = sorted(book.glob("sessions/trade_date=*"))
     complete = 0
     latest = None
@@ -190,6 +197,8 @@ def book_status(book: Path) -> dict[str, object]:
         try:
             receipt = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(receipt, dict):
             continue
         latest = max(str(receipt.get("trade_date", ""))[:10], latest or "")
         complete += receipt.get("status") == "COMPLETE"

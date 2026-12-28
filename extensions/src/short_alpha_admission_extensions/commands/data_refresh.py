@@ -102,7 +102,7 @@ def _fina_refresh_stage(
             "through_date": str(target.date()),
             "codes": codes,
             "fields": FINA_FIELDS,
-        }, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+        }, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     ).hexdigest()[:20]
     return (
         data_root / "tushare" / ".fina_indicator_refresh"
@@ -343,7 +343,7 @@ def _refresh_fina_indicator_locked(
     descriptor, temporary = tempfile.mkstemp(prefix=f".{receipt_path.name}.", dir=receipt_path.parent)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
             stream.write("\n")
         os.replace(temporary, receipt_path)
     finally:
@@ -761,7 +761,7 @@ def _record_lhb_alert(project: Path, release: Path, trade_date: str) -> None:
         "source_rows": rows[["status", "reason", "row_count"]].to_dict(orient="records"),
     }
     temporary = path.with_suffix(path.suffix + ".writing")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     os.replace(temporary, path)
 
 

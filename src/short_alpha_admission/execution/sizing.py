@@ -62,6 +62,8 @@ def round_a_share_entry_shares(
     - STAR (`sh.688*` / `sh.689*`): minimum `star_lot_size` (200 shares), 1-share increment above.
     - BSE (`bj.43/83/87/88/92*`): minimum `lot_size` (100 shares), 1-share increment above.
     """
+    if lot_size <= 0 or star_lot_size <= 0:
+        raise ValueError("lot_size and star_lot_size must be positive integers")
     codes = stock_codes.astype(str)
     star = codes.str.fullmatch(STAR_PATTERN)
     bse = codes.str.fullmatch(BSE_PATTERN)
@@ -86,6 +88,8 @@ def round_single_entry_shares(
     star_lot_size: int = DEFAULT_STAR_LOT_SIZE,
 ) -> int:
     """Scalar exchange-compliant A-share entry share rounding matching `round_a_share_entry_shares`."""
+    if lot_size <= 0 or star_lot_size <= 0:
+        raise ValueError("lot_size and star_lot_size must be positive integers")
     if not math.isfinite(raw_shares) or raw_shares <= 0.0:
         return 0
     whole = whole_shares(raw_shares)
@@ -122,9 +126,13 @@ def compute_commission_cny(
 ) -> float:
     """Compute A-share broker commission with minimum floor (default 5 CNY)."""
     val = abs(float(notional_cny))
-    if val <= 0.0:
+    if not math.isfinite(val) or val <= 0.0:
         return 0.0
-    return max(val * float(commission_bps) / 10_000.0, float(min_commission_cny))
+    bps = float(commission_bps)
+    floor = float(min_commission_cny)
+    if not math.isfinite(bps) or bps < 0.0 or not math.isfinite(floor) or floor < 0.0:
+        raise ValueError("commission_bps and min_commission_cny must be finite and non-negative")
+    return max(val * bps / 10_000.0, floor)
 
 
 def resolve_tranche_divisor(
@@ -154,10 +162,25 @@ def apply_dynamic_weight_caps(
     max_industry_weight: float | None = None,
 ) -> pd.Series:
     """Apply dynamic single-name and industry weight caps (never hardcoding 5%/6%/20%)."""
-    out = pd.to_numeric(weights, errors="coerce").fillna(0.0).clip(lower=0.0).copy()
-    if max_single_name_weight is not None and float(max_single_name_weight) > 0.0:
+    out = (
+        pd.to_numeric(weights, errors="coerce")
+        .replace([np.inf, -np.inf], np.nan)
+        .fillna(0.0)
+        .clip(lower=0.0)
+        .copy()
+    )
+    if (
+        max_single_name_weight is not None
+        and math.isfinite(float(max_single_name_weight))
+        and float(max_single_name_weight) > 0.0
+    ):
         out = out.clip(upper=float(max_single_name_weight))
-    if max_industry_weight is not None and float(max_industry_weight) > 0.0 and industries is not None:
+    if (
+        max_industry_weight is not None
+        and math.isfinite(float(max_industry_weight))
+        and float(max_industry_weight) > 0.0
+        and industries is not None
+    ):
         cap = float(max_industry_weight)
         ind = industries.reindex(out.index).astype(str)
         by_ind = out.groupby(ind).transform("sum")

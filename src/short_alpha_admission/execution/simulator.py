@@ -245,7 +245,12 @@ def apply_execution(
         out["requested_weight"] = out["requested_notional"] / config.capital_base_cny
     out["requested_shares"] = round_entry_shares(requested_shares, out["stock_code"], config.lot_size)
     liquidate = out.get("liquidate", pd.Series(False, index=out.index)).fillna(False)
-    out["requested_shares"] = out["requested_shares"].where(~liquidate, np.floor(requested_shares))
+    safe_liq_shares = pd.Series(
+        np.where(np.isfinite(requested_shares) & (requested_shares > 0.0), np.floor(requested_shares), 0.0),
+        index=out.index,
+        dtype=float,
+    )
+    out["requested_shares"] = out["requested_shares"].where(~liquidate, safe_liq_shares)
     out["can_enter"] = True
     out["reject_reason"] = ""
 
@@ -258,7 +263,13 @@ def apply_execution(
         reject(~(np.isfinite(out["entry_price"]) & out["entry_price"].gt(0)
                  & np.isfinite(out["overlay_volume_shares"]) & out["overlay_volume_shares"].gt(0)),
                "RESEARCH_ENTRY_QUOTE_UNAVAILABLE")
-    reject(out["entry_date"].isna() | out["entry_price"].isna() | out["entry_price"].le(0), "PRICE_MISSING")
+    reject(
+        out["entry_date"].isna()
+        | out["entry_price"].isna()
+        | ~np.isfinite(out["entry_price"])
+        | out["entry_price"].le(0),
+        "PRICE_MISSING",
+    )
     if config.block_entry_suspended:
         reject(out["entry_is_suspended"], "SUSPENDED")
     # Tradability must use the selected execution price, not only the opening
@@ -318,7 +329,7 @@ def apply_execution(
             if "side" in out.columns:
                 _is_short = out["side"].str.lower() == "short"
                 reject(_is_short & out["entry_limit_down_locked"].fillna(False), "ENTRY_LIMIT_DOWN_LOCKED")
-    reject(out["capacity_amount_cny"].isna(), "AMOUNT_MISSING")
+    reject(out["capacity_amount_cny"].isna() | ~np.isfinite(out["capacity_amount_cny"]), "AMOUNT_MISSING")
     # Use adaptive min amount based on liquidity (方向二)
     effective_min_amount = out.get("adaptive_min_amount_cny", out.get("_adaptive_min_amount"))
     if effective_min_amount is not None and not effective_min_amount.empty:

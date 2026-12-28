@@ -80,7 +80,7 @@ def build_prescreen_pools(daily_bars: pd.DataFrame) -> pd.DataFrame:
     broken_board = touched_up & df["close"].lt(df["up_limit"] * 0.995)
     not_down_lock = ~(df["down_limit"].notna() & df["low"].le(df["down_limit"] * 1.005))
 
-    prev_hit_up = hit_up.groupby(df["stock_code"], group_keys=False).shift(1).fillna(False).astype(bool)
+    prev_hit_up = hit_up.groupby(df["stock_code"], group_keys=False).shift(1, fill_value=False).astype(bool)
     prev_close = g["close"].shift(1)
     ret1 = (df["close"] / prev_close.replace(0.0, np.nan)) - 1.0
 
@@ -137,6 +137,10 @@ def run_auction_replay(
         ``[trade_date, stock_code, px_0930, px_1125, px_1450]``.
     """
     cfg = config or AuctionReplayConfig()
+    if not np.isfinite(float(cfg.initial_cash_cny)) or float(cfg.initial_cash_cny) <= 0.0:
+        raise ValueError("initial_cash_cny must be finite and positive")
+    if int(cfg.lot_size) <= 0:
+        raise ValueError("lot_size must be positive")
     if daily_bars.empty or auction_quotes.empty:
         return AuctionReplayResult(
             trades=pd.DataFrame(),
@@ -215,7 +219,10 @@ def run_auction_replay(
                     auc_vol = float(row.auction_volume)
                     prev_close = float(row.prev_close)
                     prev_vol = float(row.prev_volume)
-                    if open_px <= 0.0 or prev_close <= 0.0 or prev_vol <= 0.0 or auc_vol <= 0.0:
+                    if not all(
+                        np.isfinite(v) and v > 0.0
+                        for v in (open_px, prev_close, prev_vol, auc_vol)
+                    ):
                         continue
                     # Block one-word limit-up or limit-down at 09:25 open
                     if np.isfinite(bar["up_limit"]) and open_px >= bar["up_limit"] * 0.998:
@@ -223,7 +230,7 @@ def run_auction_replay(
                     if np.isfinite(bar["down_limit"]) and open_px <= bar["down_limit"] * 1.002:
                         continue
                     auc_vol_ratio = auc_vol / prev_vol
-                    if auc_vol_ratio < float(cfg.min_auc_vol_ratio):
+                    if not np.isfinite(auc_vol_ratio) or auc_vol_ratio < float(cfg.min_auc_vol_ratio):
                         continue
                     open_pct = open_px / prev_close - 1.0
 
@@ -252,6 +259,8 @@ def run_auction_replay(
                 for _, code, matched_pool, open_px in candidates[:free_slots]:
                     fill_px = open_px * (1.0 + slip_rate)
                     budget = min(target_slot_cny, cash)
+                    if not np.isfinite(budget) or budget <= 0.0 or not np.isfinite(fill_px) or fill_px <= 0.0:
+                        continue
                     max_shares = int(np.floor(budget / (fill_px * (1.0 + float(cfg.commission_rate))) / cfg.lot_size) * cfg.lot_size)
                     if max_shares < cfg.lot_size:
                         continue

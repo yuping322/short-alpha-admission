@@ -61,17 +61,18 @@ def select_trend_ma60_cash_park(
 ) -> str:
     """Strictly causal Trend-Gated MA60 bond-park selector evaluated at ``sig_date`` close."""
     if duration_etf in closes.columns:
-        hist = closes.loc[:sig_date, duration_etf].dropna()
+        raw_hist = pd.to_numeric(closes.loc[:sig_date, duration_etf], errors="coerce")
+        hist = raw_hist[np.isfinite(raw_hist) & (raw_hist > 0.0)]
         if len(hist) >= int(ma_window):
             last_px = float(hist.iloc[-1])
             ma_val = float(hist.iloc[-int(ma_window):].mean())
-            if np.isfinite(last_px) and np.isfinite(ma_val) and last_px >= ma_val:
+            if np.isfinite(last_px) and last_px > 0.0 and np.isfinite(ma_val) and last_px >= ma_val:
                 return duration_etf
             if short_bond_etf in closes.columns and sig_date in closes.index:
                 sb_px = closes.at[sig_date, short_bond_etf]
                 if np.isfinite(sb_px) and sb_px > 0.0:
                     return short_bond_etf
-        elif len(hist) > 0 and np.isfinite(float(hist.iloc[-1])):
+        elif len(hist) > 0 and np.isfinite(float(hist.iloc[-1])) and float(hist.iloc[-1]) > 0.0:
             return duration_etf
 
     for code in (short_bond_etf, *fallback_parks):
@@ -94,14 +95,19 @@ def compute_overnight_c2_signals(
     """Align T-1 US close (SPY & VIX) strictly before each A-share effective date ``T``."""
     cal = pd.DatetimeIndex(pd.to_datetime(cn_dates)).sort_values().unique()
     spy = pd.Series(spy_close, dtype=float).dropna().sort_index()
+    spy = spy[np.isfinite(spy) & (spy > 0.0)]
     spy.index = pd.DatetimeIndex(pd.to_datetime(spy.index)).normalize()
     spy = spy[~spy.index.duplicated(keep="last")]
 
     vix = pd.Series(vix_close, dtype=float).dropna().sort_index()
+    vix = vix[np.isfinite(vix) & (vix > 0.0)]
     vix.index = pd.DatetimeIndex(pd.to_datetime(vix.index)).normalize()
     vix = vix[~vix.index.duplicated(keep="last")]
 
-    us = pd.DataFrame({"spy_ret1": spy.pct_change(), "vix_ret1": vix.pct_change()}).dropna(how="all")
+    us = pd.DataFrame({
+        "spy_ret1": spy.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan),
+        "vix_ret1": vix.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan),
+    }).dropna(how="all")
     us = us.reset_index().rename(columns={us.index.name or "index": "us_date"})
     us["us_date"] = pd.to_datetime(us["us_date"])
 
@@ -216,7 +222,15 @@ def build_overnight_c2_targets(
                     ma_window=ma_window,
                 )
             else:
-                park_code = static_park_code if (static_park_code in c.columns and np.isfinite(c.at[sig_date, static_park_code])) else CASH
+                park_code = (
+                    static_park_code
+                    if (
+                        static_park_code in c.columns
+                        and np.isfinite(c.at[sig_date, static_park_code])
+                        and float(c.at[sig_date, static_park_code]) > 0.0
+                    )
+                    else CASH
+                )
             target_rows.append({
                 "signal_date": sig_date,
                 "effective_date": eff_date,

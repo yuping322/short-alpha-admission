@@ -93,6 +93,8 @@ def previous_session(calendar, today: date) -> date:
     flags = {}
     for row in calendar:
         raw_d = str(row["cal_date"]).strip()
+        if len(raw_d) != 8 or not raw_d.isdigit():
+            raise ValueError(f"Invalid SSE calendar date {raw_d!r}")
         day = date.fromisoformat(f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}")
         flag = str(row["is_open"])
         if flag not in {"0", "1"} or flags.setdefault(day, flag) != flag:

@@ -421,6 +421,23 @@ def test_load_universe_keeps_stocks_active_at_start_that_later_exit() -> None:
     assert "entering_stock" in codes
 
 
+def test_load_universe_keeps_warmup_window_exited_constituents() -> None:
+    class _HistProvider:
+        def universe_history(self, pool, start, end):
+            return pd.DataFrame([
+                {"snapshot_date": "2022-01-01", "stock_code": "too_old"},
+                {"snapshot_date": "2022-06-01", "stock_code": "active_at_warmup_start"},
+                {"snapshot_date": "2023-03-01", "stock_code": "warmup_exited"},
+                {"snapshot_date": "2023-12-15", "stock_code": "active_at_start"},
+            ])
+
+    codes, _ = load_universe(_HistProvider(), "csi1000", "2024-01-02", "2024-12-31")
+    assert "active_at_warmup_start" in codes
+    assert "warmup_exited" in codes
+    assert "active_at_start" in codes
+    assert "too_old" not in codes
+
+
 def test_rolling_ic_vol_tiers_reach_deep_reductions_and_lhb_triple_day_is_causal() -> None:
     dates = pd.date_range("2024-01-02", periods=60, freq="B")
     # Low vol for 40 days then extreme spike so trailing vol hits >=95th percentile.

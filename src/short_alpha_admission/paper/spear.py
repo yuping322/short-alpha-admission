@@ -1,6 +1,7 @@
 """Budget policy for the isolated SPEAR rehearsal account."""
 
 from dataclasses import replace
+import math
 
 import pandas as pd
 
@@ -18,7 +19,11 @@ def rehearsal_card(card: StrategyCard) -> StrategyCard:
     """Apply only the rehearsal sleeve ceiling. Never mutate the shared card."""
     if card.strategy_id not in CAPS:
         return card
-    if not card.max_portfolio_weight or card.max_portfolio_weight <= 0:
+    if (
+        card.max_portfolio_weight is None
+        or not math.isfinite(float(card.max_portfolio_weight))
+        or float(card.max_portfolio_weight) <= 0.0
+    ):
         raise ValueError(f"SPEAR cannot activate a disabled card: {card.strategy_id}")
     budget = {**card.raw["risk_budget"], "max_portfolio_weight": CAPS[card.strategy_id]}
     return replace(card, raw={**card.raw, "risk_budget": budget})

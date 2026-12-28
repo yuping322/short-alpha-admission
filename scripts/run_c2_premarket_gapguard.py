@@ -14,6 +14,7 @@ Runs before A-share continuous auction (09:26 Asia/Shanghai) for orthogonal hybr
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import urllib.parse
 import urllib.request
@@ -47,7 +48,11 @@ def _fetch_realtime_159915_quote(trade_date: str) -> dict[str, Any] | None:
             prev_close = float(parts[4])
             open_px = float(parts[5])
             last_px = float(parts[3])
-            if prev_close > 0 and open_px > 0:
+            if (
+                math.isfinite(prev_close) and prev_close > 0
+                and math.isfinite(open_px) and open_px > 0
+                and math.isfinite(last_px) and last_px > 0
+            ):
                 return {"prev_close": prev_close, "open": open_px, "last": last_px, "source": "tencent_qt"}
     except Exception:
         return None
@@ -69,8 +74,10 @@ def evaluate_c2_premarket(
     """Pure, deterministic C2 09:25 GapGuard + MA60 bond-park decision engine."""
     ts = pd.Timestamp(trade_date)
 
-    spy_s = spy_series.dropna().sort_index()
-    vix_s = vix_series.dropna().sort_index()
+    spy_num = pd.to_numeric(spy_series, errors="coerce")
+    spy_s = spy_num.loc[spy_num.map(lambda v: math.isfinite(v) and v > 0.0)].sort_index()
+    vix_num = pd.to_numeric(vix_series, errors="coerce")
+    vix_s = vix_num.loc[vix_num.map(lambda v: math.isfinite(v) and v > 0.0)].sort_index()
     spy_r = spy_s.pct_change().dropna()
     vix_r = vix_s.pct_change().dropna()
 
@@ -86,7 +93,8 @@ def evaluate_c2_premarket(
         or (vix_ret is not None and vix_ret >= vix_thresh)
     )
 
-    b_s = bond_511260_close.dropna().sort_index()
+    b_num = pd.to_numeric(bond_511260_close, errors="coerce")
+    b_s = b_num.loc[b_num.map(lambda v: math.isfinite(v) and v > 0.0)].sort_index()
     b_prev = b_s.loc[b_s.index < ts]
     ma60 = float(b_prev.tail(60).mean()) if len(b_prev) >= 20 else None
     last_511260 = float(b_prev.iloc[-1]) if not b_prev.empty else None
@@ -94,8 +102,15 @@ def evaluate_c2_premarket(
     park_action = "PARK_511260" if park_etf == "511260.SH" else "PARK_511360"
 
     open_gap: float | None = None
-    if etf_159915_open is not None and etf_159915_prev_close is not None and etf_159915_prev_close > 0:
-        open_gap = float(etf_159915_open / etf_159915_prev_close - 1.0)
+    if (
+        etf_159915_open is not None
+        and etf_159915_prev_close is not None
+        and math.isfinite(float(etf_159915_open))
+        and float(etf_159915_open) > 0.0
+        and math.isfinite(float(etf_159915_prev_close))
+        and float(etf_159915_prev_close) > 0.0
+    ):
+        open_gap = float(float(etf_159915_open) / float(etf_159915_prev_close) - 1.0)
 
     if (spy_prev.empty or vix_prev.empty or spy_prev.index[-1] != vix_prev.index[-1]
             or (ts - spy_prev.index[-1]).days > DEFAULT_MAX_US_STALE_DAYS or ma60 is None):
@@ -191,8 +206,10 @@ def main(argv: list[str] | None = None) -> int:
         if len(e_df) >= 2:
             last_row = e_df.iloc[-1]
             if str(pd.Timestamp(last_row["trade_date"]).date()) == trade_date:
-                open_px = float(last_row["open"]) if pd.notna(last_row["open"]) else None
-                prev_px = float(e_df.iloc[-2]["close"])
+                raw_open = pd.to_numeric(pd.Series([last_row["open"]]), errors="coerce").iloc[0]
+                raw_prev = pd.to_numeric(pd.Series([e_df.iloc[-2]["close"]]), errors="coerce").iloc[0]
+                open_px = float(raw_open) if (pd.notna(raw_open) and math.isfinite(float(raw_open)) and float(raw_open) > 0.0) else None
+                prev_px = float(raw_prev) if (pd.notna(raw_prev) and math.isfinite(float(raw_prev)) and float(raw_prev) > 0.0) else None
 
     res = evaluate_c2_premarket(
         trade_date=trade_date,

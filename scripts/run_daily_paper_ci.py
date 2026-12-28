@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
 import json
+import math
 import os
 from pathlib import Path
 from shutil import copyfile
@@ -486,6 +487,8 @@ def refresh_etf_snapshot(
     try:
         if pointer.is_file():
             receipt = json.loads(pointer.read_text(encoding="utf-8"))
+            if not isinstance(receipt, dict):
+                raise ValueError("ETF snapshot pointer must be a JSON object")
             snapshot = root / "snapshots" / UUID(receipt["snapshot"]).hex
             cached = _load_latest_etf_targets(snapshot, trade_date)
             if not cached.empty and len(_load_etf_shadow_ledger(snapshot, trade_date)) == 2:
@@ -712,7 +715,11 @@ def _strategy_stock_map(session_dir: Path) -> tuple[dict[str, list[str]], dict[s
 
 
 def _fmt_bar(weight: float, max_weight: float, width: int = 14) -> str:
-    if max_weight <= 1e-12:
+    if (
+        not (math.isfinite(weight) and math.isfinite(max_weight))
+        or max_weight <= 1e-12
+        or weight <= 0.0
+    ):
         return ""
     filled = max(1, int(round(weight / max_weight * width)))
     return "█" * filled
@@ -1307,6 +1314,8 @@ def render_daily_report_markdown(
     if sc_plan_path.is_file():
         try:
             sc_payload = json.loads(sc_plan_path.read_text(encoding="utf-8"))
+            if not isinstance(sc_payload, dict):
+                raise ValueError("small_cap_plan payload must be a JSON object")
             sc_sum = sc_payload.get("summary") or {}
             sc_sweep = sc_payload.get("cash_sweep") or {}
             lines.append("## 6.5 小资金实盘适配计划（Small-Cap Adapter）")
@@ -1510,8 +1519,14 @@ def main(argv: list[str] | None = None) -> int:
     roster = [item.strategy_id for item in runtime.allocations if item.enabled]
     effective_history_start = runtime.start
     previous_receipts = sorted((book_dir / "sessions").glob("trade_date=*/manifest.json"))
+    previous_manifest: dict[str, Any] = {}
     if previous_receipts:
-        previous_manifest = json.loads(previous_receipts[-1].read_text(encoding="utf-8"))
+        try:
+            loaded_prev = json.loads(previous_receipts[-1].read_text(encoding="utf-8"))
+            if isinstance(loaded_prev, dict):
+                previous_manifest = loaded_prev
+        except (OSError, json.JSONDecodeError):
+            previous_manifest = {}
         effective_history_start = str(previous_manifest.get("history_start") or effective_history_start)
 
     release_text = args.portfolio_release.strip() or os.environ.get("SAA_PORTFOLIO_RELEASE", "").strip()
@@ -1578,6 +1593,8 @@ def main(argv: list[str] | None = None) -> int:
             if ledger_path.is_file():
                 try:
                     ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+                    if not isinstance(ledger, dict):
+                        raise ValueError("source_publish_times ledger must be a JSON object")
                     sd_dates = sorted(
                         ledger.get("datasets", {}).get("stock_daily", {}).get("by_trade_date", {}).keys()
                     )
@@ -1683,7 +1700,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     if session_committed:
         session_dir = committed_session
-        manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
+        try:
+            manifest = json.loads((session_dir / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Invalid committed session for {args.book} {trade_date}") from exc
+        if not isinstance(manifest, dict) or "book_kind" not in manifest:
+            raise RuntimeError(f"Invalid committed session for {args.book} {trade_date}")
         book_kind = str(manifest["book_kind"])
         if (
             manifest.get("status") != "COMPLETE"

@@ -333,7 +333,8 @@ def verify_publish_time_assumption(
     anchor_date = fetch_local.date()
     if snapshot.date_max:
         try:
-            anchor_date = datetime.fromisoformat(str(snapshot.date_max)[:10]).date()
+            raw_max = str(snapshot.date_max).strip()
+            anchor_date = datetime.fromisoformat(raw_max.replace("Z", "+00:00")).date()
         except ValueError:
             pass
     close_dt = datetime(

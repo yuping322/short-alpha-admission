@@ -94,7 +94,8 @@ class DailyRefresh:
         prior_manifest = out / "manifest.json"
         if prior_manifest.exists():
             try:
-                prior = json.loads(prior_manifest.read_text(encoding="utf-8"))
+                loaded_prior = json.loads(prior_manifest.read_text(encoding="utf-8"))
+                prior = loaded_prior if isinstance(loaded_prior, dict) else {}
             except (OSError, json.JSONDecodeError):
                 prior = {}
             if prior.get("status") in {"RUNNING", "PUBLISHING", "PREPARING", "COMMITTING"}:
@@ -195,7 +196,8 @@ class DailyRefresh:
                 existing_receipts: dict[str, object] = {}
                 if receipt_path.exists():
                     try:
-                        existing_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
+                        loaded_receipts = json.loads(receipt_path.read_text(encoding="utf-8"))
+                        existing_receipts = loaded_receipts if isinstance(loaded_receipts, dict) else {}
                     except (OSError, json.JSONDecodeError):
                         existing_receipts = {}
                 # A source may be successfully queried yet legitimately

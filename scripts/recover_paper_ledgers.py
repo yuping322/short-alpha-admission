@@ -74,8 +74,10 @@ def main() -> int:
         lines.append(f"- {book} · {status}")
     summary = "\n".join(lines)
     print(summary)
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-        print(summary, file=out)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as out:
+            print(summary, file=out)
     return int(failed or len(lines) == 1)
 
 

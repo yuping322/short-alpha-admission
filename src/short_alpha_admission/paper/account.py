@@ -121,7 +121,9 @@ def _buy_headroom(
         # A previously simulated fill on this date can be valued at its
         # execution price. Today's closing mark is only used for accounting.
         lots = pd.concat([lots, opened.assign(mark_price=opened["entry_price"])[columns]], ignore_index=True)
-    exposure = lots["shares"] * lots["mark_price"]
+    exposure = pd.to_numeric(lots["shares"], errors="coerce") * pd.to_numeric(lots["mark_price"], errors="coerce")
+    if not exposure.empty and (~np.isfinite(exposure)).any():
+        return 0.0
     constraints = [
         equity * risk.max_total_weight - exposure.sum(),
         equity * risk.max_single_name_weight - exposure[lots["stock_code"].eq(stock_code)].sum(),
@@ -153,6 +155,8 @@ def _buy_headroom(
                 (equity * sleeve_budgets.get(sid, 0.0) - sleeve_use.get(sid, 0.0)) / fraction
                 for sid, fraction in fractions.items() if math.isfinite(fraction) and fraction > 0.0
             )
+    if any(not math.isfinite(float(c)) for c in constraints):
+        return 0.0
     return max(0.0, min(constraints))
 
 
@@ -176,8 +180,10 @@ def settle_account(
         marks = marks[pd.to_numeric(marks["close"], errors="coerce").gt(0)]
     holdings = prior.reindex(columns=POSITION_COLUMNS).copy()
     holdings["exit_reason"] = holdings["exit_reason"].astype("object").fillna("").astype(str)
+    if not math.isfinite(float(cash)):
+        raise ValueError("opening account cash must be finite")
     opening_equity = cash + float((holdings["shares"] * holdings["mark_price"]).sum())
-    if opening_equity <= 0:
+    if not math.isfinite(opening_equity) or opening_equity <= 0:
         raise ValueError("opening account equity must be positive")
     holdings["day_index"] = holdings["day_index"] + 1
     holdings["close"] = holdings["stock_code"].map(marks["close"] if "close" in marks else {}).fillna(
@@ -232,7 +238,7 @@ def settle_account(
                     corp_factor = close_p / effective_close
                     ratio = explicit_split if (np.isfinite(explicit_split) and explicit_split > 1.0) else (effective_close / close_p)
                     is_split = (np.isfinite(explicit_split) and explicit_split > 1.0) or ratio >= 1.18
-                    if is_split:
+                    if is_split and np.isfinite(ratio) and ratio > 0.0:
                         new_shares = max(orig_shares, int(round(orig_shares * ratio)))
                         residual_cash = orig_shares * effective_close - new_shares * close_p
                         holdings.at[idx, "shares"] = new_shares
@@ -270,7 +276,13 @@ def settle_account(
                         ready.at[ridx, "order_shares"] = ex_shares
                 else:
                     held = int(holdings.loc[holdings["stock_code"].eq(scode), "shares"].sum())
-                    scaled = min(held, int(round(float(orow["order_shares"]) * split_ratios[scode])))
+                    raw_os = float(orow["order_shares"])
+                    sr = split_ratios[scode]
+                    scaled = (
+                        min(held, int(round(raw_os * sr)))
+                        if (math.isfinite(raw_os) and raw_os > 0.0 and math.isfinite(sr) and sr > 0.0)
+                        else 0
+                    )
                     if scaled > 0:
                         ready.at[ridx, "order_shares"] = scaled
     # Sales release cash before the proportional allocation of cash to buys.
@@ -511,7 +523,7 @@ def settle_account(
     holdings["scenario_id"] = config.scenario_id
 
     equity = cash + float(holdings["filled_notional"].sum())
-    if cash < -1e-6 or holdings["shares"].lt(0).any():
+    if not math.isfinite(cash) or cash < -1e-6 or holdings["shares"].lt(0).any():
         raise RuntimeError("account settlement would leave negative cash or shares")
     strategy = pd.DataFrame(flows)
     if not strategy.empty:

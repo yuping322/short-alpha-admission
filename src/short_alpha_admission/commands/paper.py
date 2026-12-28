@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from short_alpha_admission.infrastructure.files import canonical_json_dumps
+from short_alpha_admission.infrastructure.files import canonical_json_dumps, read_json_dict
 
 import argparse
-import json
 import os
 from pathlib import Path
 
@@ -20,7 +19,7 @@ from short_alpha_admission.workflows.paper import (
 
 
 def _session_exit_code(session: Path) -> int:
-    manifest = json.loads((session / "manifest.json").read_text(encoding="utf-8"))
+    manifest = read_json_dict(session / "manifest.json", default={})
     return 0 if manifest.get("status") == "COMPLETE" else 3
 
 

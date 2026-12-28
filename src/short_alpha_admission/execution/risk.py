@@ -49,6 +49,14 @@ def project_account_intents(
     before sizing new intents.  Optional ``style_bucket_limits`` apply coarse
     PIT style-bucket caps after industry caps and before total-weight caps.
     """
+    if not math.isfinite(float(max_total_weight)) or float(max_total_weight) < 0.0:
+        raise ValueError(f"max_total_weight must be finite and non-negative: {max_total_weight!r}")
+    if not math.isfinite(float(max_single_name_weight)) or float(max_single_name_weight) < 0.0:
+        raise ValueError(f"max_single_name_weight must be finite and non-negative: {max_single_name_weight!r}")
+    if max_industry_weight is not None and (
+        not math.isfinite(float(max_industry_weight)) or float(max_industry_weight) < 0.0
+    ):
+        raise ValueError(f"max_industry_weight must be finite and non-negative: {max_industry_weight!r}")
     active_style_limits = tuple(style_bucket_limits or ())
     seen_style_buckets: set[str] = set()
     for limit in active_style_limits:
@@ -103,7 +111,10 @@ def project_account_intents(
         weight_col = "portfolio_weight" if "portfolio_weight" in existing.columns else "weight"
         if "stock_code" not in existing.columns or weight_col not in existing.columns:
             raise ValueError("existing_holdings must include stock_code and weight/portfolio_weight")
-        existing["_w"] = pd.to_numeric(existing[weight_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+        raw_existing_w = pd.to_numeric(existing[weight_col], errors="coerce")
+        if raw_existing_w.notna().any() and (~raw_existing_w.dropna().map(math.isfinite)).any():
+            raise ValueError("existing_holdings weights must be finite")
+        existing["_w"] = raw_existing_w.fillna(0.0).clip(lower=0.0)
         existing_name_map = existing.groupby("stock_code")["_w"].sum().to_dict()
         existing_total = float(existing["_w"].sum())
         if max_industry_weight is not None:
@@ -443,10 +454,11 @@ def attach_pit_style_metrics(
             px = prices[["stock_code", "trade_date", "close"]].copy()
             px["trade_date"] = pd.to_datetime(px["trade_date"], errors="coerce")
             px["close"] = pd.to_numeric(px["close"], errors="coerce")
+            px["close"] = px["close"].where(px["close"] > 0.0)
             px = px.sort_values(["stock_code", "trade_date"]).drop_duplicates(
                 subset=["stock_code", "trade_date"], keep="last"
             )
-            px["_ret"] = px.groupby("stock_code")["close"].pct_change()
+            px["_ret"] = px.groupby("stock_code")["close"].pct_change(fill_method=None).replace([float("inf"), float("-inf")], pd.NA)
             px["vol20"] = (
                 px.groupby("stock_code")["_ret"]
                 .transform(lambda s: s.rolling(20, min_periods=20).std(ddof=1) * math.sqrt(252.0))
@@ -524,6 +536,11 @@ def validate_risk_budget(
             continue
 
         strategy_violations: list[str] = []
+
+        w_numeric = pd.to_numeric(group["weight"], errors="coerce")
+        bad_weight_mask = w_numeric.isna() | ~w_numeric.map(lambda v: math.isfinite(v) if pd.notna(v) else False)
+        if bad_weight_mask.any():
+            strategy_violations.append(f"non_finite_weight:rows={int(bad_weight_mask.sum())}")
 
         # ``weight`` is the portfolio-scaled holding weight in admission
         # runs.  Enforce the Card's sleeve cap on every date, not only at

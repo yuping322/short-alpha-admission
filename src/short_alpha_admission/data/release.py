@@ -20,7 +20,7 @@ from short_alpha_admission.config.runtime import (
 )
 from short_alpha_admission.market_data import local_provider_from_config
 from short_alpha_admission.infrastructure.paths import data_release_root
-from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_text, sha256_file
+from short_alpha_admission.infrastructure.files import atomic_write_csv, atomic_write_text, read_json_dict, sha256_file
 from short_alpha_admission.plugins.registry import resolve_registry
 from short_alpha_admission.data.health import source_health
 from short_alpha_admission.contracts.status import (
@@ -193,7 +193,7 @@ def publish_existing_release(root: Path, project_root: Path, profile: RunConfig 
     read_set = sorted(snapshot.get("source_files", []), key=lambda item: str(item.get("path", "")))
     read_set_sha256 = _text_sha256(json.dumps(read_set, ensure_ascii=False, sort_keys=True, allow_nan=False))
     if final.exists():
-        manifest = json.loads((final / "manifest.json").read_text(encoding="utf-8")) if (final / "manifest.json").exists() else {}
+        manifest = read_json_dict(final / "manifest.json", default={}) if (final / "manifest.json").exists() else {}
         same_identity = (
             manifest.get("schema_version") == ("data_release/2.0" if is_python_config else "data_release/1.2")
             and manifest.get("status") == status

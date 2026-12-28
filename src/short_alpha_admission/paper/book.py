@@ -53,6 +53,8 @@ def read_book_closure(book: Path) -> dict:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {"status": "INVALID_CLOSURE", "reason": "invalid_json"}
+    if not isinstance(payload, dict):
+        return {"status": "INVALID_CLOSURE", "reason": "invalid_json"}
     book_root = book.expanduser().resolve()
     orders_path = (
         book_root
@@ -95,7 +97,7 @@ def close_book_at_cutover(
 ) -> dict:
     """Close a frozen book without mutating its sessions or historical state."""
     successor_book = str(successor_book).strip()
-    cutover_trade_date = str(cutover_trade_date)[:10]
+    cutover_trade_date = str(cutover_trade_date).strip()
     if not successor_book:
         raise ValueError("successor_book is required")
     try:
@@ -110,6 +112,8 @@ def close_book_at_cutover(
         raise FileNotFoundError(f"paper book config is missing: {book}")
     source_state_present = state_path.is_file()
     state = json.loads(state_path.read_text(encoding="utf-8")) if source_state_present else {}
+    if not isinstance(state, dict):
+        raise ValueError(f"paper book state.json must be a JSON object: {book}")
     source_state_sha256 = sha256_file(state_path) if source_state_present else None
     pending_value = state.get("pending_t_plus_1") or []
     if not isinstance(pending_value, list) or not all(isinstance(item, dict) for item in pending_value):
@@ -273,7 +277,12 @@ def init_book(
         "portfolio_release_contract": portfolio_contract,
     }
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"paper book config is invalid: {path}") from exc
+        if not isinstance(existing, dict):
+            raise RuntimeError(f"paper book config is invalid: {path}")
         comparable = ("book_kind", "config_sha256", "profile_sha256", "computation_source_sha256", "strategies", "strategy_card_sha256", "strategy_plugin_source_sha256", "first_eligible_trade_date", "history_start", "execution_contract",
                       "activation_policy_sha256", "portfolio_release_contract")
         if any(existing.get(key) != payload.get(key) for key in comparable):
@@ -317,7 +326,12 @@ def require_book(
         if require_forward:
             raise RuntimeError("forward paper requires a frozen book; run paper-init before market close")
         return {}
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"paper book config is invalid: {path}") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"paper book config is invalid: {path}")
     if (profile_path is None) == (config is None):
         raise ValueError("provide exactly one of profile_path or config")
     actual_runtime_sha = (
@@ -391,5 +405,10 @@ def release_manifest(
         path = date_root / f"profile={identity_sha256}" / "manifest.json"
         if not path.exists():
             return None, None
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(payload, dict):
+        return None, None
     return sha256_file(path), payload

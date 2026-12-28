@@ -390,8 +390,9 @@ def scan_unadjusted_price_jumps(
             eff_px = close * adj
         else:
             eff_px = close
-        ret = eff_px.pct_change()
-        flagged = grp.loc[ret.abs() > max_abs_jump]
+        eff_px = eff_px.where(eff_px.gt(0.0))
+        ret = eff_px.pct_change(fill_method=None).replace([float("inf"), float("-inf")], float("nan"))
+        flagged = grp.loc[ret.notna() & (ret.abs() > max_abs_jump)]
         for idx, row in flagged.iterrows():
             issues.append(
                 {

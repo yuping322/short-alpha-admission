@@ -38,11 +38,11 @@ class SlippageMonitor:
         side_col: str = "side",
     ) -> pd.Series:
         """Signed adverse slippage in bps (>0 means worse than reference price)."""
-        if fills is None or fills.empty:
+        if fills is None or fills.empty or not {ref_price_col, fill_price_col}.issubset(fills.columns):
             return pd.Series(dtype=float)
         ref = pd.to_numeric(fills[ref_price_col], errors="coerce")
         fill = pd.to_numeric(fills[fill_price_col], errors="coerce")
-        valid = ref.notna() & fill.notna() & (ref > 0)
+        valid = np.isfinite(ref) & np.isfinite(fill) & (ref > 0) & (fill > 0)
         bps = pd.Series(np.nan, index=fills.index, dtype=float)
         raw = (fill.loc[valid] / ref.loc[valid] - 1.0) * 10000.0
         if side_col in fills.columns:
@@ -119,7 +119,7 @@ class DecayAlert:
         self.min_obs = int(min_obs)
 
     def evaluate(self, ic_series: pd.Series, *, baseline_ic: float | None = None) -> dict[str, Any]:
-        clean = pd.to_numeric(ic_series, errors="coerce").dropna()
+        clean = pd.to_numeric(ic_series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
         n_obs = int(len(clean))
         if n_obs < self.min_obs:
             return {
@@ -177,7 +177,7 @@ class PoisonGuard:
         metrics: dict[str, float] = {}
 
         if ic_series is not None:
-            clean = pd.to_numeric(ic_series, errors="coerce").dropna().tail(self.window)
+            clean = pd.to_numeric(ic_series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna().tail(self.window)
             if not clean.empty:
                 val = float(clean.mean())
                 metrics["recent_ic"] = val
@@ -185,7 +185,7 @@ class PoisonGuard:
                     triggered.append("ic_collapse")
 
         if corr_series is not None:
-            clean = pd.to_numeric(corr_series, errors="coerce").dropna().tail(self.window)
+            clean = pd.to_numeric(corr_series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna().tail(self.window)
             if not clean.empty:
                 val = float(clean.mean())
                 metrics["recent_corr"] = val
@@ -193,7 +193,7 @@ class PoisonGuard:
                     triggered.append("correlation_spike")
 
         if turnover_series is not None:
-            clean = pd.to_numeric(turnover_series, errors="coerce").dropna().tail(self.window)
+            clean = pd.to_numeric(turnover_series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna().tail(self.window)
             if not clean.empty:
                 val = float(clean.mean())
                 metrics["recent_turnover"] = val
@@ -239,7 +239,8 @@ class BrinsonAttribution:
             "interaction_effect",
             "total_effect",
         ]
-        if sector_frame is None or sector_frame.empty:
+        req_cols = {sector_col, wp_col, wb_col, rp_col, rb_col}
+        if sector_frame is None or sector_frame.empty or not req_cols.issubset(sector_frame.columns):
             return pd.DataFrame(columns=cols), {
                 "portfolio_return": 0.0,
                 "benchmark_return": 0.0,
@@ -250,10 +251,10 @@ class BrinsonAttribution:
             }
 
         df = sector_frame.copy()
-        wp = pd.to_numeric(df[wp_col], errors="coerce").fillna(0.0)
-        wb = pd.to_numeric(df[wb_col], errors="coerce").fillna(0.0)
-        rp = pd.to_numeric(df[rp_col], errors="coerce").fillna(0.0)
-        rb = pd.to_numeric(df[rb_col], errors="coerce").fillna(0.0)
+        wp = pd.to_numeric(df[wp_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        wb = pd.to_numeric(df[wb_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        rp = pd.to_numeric(df[rp_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        rb = pd.to_numeric(df[rb_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
         total_rb = float((wb * rb).sum())
         total_rp = float((wp * rp).sum())

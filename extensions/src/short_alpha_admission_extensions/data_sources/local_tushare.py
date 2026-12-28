@@ -560,11 +560,13 @@ class LocalTushareProvider:
         raw_vwap = pd.to_numeric(frame.get("vwap"), errors="coerce")
         frame["volume_shares"] = raw_volume * 100.0
         frame["amount_cny"] = raw_amount * 1_000.0
-        derived_vwap = frame["amount_cny"] / frame["volume_shares"].replace(0, np.nan)
+        pos_vol = frame["volume_shares"].where(frame["volume_shares"] > 0)
+        pos_amt = frame["amount_cny"].where(frame["amount_cny"] > 0)
+        derived_vwap = pos_amt / pos_vol
         if isinstance(raw_vwap, np.ndarray) or hasattr(raw_vwap, "where"):
             # VWAP column exists in source data — use it with sanity check
-            vwap_cny = raw_vwap * 10.0
-            mismatch = (vwap_cny / derived_vwap.replace(0, np.nan) - 1.0).abs()
+            vwap_cny = (raw_vwap * 10.0).where(raw_vwap > 0)
+            mismatch = (vwap_cny / derived_vwap.where(derived_vwap > 0) - 1.0).abs()
             frame["vwap"] = vwap_cny.where(mismatch.le(0.05) | derived_vwap.isna(), derived_vwap)
         else:
             # No vwap column in source — derive from amount / volume

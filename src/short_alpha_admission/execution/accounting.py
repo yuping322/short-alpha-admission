@@ -118,11 +118,11 @@ def _bar_adjusted_return(
     """
     if math.isnan(raw_close_cur):  # suspended / forward-filled bar
         return 0.0
-    if not math.isfinite(prev_close) or prev_close <= 0.0:
+    if not math.isfinite(raw_close_cur) or not math.isfinite(prev_close) or prev_close <= 0.0:
         return float("nan")
-    if adj_cur == adj_cur and adj_cur > 0.0 and last_adj == last_adj and last_adj > 0.0:
+    if math.isfinite(adj_cur) and adj_cur > 0.0 and math.isfinite(last_adj) and last_adj > 0.0:
         return (raw_close_cur * adj_cur) / (prev_close * last_adj) - 1.0
-    if pct_cur == pct_cur:
+    if math.isfinite(pct_cur):
         return pct_cur / 100.0
     return raw_close_cur / prev_close - 1.0
 
@@ -150,12 +150,14 @@ def _precompute_stock_sessions(
     has_vol = vol_col is not None
     has_amt = "amount_cny" in work.columns or "amount" in work.columns
     if "vwap" in work.columns:
-        work["_vwap"] = pd.to_numeric(work["vwap"], errors="coerce").fillna(work["_close"])
+        raw_v = pd.to_numeric(work["vwap"], errors="coerce")
+        work["_vwap"] = raw_v.where(np.isfinite(raw_v) & (raw_v > 0.0)).fillna(work["_close"])
     elif has_amt and has_vol and vol_col is not None:
         amt_col = "amount_cny" if "amount_cny" in work.columns else "amount"
-        amt_s = pd.to_numeric(work[amt_col], errors="coerce")
+        amt_raw = pd.to_numeric(work[amt_col], errors="coerce")
+        amt_s = amt_raw.where(np.isfinite(amt_raw) & (amt_raw > 0.0))
         vol_raw = pd.to_numeric(work[vol_col], errors="coerce")
-        vol_s = vol_raw.where(vol_raw > 0.0)
+        vol_s = vol_raw.where(np.isfinite(vol_raw) & (vol_raw > 0.0))
         work["_vwap"] = (amt_s / vol_s).fillna(work["_close"])
     else:
         work["_vwap"] = work["_close"]

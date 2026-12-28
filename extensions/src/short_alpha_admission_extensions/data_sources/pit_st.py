@@ -181,7 +181,7 @@ def _write_disk_cache(
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         table = pa.Table.from_pandas(events, preserve_index=False)
         existing_meta = dict(table.schema.metadata or {})
-        existing_meta[_META_SIGNATURE_KEY] = json.dumps(list(signature)).encode("utf-8")
+        existing_meta[_META_SIGNATURE_KEY] = json.dumps(list(signature), allow_nan=False).encode("utf-8")
         existing_meta[_META_VERSION_KEY] = _CACHE_VERSION.encode("utf-8")
         table = table.replace_schema_metadata(existing_meta)
         tmp_path = cache_file.with_name(f".{cache_file.name}.tmp.{os.getpid()}")

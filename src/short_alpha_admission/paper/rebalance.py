@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from short_alpha_admission.infrastructure.files import safe_float, safe_int
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -59,7 +61,12 @@ def cap_sparse_sleeve_weights(
     (default 1.5%). Unallocated sleeve weight remains CASH rather than being
     renormalized into the firing stock(s).
     """
-    if signals.empty or sleeve_allocation <= 0.0 or "target_weight" not in signals.columns:
+    if (
+        signals.empty
+        or not math.isfinite(float(sleeve_allocation))
+        or float(sleeve_allocation) <= 0.0
+        or "target_weight" not in signals.columns
+    ):
         return signals.copy()
     out = signals.copy()
     tw = pd.to_numeric(out["target_weight"], errors="coerce").fillna(0.0).clip(lower=0.0)
@@ -127,7 +134,9 @@ def concentrate_signals_for_capital(
     if (
         signals.empty
         or min_position_notional_cny is None
+        or not math.isfinite(float(min_position_notional_cny))
         or float(min_position_notional_cny) <= 0.0
+        or not math.isfinite(float(sleeve_budget_cny))
         or float(sleeve_budget_cny) <= 0.0
     ):
         return signals.copy()
@@ -243,7 +252,7 @@ def _reference_price_map(reference_prices: dict[str, float] | pd.DataFrame | Non
         return {}
     df["_px"] = pd.to_numeric(df[price_col], errors="coerce")
     df = df.dropna(subset=["stock_code", "_px"])
-    df = df[df["_px"] > 0]
+    df = df[np.isfinite(df["_px"]) & (df["_px"] > 0)]
     latest = df.groupby("stock_code", as_index=False)["_px"].last()
     return dict(zip(latest["stock_code"].astype(str), latest["_px"].astype(float)))
 
@@ -906,10 +915,10 @@ def allocate_shared_event_cash_pool(
     """
     budget = float(pool_budget_weight)
     cap_share = float(max_per_event_share)
-    if budget < 0.0:
-        raise ValueError("pool_budget_weight must be >= 0")
-    if not (0.0 < cap_share <= 1.0):
-        raise ValueError("max_per_event_share must be in (0, 1]")
+    if not math.isfinite(budget) or budget < 0.0:
+        raise ValueError("pool_budget_weight must be finite and >= 0")
+    if not math.isfinite(cap_share) or not (0.0 < cap_share <= 1.0):
+        raise ValueError("max_per_event_share must be finite and in (0, 1]")
 
     # Deduplicate preserving deterministic order
     seen: set[str] = set()
@@ -926,7 +935,10 @@ def allocate_shared_event_cash_pool(
     max_each = budget * cap_share
     raw_alloc: dict[str, float] = {}
     if event_priority_weights:
-        pos_prios = {sid: max(0.0, float(event_priority_weights.get(sid, 1.0))) for sid in active}
+        pos_prios = {}
+        for sid in active:
+            pv = safe_float(event_priority_weights.get(sid, 1.0), 0.0)
+            pos_prios[sid] = max(0.0, pv)
         max_p = max(pos_prios.values()) if pos_prios else 0.0
         for sid in active:
             scale_p = (pos_prios[sid] / max_p) if max_p > 1e-12 else 1.0
@@ -959,8 +971,8 @@ def allocate_spear_cash_sweep(
     deployed portfolio weight stays at ``total_budget_weight`` (never > 1.0x).
     """
     total = float(total_budget_weight)
-    if total < 0.0:
-        raise ValueError("total_budget_weight must be >= 0")
+    if not math.isfinite(total) or total < 0.0:
+        raise ValueError("total_budget_weight must be finite and >= 0")
     base_id = str(base_engine_id).strip()
     if not base_id:
         raise ValueError("base_engine_id must be non-empty")
@@ -968,8 +980,8 @@ def allocate_spear_cash_sweep(
     pulse_alloc: dict[str, float] = {}
     pulse_sum = 0.0
     for sid, raw_b in pulse_budgets.items():
-        b = max(0.0, float(raw_b))
-        g = min(1.0, max(0.0, float(pulse_active_gross.get(sid, 0.0))))
+        b = max(0.0, safe_float(raw_b, 0.0))
+        g = min(1.0, max(0.0, safe_float(pulse_active_gross.get(sid, 0.0), 0.0)))
         w = b * g
         pulse_alloc[str(sid)] = w
         pulse_sum += w
