@@ -517,3 +517,39 @@ def test_release_mandatory_health_blocks_null_pk_and_corrupt_string_ohlc() -> No
     row_bad = res_bad.loc[res_bad["dataset_id"] == "stock_daily"].iloc[0]
     assert row_bad["status"] == "BLOCK"
     assert "invalid_ohlc" in str(row_bad["reason"])
+
+
+def test_reconcile_pending_decrements_matched_key_for_duplicate_orders() -> None:
+    """Round 5 audit: reconcile_pending must decrement fill_keys[key_d], not leftover loop variable key."""
+    from short_alpha_admission.paper.reconcile import reconcile_pending
+
+    pending = pd.DataFrame([
+        {"strategy_id": "s1", "stock_code": "sh.600000", "planned_entry_date": "2026-04-02"},
+        {"strategy_id": "s1", "stock_code": "sh.600000", "planned_entry_date": "2026-04-02"},
+        {"strategy_id": "s1", "stock_code": "sz.000001", "planned_entry_date": "2026-04-02"},
+    ])
+    today_fills = pd.DataFrame([
+        {"strategy_id": "s1", "stock_code": "sh.600000", "entry_date": "2026-04-02"},
+        {"strategy_id": "s1", "stock_code": "sz.000001", "entry_date": "2026-04-02"},
+    ])
+    broken = reconcile_pending(pending, today_fills, "2026-04-02")
+    assert len(broken) == 1
+    assert broken.iloc[0]["stock_code"] == "sh.600000"
+
+
+def test_forensics_gate_vectorized_normalizes_whitespace_and_empty_actions() -> None:
+    """Round 5 audit: vectorized apply_forensics_gate must normalize whitespace/empty strings like asof_date path."""
+    signals = pd.DataFrame([
+        {"signal_date": "2026-04-02", "stock_code": "sh.600000", "weight": 0.5},
+        {"signal_date": "2026-04-02", "stock_code": "sz.000001", "weight": 0.5},
+    ])
+    forensics = pd.DataFrame([
+        {"stock_code": "sh.600000", "ann_date": "2026-04-01", "gate_action": "  veto  "},
+        {"stock_code": "sz.000001", "ann_date": "2026-04-01", "gate_action": "   "},
+    ])
+    out, summary = apply_forensics_gate(signals, forensics, drop_veto=False)
+    assert out.iloc[0]["forensics_gate_action"] == "VETO"
+    assert out.iloc[1]["forensics_gate_action"] == "PASS"
+    assert summary["vetoed_count"] == 1
+    assert summary["pass_count"] == 1
+

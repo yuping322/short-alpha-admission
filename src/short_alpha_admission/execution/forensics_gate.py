@@ -143,7 +143,7 @@ def apply_forensics_gate(
                     direction="backward",
                     allow_exact_matches=False,
                 )
-                mapped = merged[action_col].fillna("PASS").astype(str).str.upper()
+                mapped = merged[action_col].map(_normalize_action)
                 actions_arr = out["forensics_gate_action"].to_numpy(dtype=object, copy=True)
                 codes_arr = out["forensics_gate_code"].to_numpy(dtype=int, copy=True)
                 target_pos = merged["_pos"].to_numpy(dtype=int)

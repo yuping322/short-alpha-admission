@@ -190,7 +190,7 @@ def reconcile_pending(
         if fill_keys[key_d] <= 0:
             broken.append(drow.to_dict())
         else:
-            fill_keys[key] -= 1
+            fill_keys[key_d] -= 1
 
     result = pd.DataFrame(broken)
     if not result.empty:
