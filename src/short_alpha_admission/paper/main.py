@@ -1360,13 +1360,15 @@ def run_paper_daily(
                                         "planned_order_count": 0, "zero_signal_reason_code": "builder_error"})
                 continue
             evaluation_mode = str(spec.metadata.get("evaluation_mode", "portfolio_candidate"))
+            rehearsal_profiles = spec.metadata.get("rehearsal_profiles", ())
             if (
                 evaluation_mode == "factor_research"
                 and book_kind.upper() == "REHEARSAL"
                 and account_execution and run_state == "ACTIVE"
                 and portfolio_release is None
                 and config.run_id == config_id
-                and config_id in spec.metadata.get("rehearsal_profiles", ())
+                and isinstance(rehearsal_profiles, (list, tuple, set, frozenset))
+                and config_id in rehearsal_profiles
             ):
                 evaluation_mode = "portfolio_candidate"
             if not signals_all.empty:
@@ -1530,7 +1532,7 @@ def run_paper_daily(
         # rebuilds historical signals with today's code or data.  Run settlement
         # and mark-to-market accounting before account risk projection so live
         # carry-over positions are known before sizing today's netted delta book.
-        account_snapshot: dict[str, float] | None = None
+        account_snapshot: dict[str, Any] | None = None
         if account_execution:
             previous = _latest_committed_session(root_out)
             cash = capital_base_cny

@@ -19,7 +19,8 @@ def discover(group: str) -> tuple[EntryPoint, ...]:
     try:
         selected = tuple(entry_points(group=group))
     except TypeError:  # pragma: no cover - Python 3.10 compatibility
-        selected = tuple(entry_points().get(group, ()))
+        eps: Any = entry_points()
+        selected = tuple(eps.get(group, ()))
     return selected
 
 

@@ -111,7 +111,8 @@ def _mandatory_daily_health(provider, date: str) -> pd.DataFrame:
                     else:
                         contract_report = validate_stock_daily_contract(frame)
                         if not contract_report.get("passed", True):
-                            issues = contract_report.get("issues", [])
+                            raw_issues = contract_report.get("issues", [])
+                            issues = raw_issues if isinstance(raw_issues, list) else [raw_issues]
                             integrity_issue = "mandatory_stock_daily_contract:" + ",".join(str(x) for x in issues[:3])
                         elif "trade_date" in frame.columns and frame["trade_date"].nunique() >= 2:
                             jumps = scan_unadjusted_price_jumps(frame)
@@ -285,7 +286,7 @@ def publish_existing_release(root: Path, project_root: Path, profile: RunConfig 
             "config_schema_version": "runtime_config/2.0" if is_python_config else config.schema_version,
             "config_sha256": identity_sha256,
             "resolved_config": config_payload(config) if is_python_config else None,
-            "profile_path": None if is_python_config else str(Path(profile).resolve()),
+            "profile_path": None if isinstance(profile, RunConfig) else str(Path(profile).resolve()),
             "profile_sha256": None if is_python_config else identity_sha256,
             "provider_snapshot": snapshot,
             "source_status_sha256": health_sha256,

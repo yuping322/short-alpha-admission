@@ -247,7 +247,12 @@ def init_book(
     book.mkdir(parents=True, exist_ok=True)
     path = book_metadata_path(book)
     python_config = config is not None
-    runtime_sha = config_sha256(config) if config is not None else sha256_file(profile_path)
+    if config is not None:
+        runtime_sha = config_sha256(config)
+    else:
+        if profile_path is None:
+            raise ValueError("either config or profile_path must be provided")
+        runtime_sha = sha256_file(profile_path)
     runtime_payload = config_payload(config) if config is not None else None
     policy_sha = (
         _canonical_sha256(activation_policy) if activation_policy is not None

@@ -8,7 +8,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
 from short_alpha_admission.execution.sizing import (
@@ -878,7 +878,8 @@ def plan_small_cap_paper_orders(
                 df_out.insert(insert_at, "planned_entry_date", entry_ts)
             plan[key] = df_out
 
-    summary = dict(plan["summary"])
+    raw_summary = plan.get("summary")
+    summary: dict[str, Any] = dict(raw_summary) if isinstance(raw_summary, dict) else {}
     summary.update({
         "max_positions": small_cap_config.max_positions,
         "max_price_cny": small_cap_config.max_price_cny,

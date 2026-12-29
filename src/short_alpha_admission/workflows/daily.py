@@ -73,22 +73,26 @@ def build_daily_review(
         "continuity_policy": "LEGACY_AND_UNIFIED_NAV_MUST_NOT_BE_CHAINED",
     }
     write_json(output / "review.json", payload)
-    rows = "".join(
-        "<tr>"
-        + "".join(
-            f"<td>{html.escape(str(value))}</td>"
-            for value in (
-                row.get("book_id"),
-                row.get("status"),
-                row.get("config_id"),
-                row.get("session_count"),
-                row.get("last_trade_date"),
-                (row.get("cutover") or {}).get("status"),
+    row_parts: list[str] = []
+    for row in books:
+        cutover = row.get("cutover")
+        cutover_status = cutover.get("status") if isinstance(cutover, dict) else None
+        row_parts.append(
+            "<tr>"
+            + "".join(
+                f"<td>{html.escape(str(value))}</td>"
+                for value in (
+                    row.get("book_id"),
+                    row.get("status"),
+                    row.get("config_id"),
+                    row.get("session_count"),
+                    row.get("last_trade_date"),
+                    cutover_status,
+                )
             )
+            + "</tr>"
         )
-        + "</tr>"
-        for row in books
-    )
+    rows = "".join(row_parts)
     document = (
         f"<!doctype html><meta charset='utf-8'><title>Short Alpha Daily Review</title>\n"
         "<style>body{font:14px system-ui;margin:32px;color:#17242b}"
