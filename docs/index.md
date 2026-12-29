@@ -20,6 +20,7 @@
 
 ## 升级计划
 
+- [SAA 三条工作线计划](plans/SAA_ABC_ROADMAP_20261229.md)（可信运行、组合增量、新策略探索，含首周任务与交接条件）
 - [SAA 从模拟演练到实盘评审的升级计划](plans/SAA_LIVE_READINESS_UPGRADE_20261229.md)（建议稿，未改变现行准入或调度）
 
 ## 上游
