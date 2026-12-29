@@ -51,6 +51,7 @@ def _valid_passport_dict(
         "mode": "entrypoint",
         "verdict": "PASS",
         "strategy_id": strategy_id,
+        "version": "1.0.0",
         "family_id": "demo_family",
         "track": "low_freq",
         "orthogonality_scope": "incremental",
@@ -64,7 +65,7 @@ def _valid_passport_dict(
             preset: {
                 "preset": preset,
                 "passed": True,
-                "weights_sha256": "w" * 64,
+                "weights_sha256": "f" * 64,
                 "fill_ratio_50w": 0.96,
                 "fill_ratio_100w": 0.98,
                 "excess_cagr_2x": 0.14,
