@@ -83,3 +83,11 @@ python -m "$PKG" --book "$BOOKS"/*.tar.gz --receipts "$D/proof/receipts.jsonl" \
 - --require-match 遇到净额盘的原股数路径与原账不符时中止。reproduction.csv 比较每日订单方向、股数、内部撮合、状态、拒单原因、各策略分批持仓以及现金、权益、买卖额与费用。钱款绝对误差上限为 0.01 元。第一天仅校验空仓起点。旧 38 单列，仅保留原始记录。
 - pending_repair.csv 只看末日原账与已知行情，列出尚待执行的结构修复意图会触发的各条规则。repair_events.csv 逐盘逐情景按股票从首个拒单或拦截起合并五个交易日内的重复事件。包含结构修复意图的净额拒单可能同时涉及其他策略。repair_stats.csv 分别列出起始日和随后首个有量且收盘位于涨跌停之间的交易日起算的五日价格变动、最差值、最差 5% 均值与可用样本数。计量从当日 VWAP 到第 5 日收盘，空值表示未满窗口或缺数据。无法成交时仍只作为价格压力观察，不能算作可执行收益。
 - 每次用完整冻结快照从头重建。趋势同日跨盘只计一批，需盘前有凭证、能独立归因、观察满 20 个交易日且有实际模拟退出才计入有效样本。提前退出也保留整个观察窗口。三批只触发人工复盘，不自动切换策略或预算。
+
+## 只用发布回执复核
+
+在既有命令加 `--artifact-only`。输入使用 github 收集器核过原始字节的回执，复盘时核对账本、信号日、计划摘要、来源格式、范围与时间。离线复盘依赖保存的收集器输出，不会联网重新认证手工编辑过的回执。local_read 不参与这一口径。v0139 的净额计划可按已提交的分配摘要重估，但缺少完整分腿发布证据，不能通过完整时点检查。
+
+execution.csv 按成交保留 verified_phase 和 timing_gate。计划在 09:30 整才可见即为迟到。按 known_at、decision_at、生成时间和最早匹配发布回执的最晚者确定可执行时间。演练、补算、未分类、证据不足、日期不符与迟到分列。timing_only 仅表示满足必要时间条件。verified_baseline 最多顺延一个开盘，skip_baseline 放弃迟到计划。两者都只用于模拟对照。
+
+`python -m short_alpha_admission_extensions.research.paper_review.trials --roster roster.csv --cards cards.csv --through YYYY-MM-DD --output audit.csv` 按策略ID对照清单和研究卡。卡片提供尝试数、入选数、研究、验证、锁箱，区间写作 YYYY-MM-DD 至 YYYY-MM-DD。保留缺卡、日期交叠与未到期状态。日期顺序正确也不能证明锁箱从未被查看。

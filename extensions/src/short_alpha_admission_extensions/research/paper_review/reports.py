@@ -110,6 +110,14 @@ def inspect_book(sessions, calendar=None):
                     shares=fill.filled_shares,
                     notional=fill.filled_notional,
                     created_phase=phase(plan.created, s.day),
+                    timing_gate=plan.timing_gate
+                    if plan.planned == s.day
+                    else "off_schedule",
+                    scope=plan.scope,
+                    ready_at=plan.ready,
+                    source=plan.source,
+                    artifact_sha256=plan.artifact_sha256,
+                    evidence_class=plan.meta.get("evidence_class"),
                     verified_phase=phase(plan.ready, s.day),
                     strategies="|".join(sorted(ids)),
                     repair=REPAIR in ids,

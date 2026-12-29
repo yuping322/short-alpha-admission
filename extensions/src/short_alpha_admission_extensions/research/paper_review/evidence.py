@@ -60,6 +60,36 @@ class Session:
     visible: pd.Timestamp | None = None
     source: str = ""
     scope: str = ""
+    artifact_sha256: str = ""
+
+    @property
+    def timing_gate(self):
+        """Necessary timing conditions only. No strategy approval is inferred."""
+        if (
+            self.meta.get("book_kind") == "REHEARSAL"
+            or self.meta.get("evidence_class") == "rehearsal"
+        ):
+            return "rehearsal"
+        if (
+            self.created.date() != self.day.date()
+            or self.meta.get("evidence_class") == "historical_catchup"
+        ):
+            return "catchup"
+        if (
+            self.meta.get("book_kind") != "FORWARD"
+            or self.meta.get("evidence_class") != "same_day_forward"
+        ):
+            return "unclassified"
+        if (
+            not self.artifact_sha256
+            or self.scope != "full"
+            or self.ready is None
+            or pd.isna(self.planned)
+        ):
+            return "unverified"
+        if phase(self.ready, self.planned) != "before_open":
+            return "late"
+        return "timing_only"
 
     @property
     def day(self):
@@ -118,6 +148,9 @@ class Session:
             decision_at=self.latest("decision_at"),
             visible_at=self.visible,
             source=self.source,
+            timing_gate=self.timing_gate,
+            artifact_sha256=self.artifact_sha256,
+            book_kind=self.meta.get("book_kind"),
             scope=self.scope,
             ready_at=self.ready,
             planned_entry=self.planned,
@@ -154,7 +187,7 @@ def _parts(path):
                     yield item.name, archive.extractfile(item).read()
 
 
-def read_book(path: Path, receipts=()):
+def read_book(path: Path, receipts=(), *, artifact_only=False):
     groups = {}
     for name, blob in _parts(path):
         match = PATTERN.search(name)
@@ -183,11 +216,31 @@ def read_book(path: Path, receipts=()):
         for row in receipts:
             if any(row.get(k) != v for k, v in s.identity().items()):
                 continue
+            # Consume the receipts exported by github.verify, which checks archive bytes.
+            artifact = (
+                re.fullmatch(
+                    r"https://github[.]com/yuping322/short-alpha-admission/actions/runs/[0-9]+/artifacts/[0-9]+",
+                    str(row.get("source")),
+                )
+                and re.fullmatch(
+                    r"sha256:[0-9a-f]{64}", str(row.get("artifact_sha256"))
+                )
+                and (
+                    row.get("scope") == "full"
+                    or (
+                        row.get("scope") == "net_with_allocation_digest"
+                        and s.book == "live_low_turnover_50w_v0139"
+                    )
+                )
+            )
+            if artifact_only and not artifact:
+                continue
             seen = local(row["visible_at"])
             if seen < s.created or not str(row.get("source") or "").strip():
                 raise ValueError(f"invalid receipt {day}")
             if s.visible is None or seen < s.visible:
                 s.visible, s.source = seen, row["source"]
+                s.artifact_sha256 = row["artifact_sha256"] if artifact else ""
                 s.scope = row.get("scope", "observation")
         sessions.append(s)
     if len({(s.book, s.netted) for s in sessions}) != 1:

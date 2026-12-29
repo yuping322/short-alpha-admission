@@ -617,3 +617,56 @@ def test_public_quote_request_is_explicit_and_unadjusted(tmp_path):
     assert provider.query_history_k_data_plus.call_args.kwargs["adjustflag"] == "3"
     provider.logout.assert_called_once()
     assert (tmp_path / "quotes" / (CODE + ".csv")).exists()
+
+
+def test_strict_proof_and_rehearsal_boundary(tmp_path):
+    ss, _, _ = fixture()
+    write_book(tmp_path, ss)
+    first = read_book(tmp_path)[0]
+    proof = dict(
+        **first.identity(),
+        visible_at="2026-12-21T09:30:00+08:00",
+        source="https://github.com/yuping322/short-alpha-admission/actions/runs/1/artifacts/2",
+        scope="full",
+        artifact_sha256="sha256:" + "1" * 64,
+    )
+    bad = [
+        dict(proof, source="local_read", visible_at=first.created),
+        dict(proof, artifact_sha256=""),
+        dict(proof, scope="partial"),
+    ]
+    assert read_book(tmp_path, bad, artifact_only=True)[0].ready is None
+    item = read_book(tmp_path, [*bad, proof], artifact_only=True)[0]
+    assert item.visible == local(proof["visible_at"])
+    item.meta.update(book_kind="REHEARSAL", evidence_class="rehearsal")
+    assert item.timing_gate == "rehearsal"
+    item.meta.update(
+        book_kind="FORWARD",
+        evidence_class="same_day_forward",
+        created_at="2026-12-18T22:00:00+08:00",
+    )
+    assert item.timing_gate == "late"
+    item.visible = local("2026-12-21T09:29:59+08:00")
+    assert item.timing_gate == "timing_only"
+    item.meta.update(created_at="2026-12-19T00:00:00+08:00")
+    assert item.timing_gate == "catchup"
+
+
+def test_card_coverage_and_unverifiable_lockbox():
+    from short_alpha_admission_extensions.research.paper_review.trials import audit
+
+    ids = pd.DataFrame({"策略ID": ["a", "b", "c"]})
+    cards = pd.DataFrame(
+        {
+            "策略ID": ["a", "b"],
+            "尝试数": [4, None],
+            "入选数": [1, None],
+            "研究": "2024-01-01 至 2024-12-31",
+            "验证": ["2025-01-01 至 2025-12-31", "2024-12-31 至 2025-12-31"],
+            "锁箱": "2026-01-01 至 2026-12-31",
+        }
+    )
+    result = audit(ids, cards, pd.Timestamp("2026-12-28").date())
+    assert result.windows.tolist() == ["pending", "overlap_or_reversed", "no_card"]
+    assert result.counts_valid.tolist() == [True, False, False]
+    assert not result.lockbox_access_verified.any()

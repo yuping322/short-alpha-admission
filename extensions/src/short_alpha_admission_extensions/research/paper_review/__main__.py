@@ -66,7 +66,7 @@ def run(args):
     for path in args.book:
         if path.is_dir() and args.output.resolve().is_relative_to(path.resolve()):
             raise ValueError("output inside paper book")
-        sessions = read_book(path, receipts)
+        sessions = read_book(path, receipts, artifact_only=args.artifact_only)
         book = sessions[0].book
         if book in seen:
             raise ValueError("duplicate book")
@@ -138,6 +138,10 @@ def run(args):
         else records
     )
     summary = dict(
+        artifact_only=args.artifact_only,
+        buy_timing_gate=buys.timing_gate.value_counts().to_dict()
+        if not buys.empty
+        else {},
         books=len(seen),
         sessions=len(out["evidence"]),
         net_filled_buys=len(buys),
@@ -184,6 +188,11 @@ def main(argv=None):
         "--witness",
         action="store_true",
         help="write a new local observation receipt, never backdated",
+    )
+    p.add_argument(
+        "--artifact-only",
+        action="store_true",
+        help="use only GitHub collector receipts for replay",
     )
     p.add_argument("--calendar", type=Path)
     p.add_argument("--anchor")
