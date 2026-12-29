@@ -53,7 +53,17 @@ _FINANCIAL_COLUMN_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     },
 }
 
+_BENCHMARKS = {"benchmark_csi1000": "000852.SH", "benchmark_zz500": "000905.SH"}
+_WEIGHT_SERIES = {
+    "universe_csi1000_pit": "000852.SH",
+    "universe_csi500_pit": "000905.SH",
+    "universe_csi300_pit": "000300.SH",
+}
+
 _SAA_TO_QDATA_TABLES: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(_BENCHMARKS, ("index_daily",)),
+    **dict.fromkeys(_WEIGHT_SERIES, ("index_weight",)),
+    "option_pcr": ("option_stats",),
     "stock_daily": ("stock_daily",),
     "daily_basic": ("daily_basic", "stock_valuation"),
     "daily_basic.turnover_rate_f": ("daily_basic", "stock_valuation"),
@@ -289,12 +299,15 @@ class QDataProvider(LocalTushareProvider):
         candidates = _SAA_TO_QDATA_TABLES.get(canonical)
         if not candidates:
             return None
+        # Include the last prior constituent observation and the prior benchmark
+        # price before applying the requested window. Never borrow a later weight.
+        lower = None if canonical in _BENCHMARKS or canonical in _WEIGHT_SERIES else request.start
         if self._v2:
             source = self._v2_source(candidates)
             if not source:
                 return None
             table_name, paths = source
-            frame = query_frame(self._v2, table_name, request.start, request.end)
+            frame = query_frame(self._v2, table_name, lower, request.end)
         else:
             target: Path | None = None
             for table_name in candidates:
@@ -309,11 +322,70 @@ class QDataProvider(LocalTushareProvider):
                 frame = pd.read_parquet(target)
             else:
                 all_files = sorted(target.glob("*.parquet"))
-                paths = _prune_year_files(all_files, request.start, request.end)
+                paths = _prune_year_files(all_files, lower, request.end)
                 frame = pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
 
         if frame.empty:
             return frame, paths, ["no_rows"]
+
+        if canonical in _BENCHMARKS or canonical in _WEIGHT_SERIES:
+            code = _BENCHMARKS.get(canonical) or _WEIGHT_SERIES[canonical]
+            if not {"index_code", "date"} <= set(frame):
+                raise DataContractError(f"{canonical} missing index identity")
+            frame = frame[frame.index_code.eq(code)].copy()
+            if frame.empty:
+                return None
+            dates = pd.to_datetime(frame.date, errors="raise")
+            if dates.isna().any():
+                raise DataContractError(f"{canonical} missing effective dates")
+            if canonical in _WEIGHT_SERIES:
+                if not {"weight", "symbol"} <= set(frame):
+                    raise DataContractError(f"{canonical} missing weights")
+                frame["snapshot_date"] = dates
+                frame["stock_code"] = frame.symbol.map(normalize_stock_code)
+                lower_date = pd.Timestamp(request.start) if request.start else dates.min()
+                prior = dates[dates < lower_date].max()
+                upper = pd.Timestamp(request.end) if request.end else dates.max()
+                selected = dates.between(prior if pd.notna(prior) else lower_date, upper)
+                out = frame.loc[selected, ["snapshot_date", "stock_code", "weight"]].copy()
+                out["weight"] = pd.to_numeric(out.weight, errors="raise")
+                totals = out.groupby("snapshot_date").weight.sum()
+                if out.weight.isna().any() or out.weight.lt(0).any() or not totals.between(98, 102).all():
+                    raise DataContractError(f"{canonical} incomplete or incorrectly scaled weights")
+                return out.sort_values(["snapshot_date", "stock_code"]).reset_index(drop=True), paths, []
+            if "close" not in frame or dates.duplicated().any():
+                raise DataContractError(f"{canonical} invalid daily closes")
+            frame = frame.assign(trade_date=dates).sort_values("trade_date")
+            prices = pd.to_numeric(frame.close, errors="raise")
+            if not np.isfinite(prices).all() or not prices.gt(0).all():
+                raise DataContractError(f"{canonical} invalid daily closes")
+            frame["daily_return"] = prices.pct_change(fill_method=None)
+            frame = self._date_filter(frame, request)
+            return frame.reset_index(drop=True), paths, [] if not frame.empty else ["no_rows"]
+
+        if canonical == "option_pcr":
+            # Preserve the local adapter's equal-weight mean across underlyings.
+            fields = {"date", "underlying_code", "call_volume", "put_volume", "pcr_volume"}
+            if not fields <= set(frame):
+                return None
+            frame = frame.assign(trade_date=pd.to_datetime(frame.date, errors="raise"))
+            frame = self._date_filter(frame, request).copy()
+            keys = ["trade_date", "underlying_code"]
+            if frame[keys].isna().any().any() or frame.duplicated(keys).any():
+                raise DataContractError("option_pcr invalid underlying keys")
+            call = pd.to_numeric(frame.call_volume, errors="raise")
+            put = pd.to_numeric(frame.put_volume, errors="raise")
+            ratio = pd.to_numeric(frame.pcr_volume, errors="raise")
+            if not (np.isfinite(call) & np.isfinite(put) & call.ge(0) & put.ge(0)).fillna(False).all():
+                raise DataContractError("option_pcr invalid observed volumes")
+            expected = put.div(call.where(call.gt(0)))
+            if not np.allclose(ratio.to_numpy(float, na_value=np.nan),
+                               expected.to_numpy(float, na_value=np.nan), equal_nan=True):
+                raise DataContractError("option_pcr volume mismatch")
+            out = frame.assign(pcr_volume=ratio).dropna(subset=["pcr_volume"]).groupby(
+                "trade_date", as_index=False
+            ).agg(pcr_volume=("pcr_volume", "mean"), pcr_underlying_count=("underlying_code", "nunique"))
+            return out, paths, ["cross_sectional_mean_across_underlyings"] if len(out) else ["no_rows"]
 
         if canonical in _FINANCIAL_COLUMN_ALIASES:
             frame = _apply_column_aliases(frame, _FINANCIAL_COLUMN_ALIASES[canonical])

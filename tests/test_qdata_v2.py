@@ -15,6 +15,18 @@ def lake(tmp_path, monkeypatch):
     dates = pd.date_range("2026-12-24", periods=2)
     keys = {"symbol": ["000001.SZ"] * 2, "date": dates}
     frames = {
+        "index_daily": pd.DataFrame({
+            "index_code": ["000852.SH", "000852.SH", "000905.SH"],
+            "date": [*dates, dates[1]], "close": [100.0, 105.0, 800.0],
+        }),
+        "index_weight": pd.DataFrame({
+            **keys, "index_code": "000300.SH", "weight": 100.0,
+        }),
+        "option_stats": pd.DataFrame({
+            "date": [dates[0]] * 3, "underlying_code": ["A","B","C"],
+            "call_volume": [20.0,10.0,0.0], "put_volume": [40.0,10.0,2.0],
+            "pcr_volume": [2.0,1.0,None],
+        }),
         "stock_daily": pd.DataFrame(
             {
                 **keys,
@@ -138,3 +150,40 @@ def test_legacy_valuation_does_not_impute_free_float(tmp_path, monkeypatch):
     result = reader.read("daily_basic", request)
     assert result.turnover_rate_f_pct.tolist() == [2.5]
     assert result.circ_mv_cny.tolist() == [87000.0]
+
+
+def test_qdata_benchmark_prior_weights_and_pcr(lake):
+    from short_alpha_admission_extensions.data_sources.qdata_provider import DataRequest, QDataProvider
+
+    root, sid = lake
+    reader = QDataProvider(root, qdata_root=root, fallback_to_local_tushare=False)
+    day = DataRequest(start="2026-12-25", end="2026-12-25")
+    prices = reader.read("benchmark_csi1000", day)
+    assert prices.daily_return.tolist() == pytest.approx([0.05])
+    assert prices.close.tolist() == [105.0]
+    pool = reader.universe_history("csi300", "2026-12-25", "2026-12-25")
+    assert pool.snapshot_date.dt.day.tolist() == [24, 25]
+    pcr = reader.read("option_pcr", DataRequest(end="2026-12-24"))
+    assert pcr.pcr_volume.tolist() == [1.5]
+    assert pcr.pcr_underlying_count.tolist() == [2]
+    assert reader.snapshot()["qdata_snapshot_id"] == sid
+
+
+@pytest.mark.parametrize("bad", ["ratio", "duplicate", "negative"])
+def test_invalid_option_stats_never_used(tmp_path, bad):
+    from short_alpha_admission_extensions.data_sources.qdata_provider import (
+        DataContractError, DataRequest, QDataProvider,
+    )
+    path = tmp_path / "market_data" / "daily" / "option_stats"
+    path.mkdir(parents=True)
+    frame = pd.DataFrame({
+        "date": ["2026-12-24"], "underlying_code": ["A"],
+        "call_volume": [10.0], "put_volume": [-10 if bad == "negative" else 10],
+        "pcr_volume": [2.0 if bad == "ratio" else 1.0],
+    })
+    if bad == "duplicate":
+        frame = pd.concat([frame, frame], ignore_index=True)
+    frame.to_parquet(path / "2026.parquet")
+    reader = QDataProvider(tmp_path, qdata_root=tmp_path)
+    with pytest.raises(DataContractError, match="option_pcr"):
+        reader.read("option_pcr", DataRequest(end="2026-12-24"))
