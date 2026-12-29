@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from short_alpha_admission.config.card_loader import StrategyCard, resolve_observation_card
@@ -335,11 +336,39 @@ def test_cross_repo_se_sb_saa_end_to_end_contract(tmp_path: Path) -> None:
 
     # 2. Valid SE-canonical passport passes SE, SB export, and SAA verification
     good_pp = _valid_passport_dict(strategy_id="e2e_demo", preset="std", logic_sha256=logic_sha, now=now)
+    weights = pd.DataFrame({"date": [20260105], "symbol": ["sh.600000"], "weight": [0.1]})
+    weights.to_parquet(tmp_path / "weights.parquet", index=False)
+    good_pp["preset_results"]["std"].update(
+        weights_path="weights.parquet", weights_sha256=sb_contract.compute_weights_sha256(weights)
+    )
+    good_pp["passport_sha256"] = _compute_canonical_passport_sha(good_pp)
     good_pp_path = tmp_path / "good_passport.json"
     good_pp_path.write_text(json.dumps(good_pp), encoding="utf-8")
 
-    assert se_schema.verify_strategy_passport(good_pp_path, verify_weights=False, now=now).valid
+    assert se_schema.verify_strategy_passport(good_pp_path, verify_weights=True, now=now).valid
     assert verify_admission_passport(good_pp_path, expected_preset="std", now=now).valid
+
+    # A valid outer digest cannot compensate for inconsistent preset evidence.
+    for key, value in (
+        ("weights_path", None), ("weights_sha256", "0" * 64),
+        ("reasons", ["failed"]), ("nw_tstat", None), ("dsr", False),
+        ("weights_path", "../weights.parquet"), ("returns_path", "absent.parquet"),
+    ):
+        invalid = json.loads(good_pp_path.read_text())
+        entry = invalid["preset_results"]["std"]
+        if key == "weights_path" and value is None:
+            del entry[key]
+        else:
+            entry[key] = value
+        invalid["passport_sha256"] = _compute_canonical_passport_sha(invalid)
+        bad_pp_path.write_text(json.dumps(invalid))
+        assert not se_schema.verify_strategy_passport(bad_pp_path, verify_weights=True, now=now).valid, key
+        assert not verify_admission_passport(bad_pp_path, expected_preset="std", now=now).valid, key
+        with pytest.raises(ValueError):
+            sb_exporter.export_saa_package(
+                strategy_path=strat_py, card_path=card_yaml, passport_path=bad_pp_path,
+                output_dir=tmp_path / "out_invalid", preset="std", now_utc=now,
+            )
 
     out_dir = tmp_path / "out_good"
     res = sb_exporter.export_saa_package(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -98,6 +99,10 @@ def test_reference_bundle_export_and_passport_verification(tmp_path: Path) -> No
 
     now = datetime.now(timezone.utc)
     pp_path = tmp_path / "good_passport.json"
+    pd.DataFrame({"date": [20260105], "symbol": ["sh.600000"], "weight": [0.1]}).to_parquet(
+        tmp_path / "weights.parquet", index=False
+    )
+    weights_sha = hashlib.sha256(b"2026-01-05|600000.SH|0.10000000\n").hexdigest()
     good_payload = {
         "schema_version": "strategy_passport/1.0",
         "mode": "entrypoint",
@@ -108,7 +113,7 @@ def test_reference_bundle_export_and_passport_verification(tmp_path: Path) -> No
         "logic_sha256": "a" * 64,
         "approved_presets": ["compact_10"],
         "rejected_presets": {},
-        "preset_results": {"compact_10": {"preset": "compact_10", "passed": True, "weights_sha256": "w" * 64}},
+        "preset_results": {"compact_10": {"preset": "compact_10", "passed": True, "weights_sha256": weights_sha, "weights_path": "weights.parquet"}},
         "reasons": [],
         "issued_at": (now - timedelta(hours=1)).isoformat(),
         "expires_at": (now + timedelta(days=30)).isoformat(),
@@ -117,6 +122,22 @@ def test_reference_bundle_export_and_passport_verification(tmp_path: Path) -> No
     pp_path.write_text(json.dumps(good_payload), encoding="utf-8")
     assert verify_admission_passport(pp_path, expected_preset="compact_10", now=now).valid
     assert not verify_admission_passport(pp_path, expected_preset="unapproved", now=now).valid
+
+    # Check the evidence even in core-only CI, where the external SE/SB test is skipped.
+    for field, value in (
+        ("weights_path", None), ("weights_sha256", "0" * 64),
+        ("reasons", ["failed"]), ("nw_tstat", None), ("pbo_cscv", True),
+    ):
+        invalid = json.loads(pp_path.read_text())
+        invalid["preset_results"]["compact_10"][field] = value
+        invalid["passport_sha256"] = compute_passport_sha256(invalid)
+        bad_path = tmp_path / "bad_evidence.json"
+        bad_path.write_text(json.dumps(invalid))
+        rejected = verify_admission_passport(bad_path, now=now)
+        assert not rejected.valid
+        assert any(field in error for error in rejected.errors)
+    (tmp_path / "weights.parquet").write_bytes(b"not parquet")
+    assert not verify_admission_passport(pp_path, now=now).valid
 
     expired_path = tmp_path / "expired_passport.json"
     expired_path.write_text(

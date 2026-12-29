@@ -689,5 +689,27 @@ def test_independent_hand_calculated_three_day_conservation_benchmark() -> None:
         cash=sum2["cash_cny"],
     )
     assert h3.empty
+    assert pd.api.types.is_numeric_dtype(h3["mark_price"])
     assert math.isclose(sum3["cash_cny"], 100_963.5055, abs_tol=1e-6)
     assert math.isclose(sum3["net_return"], 0.0, abs_tol=1e-12)
+
+
+def test_exact_cash_lot_including_minimum_commission():
+    cal = _calendar(["2026-06-01", "2026-06-02"])
+    code = "sh.600000"
+    prices = pd.DataFrame([
+        dict(trade_date=dt, stock_code=code, open=9.8, high=9.9, low=9.7,
+             close=9.8, vwap=9.8, volume=1e6, amount=9.8e6,
+             up_limit=10.78, down_limit=8.82, adj_factor=1.0)
+        for dt in cal.trade_date
+    ])
+    cfg = ExecutionConfig(entry_model="next_open", min_amount_cny=0, min_commission_cny=5)
+    for cash, expected in [(984.99, 0), (985.0, 100), (985.01, 100)]:
+        h, _, _, account = settle_account(
+            pd.DataFrame([_make_order(stock_code=code, action="BUY", order_shares=100, add_shares=100)]),
+            pd.DataFrame([_make_buyer(stock_code=code, strategy_id="s", weight=1.0)]),
+            pd.DataFrame(columns=POSITION_COLUMNS), prices, cal, cfg,
+            date="2026-06-02", cash=cash,
+        )
+        assert h.shares.sum() == expected
+        assert account["cash_cny"] >= 0
