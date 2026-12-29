@@ -33,7 +33,7 @@ def table(path):
     return df
 
 
-def run(args):
+def run(args, *, original_only=False):
     out = defaultdict(list)
     receipts = []
     for receipt in args.receipts:
@@ -95,9 +95,11 @@ def run(args):
         ids = set().union(
             *(set(s.orders.strategy_id) for s in sessions if not s.orders.empty)
         )
-        out["pending_repair"].extend(pending_repair(sessions, bars))
+        if not original_only:
+            out["pending_repair"].extend(pending_repair(sessions, bars))
         cases = [Case("original")]
-        for clock in ("intent", "created", "verified", "skip"):
+        clocks = () if original_only else ("intent", "created", "verified", "skip")
+        for clock in clocks:
             if clock in {"verified", "skip"} and not arrivals(
                 sessions, Case("verified")
             ):

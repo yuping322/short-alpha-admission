@@ -1,0 +1,114 @@
+name: SAA A+B review
+
+on:
+  schedule:
+    # 11:17 Shanghai, after the prior evening's settlement and the morning health check.
+    - cron: '17 3 * * 2-5'
+    - cron: '17 3 * * 6'
+  workflow_dispatch:
+    inputs:
+      weekly:
+        description: Include the weekly paired replay
+        type: boolean
+        default: true
+      publish:
+        description: Write verified aggregate reports to docs/ab on main
+        type: boolean
+        default: true
+
+permissions: {}
+concurrency:
+  group: ab-review-main
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    if: github.repository == 'yuping322/short-alpha-admission' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    outputs:
+      ready: ${{ steps.reports.outputs.artifact-id }}
+      attempt: ${{ steps.cycle.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install review dependencies
+        run: python -m pip install -r requirements-ab.txt
+      - name: Collect and audit immutable inputs
+        id: cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WEEKLY: ${{ github.event.schedule == '17 3 * * 6' || inputs.weekly == true }}
+          PYTHONPATH: src:extensions/src:.
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          args=()
+          if [[ "$WEEKLY" == true ]]; then args+=(--weekly); fi
+          python -m scripts.run_ab_cycle --work "$RUNNER_TEMP/ab" "${args[@]}"
+      - name: Retain verified public archive receipts only
+        if: always() && steps.cycle.outputs.attempt != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: ab-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ab/input/proof/inventory.csv
+            ${{ runner.temp }}/ab/input/proof/receipts.jsonl
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Show aggregate summaries
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/ab/outcome.json" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+            for f in "$RUNNER_TEMP"/ab/docs/*/latest.md; do
+              cat "$f" >> "$GITHUB_STEP_SUMMARY"
+            done
+          else
+            echo '未生成可发布的报告。检查采集和账务核对步骤，历史报告保持不变。' >> "$GITHUB_STEP_SUMMARY"
+          fi
+        id: summary
+      - name: Stage public reports
+        id: reports
+        if: always() && steps.summary.outputs.ready == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ab-docs-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/ab/docs/
+          retention-days: 14
+
+  publish:
+    needs: analyze
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      github.repository == 'yuping322/short-alpha-admission' &&
+      needs.analyze.outputs.ready != '' &&
+      (github.event_name == 'schedule' || inputs.publish == true)
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v5
+        with:
+          name: ab-docs-${{ github.run_id }}-${{ needs.analyze.outputs.attempt }}
+          path: ${{ runner.temp }}/candidate
+      - name: Publish only dated reports and their latest copies
+        run: python3 scripts/publish_ab_docs.py --source "$RUNNER_TEMP/candidate" --revision "$GITHUB_SHA"

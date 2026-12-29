@@ -11,6 +11,8 @@
 
 ## 现行文档
 
+- [A 运行日报与 B 组合周报](ab/README.md)（最新报告、历史对照、下轮验证）
+
 - [架构](ARCHITECTURE.md)
 - [当前状态](operations/CURRENT_STATE.md)
 - [命令与参数](operations/COMMAND_REFERENCE.md)
