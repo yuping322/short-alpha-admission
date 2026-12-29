@@ -118,7 +118,7 @@
       "book": "live_attack_v0100",
       "cash": -11.01318,
       "delta": -0.09309,
-      "path": "cb02474fa3434ec4719b9546b750e4da5a705b9c8ab4f6f564b079b6cd551d12",
+      "path": "2fd712e16f3cd0b2f9e214f8fe633ba729d17fbb303169590ec6d600360301fb",
       "rejects": 0,
       "strategy": "csi500_ind_pv_val_20d_v1"
     },
@@ -126,7 +126,7 @@
       "book": "live_attack_v0100",
       "cash": -24.72065,
       "delta": -0.09422,
-      "path": "0dc9067116d3cc07f70e246967fddf0b8148ce6922185cdbf64531858b47a2a1",
+      "path": "ca4e359f6bfd3f4242365ff5c50eebd1f0661632d9ab6529d6e328f9cb55fe58",
       "rejects": 0,
       "strategy": "small_val_lowvol_rev_20d_v1"
     },
@@ -134,7 +134,7 @@
       "book": "live_attack_v0100",
       "cash": -9.18607,
       "delta": -0.21354,
-      "path": "6f738f8acef88d0367fca017598e39d84e4f677cd0033106af2adb750ea8f247",
+      "path": "12a505a8e066acfd6824e3f9f5096c57135f27160aa877ab5cf6dd647b3816ec",
       "rejects": 16,
       "strategy": "structure_repair_buf_v1"
     },
@@ -142,7 +142,7 @@
       "book": "live_pure_equity_v0140",
       "cash": -12.27921,
       "delta": -0.16964,
-      "path": "bb58abe9ccafc592445d668f0cb5a89c4209d627c7f0a6dca2b75b848d4ad921",
+      "path": "ec8598bf58cb6fec361dcc3c58fef5ffd69bd2809038442ba977a2466e1614c8",
       "rejects": 0,
       "strategy": "csi500_ind_pv_val_20d_v1"
     },
@@ -150,7 +150,7 @@
       "book": "live_pure_equity_v0140",
       "cash": -13.25082,
       "delta": -0.34269,
-      "path": "34464af4b63563c37beb95952782f945fdcf44fa0f45f2c3e15da4a1aa78b1a2",
+      "path": "cce0e2268e5fdc69badb51096a77463e8f2297d07d034110110be072e343a983",
       "rejects": 8,
       "strategy": "structure_repair_buf_v1"
     },
@@ -158,7 +158,7 @@
       "book": "live_ortho_hybrid_v0141",
       "cash": -2.67202,
       "delta": -0.13735,
-      "path": "275259cbc8d73a081256166525279e303290f73d0770bacf7f7bebfc7e143533",
+      "path": "8238e727d4211770a00d97fe0ae7619c5b06b4731c32c975b883526afa9bfc65",
       "rejects": 1,
       "strategy": "csi500_ind_pv_val_20d_v1"
     },
@@ -166,14 +166,14 @@
       "book": "live_ortho_hybrid_v0141",
       "cash": -10.3408,
       "delta": -0.26812,
-      "path": "1df9c2fb805fc7f5087cc809c66425446ee45f5bb1e55745decc03ca1f3d6c4c",
+      "path": "199f69deb94f4a72ef586525b222795d9c724724090db434852ae5af3a65c05a",
       "rejects": 13,
       "strategy": "structure_repair_buf_v1"
     }
   ],
   "last_gap": "2026-12-21",
   "ledger_hash": "6233fed3c5be4b3704ca94b52b7b2a919bf43535a5f7e5aeb7e649196539613b",
-  "limits": "estimated",
+  "limits": "supplied",
   "method": "ab-1",
   "metrics": {
     "blocked": 1,
@@ -192,9 +192,9 @@
     39.93438
   ],
   "previous": null,
-  "results": "5b32e31c7e29cae36f1d6763d9a5ffb1dd302d624def0c97980ef17ac03ad614",
-  "revision": "3272e47867c1026a99fa3d7730ee6cb74ad51161",
-  "run": "",
+  "results": "538d15d735b6e8443564ac7bddf1d8e1e570e83db3712f4079afca605f7247f4",
+  "revision": "0a7372f9b02aaf1f47e654e3e39f97ce731b55f7",
+  "run": "52485800676",
   "screens": [
     {
       "book": "live_attack_v0100",
