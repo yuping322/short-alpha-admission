@@ -385,36 +385,134 @@ def replay(sessions, bars, calendar, case):
         positions.extend({**row, **tag} for row in held.to_dict("records"))
         if not np.isfinite(equity) or equity <= 0:
             raise ValueError("invalid replay equity")
-    # Only after all decisions: mark rejected opportunities over a fixed five-day window.
-    for leg in skipped:
-        start = leg["trade_date"]
-        dates = calendar[calendar >= start][:5]
-        if len(dates) < 5 or dates[-1] > sessions[-1].day:
-            continue
-        series = (
-            bars[bars.stock_code == leg["stock_code"]]
-            .set_index("trade_date")
-            .reindex(dates)
-        )
-        if (series.volume.isna() | series.volume.le(0)).any() or not series.vwap.iloc[
-            0
-        ] > 0:
-            continue
-        if "adj_factor" in series and series.adj_factor.gt(0).all():
-            gross = (
-                series.close.iloc[-1]
-                * series.adj_factor.iloc[-1]
-                / series.adj_factor.iloc[0]
-            )
-        elif "pct_change" in series and series.pct_change.iloc[1:].notna().all():
-            gross = series.close.iloc[0] * (1 + series.pct_change.iloc[1:] / 100).prod()
-        else:
-            continue
-        leg["five_session_mark_return"] = gross / series.vwap.iloc[0] - 1
+    # Only score outcomes after all decisions, using this book's history cutoff.
+    events = repair_events(
+        intents, transactions, skipped, bars, calendar, sessions[-1].day
+    )
     return dict(
         paths=daily,
+        repair_events=events,
         trades=transactions,
         blocked=skipped,
         positions=positions,
         intents=intents,
     )
+
+
+def pending_repair(sessions, bars):
+    """Screen last recorded intents against the recorded book, never future fills."""
+    last = sessions[-1]
+    if last.orders.empty or REPAIR not in set(last.orders.strategy_id):
+        return []
+    orders = last.orders.loc[last.orders.strategy_id.eq(REPAIR)].copy()
+    orders["source_signal_day"] = last.day
+    history = bars.loc[
+        (bars.trade_date <= last.day)
+        & (bars.trade_date >= last.day - pd.Timedelta(days=45))
+        & bars.stock_code.isin(orders.stock_code)
+    ]
+    locks = {}
+    for session in sessions[-2:]:
+        quotes = history.loc[history.trade_date == session.day]
+        if len(quotes) != orders.stock_code.nunique():
+            raise ValueError("missing pending repair marks")
+        update_locks(locks, quotes, session.fills)
+    model, _ = contract(last.meta)
+    flags = {}
+    for rule in ("locked", "loss", "liquidity"):
+        _, blocked = restrict(
+            orders, last.holdings, history, last.day, model, rule, locks, {}
+        )
+        flags[rule] = {r["stock_code"] for r in blocked}
+    return [
+        dict(
+            **last.identity(),
+            stock_code=code,
+            planned=last.planned,
+            **{rule: code in codes for rule, codes in flags.items()},
+        )
+        for code in sorted(orders.stock_code.unique())
+    ]
+
+
+def _forward_mark(series, dates):
+    if len(dates) < 5:
+        return None
+    frame = series.reindex(dates[:5])
+    if not frame.volume.gt(0).all() or not frame.vwap.iloc[0] > 0:
+        return None
+    if "adj_factor" in frame and frame.adj_factor.gt(0).all():
+        gross = (
+            frame.close.iloc[-1] * frame.adj_factor.iloc[-1] / frame.adj_factor.iloc[0]
+        )
+    elif "pct_change" in frame and frame["pct_change"].iloc[1:].notna().all():
+        gross = frame.close.iloc[0] * (1 + frame["pct_change"].iloc[1:] / 100).prod()
+    else:
+        return None
+    return gross / frame.vwap.iloc[0] - 1
+
+
+def repair_events(intents, trades, skipped, bars, calendar, cutoff):
+    """Combine repeat rejections and blocks within five sessions of the first."""
+    dates = calendar[calendar <= cutoff]
+    repair = {
+        (x["trade_date"], x["stock_code"])
+        for x in intents
+        if x["strategy_id"] == REPAIR
+    }
+    queue = []
+    for row in trades:
+        if (
+            row["action"] == "BUY"
+            and row["execution_status"] == "REJECTED"
+            and (row["trade_date"], row["stock_code"]) in repair
+        ):
+            queue.append((row, "rejected"))
+    for row in skipped:
+        queue.append((row, "blocked"))
+    cache = {}
+    recent = {}
+    events = []
+    for row, kind in sorted(queue, key=lambda pair: pair[0]["trade_date"]):
+        code = row["stock_code"]
+        if code not in cache:
+            cache[code] = (
+                bars.loc[(bars.stock_code == code) & (bars.trade_date <= cutoff)]
+                .set_index("trade_date")
+                .sort_index()
+            )
+        series = cache[code]
+        start = row["trade_date"]
+        mark = _forward_mark(series, dates[dates >= start])
+        if kind == "blocked":
+            row["five_session_mark_return"] = mark
+            if row["strategy_id"] != REPAIR:
+                continue
+        pos = dates.get_loc(start)
+        if code not in recent or pos >= recent[code][0] + 5:
+            after = series[series.index > start]
+            # First later day with volume and a close strictly between limits.
+            normal = after[
+                after.volume.gt(0)
+                & (after.close > after.down_limit + 0.005)
+                & (after.close < after.up_limit - 0.005)
+            ]
+            recovered = normal.index.min()
+            event = dict(
+                book=row["book"],
+                case=row["case"],
+                stock_code=code,
+                trade_date=start,
+                rejected=0,
+                blocked=0,
+                first_reason=row.get("reject_reason") or kind,
+                five_session_mark_return=mark,
+                first_normal_day=recovered,
+                normal_five_session_mark_return=_forward_mark(
+                    series, dates[dates >= recovered]
+                ),
+            )
+            recent[code] = (pos, event)
+            events.append(event)
+        recent[code][1][kind] += 1
+    return events

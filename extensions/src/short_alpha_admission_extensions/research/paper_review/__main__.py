@@ -16,8 +16,15 @@ from short_alpha_admission.infrastructure.files import (
 
 from ...strategies.review_calendar import ReviewCalendar
 from .evidence import TZ, read_book, TREND, REPAIR
-from .reports import inspect_book, summarize_events, metrics, batches
-from .replay import Case, replay, CHANGES, arrivals
+from .reports import (
+    inspect_book,
+    summarize_events,
+    metrics,
+    batches,
+    reproduction,
+    repair_stats,
+)
+from .replay import Case, replay, CHANGES, arrivals, pending_repair
 
 
 def table(path):
@@ -55,6 +62,7 @@ def run(args):
         if not bars.columns.is_unique:
             raise ValueError("ambiguous price columns")
     seen = set()
+    symbols = set()
     for path in args.book:
         if path.is_dir() and args.output.resolve().is_relative_to(path.resolve()):
             raise ValueError("output inside paper book")
@@ -63,6 +71,11 @@ def run(args):
         if book in seen:
             raise ValueError("duplicate book")
         seen.add(book)
+        if sessions[0].netted:
+            for session in sessions:
+                for frame in (session.orders, session.net, session.holdings):
+                    if not frame.empty:
+                        symbols.update(frame.stock_code)
         if args.witness:
             now = pd.Timestamp.now(tz=TZ)
             for s in sessions:
@@ -82,6 +95,7 @@ def run(args):
         ids = set().union(
             *(set(s.orders.strategy_id) for s in sessions if not s.orders.empty)
         )
+        out["pending_repair"].extend(pending_repair(sessions, bars))
         cases = [Case("original")]
         for clock in ("intent", "created", "verified", "skip"):
             if clock in {"verified", "skip"} and not arrivals(
@@ -104,9 +118,18 @@ def run(args):
                         cases.append(Case(clock, change))
         for case in cases:
             result = replay(sessions, bars, calendar, case)
+            if case.clock == "original":
+                checks = reproduction(sessions, result)
+                out["reproduction"].extend(checks)
+                if args.require_match and not all(day["passed"] for day in checks):
+                    raise ValueError(
+                        f"{book} frozen orders do not reproduce recorded account"
+                    )
             for name, records in result.items():
                 out[name].extend(records)
+    out["symbols"] = [dict(stock_code=code) for code in sorted(symbols)]
     out["batches"] = batches(out["events"])
+    out["repair_stats"] = repair_stats(out["repair_events"])
     out["comparison"] = metrics(out["paths"], benchmark)
     records = pd.DataFrame(out["execution"])
     buys = (
@@ -127,6 +150,8 @@ def run(args):
             if not buys.empty
         },
         replay_requested=bars is not None,
+        matched_days=sum(int(row["passed"]) for row in out["reproduction"]),
+        checked_days=len(out["reproduction"]),
         completed_verified_trend_batches=sum(
             int(b["verified_nonoverlap"])
             for b in out["batches"]
@@ -163,8 +188,11 @@ def main(argv=None):
     p.add_argument("--calendar", type=Path)
     p.add_argument("--anchor")
     p.add_argument("--prices", type=Path)
+    p.add_argument("--require-match", action="store_true")
     p.add_argument("--benchmark", type=Path)
     args = p.parse_args(argv)
+    if args.require_match and not args.prices:
+        p.error("--require-match requires --prices")
     if bool(args.anchor) != bool(args.calendar) or (args.prices and not args.calendar):
         p.error("supply --anchor with --calendar, both required for price replay")
     print(json.dumps(run(args), indent=2, allow_nan=False))

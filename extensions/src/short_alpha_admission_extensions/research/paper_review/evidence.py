@@ -59,6 +59,7 @@ class Session:
     attribution: pd.DataFrame
     visible: pd.Timestamp | None = None
     source: str = ""
+    scope: str = ""
 
     @property
     def day(self):
@@ -117,6 +118,7 @@ class Session:
             decision_at=self.latest("decision_at"),
             visible_at=self.visible,
             source=self.source,
+            scope=self.scope,
             ready_at=self.ready,
             planned_entry=self.planned,
             created_phase=phase(self.created, self.planned),
@@ -186,6 +188,7 @@ def read_book(path: Path, receipts=()):
                 raise ValueError(f"invalid receipt {day}")
             if s.visible is None or seen < s.visible:
                 s.visible, s.source = seen, row["source"]
+                s.scope = row.get("scope", "observation")
         sessions.append(s)
     if len({(s.book, s.netted) for s in sessions}) != 1:
         raise ValueError(f"empty or mixed paper book {path}")

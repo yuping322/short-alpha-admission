@@ -312,6 +312,10 @@ def test_deduplicate_completed_market_events():
     )
     assert result[0]["books"] == 2 and result[0]["symbols"] == 1
     assert [x["verified_nonoverlap"] for x in result] == [True, False, True]
+    early = dict(sample(0, "one"), exit_date=days[2], horizon_end=days[20])
+    assert not batches([early, dict(sample(4, "two"), horizon_end=days[24])])[1][
+        "verified_nonoverlap"
+    ]
 
 
 def test_cli_parallel_books_read_only_and_reproducible(tmp_path):
@@ -378,7 +382,238 @@ def test_cli_parallel_books_read_only_and_reproducible(tmp_path):
     ],
 )
 def test_diagnostic_does_not_invent_zero_causes(code, expected):
-    from short_alpha_admission_extensions.research.paper_review.reports import zero_reason
+    from short_alpha_admission_extensions.research.paper_review.reports import (
+        zero_reason,
+    )
 
     status = {"zero_signal_reason_code": code}
     assert zero_reason(status, {"due": True}) == expected
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_archive_checks_bytes_clock_and_incremental_import(
+    tmp_path, monkeypatch, partial
+):
+    import io
+    import zipfile
+    from short_alpha_admission_extensions.research.paper_review import github
+
+    ss, _, _ = fixture()
+    if partial:
+        ss[0].meta["run_id"] = "live_low_turnover_50w_v0139"
+    book = tmp_path / "book"
+    write_book(book, ss[:1])
+
+    def archive(corrupt=False):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for path in book.rglob("*"):
+                if not path.is_file() or (
+                    partial and path.name == "planned_orders.parquet"
+                ):
+                    continue
+                data = (
+                    b"invalid"
+                    if corrupt and path.name == "netted_orders.parquet"
+                    else path.read_bytes()
+                )
+                z.writestr(str(path.relative_to(book)), data)
+        return buf.getvalue()
+
+    with pytest.raises(ValueError, match="plan content mismatch"):
+        github.snapshot(archive(True))
+    blob = archive()
+    a = dict(
+        id=7,
+        workflow_run=dict(id=9),
+        name="daily-paper-test",
+        expired=False,
+        digest="sha256:" + hashlib.sha256(blob).hexdigest(),
+        created_at="2026-12-20T11:00:00Z",
+        updated_at="2026-12-20T11:10:00Z",
+    )
+
+    def api(key):
+        if key.startswith("artifacts?"):
+            return json.dumps({"artifacts": [a]})
+        if key == "artifacts/7/zip":
+            return blob
+        assert key == "runs/9"
+        return json.dumps(
+            dict(status="completed", id=9, updated_at="2026-12-21T01:30:00Z")
+        )
+
+    rows = github.verify(a, api)
+    with pytest.raises(ValueError, match="archive digest"):
+        github.verify(dict(a, digest="sha256:changed"), api)
+    recovered = read_book(book, rows)[0].evidence()
+    assert recovered["verified_phase"] == "intraday"
+    assert recovered["scope"] == ("net_with_allocation_digest" if partial else "full")
+    monkeypatch.setattr(github, "api", api)
+    monkeypatch.setattr(github, "collect", lambda _: (rows, "verified"))
+    github.main(["--output", str(tmp_path / "first"), "--since", "2026-12-01"])
+    monkeypatch.setattr(github, "collect", lambda _: pytest.fail("already collected"))
+    prev = tmp_path / "first" / "inventory.csv"
+    github.main(
+        [
+            "--output",
+            str(tmp_path / "second"),
+            "--since",
+            "2026-12-01",
+            "--previous",
+            str(prev),
+        ]
+    )
+    assert github.previous(tmp_path / "second" / "inventory.csv")[1] == rows
+    prev.with_name("receipts.jsonl").write_text("")
+    with pytest.raises(ValueError, match="count"):
+        github.previous(prev)
+
+
+def test_daily_vendor_units_and_limits():
+    from short_alpha_admission_extensions.research.paper_review.market import prepare
+
+    frame = pd.DataFrame(
+        dict(
+            date=["2026-12-01"] * 2,
+            code=["sh.600001", "sz.300123"],
+            open=10,
+            high=10.4,
+            low=10,
+            close=10.2,
+            preclose=10.05,
+            amount=1020,
+            volume=100,
+            tradestatus=1,
+            isST=0,
+            pctChg=1.49,
+        )
+    )
+    result = prepare(frame)
+    assert result.vwap.eq(10.2).all()
+    assert list(result.up_limit) == [11.06, 12.06]
+    assert list(result.down_limit) == [9.05, 8.04]
+    with pytest.raises(ValueError, match="turnover units"):
+        prepare(frame.assign(amount=10))
+    with pytest.raises(ValueError, match="bounds"):
+        prepare(frame.assign(high=12))
+    with pytest.raises(ValueError, match="limit table"):
+        prepare(frame.assign(date="2027-01-04"))
+    with pytest.raises(ValueError, match="keys"):
+        prepare(pd.concat([frame, frame]))
+
+
+def test_return_column_and_reproduction_gate(tmp_path):
+    ss, bars, days = fixture()
+    bars = bars.drop(columns="adj_factor").assign(pct_change=1.0)
+    results = replay(ss, bars, days, Case("verified", "no_trend"))
+    assert results["blocked"][0]["five_session_mark_return"] == pytest.approx(
+        1.01**4 - 1
+    )
+    ss[1].nav["fees_cny"] = 1
+    ss[1].fills = pd.DataFrame(
+        [
+            dict(
+                stock_code=CODE,
+                action="BUY",
+                filled_shares=0,
+                signal_date=days[0],
+                strategy_allocations="[]",
+                internal_shares=0,
+                filled_notional=0,
+                fee_cny=1,
+                execution_status="REJECTED",
+                reject_reason="test",
+            )
+        ]
+    )
+    write_book(tmp_path / "book", ss)
+    bars.to_csv(tmp_path / "bars.csv", index=False)
+    pd.DataFrame(dict(trade_date=days)).to_csv(tmp_path / "calendar.csv", index=False)
+    with pytest.raises(ValueError, match="do not reproduce"):
+        main(
+            [
+                "--book",
+                str(tmp_path / "book"),
+                "--output",
+                str(tmp_path / "review"),
+                "--prices",
+                str(tmp_path / "bars.csv"),
+                "--calendar",
+                str(tmp_path / "calendar.csv"),
+                "--anchor",
+                str(days[0].date()),
+                "--require-match",
+            ]
+        )
+    assert not (tmp_path / "review").exists()
+
+
+def test_pending_repair_and_independent_events():
+    from short_alpha_admission_extensions.research.paper_review.replay import (
+        pending_repair,
+        repair_events,
+    )
+    from short_alpha_admission_extensions.research.paper_review.reports import (
+        repair_stats,
+    )
+
+    ss, bars, days = fixture()
+    ss[3].holdings = pd.DataFrame(
+        [
+            dict(
+                stock_code=CODE,
+                exit_due=False,
+                shares=100,
+                entry_price=10,
+                mark_price=8.1,
+            )
+        ]
+    )
+    risk = pending_repair(ss[:4], bars)[0]
+    assert risk["locked"] and risk["loss"] and not risk["liquidity"]
+    legs = [
+        dict(
+            strategy_id=REPAIR,
+            book="book",
+            case="locked",
+            trade_date=day,
+            stock_code=CODE,
+        )
+        for day in days[[0, 1, 5]]
+    ]
+    events = repair_events([], [], legs, bars, days, days[-1])
+    assert len(events) == 2 and events[0]["blocked"] == 2
+    assert events[0]["first_normal_day"] == days[1]
+    stats = repair_stats(events)[0]
+    assert stats["first_observations"] == 1 and stats["first_worst"] == pytest.approx(
+        -0.17
+    )
+    assert stats["normal_observations"] == 1 and stats[
+        "normal_tail_mean"
+    ] == pytest.approx(-0.14)
+
+
+def test_public_quote_request_is_explicit_and_unadjusted(tmp_path):
+    from unittest.mock import Mock
+    from short_alpha_admission_extensions.research.paper_review.fetch import download
+
+    provider = Mock()
+    result = Mock(error_code="0")
+    result.get_data.return_value = pd.DataFrame({"rows": [1]})
+    provider.login.return_value = provider.query_trade_dates.return_value = (
+        provider.query_history_k_data_plus.return_value
+    ) = result
+    download(
+        provider,
+        [CODE, CODE],
+        "2026-10-01",
+        "2026-12-28",
+        "2026-12-31",
+        tmp_path / "quotes",
+        "sh.000906",
+    )
+    assert provider.query_history_k_data_plus.call_count == 2
+    assert provider.query_history_k_data_plus.call_args.kwargs["adjustflag"] == "3"
+    provider.logout.assert_called_once()
+    assert (tmp_path / "quotes" / (CODE + ".csv")).exists()

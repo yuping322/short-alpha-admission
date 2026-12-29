@@ -246,6 +246,17 @@ def test_review_calendar_tranches_and_restore_from_anchor():
         prefix[columns].reset_index(drop=True),
     )
 
+    # Identical underlying data at two window lengths must preserve the
+    # selection buffer, basket weights and execution dates after warm-up.
+    long = ReviewProvider(n_days=291)
+    cal = ReviewCalendar(long.dates, long.dates[250])
+    full, _, _ = build_candidate(PROJECT_ROOT, STRATEGY_ID, long, cal, long.dates[-1])
+    for frame in (long._stock_daily, long._daily_basic):
+        frame.drop(frame.index[frame.trade_date < str(long.dates[5].date())], inplace=True)
+    short, _, _ = build_candidate(PROJECT_ROOT, STRATEGY_ID, long, cal, long.dates[-1])
+    assert not full.empty
+    pd.testing.assert_frame_equal(full[columns], short[columns])
+
 
 def test_isolated_trend_candidate_requires_both_pit_pools():
     import pytest

@@ -58,3 +58,28 @@ python -m short_alpha_admission_extensions.research.paper_review \
 `research.paper_review.candidate.build_candidate(root, sid, provider, calendar, through)` 是供只读数据提供方调用的 Python 接口。calendar 用 `strategies.review_calendar.ReviewCalendar` 构造，传入完整开市日 DatetimeIndex 和 Timestamp 起点。每次从同一起点重建缓冲名单和分批状态。信号、诊断、实际传入的参数分开返回。冻结持仓回放不会自动替换成候选信号。
 
 显式传入 review_calendar 才使用候选日历。趋势采用两份分别按历史日期匹配的成分表，缺表或选股区间内快照超过 40 天会阻断。L3a 按策略卡 3 批、10 日轮换，使用截至调仓日可见的行业。缺少候选或遇停牌不会推迟日历起点。原入口和原固定版本保持原有默认值。候选结果需单独验证后才能讨论发布。
+
+## 四、从历史归档重做验收
+
+下例以 2026 年 12 月末快照为例。准备只读的完整发布包目录 BOOKS。所有输出写入新的临时目录。只在单独调用 github 和 fetch 时联网，常规复核和模拟盘不依赖它们。github 使用已登录的 gh 只读访问本仓库的 Actions。fetch 需要在独立研究环境另装 baostock，会向行情源提交查询代码与日期。已有日线可以直接从 market 开始。
+
+```bash
+PKG=short_alpha_admission_extensions.research.paper_review
+D=$(mktemp -d)
+python -m "$PKG.github" --since 2026-12-01 --output "$D/proof"
+python -m "$PKG" --book "$BOOKS"/*.tar.gz --receipts "$D/proof/receipts.jsonl" --output "$D/audit"
+python -m "$PKG.fetch" --symbols "$D/audit/symbols.csv" --start 2026-10-20 --end 2026-12-28 \
+  --calendar-through 2026-12-31 --output "$D/quotes"
+python -m "$PKG.market" --quotes "$D/quotes" --output "$D/prices"
+python -m "$PKG" --book "$BOOKS"/*.tar.gz --receipts "$D/proof/receipts.jsonl" \
+  --prices "$D/prices/bars.parquet" --benchmark "$D/prices/benchmark.csv" \
+  --calendar "$D/prices/calendar.csv" --anchor 2026-12-07 --require-match --output "$D/check"
+```
+
+再次采集时使用 `python -m "$PKG.github" --previous "$D/proof/inventory.csv" --since 2026-12-01 --output "$D/proof-next"`。保留同目录下的 receipts.jsonl。新目录继承核验成功的记录和无清单的归档，失败项重试。下载不全时返回非零，检查 inventory.csv。过期且从未采集的凭证无法靠新快照恢复。增量模式信任上次本地导出，需保证来源可靠。
+
+- 对每日归档核对 GitHub 给出的 ZIP 摘要、清单、账户订单和分策略计划。39 的旧归档只含净额订单及分策略文件摘要，标为 net_with_allocation_digest，读取原账时再校验分策略文件。缺清单的归档不产生凭证。可见时刻上界取工作流完成后的更新时间和归档更新时间中较晚者。它证明文件已存档，不证明有人读取或下单。
+- 行情目录提供每只股票的不复权日线、sh.000906.csv 和 calendar.csv。成交量为股，成交额为元，pctChg 为百分数，需含 preclose、tradestatus、isST。market.json 记录来源摘要。建议用 --limits 提供含 stock_code、trade_date、up_limit、down_limit 的逐日限价表。省略时仅允许 2026 年第四季度指定板块，按前收盘价、主板 10% 和创业板及科创板 20% 估算并逐日核对高低价。特殊交易日须用真实限价，估算不能证明限价精确。示例起点用于对照，不能反推旧版调仓日期。
+- --require-match 遇到净额盘的原股数路径与原账不符时中止。reproduction.csv 比较每日订单方向、股数、内部撮合、状态、拒单原因、各策略分批持仓以及现金、权益、买卖额与费用。钱款绝对误差上限为 0.01 元。第一天仅校验空仓起点。旧 38 单列，仅保留原始记录。
+- pending_repair.csv 只看末日原账与已知行情，列出尚待执行的结构修复意图会触发的各条规则。repair_events.csv 逐盘逐情景按股票从首个拒单或拦截起合并五个交易日内的重复事件。包含结构修复意图的净额拒单可能同时涉及其他策略。repair_stats.csv 分别列出起始日和随后首个有量且收盘位于涨跌停之间的交易日起算的五日价格变动、最差值、最差 5% 均值与可用样本数。计量从当日 VWAP 到第 5 日收盘，空值表示未满窗口或缺数据。无法成交时仍只作为价格压力观察，不能算作可执行收益。
+- 每次用完整冻结快照从头重建。趋势同日跨盘只计一批，需盘前有凭证、能独立归因、观察满 20 个交易日且有实际模拟退出才计入有效样本。提前退出也保留整个观察窗口。三批只触发人工复盘，不自动切换策略或预算。

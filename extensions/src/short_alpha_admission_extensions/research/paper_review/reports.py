@@ -242,6 +242,7 @@ def summarize_events(sessions, benchmark=None):
             observed_sessions=len(sessions) - start - 1,
         )
         if complete:
+            event["horizon_end"] = sessions[start + horizon].day
             event["horizon_net"] = series[min(horizon, len(series)) - 1]
             if benchmark is not None:
                 dates = [s.day for s in sessions[start + 1 : start + 1 + horizon]]
@@ -344,6 +345,9 @@ def batches(events):
             independent = not eligible.empty and (last_exit is None or day >= last_exit)
             if independent:
                 last_exit = eligible.exit_date.max()
+                # A stop can free cash before the measurement window ends.
+                if "horizon_end" in eligible:
+                    last_exit = max(last_exit, eligible.horizon_end.max())
             result.append(
                 dict(
                     strategy_id=sid,
@@ -356,3 +360,89 @@ def batches(events):
                 )
             )
     return result
+
+
+def reproduction(sessions, result):
+    """Daily reference check for frozen share orders, including unfilled legs."""
+    by_day = {row["trade_date"]: row for row in result["paths"]}
+    fills = defaultdict(list)
+    positions = defaultdict(list)
+    for row in result["trades"]:
+        fills[row["trade_date"]].append(row)
+    for row in result["positions"]:
+        positions[row["trade_date"]].append(row)
+
+    def key(row):
+        return (
+            row["stock_code"],
+            row["action"],
+            int(row["filled_shares"]),
+            int(row["internal_shares"]),
+            row["execution_status"],
+            str(row["reject_reason"] or ""),
+        )
+
+    def lots(rows):
+        return sorted(
+            (r["stock_code"], r["strategy_id"], r["tranche_id"], int(r["shares"]))
+            for r in rows
+        )
+
+    checks = []
+    for s in sessions[1:]:
+        original = s.nav.iloc[0]
+        sim = by_day[s.day]
+        rows = s.fills.to_dict("records")
+        match = sorted(map(key, rows)) == sorted(map(key, fills[s.day]))
+        holdings = lots(s.holdings.to_dict("records")) == lots(positions[s.day])
+        gaps = {
+            k: abs(float(original[k]) - float(sim[k]))
+            for k in (
+                "cash_cny",
+                "equity_cny",
+                "buy_notional_cny",
+                "sell_notional_cny",
+                "fees_cny",
+            )
+        }
+        checks.append(
+            dict(
+                book=s.book,
+                trade_date=s.day,
+                orders=len(rows),
+                orders_match=match,
+                holdings_match=holdings,
+                **{f"abs_gap_{k}": v for k, v in gaps.items()},
+                passed=match and holdings and all(g <= 0.01 for g in gaps.values()),
+            )
+        )
+    return checks
+
+
+def repair_stats(events):
+    if not events:
+        return []
+    output = []
+    for (book, case), group in pd.DataFrame(events).groupby(["book", "case"]):
+        row = dict(
+            book=book,
+            case=case,
+            events=len(group),
+            rejected=group.rejected.sum(),
+            blocked=group.blocked.sum(),
+            symbols=group.stock_code.nunique(),
+        )
+        for key, field in [
+            ("first", "five_session_mark_return"),
+            ("normal", "normal_five_session_mark_return"),
+        ]:
+            observed = group[field].dropna().astype(float)
+            row[key + "_observations"] = len(observed)
+            if not observed.empty:
+                row[key + "_worst"] = observed.min()
+                row[key + "_tail_mean"] = observed.nsmallest(
+                    int(np.ceil(0.05 * len(observed)))
+                ).mean()
+                row[key + "_mean"] = observed.mean()
+        output.append(row)
+    return output
