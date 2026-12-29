@@ -68,4 +68,4 @@ def apply_universe_history(panel: pd.DataFrame, history: pd.DataFrame) -> pd.Dat
         how="left",
         validate="many_to_one",
     )
-    return panel[panel["in_pit_universe"].fillna(False)].drop(columns=["in_pit_universe"])
+    return panel[panel["in_pit_universe"].astype("boolean").fillna(False)].drop(columns=["in_pit_universe"])

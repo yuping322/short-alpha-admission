@@ -26,6 +26,7 @@ import yaml
 
 from scripts.check_paper_ledgers import ledger_inventory, runtime_pins
 from short_alpha_admission_extensions.config import _strategy_rows
+from short_alpha_admission_extensions.research.ab_review.gates import check_plan
 from short_alpha_admission_extensions.research.paper_review.evidence import (
     PATTERN,
     read_book,
@@ -234,44 +235,9 @@ def filter_plans(sessions, roster, *, exclude=None, latency_seconds=0):
             output.append(s)
             continue
         model, _ = contract(s.meta)
-        minute = {"next_open": 25, "next_vwap": 30}[model.entry_model]
-        cutoff = s.planned.tz_localize("Asia/Shanghai") + pd.Timedelta(
-            hours=9, minutes=minute
-        )
-        ready = s.ready
-        snapshot = (s.meta.get("data_snapshot") or {}).get("snapshot_sha256")
-        bound = all(
-            re.fullmatch(r"[0-9a-f]{64}", value or "")
-            for value in (
-                snapshot,
-                s.meta.get("config_sha256"),
-                s.meta.get("data_release_id"),
-            )
-        )
-        if not bound or not re.fullmatch(
-            r"[0-9a-f]{40}", s.meta.get("code_revision") or ""
-        ):
-            reason = "incomplete_identity"
-        elif ready is None or s.scope != "full":
-            reason = "unverified"
-        elif ready + pd.Timedelta(seconds=latency_seconds) >= cutoff:
-            reason = "late"
-        else:
-            reason = "timing_only"
         active = {r["strategy_id"]: r for r in positive(s.meta)}
-        if not set(orders.strategy_id) <= set(active):
-            raise ValueError("order outside frozen budget")
-        versions = orders.strategy_id.map({k: r["version"] for k, r in active.items()})
-        if (
-            orders[["strategy_version", "entry_model", "signal_date"]]
-            .isna()
-            .any()
-            .any()
-            or not versions.eq(orders.strategy_version).all()
-            or not orders.entry_model.eq(model.entry_model).all()
-            or not pd.to_datetime(orders.signal_date).eq(s.day).all()
-        ):
-            raise ValueError("order does not match the frozen contract")
+        reason, _, cutoff = check_plan(s, model.entry_model, active, latency_seconds)
+        ready = s.ready
         if exclude == "restricted":
             remove = {sid for sid, r in active.items() if roster_limit(r, roster)}
         else:

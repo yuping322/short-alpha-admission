@@ -227,7 +227,10 @@ def validate_inputs(sessions, bars, calendar):
         raise ValueError("require adjusted returns or adjustment factors")
 
 
-def replay(sessions, bars, calendar, case):
+def replay(sessions, bars, calendar, case, *, project=None):
+    """Optionally project research candidates using only pre-entry state."""
+    if project is not None and case.clock != "intent":
+        raise ValueError("projection is restricted to research scenarios")
     validate_inputs(sessions, bars, calendar)
     queue = arrivals(sessions, case)
     first = sessions[0]
@@ -265,6 +268,17 @@ def replay(sessions, bars, calendar, case):
         history = bars[
             (bars.trade_date <= day) & (bars.trade_date >= day - pd.Timedelta(days=45))
         ]
+        if project is not None:
+            candidates = project(
+                candidates,
+                held.copy(),
+                history.copy(),
+                day,
+                equity,
+                model,
+                risk,
+                budgets,
+            )
         buyers, blocked = restrict(
             candidates, held, history, day, model, case.change, locks, budgets
         )
