@@ -10,6 +10,7 @@ import pandas as pd
 
 from short_alpha_admission.config.runtime import PortfolioRiskConfig
 from short_alpha_admission.execution.simulator import ExecutionConfig, apply_execution
+from short_alpha_admission.execution.sizing import round_single_entry_shares, whole_shares
 from short_alpha_admission.paper.rebalance import plan_netted_delta_orders
 
 POSITION_COLUMNS = [
@@ -414,7 +415,11 @@ def settle_account(
                 min_comm = float(config.min_commission_cny)
                 cash_for_prop = max(0.0, cash) / (buy_price * (1.0 + config.one_way_cost))
                 cash_for_min = max(0.0, cash - min_comm) / buy_price
-                affordable = max(0, int(min(cash_for_prop, cash_for_min)))
+                affordable = whole_shares(min(cash_for_prop, cash_for_min))
+                notional = affordable * buy_price
+                payable = notional + max(min_comm, notional * config.one_way_cost)
+                if payable > math.nextafter(cash, math.inf):
+                    affordable = max(0, affordable - 1)
                 if affordable < filled:
                     capacity_reason = "INSUFFICIENT_CASH"
                     filled = affordable
@@ -424,16 +429,11 @@ def settle_account(
                         sleeve_budgets=sleeve_budgets or {}, buyers=buyers, exits=transferable_exits, internal=internal,
                         execution_price=model_price,
                     )
-                    allowed = int(headroom / buy_price)
+                    allowed = whole_shares(headroom / buy_price)
                     if allowed < filled:
                         capacity_reason = "ACCOUNT_RISK_LIMIT"
                         filled = allowed
-                if code.startswith(("sh.688", "sh.689")):
-                    buy_fill = filled if filled >= 200 else 0
-                elif code.startswith(("bj.43", "bj.83", "bj.87", "bj.88", "bj.92")):
-                    buy_fill = filled if filled >= config.lot_size else 0
-                else:
-                    buy_fill = filled // config.lot_size * config.lot_size
+                buy_fill = round_single_entry_shares(filled, code, lot_size=config.lot_size)
 
         sell_price = model_price * (1.0 - config.fixed_slippage_bps / 10_000)
         buy_price = model_price * (1.0 + config.fixed_slippage_bps / 10_000)
@@ -547,7 +547,7 @@ def settle_account(
                 ),
             })
 
-    holdings["mark_price"] = holdings.pop("close")
+    holdings["mark_price"] = pd.to_numeric(holdings.pop("close"), errors="raise").astype(float)
     kept_holdings = holdings[holdings["shares"].gt(0)]
     new_lots_df = pd.DataFrame(new_lots)
     non_empty_parts = [part for part in (kept_holdings, new_lots_df) if not part.empty]
@@ -579,6 +579,8 @@ def settle_account(
     holdings["weight"] = holdings["filled_notional"].div(h_cap.where(h_cap > 0.0)).fillna(0.0)
     holdings["scenario_id"] = config.scenario_id
 
+    if -1e-6 <= cash < 0:
+        cash = 0.0
     equity = cash + float(holdings["filled_notional"].sum())
     if not math.isfinite(cash) or cash < -1e-6 or holdings["shares"].lt(0).any():
         raise RuntimeError("account settlement would leave negative cash or shares")
