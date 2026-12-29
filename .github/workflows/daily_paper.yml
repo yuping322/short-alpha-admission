@@ -237,8 +237,8 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          git show "$GITHUB_SHA:scripts/replay_paper_gap.py" > "$RUNNER_TEMP/replay_paper_gap.py"
-          python "$RUNNER_TEMP/replay_paper_gap.py" "$DAY"
+          git show "$GITHUB_SHA:scripts/settle_paper_gap.py" > "$RUNNER_TEMP/settle_paper_gap.py"
+          python "$RUNNER_TEMP/settle_paper_gap.py" "$DAY"
 
       - name: Run daily incremental refresh and live_low_turnover_v1 paper simulation
         id: run_paper

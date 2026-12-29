@@ -187,8 +187,8 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          git show "$GITHUB_SHA:scripts/replay_paper_gap.py" > "$RUNNER_TEMP/replay_paper_gap.py"
-          python "$RUNNER_TEMP/replay_paper_gap.py" "$DAY" --skip-etf
+          git show "$GITHUB_SHA:scripts/settle_paper_gap.py" > "$RUNNER_TEMP/settle_paper_gap.py"
+          python "$RUNNER_TEMP/settle_paper_gap.py" "$DAY" --skip-etf
 
       - name: Refresh data and settle the paper rehearsal
         id: paper

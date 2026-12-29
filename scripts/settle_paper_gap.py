@@ -73,11 +73,11 @@ def replay(book: Path, days: list[str], *, skip_etf: bool) -> None:
                "--book", env["BOOK"], "--date", day]
         if skip_etf:
             cmd.append("--skip-etf")
-        subprocess.run(cmd, env=runner_env, check=True)
-        if json.loads((book / "state.json").read_text())["last_trade_date"] != day:
+        subprocess.run(cmd, env=runner_env, check=True, timeout=7200)
+        if json.loads((book / "state.json").read_text(encoding="utf-8"))["last_trade_date"] != day:
             raise RuntimeError(f"Gap day did not settle: {day}")
         # Checkpoint before proceeding, so a later outage does not lose this day.
-        subprocess.run(["bash", ".github/scripts/paper_ledger.sh", "backup", day], check=True)
+        subprocess.run(["bash", ".github/scripts/paper_ledger.sh", "backup", day], check=True, timeout=300)
 
 
 def main() -> None:
@@ -89,7 +89,7 @@ def main() -> None:
     if env["BOOK"] != env["DEFAULT_BOOK"]:
         raise ValueError("Only scheduled rehearsal books can publish catch-up receipts")
     book = Path("var/short_alpha_review/paper") / env["BOOK"]
-    last = date.fromisoformat(json.loads((book / "state.json").read_text())["last_trade_date"])
+    last = date.fromisoformat(json.loads((book / "state.json").read_text(encoding="utf-8"))["last_trade_date"])
     replay(book, gap_dates(last, args.target), skip_etf=args.skip_etf)
 
 

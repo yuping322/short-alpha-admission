@@ -31,7 +31,7 @@ def test_dispatch_only_one_missing_session(monkeypatch):
 
 def test_after_close_gate_and_multiple_missed_dates(monkeypatch):
     from datetime import datetime
-    from scripts.replay_paper_gap import intervening
+    from scripts.settle_paper_gap import intervening
     import pandas as pd
 
     dates = [date(2026, 12, n) for n in range(24, 30)]
@@ -58,7 +58,7 @@ def test_after_close_gate_and_multiple_missed_dates(monkeypatch):
 
 def test_replay_checkpoints_in_order_and_stops_on_error(tmp_path, monkeypatch):
     import json
-    from scripts import replay_paper_gap
+    from scripts import settle_paper_gap
 
     for name in ("PROFILE", "BOOK", "RUNTIME_SHA", "GH_TOKEN"):
         monkeypatch.setenv(name, "test")
@@ -77,9 +77,9 @@ def test_replay_checkpoints_in_order_and_stops_on_error(tmp_path, monkeypatch):
             if day == days[0]:
                 (tmp_path / "state.json").write_text(json.dumps({"last_trade_date": day}))
 
-    monkeypatch.setattr(replay_paper_gap.subprocess, "run", run)
+    monkeypatch.setattr(settle_paper_gap.subprocess, "run", run)
     with pytest.raises(RuntimeError, match="did not settle"):
-        replay_paper_gap.replay(tmp_path, days, skip_etf=True)
+        settle_paper_gap.replay(tmp_path, days, skip_etf=True)
     assert calls == [("run", days[0]), ("backup", days[0]), ("run", days[1])]
 
 
