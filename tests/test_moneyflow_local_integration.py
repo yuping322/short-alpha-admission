@@ -42,7 +42,9 @@ def test_moneyflow_repair_uses_local_provider_end_to_end() -> None:
 
 
 def _check_registered_builder(spec, provider) -> None:
-    assert spec.uses_market_data_provider
+    if not spec.uses_market_data_provider:
+        # A frozen model consumes its verified score publication, not a live feed.
+        assert spec.metadata.get("source_quality") == "local_artifact", "undeclared data source"
     # A strategy resolves frozen publications from the project (or SAA_STATE_ROOT).
     # Only the provider receives the independent SAA_TEST_DATA_ROOT.
     if spec.strategy_id == "cascade_regime_v1":
@@ -53,9 +55,15 @@ def _check_registered_builder(spec, provider) -> None:
     # Sparse event overlays need a complete event cycle, including index changes.
     annual = {"lhb_s_grade_neglect_hi", "idx_rebal_semiannual_v1"}
     end = "2025-12-31" if spec.strategy_id in annual else "2025-03-31"
-    signals, observations = spec.builder(PROJECT_ROOT, "2025-01-01", end, data_provider=provider)
+    kwargs = {"data_provider": provider} if spec.uses_market_data_provider else {}
+    signals, observations = spec.builder(PROJECT_ROOT, "2025-01-01", end, **kwargs)
     assert not signals.empty, f"empty signals through {end}"
     assert not observations.empty, f"empty observations through {end}"
+    if not spec.uses_market_data_provider:
+        assert signals["source_quality"].eq("local_artifact").all()
+        fingerprints = observations["source_fingerprint"]
+        assert fingerprints.notna().all() and fingerprints.str.fullmatch("[a-f0-9]{64}").all()
+        assert fingerprints.nunique() == 1, "mixed score publications"
 
 
 def test_all_registered_strategies_build_from_project_provider() -> None:
@@ -94,3 +102,25 @@ def test_registry_reports_every_failure_and_keeps_project_and_data_roots_separat
         _check_registry(specs, provider)
     assert "first: FileNotFoundError: missing daily snapshot" in str(error.value)
     assert "second: AssertionError: empty signals" in str(error.value)
+
+
+def test_artifact_builder_must_supply_a_single_publication_fingerprint() -> None:
+    def publication(root, start, end):
+        assert root == PROJECT_ROOT
+        return pd.DataFrame({"source_quality": ["local_artifact"]}), scores
+
+    scores = pd.DataFrame({"source_fingerprint": ["a" * 64, "a" * 64]})
+    spec = SimpleNamespace(
+        strategy_id="model", uses_market_data_provider=False,
+        metadata={"source_quality": "local_artifact"}, builder=publication,
+    )
+    _check_registered_builder(spec, object())
+    scores.loc[0, "source_fingerprint"] = "b" * 64
+    with pytest.raises(AssertionError, match="mixed score publications"):
+        _check_registered_builder(spec, object())
+    scores.loc[0, "source_fingerprint"] = None
+    with pytest.raises(AssertionError):
+        _check_registered_builder(spec, object())
+    spec.metadata.clear()
+    with pytest.raises(AssertionError, match="undeclared data source"):
+        _check_registered_builder(spec, object())
