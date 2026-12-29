@@ -255,6 +255,10 @@ def load_price_panel(
     prices = prices.copy()
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
     prices["stock_code"] = prices["stock_code"].astype(str)
+    # The provider already converted vendor lots into shares. The legacy
+    # orthogonal-factor panels call this share count "volume".
+    if "volume" not in prices and "volume_shares" in prices:
+        prices["volume"] = prices["volume_shares"]
     if require_basics:
         basics = provider.read("daily_basic", request)
         if basics is None or basics.empty or not {"stock_code", "trade_date"}.issubset(basics.columns):

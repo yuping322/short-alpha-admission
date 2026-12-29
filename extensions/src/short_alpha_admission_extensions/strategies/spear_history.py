@@ -33,8 +33,9 @@ def _attach(daily, rows, columns):
     left = daily.drop(columns=columns, errors="ignore").copy()
     if not rows:
         return left.assign(**dict.fromkeys(columns, np.nan))
-    left["trade_date"] = pd.to_datetime(left.trade_date)
+    left["trade_date"] = pd.to_datetime(left.trade_date).dt.as_unit("ns")
     pit = pd.DataFrame(rows).drop_duplicates(["stock_code", "pub_date"], keep="last")
+    pit["pub_date"] = pd.to_datetime(pit.pub_date).dt.as_unit("ns")
     return pd.merge_asof(
         left.sort_values(["trade_date", "stock_code"]),
         pit.sort_values(["pub_date", "stock_code"]),
@@ -155,7 +156,10 @@ def industry_asof(daily, industry):
         return left.assign(industry_l2="Unknown")
     keys = ["trade_date", "stock_code"]
     right = industry[keys + ["industry_l2"]].copy()
-    right["trade_date"] = pd.to_datetime(right.trade_date)
+    # Vendor parquet files mix microsecond and nanosecond timestamps.
+    # merge_asof needs matching units. Preserve the full event time.
+    left["trade_date"] = pd.to_datetime(left.trade_date).dt.as_unit("ns")
+    right["trade_date"] = pd.to_datetime(right.trade_date).dt.as_unit("ns")
     right = right.drop_duplicates()
     if right.duplicated(keys).any():
         raise ValueError("ambiguous industry membership")

@@ -25,10 +25,25 @@ import pytest
 
 from short_alpha_admission.config.card_loader import StrategyCard, resolve_observation_card
 from short_alpha_admission.config.passport_verify import verify_admission_passport
+from short_alpha_admission.contracts.signals import normalise_signals, validate_signals
 from short_alpha_admission.control.allocation import resolve_base_allocations
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission_extensions import builder_handover as bridge
 from short_alpha_admission_extensions.profile_registry import register_profile, unregister_profile
+
+
+def test_signal_date_is_a_shanghai_calendar_date_even_before_0800() -> None:
+    signals = normalise_signals(pd.DataFrame({
+        "signal_date": ["2025-02-06"], "stock_code": ["sh.600000"],
+        "known_at": ["2025-02-06T07:30:00+08:00"],
+    }), "example", "1", 1, "window", "local_contract_v1", "example")
+    validate_signals(signals)
+    signals["decision_at"] = pd.Timestamp("2025-02-07T07:59:00+08:00")
+    with pytest.raises(ValueError, match="decision_at must be on the signal date"):
+        validate_signals(signals)
+    signals["known_at"] = pd.Timestamp("2025-02-06T23:30:00Z")
+    with pytest.raises(ValueError, match="known_at must be on the signal date"):
+        validate_signals(signals)
 
 
 def _compute_canonical_passport_sha(payload: dict) -> str:
@@ -189,6 +204,14 @@ def test_builder_handover_rejects_contradictory_and_expired_evidence(tmp_path: P
             "expires_at": (now + timedelta(days=30)).isoformat(),
         },
     }
+
+    for invalid in (None, 20250229, "2025-02-29", "20250203"):
+        bad_anchor = json.loads(json.dumps(base))
+        bad_anchor["upstream_passport"]["history_start"] = invalid
+        path.write_text(json.dumps(bad_anchor))
+        profile = {"strategy_id": sid, "preset": "std", "evidence_sha256": sha256_file(path)}
+        with pytest.raises(ValueError, match="history_start"):
+            bridge._verified_card(path, profile)
 
     # Case A: pure_alpha_gate.passed is False despite ADMITTED
     case_a = json.loads(json.dumps(base))

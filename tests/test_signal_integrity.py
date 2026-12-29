@@ -254,13 +254,29 @@ def test_announcement_weekend_and_expiry():
     assert a.repurchase_amount.rolling(120).sum().iloc[-1] == 0
 
 
-def test_pit_industry_has_no_backfill():
+@pytest.mark.parametrize("units", [("ns", "us"), ("us", "ns"), ("ns", "ns")])
+def test_pit_industry_has_no_backfill(units):
     d = pd.DataFrame(
         dict(stock_code="a", trade_date=pd.bdate_range("2025-01-01", periods=5))
     )
     industry = d.iloc[[1, 3]].assign(industry_l2=["old", "new"])
+    d["trade_date"] = d.trade_date.dt.as_unit(units[0])
+    industry["trade_date"] = industry.trade_date.dt.as_unit(units[1])
     a = spear._industry_asof(d, industry)
     assert list(a.industry_l2) == ["Unknown", "old", "old", "new", "new"]
+
+
+def test_spear_report_publication_preserves_intraday_cutoff_across_units():
+    daily = pd.DataFrame({"stock_code": ["a", "a"], "trade_date": pd.to_datetime(
+        ["2025-01-02 10:00", "2025-01-02 14:00"]
+    ).as_unit("us")})
+    reports = pd.DataFrame({
+        "stock_code": ["a"], "stat_date": ["2024-12-31"],
+        "pub_date": [pd.Timestamp("2025-01-02 12:00")], "q_sales_yoy": [42.0],
+    })
+    out, _ = spear._merge_pit_fina_indicator(daily, reports)
+    assert pd.isna(out.q_sales_yoy.iloc[0])
+    assert out.q_sales_yoy.iloc[1] == 42.0
 
 
 def test_refresh_keeps_lhb_turnover():

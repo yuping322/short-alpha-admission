@@ -1,7 +1,7 @@
 """Load verified three-file exports as observation-only SAA strategies."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from importlib import import_module
 from pathlib import Path
@@ -75,6 +75,13 @@ def _verified_card(path: Path, profile: dict, *, now: datetime | None = None) ->
             raise ValueError("Invalid exported strategy admission: preset not in upstream_passport.approved_presets")
     if "preset_passed" in passport and passport["preset_passed"] is not True:
         raise ValueError("Invalid exported strategy admission: upstream_passport.preset_passed is not True")
+    if "history_start" in passport:
+        anchor = passport["history_start"]
+        try:
+            if not isinstance(anchor, str) or date.fromisoformat(anchor).isoformat() != anchor:
+                raise ValueError
+        except ValueError as exc:
+            raise ValueError("Invalid upstream_passport.history_start, expected YYYY-MM-DD") from exc
 
     ref_now = now or datetime.now(timezone.utc)
     if ref_now.tzinfo is None:
@@ -134,6 +141,50 @@ def _known_at(provider, datasets, dates):
     return stamped.where(stamped >= earliest, earliest)
 
 
+class _CardRecord(dict):
+    """Expose typed record fields while retaining legacy mapping access."""
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+
+def _strategy_card(raw):
+    strategy = SimpleNamespace(**raw)
+    strategy.presets = tuple(_CardRecord(p) for p in raw["presets"])
+    strategy.factor_deps = tuple(_CardRecord(d) for d in raw.get("factor_deps", ()))
+    strategy.effective_family_id = raw.get("family_id") or raw.get("strategy_id")
+    for field in ("required_data_feeds", "qualified_functions", "style_groups", "approved_horizons"):
+        if field in raw:
+            setattr(strategy, field, tuple(raw[field]))
+    return strategy
+
+
+def _weight_frame(weights):
+    """Use the same canonical-first column precedence and symbols as evaluation."""
+    if not isinstance(weights, pd.DataFrame) or weights.columns.has_duplicates:
+        raise ValueError("Exported strategy must return a DataFrame with unique column names")
+    frame = pd.DataFrame(index=weights.index)
+    for field, names in (
+        ("date", ("date", "signal_date", "trade_date")),
+        ("symbol", ("symbol", "stock_code", "ts_code")),
+        ("weight", ("weight", "target_weight")),
+    ):
+        key = next((name for name in names if name in weights), None)
+        if key is None:
+            raise ValueError("Exported strategy must return date, symbol, weight or supported aliases")
+        frame[field] = weights[key]
+    frame["symbol"] = (
+        frame["symbol"].astype("string").str.strip().str.upper()
+        .str.replace(r"^(SH|SZ|BJ)\.(\d+)$", r"\2.\1", regex=True)
+    )
+    if frame["weight"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Invalid exported strategy weights")
+    return frame
+
+
 def _build(root, start, end, *, data_provider, path, profile):
     card = _verified_card(path, profile)
     sid = card["strategy_id"]
@@ -147,16 +198,26 @@ def _build(root, start, end, *, data_provider, path, profile):
 
     # Use the SAA data provider and preserve its point-in-time bounds. No direct
     # data source or research framework is imported by the exported strategy.
-    request = DataRequest.build(start=start, end=end)
+    # Warm up from the evaluated first session even when a new book starts
+    # mid-cycle. Older passports without an anchor keep their original window.
+    anchor = card["upstream_passport"].get("history_start")
+    if anchor and end is not None and pd.Timestamp(end) < pd.Timestamp(anchor):
+        return pd.DataFrame(), pd.DataFrame()
+    history_start = anchor or start
+    request = DataRequest.build(start=history_start, end=end)
     panel = data_provider.read("stock_daily", request).copy()
     if panel.empty:
+        if anchor:
+            raise ValueError("Missing market data for evaluated history_start")
         return pd.DataFrame(), pd.DataFrame()
     panel["date"] = normalize_trade_date_series(panel["trade_date"])
     if panel["date"].isna().any():
         raise ValueError("Invalid market data trade_date")
-    panel = panel.loc[panel.date >= pd.Timestamp(start)].copy()
+    panel = panel.loc[panel.date >= pd.Timestamp(history_start)].copy()
     if end is not None:
         panel = panel.loc[panel.date <= pd.Timestamp(end)].copy()
+    if anchor and panel.date.min() != pd.Timestamp(anchor):
+        raise ValueError("Missing market data for evaluated history_start")
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     codes = panel.stock_code.map(normalize_stock_code)
@@ -171,16 +232,13 @@ def _build(root, start, end, *, data_provider, path, profile):
     keys = pd.MultiIndex.from_frame(panel[["date", "symbol"]])
     if not keys.is_unique:
         raise ValueError("Duplicate market data date/symbol")
-    strategy = SimpleNamespace(**card["strategy_card"])
-    preset = next(p for p in strategy.presets if p["name"] == card["preset"])
+    strategy = _strategy_card(card["strategy_card"])
+    preset = next(p for p in strategy.presets if p.name == card["preset"])
     ctx = SimpleNamespace(market_data=panel, as_of=panel.date.max(), card=strategy,
-                          preset_params=preset["params"], seed=0, extra_feeds=feeds)
-    weights = module.build_weights(ctx)
-    if not isinstance(weights, pd.DataFrame) or not {"date", "symbol", "weight"} <= set(weights):
-        raise ValueError("Exported strategy must return date, symbol, weight")
-    if weights.empty:
+                          preset_params=dict(preset.params), seed=0, extra_feeds=feeds)
+    frame = _weight_frame(module.build_weights(ctx))
+    if frame.empty:
         return pd.DataFrame(), pd.DataFrame()
-    frame = weights[["date", "symbol", "weight"]].copy()
     frame["date"] = normalize_trade_date_series(frame["date"])
     if frame["date"].isna().any():
         raise ValueError("Invalid exported strategy signal date")
@@ -200,7 +258,9 @@ def _build(root, start, end, *, data_provider, path, profile):
         or (frame.groupby("date").target_weight.sum() > 1.000001).any()
     ):
         raise ValueError("Invalid exported strategy weights")
-    frame = frame.rename(columns={"date": "trade_date"})
+    frame = frame.loc[frame["date"] >= pd.Timestamp(start)].rename(columns={"date": "trade_date"})
+    if frame.empty:
+        return pd.DataFrame(), pd.DataFrame()
     frame["known_at"] = _known_at(data_provider, datasets, frame["trade_date"])
     signals = normalise_signals(
         frame.rename(columns={"trade_date": "signal_date"}), sid, card["version"],

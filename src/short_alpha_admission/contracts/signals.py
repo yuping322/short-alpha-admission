@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ, normalize_trade_date_series
+
 SIGNAL_COLUMNS = [
     "run_id", "schema_version", "strategy_id", "strategy_version", "signal_date", "stock_code", "signal_instance",
     "side", "signal_type", "score_raw", "score", "rank_pct", "target_weight",
@@ -72,7 +74,7 @@ def validate_signals(df: pd.DataFrame) -> None:
         raise ValueError(f"future-return columns are forbidden in signal board: {leaked}")
     known_at = pd.to_datetime(df["known_at"], errors="coerce", utc=True)
     decision_at = pd.to_datetime(df["decision_at"], errors="coerce", utc=True)
-    signal_dates = pd.to_datetime(df["signal_date"], errors="coerce", utc=True)
+    signal_dates = normalize_trade_date_series(df["signal_date"])
     if signal_dates.isna().any():
         raise ValueError("signal_date is required for every signal")
     if known_at.isna().any():
@@ -81,9 +83,9 @@ def validate_signals(df: pd.DataFrame) -> None:
         raise ValueError("decision_at is required for every signal")
     if (known_at > decision_at).any():
         raise ValueError("known_at cannot be later than decision_at")
-    if (known_at.dt.date != signal_dates.dt.date).any():
+    if (known_at.dt.tz_convert(SHANGHAI_TZ).dt.date != signal_dates.dt.date).any():
         raise ValueError("known_at must be on the signal date")
-    if (decision_at.dt.date != signal_dates.dt.date).any():
+    if (decision_at.dt.tz_convert(SHANGHAI_TZ).dt.date != signal_dates.dt.date).any():
         raise ValueError("decision_at must be on the signal date")
     side = df["side"].astype(str).str.lower()
     if not side.isin({"long", "flat"}).all():

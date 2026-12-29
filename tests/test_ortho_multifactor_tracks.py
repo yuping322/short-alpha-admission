@@ -126,6 +126,17 @@ def test_track_a_and_b_strict_zero_lookahead() -> None:
         )
         assert not sig1.empty
         assert np.allclose(sig1.groupby("signal_date")["raw_weight"].sum().to_numpy(), 1.0, atol=1e-6)
+        canonical, _ = builder(
+            root, "2025-11-01", "2026-02-20",
+            data_provider=_RichSyntheticProvider(
+                daily.rename(columns={"volume": "volume_shares"}), basic, ind, codes,
+            ),
+            top_n=10, exit_rank=20, pool=pool,
+        )
+        pd.testing.assert_series_equal(
+            canonical["volume_shares"], canonical["volume"], check_names=False,
+        )
+        pd.testing.assert_frame_equal(canonical[sig1.columns], sig1)
 
         d0 = str(sig1["signal_date"].min())
         d_mut = daily.copy()
