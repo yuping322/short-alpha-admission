@@ -2,6 +2,10 @@ name: C2 Pre-Market 09:26 GapGuard Check (v0.1.41-B & v0.1.43-B)
 
 on:
   schedule:
+    # Previous Shanghai evening. Only delayed arrivals inside the warm-up window run.
+    - cron: '17 10 * * 0-4'
+    - cron: '23 12 * * 0-4'
+    - cron: '37 14 * * 0-4'
     # Shanghai 01:13, 02:27, 03:08, 04:43 and 08:53. Delayed probes
     # reaching a runner from 04:06 onward can wait for the auction.
     - cron: '13 17 * * 0-4'
@@ -60,7 +64,9 @@ jobs:
           target=$(date -d "$day 09:26" +%s)
           delta=$((target - $(date +%s)))
           echo "day=$day" >> "$GITHUB_OUTPUT"
-          if [[ -n "$CRON" && "$CRON" != '26 1 * * 1-5' ]] && (( delta > 19200 || delta <= -240 )); then
+          if [[ -n "$CRON" ]] && (( $(date +%u) > 5 )); then
+            echo "Weekend probe skipped" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -n "$CRON" && "$CRON" != '26 1 * * 1-5' ]] && (( delta > 19200 || delta <= -240 )); then
             echo "Probe outside warm-up window. Primary schedule remains active." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run=yes" >> "$GITHUB_OUTPUT"

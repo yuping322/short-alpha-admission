@@ -1,4 +1,4 @@
-"""One bounded catch-up before the independent morning audit. Never initialize."""
+"""Dispatch missing after-close rehearsals from verified backups. Never initialize."""
 from __future__ import annotations
 
 import os
@@ -13,15 +13,24 @@ from scripts.check_paper_ledgers import (
 
 
 def needs_recovery(release: dict, asset: str, previous: date, expected: date, today: date) -> bool:
-    # Only a valid backup exactly one open session behind is eligible.
+    # Without full calendar evidence, permit only the immediately preceding session.
     through = date.fromisoformat(check_asset(release, asset, previous, today))
     if previous < through < expected:
         raise ValueError(f"Non-session backup label {through}")
     return through == previous
 
 
-def recover(filename: str, tag: str, asset: str, previous: date, expected: date, today: date) -> str:
-    if not needs_recovery(github(f"releases/tags/{tag}"), asset, previous, expected, today):
+def recover(filename: str, tag: str, asset: str, previous: date, expected: date, today: date,
+            *, eligible: set[date] | None = None) -> str:
+    release = github(f"releases/tags/{tag}")
+    if eligible:
+        through = date.fromisoformat(check_asset(release, asset, min(eligible), today))
+        if through not in eligible or through > expected:
+            raise ValueError(f"Invalid backup date {through}")
+        # The daily workflow publishes every intervening session first.
+        if through == expected:
+            return "current"
+    elif not needs_recovery(release, asset, previous, expected, today):
         return "current"
     runs = github(f"actions/workflows/{filename}/runs?branch=main&per_page=10")
     if any(run["status"] != "completed" for run in runs["workflow_runs"]):
@@ -35,12 +44,16 @@ def recover(filename: str, tag: str, asset: str, previous: date, expected: date,
     return "dispatched for verification by paper_ledger_health"
 
 
+def expected_session(calendar, now: datetime) -> date:
+    # Same 20:00 Shanghai data-availability gate as the pinned daily workflows.
+    cutoff = now.date() + timedelta(days=int(now.hour >= 20))
+    return previous_session(calendar, cutoff)
+
+
 def main() -> int:
     import tushare
 
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
-    if now.hour >= 20:
-        raise ValueError("Too late to replay yesterday before the next settlement")
     if verify_runtime_tags():
         return 1
     today = now.date()
@@ -49,10 +62,12 @@ def main() -> int:
         try:
             calendar = pro.trade_cal(
                 exchange="SSE", start_date=(today - timedelta(days=40)).strftime("%Y%m%d"),
-                end_date=(today - timedelta(days=1)).strftime("%Y%m%d"), fields="cal_date,is_open",
+                end_date=today.strftime("%Y%m%d"), fields="cal_date,is_open",
             ).to_dict("records")
-            expected = previous_session(calendar, today)
+            expected = expected_session(calendar, now)
             previous = previous_session(calendar, expected)
+            eligible = {datetime.strptime(str(r["cal_date"]), "%Y%m%d").date()
+                        for r in calendar if str(r["is_open"]) == "1"}
             break
         except Exception:
             if attempt == 2:
@@ -66,7 +81,9 @@ def main() -> int:
         try:
             if f".github/workflows/{filename}" not in enabled:
                 raise ValueError("workflow disabled or missing")
-            status = recover(filename, tag, asset, previous, expected, today)
+            status = recover(filename, tag, asset, previous, expected, today, eligible=eligible)
+            if status.startswith("dispatched"):
+                time.sleep(12)  # stagger provider requests
         except (KeyError, ValueError, subprocess.SubprocessError) as exc:
             status = str(exc)
             print(f"::error::{book} {status}")

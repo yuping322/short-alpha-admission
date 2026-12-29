@@ -151,7 +151,7 @@ jobs:
 
       - name: Check if settle date already completed
         id: already_ran
-        if: github.event_name == 'schedule' || inputs.verify_only
+        if: env.BOOK == env.DEFAULT_BOOK || inputs.verify_only
         run: |
           set -euo pipefail
           bash "$RUNNER_TEMP/paper_ledger.sh" check "${{ steps.settle_probe.outputs.date }}"
@@ -234,8 +234,21 @@ jobs:
 
       - name: Check refined date before settling
         id: refined
-        if: github.event_name == 'schedule' && steps.already_ran.outputs.skip != 'true'
+        if: env.BOOK == env.DEFAULT_BOOK && steps.already_ran.outputs.skip != 'true'
         run: bash "$RUNNER_TEMP/paper_ledger.sh" check "${{ steps.settle.outputs.date }}"
+
+      - name: Publish any missing sessions in exchange order
+        if: env.BOOK == env.DEFAULT_BOOK && inputs.skip_refresh != true && steps.already_ran.outputs.skip != 'true' && steps.refined.outputs.skip != 'true'
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          SAA_PROJECT_ROOT: ${{ github.workspace }}
+          DAY: ${{ steps.settle.outputs.date }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:scripts/replay_paper_gap.py" > "$RUNNER_TEMP/replay_paper_gap.py"
+          python "$RUNNER_TEMP/replay_paper_gap.py" "$DAY"
 
       - name: Run daily incremental refresh and v0.1.39 paper simulation
         id: run_paper
