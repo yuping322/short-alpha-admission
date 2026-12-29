@@ -1,0 +1,72 @@
+name: 并行一代｜股票跨日恢复验收（不入账）
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  historical:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ['40', '42']
+    env:
+      LINE: ${{ matrix.line }}
+      PIN: '4a20b014775cc83939d7a2b8fc61910cd902cbf8'
+      SAA_PROJECT_ROOT: ${{ github.workspace }}
+      PYTHONPATH: src:.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.PIN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12.12'
+      - uses: actions/cache/restore@v5
+        with:
+          path: data
+          key: cross-day-check-${{ matrix.line }}-${{ github.run_id }}
+          restore-keys: saa-data-v01${{ matrix.line }}-
+          fail-on-cache-miss: true
+      - name: Skip Friday deliberately and require recovery before Monday
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -q -r requirements-parallel-20261229.txt -r requirements-qdata.txt
+          python -m pip install -q --no-deps -e . -e ./extensions
+          export GITHUB_SHA="$PIN"
+          export BOOK="disposable_test_${LINE}"
+          book_dir="var/short_alpha_review/paper/$BOOK"
+          for day in 2026-12-24 2026-12-28; do
+            if [[ "$day" == 2026-12-28 ]]; then
+              tar -czf "$RUNNER_TEMP/restore.tar.gz" "$book_dir"
+              mv "$book_dir" "$RUNNER_TEMP/first"
+              tar -xzf "$RUNNER_TEMP/restore.tar.gz"
+            fi
+            GITHUB_STEP_SUMMARY="$RUNNER_TEMP/test.md" python scripts/run_daily_paper_ci.py \
+              --profile "live_pure_equity_v01$LINE" --book "$BOOK" --date "$day" --skip-etf --skip-refresh
+          done
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import pandas as pd
+          from scripts.parallel_stock import PROFILES, verify
+          book, line = os.environ["BOOK"], os.environ["LINE"]
+          root = Path("var/short_alpha_review/paper") / book
+          previous = 1_000_000
+          dates = ["2026-12-24", "2026-12-25", "2026-12-28"]
+          assert len(list((root/"sessions").glob("trade_date=*"))) == 3
+          for day in dates:
+              verify(root, day, book, PROFILES[line], os.environ["PIN"], latest=day==dates[-1])
+              folder = root / "sessions" / f"trade_date={day}"
+              pnl = pd.read_parquet(folder / "portfolio_daily_pnl.parquet").iloc[-1]
+              assert abs(pnl.opening_equity_cny - previous) < .01, (day,pnl,previous)
+              assert pnl.equity_cny > 0 and pnl.cash_cny >= -.01
+              previous = pnl.equity_cny
+              fills = len(pd.read_parquet(folder / "fills.parquet"))
+              with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
+                  print(f"- 股票 {line} · {day} · 模拟成交记录 {fills} 条 · 资金衔接通过",file=out)
+          PY
