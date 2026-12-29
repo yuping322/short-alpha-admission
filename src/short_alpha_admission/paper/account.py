@@ -530,7 +530,7 @@ def settle_account(
             # request from the rejected net buy. Split-adjusted sales also need
             # both numerator and denominator in execution-day shares.
             replacement = fallback_sell is not None and sell_fill > 0
-            effective = fallback_sell if replacement else executed
+            effective = fallback_sell if (fallback_sell is not None and sell_fill > 0) else executed
             effective_action = "SELL" if replacement else order.action
             requested = original_shares
             requested_notional = original_notional
