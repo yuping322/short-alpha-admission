@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .review_calendar import ReviewCalendar
+from .review_calendar import ReviewCalendar, review_pools, strict_members
 
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
@@ -229,7 +229,14 @@ def build_l3a_div_roe_trend_buf(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build strictly causal L3a V3.0 signals for SAA."""
     del root, kwargs
-    codes, hist = _load_union_codes_and_history(data_provider, pool, start, end)
+    strict = review_calendar is not None and review_calendar.strict_replay
+    if strict:
+        if emit_daily or n_tranches * rebal_step != hold_days or n_tranches < 1:
+            raise ValueError("strict replay requires a complete rotation of entry tranches")
+        pools = ("csi500", "csi1000") if pool == "csi500_csi1000" else (pool,)
+        codes, histories = review_pools(data_provider, pools, start, end)
+    else:
+        codes, hist = _load_union_codes_and_history(data_provider, pool, start, end)
     if not codes:
         return pd.DataFrame(), pd.DataFrame()
 
@@ -241,6 +248,16 @@ def build_l3a_div_roe_trend_buf(
         lookback_days=240,
         require_basics=True,
     )
+    if strict:
+        if panel.empty:
+            raise ValueError("missing stock_daily for L3a replay")
+        review_calendar.check_coverage(panel.trade_date, end, 119, "stock_daily")
+        panel = panel.loc[panel.trade_date.isin(review_calendar.required_sessions(end, 119))].copy()
+        for field in ("dv_ttm", "turnover_rate_f_pct", "pe_ttm", "pb"):
+            if field not in panel:
+                raise ValueError(f"missing L3a input {field}")
+            warmup = 19 if field == "turnover_rate_f_pct" else 0
+            review_calendar.check_coverage(panel.loc[panel[field].notna(), "trade_date"], end, warmup, field)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
@@ -268,7 +285,8 @@ def build_l3a_div_roe_trend_buf(
         except Exception:
             ind_map = None
 
-    panel = apply_pool(panel, hist)
+    if not strict:
+        panel = apply_pool(panel, hist)
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
 
@@ -285,6 +303,13 @@ def build_l3a_div_roe_trend_buf(
         return pd.DataFrame(), pd.DataFrame()
 
     window = signal_window(panel, start)
+    if strict:
+        # Compute rolling features before the membership filter. A newly added
+        # stock has a price history even when its index history just began.
+        window = strict_members(window, histories, review_calendar.required_sessions(end, 0))
+        window = window.loc[window["amount_cny"].gt(0) & window["volume_shares"].gt(0)]
+        if "is_suspended" in window:
+            window = window.loc[window["is_suspended"].eq(False)]
     if window.empty:
         return pd.DataFrame(), pd.DataFrame()
 
@@ -318,6 +343,10 @@ def build_l3a_div_roe_trend_buf(
         else:
             should_refresh = (not initialized) or (idx_day % step == 0)
         if should_refresh:
+            if strict:
+                # The account sizes each entry at 1/n and expires it after
+                # hold_days. Sending all active tranches would mix them twice.
+                active_roster = []
             day_codes = day_df["stock_code"].drop_duplicates().tolist()
             day_ind = ind_map.reindex(day_codes) if ind_map is not None else None
             if review_calendar is not None:
@@ -341,7 +370,14 @@ def build_l3a_div_roe_trend_buf(
                     weight_scheme="equal",
                 )
                 if chosen_codes:
-                    if not initialized:
+                    if strict:
+                        tranches[rot_idx] = list(chosen_codes)
+                        tranche_scores[rot_idx] = chosen_scores.copy()
+                        initialized = True
+                        active_roster, active_scores, active_weights = _aggregate_tranche_weights(
+                            [tranches[rot_idx]], [tranche_scores[rot_idx]]
+                        )
+                    elif not initialized:
                         for k in range(n_tr):
                             tranches[k] = list(chosen_codes)
                             tranche_scores[k] = chosen_scores.copy()
@@ -352,9 +388,10 @@ def build_l3a_div_roe_trend_buf(
                         tranches[slot] = list(chosen_codes)
                         tranche_scores[slot] = chosen_scores.copy()
                         rot_idx = (slot + 1) % n_tr
-                    active_roster, active_scores, active_weights = _aggregate_tranche_weights(
-                        tranches, tranche_scores
-                    )
+                    if not strict:
+                        active_roster, active_scores, active_weights = _aggregate_tranche_weights(
+                            tranches, tranche_scores
+                        )
 
         if not active_roster:
             continue
@@ -376,6 +413,8 @@ def build_l3a_div_roe_trend_buf(
 
     selected = pd.concat(chosen_frames, ignore_index=True) if chosen_frames else pd.DataFrame()
     datasets = ["stock_daily", "daily_basic", "stock_basic"]
+    if strict:
+        datasets.extend(["industry_pit", "st_flags_pit"])
     if pool == "csi500_csi1000":
         datasets.extend(["universe_csi500_pit", "universe_csi1000_pit"])
     elif pool in ("csi500", "csi1000"):

@@ -12,10 +12,12 @@ from .reports import STEPS
 from .evidence import TREND
 
 
-def build_candidate(root: Path, sid, provider, calendar, through):
+def build_candidate(root: Path, sid, provider, calendar, through, *, single_tranche=False):
     """Rebuild from the same anchor, including the full buffered selection history."""
     if sid not in STEPS:
         raise ValueError("no reviewed schedule for strategy")
+    if single_tranche and (not calendar.strict_replay or sid != "l3a_div_roe_trend_buf_v1"):
+        raise ValueError("single-tranche comparison only applies to strict L3a replay")
     calendar.index(through)
     if pd.Timestamp(through) < calendar.anchor:
         raise ValueError("end precedes anchor")
@@ -34,6 +36,9 @@ def build_candidate(root: Path, sid, provider, calendar, through):
             or params["rebal_step"] != step
         ):
             raise ValueError("inconsistent tranche rotation")
+        if single_tranche:
+            step = spec.hold_days
+            params.update(n_tranches=1, rebal_step=step)
     elif sid == TREND:
         if params.get("pool") != "zz800" or step != params.pop("hold_days"):
             raise ValueError("unexpected trend universe or interval")

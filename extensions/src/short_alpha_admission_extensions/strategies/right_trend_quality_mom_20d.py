@@ -66,6 +66,13 @@ def build_right_trend_quality_mom_20d(
     request = DataRequest.build(start=lookback_start, end=end)
 
     panel = data_provider.read("stock_daily", request)
+    strict = review_calendar is not None and review_calendar.strict_replay
+    if strict:
+        if panel.empty:
+            raise ValueError("missing stock_daily for trend replay")
+        review_calendar.check_coverage(panel.trade_date, end, 125, "stock_daily")
+        keep = pd.to_datetime(panel.trade_date).isin(review_calendar.required_sessions(end, 125))
+        panel = panel.loc[keep].copy()
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     panel = panel.copy()
@@ -74,6 +81,11 @@ def build_right_trend_quality_mom_20d(
     panel = attach_adjusted_close(panel)
     pools = ("csi300", "csi500") if pool_norm == "zz800" else (() if pool_norm == "all_a" else (pool_norm,))
     db = data_provider.read("daily_basic", request)
+    if strict:
+        for field in ("pe_ttm", "circ_mv_cny"):
+            if db.empty or field not in db:
+                raise ValueError(f"missing daily_basic.{field} for trend replay")
+            review_calendar.check_coverage(db.loc[db[field].notna(), "trade_date"], end, 0, field)
     if not db.empty:
         db = db.copy()
         db["trade_date"] = pd.to_datetime(db["trade_date"])

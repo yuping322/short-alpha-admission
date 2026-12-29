@@ -46,7 +46,8 @@ def test_r3_01_c2_gapguard_rejects_zero_or_nonfinite_open_price() -> None:
     dates = pd.date_range("2026-01-05", periods=25, freq="B")
     spy = pd.Series([100.0] * 24 + [95.0], index=dates)  # -5% panic trigger
     vix = pd.Series([15.0] * 24 + [20.0], index=dates)
-    bond = pd.Series([100.0] * 25, index=dates)
+    # Supply the full bond MA60 so this regression isolates the auction price.
+    bond = pd.Series(100.0, index=pd.bdate_range(end=dates[-1], periods=60))
     trade_date = (dates[-1] + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
     # Zero open price must NOT compute -100% gap and emit BUY_159915

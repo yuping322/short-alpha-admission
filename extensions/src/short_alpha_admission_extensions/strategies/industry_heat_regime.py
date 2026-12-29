@@ -137,7 +137,7 @@ def build_industry_heat_regime(
     )
     panel["tradable_diffusion"] = (
         panel["limit_hot"].fillna(False)
-        & panel["market_trend_recovery"].fillna(False)
+        & panel["market_trend_recovery"].astype("boolean").fillna(False).astype(bool)
         & panel["pcr_z20"].lt(0)
     )
 
@@ -153,7 +153,7 @@ def build_industry_heat_regime(
     board_blocked = panel["stock_code"].astype(str).str.startswith(("sh.688", "sh.900", "sz.200"))
     candidate_mask = (
         panel["tradable_diffusion"].fillna(False)
-        & panel["in_top_industry"].fillna(False)
+        & panel["in_top_industry"].astype("boolean").fillna(False).astype(bool)
         & panel["is_limit_up"].eq(False)
         & panel["is_limit_down"].eq(False)
         & panel["is_st_pit"].eq(False)
@@ -173,7 +173,7 @@ def build_industry_heat_regime(
         market_ret_20_change_5=("market_ret_20_change_5", "first"),
         market_ma_10=("market_ma_10", "first"),
         n_universe=("stock_code", "nunique"),
-        n_top_industry=("in_top_industry", lambda values: int(values.fillna(False).sum())),
+        n_top_industry=("in_top_industry", lambda values: int(values.astype("boolean").fillna(False).astype(bool).sum())),
     ).reset_index()
     diagnostics = diagnostics.merge(
         turnover_exclusions, on="trade_date", how="left", validate="one_to_one",
@@ -184,7 +184,7 @@ def build_industry_heat_regime(
     candidate_counts = candidates.groupby("trade_date")["stock_code"].nunique()
     diagnostics["n_candidates"] = diagnostics["trade_date"].map(candidate_counts).fillna(0).astype(int)
     diagnostics["gate_limit_hot"] = diagnostics["limit_hot"].fillna(False)
-    diagnostics["gate_trend_recovery"] = diagnostics["market_trend_recovery"].fillna(False)
+    diagnostics["gate_trend_recovery"] = diagnostics["market_trend_recovery"].astype("boolean").fillna(False).astype(bool)
     diagnostics["gate_pcr_below_mean"] = diagnostics["pcr_z20"].lt(0)
     diagnostics["gate_open"] = (
         diagnostics["gate_limit_hot"]

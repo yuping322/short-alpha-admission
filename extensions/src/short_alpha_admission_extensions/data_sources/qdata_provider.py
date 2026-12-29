@@ -7,6 +7,7 @@ import re
 import time as _time_module
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from short_alpha_admission.data import normalize_stock_code
@@ -133,6 +134,51 @@ def _apply_column_aliases(frame: pd.DataFrame, aliases: dict[str, tuple[str, ...
                 if alt in out.columns and out[canon].isna().any():
                     out[canon] = out[canon].combine_first(out[alt])
     return out
+
+
+class StockDailyUnitError(DataContractError):
+    """A stock_daily bar violates the raw-price or shares/CNY contract."""
+
+
+def _validate_stock_daily_units(frame: pd.DataFrame) -> None:
+    """Check the delivered VWAP and independently recompute it from turnover.
+
+    A legacy import can label lots and thousands of yuan as shares and yuan.
+    Its VWAP still agrees with turnover/volume, but not with the day's prices.
+    Never infer a multiplier here: native v2 data is already normalized.
+    """
+    if frame.empty:
+        return
+    if "adjust" in frame and not frame["adjust"].eq("none").fillna(False).all():
+        raise StockDailyUnitError("stock_daily requires unadjusted prices")
+
+    def numeric(name: str) -> np.ndarray:
+        return pd.to_numeric(frame[name], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+
+    volume, amount = numeric("volume_shares"), numeric("amount_cny")
+    traded = volume > 0
+    invalid = ~np.isfinite(volume) | (volume < 0)
+    invalid |= (volume == 0) & ~np.isnan(amount) & (amount != 0)
+    if traded.any():
+        low, high, vwap = numeric("low"), numeric("high"), numeric("vwap")
+        shares = np.where(traded, volume, 1.0)
+        implied = amount / shares
+        # Allow one cent in quoted prices and half a yuan in rounded turnover.
+        tolerance = 0.01000001 + 0.5 / shares
+        invalid |= traded & (
+            ~np.isfinite(low) | ~np.isfinite(high) | (low <= 0) | (high < low)
+            | ~np.isfinite(amount) | (amount <= 0)
+            | ~np.isfinite(vwap) | (vwap <= 0)
+            | (vwap < low - tolerance) | (vwap > high + tolerance)
+            | (implied < low - tolerance) | (implied > high + tolerance)
+            | (np.abs(implied - vwap) > tolerance)
+        )
+    if invalid.any():
+        row = frame.iloc[np.flatnonzero(invalid)[0]]
+        raise StockDailyUnitError(
+            f"stock_daily inconsistent VWAP, amount_cny/volume_shares or price range: "
+            f"{int(invalid.sum())} rows, first {row['stock_code']} {row['trade_date']}"
+        )
 
 
 class QDataProvider(LocalTushareProvider):
@@ -353,6 +399,8 @@ class QDataProvider(LocalTushareProvider):
             else:
                 # Fail closed on PK nulls/duplicates or integrity errors even when fallback is enabled.
                 validate_contract(frame, contract, canonical)
+                if canonical == "stock_daily":
+                    _validate_stock_daily_units(frame)
                 self._fetched_at[canonical] = _time_module.time()
                 self._record_source_file_mtimes(canonical, paths)
                 self._qdata_datasets.add(canonical)

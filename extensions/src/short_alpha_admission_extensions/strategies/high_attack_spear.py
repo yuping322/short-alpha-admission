@@ -154,9 +154,8 @@ def compute_spear_factor_panels(
         groups = None
     if groups is not None:
         index = pd.MultiIndex.from_product([dates, syms])
-        membership = pd.Series(groups.to_numpy().ravel(), index=index).replace(
-            "Unknown", np.nan
-        )
+        membership = pd.Series(groups.to_numpy().ravel(), index=index)
+        membership = membership.mask(membership.eq("Unknown"))
         keys = [index.get_level_values(0), membership]
         rev = pd.Series(q_sales_yoy.clip(-50.0, 200.0).to_numpy().ravel(), index=index)
         mom = pd.Series(ret_120_s10.to_numpy().ravel(), index=index)
@@ -414,6 +413,9 @@ def _build_spear_signals(
     needs_fundamental = score_key in {"spear1_score", "spear3_score", "spear4_score", "spear6_score", "spear7_score", "spear8_score", "spear9_score", "spear10_dual"}
     needs_balance_income = score_key in {"spear9_score", "spear10_dual"}
     needs_repurchase = score_key in {"spear4_score", "spear6_score"}
+    # These periodic portfolios require a fresh selection at each review. The
+    # builder creates new entry intents only. Existing lots expire in the account.
+    fresh_review = strategy_id in {SPEAR1_ID, SPEAR4_ID, SPEAR5_ID, SPEAR6_ID, SPEAR7_ID}
 
     # Full A is defined by each day's stock bars, not a CSI membership snapshot.
     if pool == "all_a":
@@ -430,7 +432,9 @@ def _build_spear_signals(
         require_basics=needs_fundamental,
     )
     if daily.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        meta = pd.DataFrame()
+        meta.attrs["data_diagnostics"] = {"missing_inputs": ["stock_daily"]}
+        return pd.DataFrame(), meta
 
     diagnostics: dict[str, object] = {}
     datasets: list[str] = ["stock_daily"]
@@ -487,9 +491,18 @@ def _build_spear_signals(
         datasets.extend(["financial_balance", "financial_income"])
 
     # 4. Load PIT repurchase announcements (Spear-4 and Spear-6)
+    first_repurchase = pd.NaT
     if needs_repurchase:
         rep = provider.read("repurchase", req)
         diagnostics["repurchase_rows"] = int(len(rep)) if rep is not None else 0
+        if rep is not None and not rep.empty:
+            first_repurchase = pd.to_datetime(rep["trade_date"]).min()
+            if "proc" in rep:
+                # An explicitly cancelled announcement is not a new positive
+                # catalyst. No plan ID exists to reverse any older announcement.
+                cancelled = rep["proc"].astype(str).str.strip().isin({"撤回", "撤销", "终止"})
+                diagnostics["repurchase_cancelled_rows"] = int(cancelled.sum())
+                rep = rep.loc[~cancelled]
         daily = _attach_repurchase(daily, rep)
         diagnostics["repurchase_basis"] = "announcement_amount_not_plan_delta"
         datasets.append("repurchase")
@@ -536,6 +549,7 @@ def _build_spear_signals(
         return {str(c): w_eq for c in chosen_codes}, {str(k): float(v) for k, v in chosen_scores.items()}
 
     chosen_frames: list[pd.DataFrame] = []
+    skipped_reviews: list[dict] = []
     active_weights: dict[str, float] = {}
     active_scores: dict[str, float] = {}
 
@@ -548,8 +562,36 @@ def _build_spear_signals(
         if day_df.empty:
             continue
 
-        if should_refresh or (review_calendar is None and not active_weights):
+        if should_refresh or (not fresh_review and review_calendar is None and not active_weights):
             ts_key = pd.Timestamp(td)
+            if fresh_review:
+                # Never renew the previous batch when its event window expires or
+                # the current inputs cannot support a new selection.
+                active_weights, active_scores = {}, {}
+                close_col = "adj_close" if "adj_close" in day_df else "close"
+                required = {
+                    "industry_pit": day_df.industry_l2.ne("Unknown"),
+                    "stock_daily": pd.to_numeric(day_df[close_col], errors="coerce").gt(0),
+                }
+                if needs_fundamental:
+                    required["daily_basic"] = day_df["circ_mv"].notna() if "circ_mv" in day_df else False
+                    if strategy_id in {SPEAR1_ID, SPEAR4_ID}:
+                        required["fina_indicator"] = day_df.q_sales_yoy.notna()
+                    elif strategy_id == SPEAR7_ID:
+                        required["fina_indicator"] = day_df.np_yoy.notna()
+                    else:
+                        required["fina_indicator"] = day_df.q_sales_source.notna()
+                if needs_repurchase:
+                    # No visible announcements is not proof of a completed window.
+                    required["repurchase"] = pd.notna(first_repurchase) and first_repurchase <= ts_key
+                valid = pd.DataFrame(required)
+                day_df = day_df.loc[valid.all(axis=1)]
+                if len(day_df) < MIN_NAMES and not valid.all().all():
+                    skipped_reviews.append(dict(
+                        trade_date=ts_key, review_status="missing_inputs",
+                        missing_inputs="|".join(valid.columns[~valid.all()]),
+                    ))
+                    continue
             if is_dual_sleeve:
                 w1, sc1 = _pick_single_sleeve(day_df, panels["spear8_score"], ts_key)
                 w2, sc2 = _pick_single_sleeve(day_df, panels["spear9_score"], ts_key)
@@ -575,6 +617,10 @@ def _build_spear_signals(
                 if w_sel:
                     active_weights = w_sel
                     active_scores = sc_sel
+                elif fresh_review:
+                    skipped_reviews.append(dict(
+                        trade_date=ts_key, review_status="no_eligible_selection", missing_inputs="",
+                    ))
 
         if not active_weights or (not emit_daily and not should_refresh):
             continue
@@ -606,6 +652,14 @@ def _build_spear_signals(
         signals["entry_model"] = "next_open"
         signals["tranche_divisor"] = int(hold_days) if emit_daily else 1
     if isinstance(meta, pd.DataFrame):
+        if fresh_review and not meta.empty:
+            meta = meta.assign(review_status="selected", missing_inputs="")
+        if skipped_reviews:
+            skipped = pd.DataFrame(skipped_reviews).assign(
+                n_names=0, strategy_id=strategy_id, strategy_version=STRATEGY_VERSION,
+                source_quality="external_unverified",
+            )
+            meta = pd.concat([meta, skipped], ignore_index=True).sort_values("trade_date").reset_index(drop=True)
         meta.attrs["data_diagnostics"] = diagnostics
     return signals, meta
 

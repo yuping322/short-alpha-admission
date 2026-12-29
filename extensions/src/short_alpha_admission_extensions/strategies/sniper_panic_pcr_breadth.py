@@ -1,14 +1,12 @@
 """Low-frequency panic + Option PCR + market-breadth sniper strategy (v1).
 
-Strictly causal, low-activity (~24% active trading days/year) rebound sniper
-validated under both exact trade-by-trade A-share cash/share replay (¥10M,
-100-share lots, ¥5 min commission, historical stamp duty, limit-up/down &
-suspension blocking, hard <=1.5% single-stock cap) and exact SAA
-``apply_execution`` + ``daily_pnl(netted_rebalance=True)`` over
-2024-03-01 .. 2026-12-04.
+The research card describes 50ETF PCR. The option_pcr provider contract
+only supplies a daily ratio, possibly aggregated across underlyings.
+Preserve that series and disclose the unverified identity. Earlier replay
+results cannot establish performance after signal changes.
 
 === Trigger mechanism (OR-union, strictly causal at T after close) ===
-  - ``pcr_ext``: 50ETF option PCR volume exceeds its strictly lagged
+  - ``pcr_ext``: provider PCR volume exceeds its strictly lagged
     [T-60..T-1] mean + 1.5*std OR >= its lagged [T-60..T-1] 90th percentile.
   - ``pcr_weak``: ``pcr_ext`` AND (``breadth20 < 0.35`` OR ``csi1000_ret5 <= -0.025``).
   - ``breadth_only``: ``breadth20 < 0.18`` AND ``csi1000_ret5 <= -0.04``.
@@ -142,6 +140,7 @@ def _compute_trigger_dates(
     *,
     allow_pcr_fallback: bool = True,
     pcr_max_stale_days: int = DEFAULT_PCR_MAX_STALE_DAYS,
+    diagnostics: list[pd.DataFrame] | None = None,
 ) -> tuple[set[pd.Timestamp], bool]:
     """Compute strictly causal OR-union trigger dates using lagged [T-60..T-1] PCR window.
 
@@ -158,68 +157,49 @@ def _compute_trigger_dates(
     b["close"] = pd.to_numeric(b["close"], errors="coerce")
     b["ret5"] = b["close"].pct_change(5, fill_method=None)
 
-    sub = panel.loc[tradable_mask, ["trade_date", "close", "ma20"]].dropna(subset=["close", "ma20"])
-    if sub.empty:
-        return set(), False
-    br = (
-        sub.assign(above20=(sub["close"] > sub["ma20"]).astype(float))
-        .groupby("trade_date", as_index=False)["above20"]
-        .mean()
-        .rename(columns={"above20": "breadth20"})
-    )
-
-    reg = b[["trade_date", "ret5"]].merge(br, on="trade_date", how="left")
-    mask_breadth_only = (reg["breadth20"] < 0.18) & (reg["ret5"] <= -0.04)
+    # ma20 is built on the causal adjusted series. Raw prices are reserved
+    # for the tradability floor and price limits, never for this comparison.
+    sub = panel.loc[tradable_mask, ["trade_date", "adj_close", "ma20"]].dropna()
+    breadth = sub.adj_close.gt(sub.ma20).groupby(sub.trade_date).agg(["mean", "size"])
+    reg = b[["trade_date", "ret5"]].join(
+        breadth.rename(columns={"mean": "breadth20", "size": "breadth_count"}),
+        on="trade_date",
+    ).reset_index(drop=True)
+    reg["breadth_count"] = reg.breadth_count.fillna(0).astype(int)
+    reg["breadth_only"] = reg.breadth20.lt(0.18) & reg.ret5.le(-0.04)
 
     pcr = _read_optional_dataset(data_provider, "option_pcr", req)
-    use_fallback = False
-    if pcr is None or "pcr_volume" not in pcr.columns:
-        if not allow_pcr_fallback:
-            raise ValueError(f"option_pcr is required for {STRATEGY_ID}")
-        use_fallback = True
-    else:
-        p = pcr.copy()
-        p["trade_date"] = pd.to_datetime(p["trade_date"], errors="coerce").astype("datetime64[ns]")
-        p = p.dropna(subset=["trade_date"]).drop_duplicates("trade_date", keep="last").sort_values("trade_date")
-        p["pcr_volume"] = pd.to_numeric(p["pcr_volume"], errors="coerce")
-        p = p.dropna(subset=["pcr_volume"])
-        if p.empty:
-            if not allow_pcr_fallback:
-                raise ValueError(f"option_pcr is required for {STRATEGY_ID}")
-            use_fallback = True
-        else:
-            bench_dates = b["trade_date"].dropna()
-            if not bench_dates.empty:
-                latest_bench = bench_dates.max()
-                latest_pcr = p["trade_date"].max()
-                stale_sessions = int((bench_dates > latest_pcr).sum())
-                if stale_sessions > int(pcr_max_stale_days) and latest_pcr < latest_bench:
-                    if not allow_pcr_fallback:
-                        raise ValueError(
-                            f"option_pcr is stale by {stale_sessions} sessions for {STRATEGY_ID}"
-                        )
-                    use_fallback = True
-
-    if pcr is None or "pcr_volume" not in pcr.columns or p.empty:
-        triggered = reg.loc[mask_breadth_only.fillna(False), "trade_date"]
-        return set(pd.to_datetime(triggered).astype("datetime64[ns]")), True
-
-    # Per-date graceful fallback: preserve valid historical PCR triggers even if the
-    # tail of option_pcr is stale; dates missing PCR naturally fall back to mask_breadth_only.
-    ma60 = p["pcr_volume"].rolling(60, min_periods=20).mean()
-    sd60 = p["pcr_volume"].rolling(60, min_periods=20).std()
-    p["pcr_z60_lag"] = (p["pcr_volume"] - ma60.shift(1)) / sd60.shift(1).replace(0.0, np.nan)
-    p["pcr_q90_lag60"] = p["pcr_volume"].shift(1).rolling(60, min_periods=20).quantile(0.90)
-
-    reg = reg.merge(
-        p[["trade_date", "pcr_volume", "pcr_z60_lag", "pcr_q90_lag60"]],
-        on="trade_date",
-        how="left",
+    reg["pcr_source"] = "option_pcr_underlying_unverified"
+    reg["pcr_volume"] = np.nan
+    if pcr is not None and not pcr.empty and "pcr_volume" in pcr:
+        days = pd.to_datetime(pcr.trade_date, errors="raise")
+        if days.hasnans or days.duplicated().any():
+            raise ValueError("invalid or duplicate option_pcr session")
+        values = pd.to_numeric(pcr.pcr_volume, errors="coerce")
+        reg["pcr_volume"] = reg.trade_date.map(values.where(np.isfinite(values) & values.ge(0)).set_axis(days))
+    # Rolling window is in benchmark sessions, not the last 60 non-null prints.
+    volume = reg.pcr_volume
+    reg["pcr_history_n"] = volume.shift().rolling(60, min_periods=0).count().astype(int)
+    lag = volume.shift().rolling(60, min_periods=20)
+    reg["pcr_q90_lag60"] = lag.quantile(0.90)
+    reg["pcr_z60_lag"] = (volume - lag.mean()) / lag.std().replace(0, np.nan)
+    age = reg.index.to_series() - reg.index.to_series().where(volume.notna()).ffill()
+    reg["pcr_reason"] = np.select(
+        [age.isna(), age.gt(pcr_max_stale_days), volume.isna(), reg.pcr_q90_lag60.isna()],
+        ["absent", "stale", "missing", "warmup"], default="available",
     )
-    pcr_ext = (reg["pcr_z60_lag"] > 1.5) | (reg["pcr_volume"] >= reg["pcr_q90_lag60"])
-    mask_pcr_weak = pcr_ext.fillna(False) & ((reg["breadth20"] < 0.35) | (reg["ret5"] <= -0.025))
-    triggered = reg.loc[(mask_pcr_weak | mask_breadth_only).fillna(False), "trade_date"]
-    return set(pd.to_datetime(triggered).astype("datetime64[ns]")), bool(use_fallback)
+    if not allow_pcr_fallback:
+        if volume.isna().all():
+            raise ValueError(f"option_pcr is required for {STRATEGY_ID}")
+        if age.iloc[-1] > pcr_max_stale_days:
+            raise ValueError(f"option_pcr is stale by {int(age.iloc[-1])} sessions for {STRATEGY_ID}")
+    reg["pcr_fallback"] = reg.pcr_reason.ne("available")
+    extreme = reg.pcr_z60_lag.gt(1.5) | volume.ge(reg.pcr_q90_lag60)
+    reg["pcr_weak"] = extreme & (reg.breadth20.lt(0.35) | reg.ret5.le(-0.025))
+    reg["trigger"] = (reg.pcr_weak | reg.breadth_only) & reg.breadth_count.gt(0)
+    if diagnostics is not None:
+        diagnostics.append(reg)
+    return set(reg.loc[reg.trigger, "trade_date"]), bool(reg.pcr_fallback.any())
 
 
 def build_sniper_panic_pcr_breadth(
@@ -301,10 +281,11 @@ def build_sniper_panic_pcr_breadth(
             st_df["trade_date"] = pd.to_datetime(st_df["trade_date"], errors="coerce").astype("datetime64[ns]")
             st_df = st_df.drop_duplicates(["stock_code", "trade_date"], keep="last")
             panel = panel.merge(st_df, on=["stock_code", "trade_date"], how="left")
-            default_st = not st_df["is_st_pit"].fillna(False).astype(bool).all()
-            base_tradable = base_tradable & (~panel["is_st_pit"].fillna(default_st).astype(bool))
+            # A partial daily table cannot infer an unknown flag from later sessions.
+            base_tradable &= ~panel["is_st_pit"].astype("boolean").fillna(True)
 
-    trigger_dates, used_pcr_fallback = _compute_trigger_dates(
+    diagnostics = []
+    trigger_dates, _ = _compute_trigger_dates(
         panel,
         base_tradable,
         data_provider,
@@ -312,11 +293,20 @@ def build_sniper_panic_pcr_breadth(
         end,
         allow_pcr_fallback=allow_pcr_fallback,
         pcr_max_stale_days=pcr_max_stale_days,
+        diagnostics=diagnostics,
     )
     eval_start = pd.Timestamp(start)
-    trigger_dates = {d for d in trigger_dates if d >= eval_start}
+    detail = diagnostics[0].loc[lambda x: x.trade_date.ge(eval_start)].copy()
+    if end is not None:
+        detail = detail.loc[detail.trade_date.le(pd.Timestamp(end))].copy()
+    trigger_dates = trigger_dates.intersection(detail.trade_date)
+    detail = detail.reset_index(drop=True)
+    detail["strategy_id"] = STRATEGY_ID
+    detail["strategy_version"] = STRATEGY_VERSION
+    detail["source_quality"] = "local_contract_v1"
+    detail["n_names"] = 0
     if not trigger_dates:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), detail
 
     vol_scale_map = (
         _compute_vol_scale(data_provider, lookback_start, end)
@@ -326,7 +316,7 @@ def build_sniper_panic_pcr_breadth(
     # Restrict to trigger days before merging PIT ROE (fast & exact)
     trig_panel = panel.loc[base_tradable & panel["trade_date"].isin(trigger_dates)].copy()
     if trig_panel.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), detail
 
     trig_panel = merge_pit_roe(trig_panel, data_provider, lookback_start, end, strategy_id=STRATEGY_ID)
     if "down_limit" not in trig_panel.columns or trig_panel["down_limit"].isna().all():
@@ -359,7 +349,7 @@ def build_sniper_panic_pcr_breadth(
     )
     elig = trig_panel.loc[stock_mask].copy()
     if elig.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), detail
 
     td = elig["trade_date"]
     elig["score"] = (
@@ -369,7 +359,7 @@ def build_sniper_panic_pcr_breadth(
     )
     elig = elig.dropna(subset=["score"]).copy()
     if elig.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), detail
 
     parts: list[pd.DataFrame] = []
     for sig_date, grp in elig.groupby("trade_date", sort=True):
@@ -386,16 +376,19 @@ def build_sniper_panic_pcr_breadth(
         parts.append(chosen)
 
     if not parts:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), detail
 
     out = pd.concat(parts, ignore_index=True)
     out["rank_pct"] = out.groupby("signal_date")["score"].rank(pct=True)
+    out["pcr_source"] = out.signal_date.map(detail.set_index("trade_date").pcr_source)
     known_fn = getattr(data_provider, "known_at", None)
     if callable(known_fn):
         deps = ["stock_daily", "daily_basic", "benchmark_csi1000", "fina_indicator"]
-        if not used_pcr_fallback:
-            deps.append("option_pcr")
-        out["known_at"] = known_fn(deps, out["signal_date"])
+        fallback = out.signal_date.map(detail.set_index("trade_date").pcr_fallback)
+        for missing, days in out.groupby(fallback):
+            sources = deps if missing else [*deps, "option_pcr"]
+            # Providers may return a fresh RangeIndex for each subset.
+            out.loc[days.index, "known_at"] = known_fn(sources, days.signal_date.reset_index(drop=True)).array
     signals = normalise_signals(
         out,
         STRATEGY_ID,
@@ -409,17 +402,14 @@ def build_sniper_panic_pcr_breadth(
     signals["beta_tag"] = "sniper_panic_event"
     signals["alpha_tag"] = "pcr_breadth_oversold_rebound"
     signals["capacity_tag"] = "liquid_all_a_60m"
-    defect_tags = ["sparse_panic_event_trigger"]
-    if used_pcr_fallback:
-        defect_tags.append("pcr_fallback_breadth_only")
-    signals["defect_tags"] = ";".join(defect_tags)
+    signals["defect_tags"] = "sparse_panic_event_trigger"
+    fallback = pd.to_datetime(signals.signal_date).map(detail.set_index("trade_date").pcr_fallback)
+    signals.loc[fallback, "defect_tags"] += ";pcr_fallback_breadth_only"
     daily = out.groupby("signal_date", as_index=False).agg(
         n_names=("stock_code", "nunique"),
         mean_score=("score", "mean"),
         vol_scale=("vol_scale", "first"),
     ).rename(columns={"signal_date": "trade_date"})
-    daily["pcr_fallback"] = bool(used_pcr_fallback)
-    daily["strategy_id"] = STRATEGY_ID
-    daily["strategy_version"] = STRATEGY_VERSION
-    daily["source_quality"] = "local_contract_v1"
+    daily = detail.drop(columns="n_names").merge(daily, how="left", on="trade_date", validate="one_to_one")
+    daily["n_names"] = daily.n_names.fillna(0).astype(int)
     return signals, daily

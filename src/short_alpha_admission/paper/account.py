@@ -369,6 +369,7 @@ def settle_account(
             can_enter = False
         buy_fill = sell_fill = 0
         capacity_reason = ""
+        fallback_sell = None
         if order.action == "BUY" and not can_enter and requested_exit > 0:
             raw_tw = getattr(order, "target_weight", 0.0)
             tw_num = pd.to_numeric(raw_tw, errors="coerce")
@@ -400,12 +401,12 @@ def settle_account(
             )
             sell_res = apply_execution(sell_batch, prices, sell_exec_cfg, calendar=calendar)
             if not sell_res.empty:
-                fb_exec = sell_res.iloc[0].to_dict()
-                if bool(fb_exec.get("can_enter", False)):
-                    fb_price = float(fb_exec.get("entry_price", math.nan))
+                fallback_sell = sell_res.iloc[0].to_dict()
+                if bool(fallback_sell.get("can_enter", False)):
+                    fb_price = float(fallback_sell.get("entry_price", math.nan))
                     if np.isfinite(fb_price) and fb_price > 0 and np.isfinite(close) and close > 0:
                         model_price = fb_price
-                        sell_fill = min(int(fb_exec["filled_shares"]), requested_exit)
+                        sell_fill = min(int(fallback_sell["filled_shares"]), requested_exit)
         if can_enter:
             filled = int(executed["filled_shares"])
             if order.action == "SELL":
@@ -523,19 +524,35 @@ def settle_account(
 
         if order.action in ("BUY", "SELL") or actual_internal or sell_fill:
             fill = buy_fill + sell_fill
-            requested = int(order.order_shares) if pd.notna(order.order_shares) else 0
-            effective_action = "SELL" if (sell_fill > 0 and buy_fill == 0) else order.action
-            reason = str(executed.get("reject_reason", ""))
+            original_shares = int(order.order_shares) if pd.notna(order.order_shares) else 0
+            original_notional = float(order.order_notional)
+            # Keep one attribution row per code. A replacement sale is a different
+            # request from the rejected net buy. Split-adjusted sales also need
+            # both numerator and denominator in execution-day shares.
+            replacement = fallback_sell is not None and sell_fill > 0
+            effective = fallback_sell if replacement else executed
+            effective_action = "SELL" if replacement else order.action
+            requested = original_shares
+            requested_notional = original_notional
+            if replacement or (order.action == "SELL" and code in split_ratios):
+                requested = int(effective["order_shares"])
+                if np.isfinite(model_price) and model_price > 0:
+                    requested_notional = requested * model_price
+            reason = str(effective.get("reject_reason", ""))
             if requested > fill and not reason:
                 reason = capacity_reason or "CAPACITY"
             attribution.append({
                 "strategy_id": "__account__", "strategy_version": "v1",
                 "stock_code": code, "signal_date": order.signal_date, "scheduled_entry_date": today,
                 "entry_date": today, "action": effective_action, "requested_shares": requested,
+                "original_action": order.action, "original_requested_shares": original_shares,
+                "original_requested_notional": original_notional,
+                "original_reject_reason": str(executed.get("reject_reason", "")) if replacement else reason,
+                "fallback_sell_reject_reason": reason if replacement else str((fallback_sell or {}).get("reject_reason", "")),
                 "filled_shares": fill, "internal_shares": actual_internal, "model_entry_price": model_price,
                 "paper_fill_price": buy_price if effective_action == "BUY" else sell_price,
                 "filled_notional": (total_buy_val if buy_fill else total_sell_val if sell_fill else 0.0),
-                "requested_notional": float(order.order_notional),
+                "requested_notional": requested_notional,
                 "fill_ratio": fill / requested if requested else np.nan,
                 "slippage_bps": 2 * config.fixed_slippage_bps if fill > 0 else 0.0,
                 "strategy_allocations": json.dumps(legs, ensure_ascii=False, allow_nan=False),

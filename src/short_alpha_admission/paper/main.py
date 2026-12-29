@@ -636,6 +636,21 @@ def _signal_expectation(spec, card) -> str:
     return "daily"
 
 
+def _sizing_trace(before: pd.DataFrame, after: pd.DataFrame, blocked: set[str], allocation: float) -> pd.DataFrame:
+    """Keep validated same-day intents separate from observations and risk-projected orders."""
+    keys = ["strategy_id", "strategy_version", "signal_date", "stock_code", "signal_instance"]
+    columns = [*keys, "side", "score_raw", "score", "rank_pct", "target_weight", "hold_days",
+               "entry_model", "known_at", "decision_at"]
+    trace = before[columns].copy()
+    trace["builder_order"] = range(len(trace))
+    trace["sleeve_allocation"] = allocation
+    sized = after[[*keys, "target_weight"]].rename(columns={"target_weight": "sized_target_weight"})
+    trace = trace.merge(sized, on=keys, how="left", validate="one_to_one")
+    trace["sizing_status"] = np.where(trace["sized_target_weight"].notna(), "kept", "removed_by_sizing")
+    trace.loc[trace["stock_code"].astype(str).isin(blocked), "sizing_status"] = "recent_stop"
+    return trace
+
+
 def _zero_signal_diagnostic(
     observations: pd.DataFrame | None,
     trade_date: str,
@@ -646,11 +661,8 @@ def _zero_signal_diagnostic(
     current_date = pd.Timestamp(trade_date)
     if expectation == "weekly" and current_date.weekday() != 0:
         return "rebalance_not_due:weekly"
-    if expectation == "monthly" and current_date.day > 7:
-        return "rebalance_not_due:monthly"
-    if expectation == "30d":
-        return "rebalance_not_due:30d"
-    if observations is None or observations.empty or "gate_open" not in observations:
+    # Day-of-month and period length cannot establish the actual calendar anchor.
+    if observations is None or observations.empty or "trade_date" not in observations:
         return "no_current_trade_date_signal"
     current = observations.loc[
         pd.to_datetime(observations["trade_date"], errors="coerce").eq(pd.Timestamp(trade_date))
@@ -658,6 +670,11 @@ def _zero_signal_diagnostic(
     if current.empty:
         return "no_current_trade_date_signal"
     row = current.iloc[-1]
+    if pd.notna(row.get("rebalance_due")) and isinstance(row["rebalance_due"], (bool, np.bool_)):
+        if not row["rebalance_due"]:
+            return f"rebalance_not_due:{expectation}"
+    if "gate_open" not in row or pd.isna(row["gate_open"]):
+        return "no_current_trade_date_signal"
     failed_gates = [
         name for name, column in (
             ("limit_hot", "gate_limit_hot"),
@@ -1311,6 +1328,7 @@ def run_paper_daily(
                     from short_alpha_admission.infrastructure.files import atomic_copy_file
                     atomic_copy_file(source, session / target_name)
         signal_frames: list[pd.DataFrame] = []
+        sizing_frames: list[pd.DataFrame] = []
         order_frames: list[pd.DataFrame] = []
         fill_frames: list[pd.DataFrame] = []
         pnl_frames: list[pd.DataFrame] = []
@@ -1452,6 +1470,8 @@ def run_paper_daily(
             if account_execution and not current_signals["side"].eq("long").all():
                 raise ValueError("net account execution requires long-only signals")
             history_signal_count = int(len(signals_all))
+            before_sizing = current_signals.copy() if run_state == "ACTIVE" else None
+            blocked_codes: set[str] = set()
             if run_state == "ACTIVE" and recent_stopped_pairs and not current_signals.empty:
                 blocked_codes = {code for _, code in recent_stopped_pairs}
                 if blocked_codes:
@@ -1459,7 +1479,11 @@ def run_paper_daily(
                         ~current_signals["stock_code"].astype(str).isin(blocked_codes)
                     ].copy()
             if current_signals.empty:
-                diagnostic_reason = _zero_signal_diagnostic(observations, date, signal_expectation)
+                if before_sizing is not None and not before_sizing.empty:
+                    sizing_frames.append(_sizing_trace(before_sizing, current_signals, blocked_codes, float(weights[spec.strategy_id])))
+                    diagnostic_reason = "recent_stop"
+                else:
+                    diagnostic_reason = _zero_signal_diagnostic(observations, date, signal_expectation)
                 strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "NO_SIGNAL",
                                         "reason": diagnostic_reason, "history_signal_count": history_signal_count,
                                         "current_signal_count": 0, "planned_order_count": 0,
@@ -1507,6 +1531,13 @@ def run_paper_daily(
                         max_single_stock_notional_cny=max_single_cny,
                         incumbent_codes=prior_incumbents.get(spec.strategy_id, set()),
                     )
+                sizing_frames.append(_sizing_trace(before_sizing, current_signals, blocked_codes, float(weights[spec.strategy_id])))
+                if current_signals.empty:
+                    strategy_status.append({"strategy_id": spec.strategy_id, "run_state": run_state, "status": "NO_SIGNAL",
+                                            "reason": "removed_by_sizing", "history_signal_count": history_signal_count,
+                                            "current_signal_count": 0, "planned_order_count": 0,
+                                            "zero_signal_reason_code": "removed_by_sizing"})
+                    continue
             card_exec = card.raw.get("execution", {}) or {}
             raw_sl = card_exec.get("stop_loss_pct")
             raw_ts = card_exec.get("trailing_stop_pct")
@@ -1923,6 +1954,10 @@ def run_paper_daily(
                 },
             )
 
+        atomic_write_parquet(
+            pd.concat(sizing_frames, ignore_index=True) if sizing_frames else pd.DataFrame(),
+            session / "pre_sizing_signals.parquet",
+        )
         atomic_write_parquet(
             pd.concat(signal_frames, ignore_index=True) if signal_frames else pd.DataFrame(),
             session / "signals.parquet",

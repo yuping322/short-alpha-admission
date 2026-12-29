@@ -5,11 +5,11 @@ Runs before A-share continuous auction (09:26 Asia/Shanghai) for orthogonal hybr
 (``live_ortho_hybrid_v0141`` and ``live_ortho_hybrid_v0143``, both allocating 20% to C2):
 1. Checks latest US close strictly prior to today (SPY daily return <= -2.0% OR VIX daily return >= +15.0%).
 2. If panic triggered, fetches ChiNext ETF (159915.SZ) 09:25 auction open price vs prior close:
-   - open_gap <= +1.0% -> ``BUY_159915`` (hold 1 trading day, exit next close / next-day rebalance)
+   - open_gap <= +1.0% -> ``BUY_159915`` (decision only, no auction fill inferred)
    - open_gap >  +1.0% -> ``SKIP_GAP_GUARD`` (stay in Trend-Gated MA60 bond park)
 3. If no panic triggered (or skipped by GapGuard), evaluates 511260.SH close vs MA60:
-   - close > MA60 -> ``PARK_511260`` (10Y Treasury ETF)
-   - close <= MA60 -> ``PARK_511360`` (Short-term FinBond ETF)
+   - close >= MA60 -> ``PARK_511260`` (10Y Treasury ETF)
+   - close < MA60 -> ``PARK_511360`` (Short-term FinBond ETF)
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ
 import pandas as pd
 
 from short_alpha_admission_extensions.etf.overnight_c2 import (
+    DEFAULT_MA_WINDOW,
     DEFAULT_MAX_OPEN_GAP,
     DEFAULT_MAX_US_STALE_DAYS,
     DEFAULT_SPY_THRESH,
@@ -59,6 +60,19 @@ def _fetch_realtime_159915_quote(trade_date: str) -> dict[str, Any] | None:
     return None
 
 
+def _prior_closes(series: pd.Series, day: pd.Timestamp, market_tz: str) -> pd.Series:
+    """Compare local session labels, even when upstream provided UTC instants."""
+    closes = pd.to_numeric(series, errors="coerce").copy()
+    dates = pd.DatetimeIndex(closes.index)
+    if dates.tz is not None:
+        dates = dates.tz_convert(market_tz).tz_localize(None)
+    closes.index = dates.normalize()
+    prior = closes.loc[closes.index < day].sort_index()
+    if prior.index.has_duplicates:
+        return prior.iloc[0:0]
+    return prior.where(prior.map(lambda price: pd.notna(price) and math.isfinite(price) and price > 0))
+
+
 def evaluate_c2_premarket(
     *,
     trade_date: str,
@@ -74,31 +88,24 @@ def evaluate_c2_premarket(
     """Pure, deterministic C2 09:25 GapGuard + MA60 bond-park decision engine."""
     ts = pd.Timestamp(trade_date)
 
-    spy_num = pd.to_numeric(spy_series, errors="coerce")
-    spy_s = spy_num.loc[spy_num.map(lambda v: math.isfinite(v) and v > 0.0)].sort_index()
-    vix_num = pd.to_numeric(vix_series, errors="coerce")
-    vix_s = vix_num.loc[vix_num.map(lambda v: math.isfinite(v) and v > 0.0)].sort_index()
-    spy_r = spy_s.pct_change().dropna()
-    vix_r = vix_s.pct_change().dropna()
-
-    spy_prev = spy_r.loc[spy_r.index < ts]
-    vix_prev = vix_r.loc[vix_r.index < ts]
+    spy = _prior_closes(spy_series, ts, "America/New_York").tail(2)
+    vix = _prior_closes(vix_series, ts, "America/New_York").tail(2)
+    spy_prev = spy.pct_change(fill_method=None).dropna()
+    vix_prev = vix.pct_change(fill_method=None).dropna()
 
     us_date = str(spy_prev.index[-1].date()) if not spy_prev.empty else None
     spy_ret = float(spy_prev.iloc[-1]) if not spy_prev.empty else None
     vix_ret = float(vix_prev.iloc[-1]) if not vix_prev.empty else None
 
     panic_triggered = bool(
-        (spy_ret is not None and spy_ret <= spy_thresh)
-        or (vix_ret is not None and vix_ret >= vix_thresh)
+        (spy_ret is not None and (spy_ret <= spy_thresh or math.isclose(spy_ret, spy_thresh, abs_tol=1e-15, rel_tol=0)))
+        or (vix_ret is not None and (vix_ret >= vix_thresh or math.isclose(vix_ret, vix_thresh, abs_tol=1e-15, rel_tol=0)))
     )
 
-    b_num = pd.to_numeric(bond_511260_close, errors="coerce")
-    b_s = b_num.loc[b_num.map(lambda v: math.isfinite(v) and v > 0.0)].sort_index()
-    b_prev = b_s.loc[b_s.index < ts]
-    ma60 = float(b_prev.tail(60).mean()) if len(b_prev) >= 20 else None
-    last_511260 = float(b_prev.iloc[-1]) if not b_prev.empty else None
-    park_etf = "511260.SH" if (last_511260 is not None and ma60 is not None and last_511260 > ma60) else "511360.SH"
+    b_prev = _prior_closes(bond_511260_close, ts, "Asia/Shanghai").tail(DEFAULT_MA_WINDOW)
+    ma60 = float(b_prev.mean()) if b_prev.count() == DEFAULT_MA_WINDOW else None
+    last_511260 = float(b_prev.iloc[-1]) if not b_prev.empty and pd.notna(b_prev.iloc[-1]) else None
+    park_etf = "511260.SH" if (last_511260 is not None and ma60 is not None and last_511260 >= ma60) else "511360.SH"
     park_action = "PARK_511260" if park_etf == "511260.SH" else "PARK_511360"
 
     open_gap: float | None = None
@@ -112,7 +119,7 @@ def evaluate_c2_premarket(
     ):
         open_gap = float(float(etf_159915_open) / float(etf_159915_prev_close) - 1.0)
 
-    if (spy_prev.empty or vix_prev.empty or spy_prev.index[-1] != vix_prev.index[-1]
+    if (spy_prev.empty or vix_prev.empty or not spy.index.equals(vix.index)
             or (ts - spy_prev.index[-1]).days > DEFAULT_MAX_US_STALE_DAYS or ma60 is None):
         action = "DATA_UNAVAILABLE"
         target_etf = None
@@ -125,7 +132,7 @@ def evaluate_c2_premarket(
         action = "PENDING_0925_OPEN"
         target_etf = "159915.SZ"
         reason = "US overnight panic triggered; verify 159915.SZ 09:25 open gap <= +1.0% before buying."
-    elif open_gap <= max_open_gap:
+    elif open_gap <= max_open_gap or math.isclose(open_gap, max_open_gap, abs_tol=1e-15, rel_tol=0):
         action = "BUY_159915"
         target_etf = "159915.SZ"
         reason = f"US overnight panic triggered and 159915.SZ open gap {open_gap*100:+.2f}% <= +{max_open_gap*100:.1f}%."
@@ -137,6 +144,9 @@ def evaluate_c2_premarket(
     return {
         "trade_date": trade_date,
         "us_signal_date": us_date,
+        "us_base_date": str(spy.index[0].date()) if len(spy) == 2 else None,
+        "bond_signal_date": str(b_prev.index[-1].date()) if not b_prev.empty else None,
+        "bond_observations": int(b_prev.count()),
         "spy_ret_1d_pct": round(spy_ret * 100.0, 2) if spy_ret is not None else None,
         "vix_ret_1d_pct": round(vix_ret * 100.0, 2) if vix_ret is not None else None,
         "panic_triggered": panic_triggered,
@@ -220,7 +230,11 @@ def main(argv: list[str] | None = None) -> int:
         etf_159915_prev_close=prev_px,
     )
     res["checked_at"] = now.isoformat()
-    res["review_only"] = trade_date != now.date().isoformat() or (now.hour, now.minute) >= (9, 30)
+    res["review_only"] = (
+        trade_date != now.date().isoformat()
+        or not (9, 26) <= (now.hour, now.minute) < (9, 30)
+        or os.environ.get("GITHUB_EVENT_NAME") != "schedule"
+    )
     md = render_markdown(res)
     if res["review_only"]:
         md = "**历史回看或已过盘前窗口，仅供复核。**\n\n" + md

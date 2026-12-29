@@ -121,8 +121,8 @@ def test_local_tushare_provider_wires_c2_and_engine8(tmp_path: Path) -> None:
         PROJECT_ROOT, "2026-05-15", "2026-06-30", data_provider=provider
     )
     assert not e8_sigs.empty, "Engine 8 must emit non-empty signals via LocalTushareProvider"
-    assert "300750.SZ" in set(e8_sigs["stock_code"])
-    assert "600519.SH" in set(e8_sigs["stock_code"])
+    assert "sz.300750" in set(e8_sigs["stock_code"])
+    assert "sh.600519" in set(e8_sigs["stock_code"])
 
     # Verify refresh_orthogonal_inputs status reporting (offline cached mode)
     st_pure = refresh_orthogonal_inputs(data_root, roster=["csi300_low_beta_buf_v1"], trade_date="2026-06-01", refresh=False)

@@ -125,6 +125,14 @@ def test_rehearsal_consumes_the_frozen_account_orders(tmp_path, monkeypatch) -> 
                    history_start="2026-11-01", output_root=tmp_path, run_id="synthetic",
                    capital_base_cny=1_000_000, account_execution=True)
     first = main.run_paper_daily(trade_date="2026-12-07", **options)
+    import hashlib
+    import json
+
+    trace_path = first / "pre_sizing_signals.parquet"
+    trace = pd.read_parquet(trace_path)
+    assert trace["sizing_status"].tolist() == ["kept"]
+    manifest = json.loads((first / "manifest.json").read_text())
+    assert manifest["artifacts"][trace_path.name] == hashlib.sha256(trace_path.read_bytes()).hexdigest()
     order = pd.read_parquet(first / "netted_orders.parquet").iloc[0]
     assert order["action"] == "BUY"
     assert order["order_shares"] == 400

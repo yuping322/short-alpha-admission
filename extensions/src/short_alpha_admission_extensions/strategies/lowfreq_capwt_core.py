@@ -13,7 +13,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .review_calendar import ReviewCalendar
+from .review_calendar import ReviewCalendar, review_pools, strict_members
+from .industry_signals import attach_industry
 
 from short_alpha_admission.contracts.signals import normalise_signals
 from short_alpha_admission.market_data.provider import MarketDataProvider
@@ -88,8 +89,12 @@ def _prepare_panel(
     *,
     lookback_days: int = 220,
     adv_min_cny: float = DEFAULT_ADV_MIN_CNY,
+    replay: ReviewCalendar | None = None,
 ) -> pd.DataFrame:
-    codes, history = _load_union_pool(provider, pools, start, end)
+    if replay is not None:
+        codes, histories = review_pools(provider, pools, start, end)
+    else:
+        codes, history = _load_union_pool(provider, pools, start, end)
     panel, request = load_price_panel(
         provider,
         start,
@@ -98,18 +103,29 @@ def _prepare_panel(
         lookback_days=lookback_days,
         require_basics=True,
     )
-    if panel.empty:
-        return panel
-    if not history.empty:
+    if replay is not None:
+        if panel.empty:
+            raise ValueError("missing stock_daily for dividend replay")
+        replay.check_coverage(panel.trade_date, end, 19, "stock_daily")
+        panel = panel.loc[panel.trade_date.isin(replay.required_sessions(end, 19))].copy()
+        for field in ("dv_ttm", "turnover_rate_f_pct", "circ_mv_cny"):
+            if field not in panel:
+                raise ValueError(f"missing dividend input {field}")
+            warmup = 19 if field == "turnover_rate_f_pct" else 0
+            replay.check_coverage(panel.loc[panel[field].notna(), "trade_date"], end, warmup, field)
+    elif not panel.empty and not history.empty:
         panel = apply_pool(panel, history)
     if panel.empty:
         return panel
     panel = mark_tradable_flags(panel, provider)
-    try:
-        panel = with_industry(panel, provider, request)
-    except Exception:
-        if "industry_l2" not in panel.columns:
-            panel["industry_l2"] = "UNKNOWN"
+    if replay is not None:
+        panel = attach_industry(panel, provider, request)
+    else:
+        try:
+            panel = with_industry(panel, provider, request)
+        except Exception:
+            if "industry_l2" not in panel.columns:
+                panel["industry_l2"] = "UNKNOWN"
     if "industry_l2" not in panel.columns:
         panel["industry_l2"] = "UNKNOWN"
 
@@ -164,6 +180,11 @@ def _prepare_panel(
     liq_ok = panel["amount_ma20"].fillna(0.0).ge(float(adv_min_cny))
     not_lim_up = panel["_ret1"].fillna(0.0).lt(0.095)
     panel["_eligible"] = not_st & not_excl & liq_ok & not_lim_up
+    if replay is not None:
+        panel["_eligible"] &= panel["amount_cny"].gt(0) & panel["volume_shares"].gt(0)
+        if "is_suspended" in panel:
+            panel["_eligible"] &= panel["is_suspended"].eq(False)
+        panel = strict_members(signal_window(panel, start), histories, replay.required_sessions(end, 0))
     return panel
 
 
@@ -367,7 +388,11 @@ def build_zz1800_div_lowto_capwt_30d(
     **kwargs,
 ):
     del root, kwargs
-    panel = _prepare_panel(data_provider, ("csi300", "csi500", "csi1000"), start, end, lookback_days=120, adv_min_cny=adv_min_cny)
+    replay = review_calendar if review_calendar is not None and review_calendar.strict_replay else None
+    panel = _prepare_panel(
+        data_provider, ("csi300", "csi500", "csi1000"), start, end, lookback_days=120,
+        adv_min_cny=adv_min_cny, replay=replay,
+    )
     if panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     window = signal_window(panel, start)
