@@ -197,6 +197,7 @@ class QDataProvider(LocalTushareProvider):
         qdata_root: str | Path | None = None,
         strict: bool = True,
         fallback_to_local_tushare: bool = True,
+        legacy_valuation_cap_unit: str = "100m_CNY",
     ) -> None:
         super().__init__(root, strict=strict)
         self.qdata_root = resolve_qdata_root(qdata_root, data_root=self.data_root)
@@ -205,6 +206,9 @@ class QDataProvider(LocalTushareProvider):
         if self._v2:
             self.qdata_root = self._v2.root
         self.fallback_to_local_tushare = bool(fallback_to_local_tushare)
+        if legacy_valuation_cap_unit not in {"CNY", "10k_CNY", "100m_CNY"}:
+            raise ValueError("Unknown legacy stock_valuation market cap unit")
+        self.legacy_valuation_cap_unit = legacy_valuation_cap_unit
         self._qdata_datasets: set[str] = set()
         self._fallback_datasets: set[str] = set()
 
@@ -361,30 +365,33 @@ class QDataProvider(LocalTushareProvider):
                 frame["is_open"] = frame["is_trading_day"].astype("boolean").fillna(False).astype(int)
 
         if canonical == "daily_basic":
-            db_aliases: dict[str, str] = {}
-            if "pb" not in frame.columns and "pb_ratio" in frame.columns:
-                db_aliases["pb_ratio"] = "pb"
-            if "turnover_rate_f_pct" not in frame.columns:
-                if "turnover_rate_f" in frame.columns:
-                    db_aliases["turnover_rate_f"] = "turnover_rate_f_pct"
-                elif "turnover_rate" in frame.columns:
-                    db_aliases["turnover_rate"] = "turnover_rate_f_pct"
-            if db_aliases:
-                frame = frame.rename(columns=db_aliases)
-            if "circ_mv_cny" not in frame.columns:
-                if "circulating_market_cap" in frame.columns:
-                    vals = pd.to_numeric(frame["circulating_market_cap"], errors="coerce")
-                    med = float(vals.dropna().median()) if vals.notna().any() else 0.0
-                    if 0.0 < med < 1e5:
-                        frame["circ_mv_cny"] = vals * 1e8
-                    elif 0.0 < med < 1e8:
-                        frame["circ_mv_cny"] = vals * 1e4
-                    else:
-                        frame["circ_mv_cny"] = vals
-                elif "circ_mv" in frame.columns:
-                    frame["circ_mv_cny"] = pd.to_numeric(frame["circ_mv"], errors="coerce") * 10000.0
+            if "pb" not in frame and "pb_ratio" in frame:
+                frame["pb"] = frame["pb_ratio"]
+            # QData daily_basic uses fractions. Legacy FullA valuation retains the
+            # vendor's extra free-float field in points. Ordinary turnover has a
+            # different denominator and cannot supply this field.
+            if "turnover_rate_f_pct" not in frame and "turnover_rate_f" in frame:
+                scale = 100.0 if table_name == "daily_basic" else 1.0
+                frame["turnover_rate_f_pct"] = pd.to_numeric(frame["turnover_rate_f"], errors="raise") * scale
+            for target, cny, wan in (
+                ("circ_mv_cny", "circulating_market_cap", "circ_mv"),
+                ("total_mv_cny", "market_cap", "total_mv"),
+            ):
+                if target not in frame:
+                    if cny in frame:
+                        # Only unversioned legacy valuation files use the old 亿元 default.
+                        factor = 1.0
+                        if self._v2 is None and table_name == "stock_valuation":
+                            factor = {"CNY": 1, "10k_CNY": 1e4, "100m_CNY": 1e8}[self.legacy_valuation_cap_unit]
+                        frame[target] = pd.to_numeric(frame[cny], errors="raise") * factor
+                    elif wan in frame:
+                        frame[target] = pd.to_numeric(frame[wan], errors="raise") * 10_000.0
             if "close" in frame.columns:
                 frame = frame.drop(columns=["close"])
+
+        if canonical == "moneyflow" and table_name == "money_flow":
+            if "net_mf_amount_cny" not in frame and "net_inflow" in frame:
+                frame["net_mf_amount_cny"] = pd.to_numeric(frame["net_inflow"], errors="raise")
 
         if canonical == "repurchase":
             if "repurchase_amount" not in frame.columns:
@@ -488,6 +495,7 @@ class QDataProvider(LocalTushareProvider):
         payload = super().snapshot()
         payload["provider_id"] = self.provider_id
         payload["qdata_snapshot_id"] = self.qdata_manifest.stem if self.qdata_manifest else None
+        payload["legacy_valuation_cap_unit"] = self.legacy_valuation_cap_unit
         payload["qdata_root"] = str(self.qdata_root) if self.qdata_root else None
         payload["fallback_to_local_tushare"] = self.fallback_to_local_tushare
         payload["qdata_datasets"] = sorted(self._qdata_datasets)

@@ -27,6 +27,13 @@ def lake(tmp_path, monkeypatch):
                 "adjust": "none",
             }
         ),
+        "daily_basic": pd.DataFrame({
+            **keys, "turnover_rate_f": [0.025, None], "turnover_rate": 0.01,
+            "circ_mv": 25.0, "pb": 1.2,
+        }),
+        "money_flow": pd.DataFrame({
+            **keys, "net_inflow": [-20000.0, 1234.0], "net_mf_volume_shares": [-1000.0, 100.0],
+        }),
         "adj_factor": pd.DataFrame({**keys, "adj_factor": [1.0, 2.0]}),
         "trading_calendar": pd.DataFrame({"date": dates, "is_trading_day": True}),
         "financial_income": pd.DataFrame(
@@ -89,3 +96,45 @@ def test_v2_saa(lake, monkeypatch):
     reader.source_files("stock_daily")[0].rename(root / "missing.parquet")
     with pytest.raises(RuntimeError, match="Unreadable"):
         reader.read("stock_daily", DataRequest(end="2026-12-25"))
+
+
+def test_canonical_units_on_pinned_snapshot(lake, monkeypatch):
+    from short_alpha_admission_extensions.data_sources.qdata_provider import DataRequest, QDataProvider
+
+    root, sid = lake
+    reader = QDataProvider(root, qdata_root=root, fallback_to_local_tushare=False)
+    request = DataRequest(start="2026-12-24", end="2026-12-25")
+    basic = reader.read("daily_basic", request).sort_values("trade_date")
+    assert basic.turnover_rate_f_pct.iloc[0] == 2.5
+    assert pd.isna(basic.turnover_rate_f_pct.iloc[1])
+    assert basic.circ_mv_cny.tolist() == [250000.0, 250000.0]
+    flows = reader.read("moneyflow", request).sort_values("trade_date")
+    assert flows.net_mf_amount_cny.tolist() == [-20000.0, 1234.0]
+    assert flows.net_mf_volume_shares.tolist() == [-1000.0, 100.0]
+    pd.testing.assert_frame_equal(basic, reader.read("daily_basic", request).sort_values("trade_date"))
+    assert reader.snapshot()["qdata_snapshot_id"] == sid
+
+
+def test_legacy_valuation_does_not_impute_free_float(tmp_path, monkeypatch):
+    from short_alpha_admission_extensions.data_sources.qdata_provider import (
+        DataContractError, DataRequest, QDataProvider,
+    )
+
+    monkeypatch.delenv("QDATA_SNAPSHOT_ID", raising=False)
+    folder = tmp_path / "market_data" / "daily" / "stock_valuation"
+    folder.mkdir(parents=True)
+    frame = pd.DataFrame({
+        "symbol": ["000001.SZ"], "date": ["2026-12-24"], "pb_ratio": [1.0],
+        "turnover_rate": [8.0], "circulating_market_cap": [87000.0],
+    })
+    frame.to_parquet(folder / "2026.parquet")
+    request = DataRequest(start="2026-12-24", end="2026-12-24")
+    reader = QDataProvider(
+        tmp_path, qdata_root=tmp_path, fallback_to_local_tushare=False, legacy_valuation_cap_unit="CNY"
+    )
+    with pytest.raises(DataContractError, match="turnover_rate_f_pct"):
+        reader.read("daily_basic", request)
+    frame.assign(turnover_rate_f=2.5).to_parquet(folder / "2026.parquet")
+    result = reader.read("daily_basic", request)
+    assert result.turnover_rate_f_pct.tolist() == [2.5]
+    assert result.circ_mv_cny.tolist() == [87000.0]

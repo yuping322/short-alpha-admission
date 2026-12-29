@@ -596,7 +596,7 @@ class LocalTushareProvider:
         frame = self._date_filter(frame, request)
         frame["circ_mv_cny"] = pd.to_numeric(frame.get("circ_mv"), errors="coerce") * 10_000.0
         frame["total_mv_cny"] = pd.to_numeric(frame.get("total_mv"), errors="coerce") * 10_000.0
-        frame["turnover_rate_f_pct"] = pd.to_numeric(frame.get("turnover_rate_f", frame.get("turnover_rate")), errors="coerce")
+        frame["turnover_rate_f_pct"] = pd.to_numeric(frame.get("turnover_rate_f"), errors="coerce")
         for _dv_col in ("dv_ttm", "dv_ratio"):
             if _dv_col in frame.columns:
                 frame[_dv_col] = pd.to_numeric(frame[_dv_col], errors="coerce")
