@@ -50,9 +50,16 @@ def lookback_start(start: str, calendar_days: int) -> str:
 
 def excluded_board(stock_code: pd.Series) -> pd.Series:
     """STAR and Beijing boards are outside the SME-style sleeves."""
-    text = stock_code.astype(str)
-    digits = text.str.replace(r"^[a-z]+\.", "", regex=True)
-    return text.str.startswith("bj.") | digits.str.startswith(("688", "689", "8", "4"))
+    text = stock_code.astype(str).str.strip()
+    upper = text.str.upper()
+    digits = upper.str.replace(r"^(?:SH|SZ|BJ)\.", "", regex=True).str.replace(
+        r"\.(?:SH|SZ|BJ)$", "", regex=True
+    )
+    return (
+        upper.str.startswith("BJ.")
+        | upper.str.endswith(".BJ")
+        | digits.str.startswith(("688", "689", "920", "8", "4"))
+    )
 
 
 def is_spoiler_industry(name: object) -> bool:
@@ -266,7 +273,7 @@ def load_price_panel(
         basics = basics.copy()
         basics["trade_date"] = pd.to_datetime(basics["trade_date"])
         basics["stock_code"] = basics["stock_code"].astype(str)
-        extra = [column for column in basics.columns if column not in {"stock_code", "trade_date"}]
+        extra = [column for column in basics.columns if column not in set(prices.columns)]
         prices = prices.merge(
             basics[["stock_code", "trade_date", *extra]],
             on=["stock_code", "trade_date"],

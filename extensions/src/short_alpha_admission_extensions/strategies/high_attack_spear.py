@@ -98,6 +98,18 @@ def compute_spear_factor_panels(
     ``amount``. Optional columns (gracefully degraded if absent): ``ps_ttm``, ``circ_mv``,
     ``turnover_rate_f_pct``, ``q_sales_yoy``, ``d_np_yoy``, ``q_roe``.
     """
+    # Enforce HFQ adjusted OHLC when adj_factor is available to prevent ex-div false gaps.
+    if "adj_close" not in daily.columns and "adj_factor" in daily.columns:
+        af_s = pd.to_numeric(daily["adj_factor"], errors="coerce")
+        needs_adj = any(
+            raw_c in daily.columns and adj_c not in daily.columns
+            for raw_c, adj_c in (("open", "adj_open"), ("high", "adj_high"), ("low", "adj_low"), ("close", "adj_close"))
+        )
+        if needs_adj:
+            daily = daily.copy()
+            for raw_c, adj_c in (("open", "adj_open"), ("high", "adj_high"), ("low", "adj_low"), ("close", "adj_close")):
+                if raw_c in daily.columns and adj_c not in daily.columns:
+                    daily[adj_c] = pd.to_numeric(daily[raw_c], errors="coerce") * af_s
     close_col = "adj_close" if "adj_close" in daily.columns else "close"
     high_col = "adj_high" if "adj_high" in daily.columns else ("high" if "high" in daily.columns else close_col)
     close = wide_panel(daily, close_col)
@@ -132,6 +144,10 @@ def compute_spear_factor_panels(
     turn_20 = turn_f.rolling(20, min_periods=5).mean()
     turn_60 = turn_f.rolling(60, min_periods=15).mean()
     turn_spike = turn_f / turn_60.replace(0.0, np.nan)
+    # Fallback to causal amount/amount_60d crowding proxy when turnover_rate_f is entirely absent.
+    if turn_spike.notna().sum().sum() == 0:
+        amt_60 = amt.rolling(60, min_periods=15).mean()
+        turn_spike = amt / amt_60.replace(0.0, np.nan)
     # Tail-only extreme crowding circuit breaker (never suppress normal high-beta upside)
     crowd_ok = (_cs_rank(turn_spike) <= 0.95) | turn_spike.isna()
 
@@ -359,6 +375,7 @@ def compute_spear_factor_panels(
         & ar_rev_yoy.notna()
         & (ar_rev_yoy <= 0.02)
         & inv_rev_yoy.notna()
+        & (inv_rev_yoy > 0.0)
         & (ret_60_s5 > 0.0)
         & prox_120.notna()
     )
@@ -500,7 +517,7 @@ def _build_spear_signals(
             if "proc" in rep:
                 # An explicitly cancelled announcement is not a new positive
                 # catalyst. No plan ID exists to reverse any older announcement.
-                cancelled = rep["proc"].astype(str).str.strip().isin({"撤回", "撤销", "终止"})
+                cancelled = rep["proc"].astype(str).str.strip().isin({"撤回", "撤销", "终止", "停止"})
                 diagnostics["repurchase_cancelled_rows"] = int(cancelled.sum())
                 rep = rep.loc[~cancelled]
         daily = _attach_repurchase(daily, rep)

@@ -17,6 +17,7 @@
 - [Forward Paper](operations/FORWARD_PAPER_TRADING.md)
 - [策略迁入](guides/STRATEGY_IMPORT_GUIDE.md)
 - [组合决策边界](decisions/PORTFOLIO_DECISION_BOUNDARY.md)
+- [SAA-Attack 审计与修复总表（2026-12-29）](evidence/saa_attack_audit_summary_20261229.md)
 
 ## 升级计划
 

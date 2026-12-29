@@ -24,7 +24,7 @@ from .local_tushare import LocalTushareProvider, FinancialHistoryRequest, reques
 
 ENV_QDATA_ROOT = "QDATA_ROOT"
 ENV_QDATA_MARKET_DATA_DIR = "QDATA_MARKET_DATA_DIR"
-_LAKE_SUBDIRS = ("", "daily", "quarterly", "meta", "event", "macro")
+_LAKE_SUBDIRS = ("", "daily", "quarterly", "financial", "meta", "event", "macro")
 _YEAR_RE = re.compile(r"(19\d{2}|20\d{2})")
 
 _FINANCIAL_PIT_DATASETS = frozenset({"fina_indicator", "financial_balance", "financial_income"})
@@ -34,6 +34,9 @@ _FINANCIAL_COLUMN_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
         "stock_code": ("ts_code", "symbol"),
         "pub_date": ("f_ann_date", "ann_date", "announce_date"),
         "stat_date": ("end_date", "report_date"),
+        "roe_waa": ("roe",),
+        "ocf_to_profit": ("ocf_to_or",),
+        "netprofit_yoy": ("net_profit_yoy", "q_profit_yoy"),
     },
     "financial_balance": {
         "stock_code": ("ts_code", "symbol"),
@@ -108,14 +111,14 @@ def _prune_year_files(files: list[Path], start: str | None, end: str | None) -> 
         return files
     kept: list[Path] = []
     for path in files:
-        m = _YEAR_RE.search(path.stem)
-        if not m:
+        yrs = [int(y) for y in _YEAR_RE.findall(path.stem)]
+        if not yrs:
             kept.append(path)
             continue
-        yr = int(m.group(1))
-        if lo is not None and yr < lo - 1:
+        yr_min, yr_max = min(yrs), max(yrs)
+        if lo is not None and yr_max < lo - 1:
             continue
-        if hi is not None and yr > hi:
+        if hi is not None and yr_min > hi:
             continue
         kept.append(path)
     return kept or files
@@ -288,15 +291,6 @@ class QDataProvider(LocalTushareProvider):
                 return None
             table_name, paths = source
             frame = query_frame(self._v2, table_name, request.start, request.end)
-            if canonical == "stk_limit":
-                frame = frame.rename(columns={"limit_up_price": "up_limit", "limit_down_price": "down_limit"})
-            if canonical == "trade_calendar":
-                # qdata publishes a single mainland exchange calendar.
-                frame["exchange"] = "SSE"
-            if table_name == "daily_basic":
-                frame = frame.rename(columns={"turnover_rate_f": "turnover_rate_f_pct"})
-                if "circ_mv" in frame:
-                    frame["circ_mv_cny"] = pd.to_numeric(frame["circ_mv"], errors="coerce") * 10000
         else:
             target: Path | None = None
             for table_name in candidates:
@@ -321,13 +315,24 @@ class QDataProvider(LocalTushareProvider):
             frame = _apply_column_aliases(frame, _FINANCIAL_COLUMN_ALIASES[canonical])
 
         rename_map: dict[str, str] = {}
-        if "trade_date" not in frame.columns and "date" in frame.columns:
-            rename_map["date"] = "trade_date"
+        if "trade_date" not in frame.columns:
+            if "date" in frame.columns:
+                rename_map["date"] = "trade_date"
+            elif canonical == "repurchase":
+                for col in ("announce_date", "ann_date"):
+                    if col in frame.columns:
+                        rename_map[col] = "trade_date"
+                        break
         if "stock_code" not in frame.columns:
             for col in ("symbol", "ts_code", "etf_code"):
                 if col in frame.columns:
                     rename_map[col] = "stock_code"
                     break
+        if canonical == "stk_limit":
+            if "up_limit" not in frame.columns and "limit_up_price" in frame.columns:
+                rename_map["limit_up_price"] = "up_limit"
+            if "down_limit" not in frame.columns and "limit_down_price" in frame.columns:
+                rename_map["limit_down_price"] = "down_limit"
         if canonical == "stock_daily":
             if "volume_shares" not in frame.columns:
                 if "volume" in frame.columns:
@@ -348,8 +353,49 @@ class QDataProvider(LocalTushareProvider):
         if rename_map:
             frame = frame.rename(columns=rename_map)
 
-        if canonical == "trade_calendar" and "is_open" not in frame.columns and "is_trading_day" in frame.columns:
-            frame["is_open"] = frame["is_trading_day"].astype("boolean").fillna(False).astype(int)
+        if canonical == "trade_calendar":
+            if "exchange" not in frame.columns:
+                # qdata publishes a single mainland exchange calendar.
+                frame["exchange"] = "SSE"
+            if "is_open" not in frame.columns and "is_trading_day" in frame.columns:
+                frame["is_open"] = frame["is_trading_day"].astype("boolean").fillna(False).astype(int)
+
+        if canonical == "daily_basic":
+            db_aliases: dict[str, str] = {}
+            if "pb" not in frame.columns and "pb_ratio" in frame.columns:
+                db_aliases["pb_ratio"] = "pb"
+            if "turnover_rate_f_pct" not in frame.columns:
+                if "turnover_rate_f" in frame.columns:
+                    db_aliases["turnover_rate_f"] = "turnover_rate_f_pct"
+                elif "turnover_rate" in frame.columns:
+                    db_aliases["turnover_rate"] = "turnover_rate_f_pct"
+            if db_aliases:
+                frame = frame.rename(columns=db_aliases)
+            if "circ_mv_cny" not in frame.columns:
+                if "circulating_market_cap" in frame.columns:
+                    vals = pd.to_numeric(frame["circulating_market_cap"], errors="coerce")
+                    med = float(vals.dropna().median()) if vals.notna().any() else 0.0
+                    if 0.0 < med < 1e5:
+                        frame["circ_mv_cny"] = vals * 1e8
+                    elif 0.0 < med < 1e8:
+                        frame["circ_mv_cny"] = vals * 1e4
+                    else:
+                        frame["circ_mv_cny"] = vals
+                elif "circ_mv" in frame.columns:
+                    frame["circ_mv_cny"] = pd.to_numeric(frame["circ_mv"], errors="coerce") * 10000.0
+            if "close" in frame.columns:
+                frame = frame.drop(columns=["close"])
+
+        if canonical == "repurchase":
+            if "repurchase_amount" not in frame.columns:
+                for col in ("amount", "amt"):
+                    if col in frame.columns:
+                        frame = frame.rename(columns={col: "repurchase_amount"})
+                        break
+            for status_col in ("status", "proc"):
+                if status_col in frame.columns:
+                    cancelled = frame[status_col].astype(str).str.strip().isin({"停止", "撤回", "撤销", "终止"})
+                    frame = frame.loc[~cancelled].copy()
 
         if canonical == "stock_daily" and "vwap" not in frame.columns:
             if "amount_cny" in frame.columns and "volume_shares" in frame.columns:
@@ -366,6 +412,19 @@ class QDataProvider(LocalTushareProvider):
                 wanted = {normalize_stock_code(s) for s in request.stock_codes}
                 frame = frame[frame["stock_code"].isin(wanted)]
 
+        if canonical == "stock_basic":
+            if "stock_code" in frame.columns:
+                if "fetch_date" in frame.columns:
+                    frame = frame.assign(_fd=pd.to_datetime(frame["fetch_date"], errors="coerce"))
+                    frame = frame.sort_values(["stock_code", "_fd"]).drop_duplicates("stock_code", keep="last").drop(columns=["_fd"])
+                else:
+                    frame = frame.drop_duplicates("stock_code", keep="last")
+            if "is_st_static" not in frame.columns:
+                if "name" in frame.columns:
+                    frame["is_st_static"] = frame["name"].astype(str).str.upper().str.contains("ST", na=False)
+                else:
+                    frame["is_st_static"] = False
+
         issues: list[str] = []
         if canonical in _FINANCIAL_PIT_DATASETS:
             frame, pit_issues = self._filter_financial_pit(canonical, frame, request)
@@ -373,6 +432,15 @@ class QDataProvider(LocalTushareProvider):
         elif "trade_date" in frame.columns:
             frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
             frame = self._date_filter(frame, request)
+
+        if canonical == "repurchase" and not frame.empty and {"stock_code", "trade_date", "repurchase_amount"}.issubset(frame.columns):
+            frame = frame.copy()
+            frame["repurchase_amount"] = pd.to_numeric(frame["repurchase_amount"], errors="coerce").fillna(0.0).clip(lower=0.0)
+            if frame.duplicated(["stock_code", "trade_date"]).any():
+                other_cols = [c for c in frame.columns if c not in {"stock_code", "trade_date", "repurchase_amount"}]
+                agg_map: dict[str, str] = {"repurchase_amount": "sum"}
+                agg_map.update({c: "last" for c in other_cols})
+                frame = frame.groupby(["stock_code", "trade_date"], as_index=False, sort=True).agg(agg_map)
 
         if frame.empty and "no_rows" not in issues:
             issues.append("no_rows")

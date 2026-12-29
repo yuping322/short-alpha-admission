@@ -629,6 +629,8 @@ def _signal_expectation(spec, card) -> str:
         return "weekly"
     if "event" in raw:
         return "event"
+    if "20d" in raw or "20-day" in raw or "20 day" in raw:
+        return "20d"
     if "30d" in raw or "30-day" in raw or "30 day" in raw:
         return "30d"
     if "monthly" in raw:
