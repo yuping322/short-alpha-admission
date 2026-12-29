@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
 import numpy as np
 import pandas as pd
 
@@ -11,7 +13,7 @@ from short_alpha_admission.execution.simulator import ExecutionConfig
 from short_alpha_admission.paper.account import plan_account, settle_account
 from short_alpha_admission.paper.spear import PROFILE, settlement_budgets
 
-from .evidence import TREND, REPAIR, phase
+from .evidence import TREND, REPAIR, phase_for_order_model
 
 
 @dataclass(frozen=True)
@@ -34,7 +36,21 @@ CHANGES = (
     "no_top_industry",
     "no_top_name",
     "fixed_budget",
+    "remove_research_only",
 )
+
+
+@lru_cache(maxsize=4)
+def research_only_strategy_ids(project_root: Path | None = None) -> frozenset[str]:
+    from ...config import _strategy_rows
+
+    root = project_root or Path(__file__).resolve().parents[5]
+    rows = _strategy_rows("unified_portfolio_v1", root)
+    return frozenset(
+        str(r["strategy_id"])
+        for r in rows
+        if r.get("disabled_reason") == "research_only"
+    )
 
 
 def contract(meta):
@@ -87,11 +103,12 @@ def arrivals(sessions, case):
         else:
             if stamp is None:
                 continue
-            delay = int(phase(stamp, entry_day) != "before_open")
+            order_model = s.entry_model
+            delay = int(phase_for_order_model(stamp, entry_day, order_model) != "before_open")
             if delay and (
                 case.clock == "skip"
                 or idx + 2 >= len(sessions)
-                or phase(stamp, sessions[idx + 2].day) != "before_open"
+                or phase_for_order_model(stamp, sessions[idx + 2].day, order_model) != "before_open"
             ):
                 continue
         orders = s.orders.copy()
@@ -124,6 +141,8 @@ def restrict(orders, held, history, day, model, change, locks, budgets):
     trend = orders.strategy_id.eq(TREND)
     if change == "no_trend":
         drop = trend
+    elif change == "remove_research_only":
+        drop = orders.strategy_id.isin(research_only_strategy_ids())
     elif change in ("no_top_name", "no_top_industry"):
         col = "stock_code" if change == "no_top_name" else "industry"
         for _, batch in orders[trend].groupby("source_signal_day"):

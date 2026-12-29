@@ -27,6 +27,17 @@ FILES = (
 )
 PATTERN = re.compile(r"(?:^|/)sessions/trade_date=(\d{4}-\d{2}-\d{2})/([^/]+)$")
 
+# Order-model pre-open cutoffs in Asia/Shanghai local time (per SSE/SZSE rules & B04):
+# - next_open: opening call auction ends at 09:25:00; 09:25:00..09:29:59 is late.
+# - next_vwap: full-day VWAP requires an executable instruction strictly before 09:30:00.
+# - intraday / c2: requires pre-close (< 15:00:00) and post-ready minute-bar verification.
+ORDER_MODEL_PREOPEN_CUTOFFS = {
+    "next_open": pd.Timedelta(hours=9, minutes=25),
+    "next_vwap": pd.Timedelta(hours=9, minutes=30),
+    "intraday": pd.Timedelta(hours=9, minutes=30),
+    "c2": pd.Timedelta(hours=9, minutes=30),
+}
+
 
 def local(value):
     ts = pd.Timestamp(value)
@@ -35,16 +46,31 @@ def local(value):
     return ts.tz_convert(TZ)
 
 
-def phase(value, entry):
+def phase_for_order_model(value, entry, entry_model: str = "next_vwap"):
+    """Classify timestamp relative to the planned execution session and order model."""
     if value is None or pd.isna(value) or pd.isna(entry):
         return "unknown"
+    model = str(entry_model or "next_vwap").strip().lower()
+    if model not in ORDER_MODEL_PREOPEN_CUTOFFS:
+        raise ValueError(f"unsupported order model for timing check: {entry_model}")
     start = pd.Timestamp(entry).normalize().tz_localize(TZ)
     ts = local(value)
-    if ts < start + pd.Timedelta(hours=9, minutes=30):
+    cutoff = ORDER_MODEL_PREOPEN_CUTOFFS[model]
+    if ts < start + cutoff:
         return "before_open"
+    if model == "next_open" and ts < start + pd.Timedelta(hours=9, minutes=30):
+        return "after_open_auction_cutoff"
     if ts < start + pd.Timedelta(hours=15):
         return "intraday"
     return "after_close"
+
+
+def is_preopen_eligible(value, entry, entry_model: str = "next_vwap") -> bool:
+    return phase_for_order_model(value, entry, entry_model) == "before_open"
+
+
+def phase(value, entry):
+    return phase_for_order_model(value, entry, "next_vwap")
 
 
 @dataclass
@@ -104,6 +130,19 @@ class Session:
         return self.meta.get("account_execution") == "netted_shares_v1"
 
     @property
+    def entry_model(self):
+        cfg = self.meta.get("resolved_config") or {}
+        primary = cfg.get("primary_scenario")
+        for sc in cfg.get("scenarios") or []:
+            if sc.get("scenario_id") == primary and sc.get("entry_model"):
+                return str(sc["entry_model"])
+        if not self.orders.empty and "entry_model" in self.orders.columns:
+            vals = self.orders["entry_model"].dropna().astype(str).unique().tolist()
+            if len(vals) == 1:
+                return vals[0]
+        return "next_vwap"
+
+    @property
     def created(self):
         return local(self.meta["created_at"])
 
@@ -140,9 +179,11 @@ class Session:
         )
 
     def evidence(self):
+        model = self.entry_model
         return dict(
             **self.identity(),
             netted=self.netted,
+            entry_model=model,
             created_at=self.created,
             known_at=self.latest("known_at"),
             decision_at=self.latest("decision_at"),
@@ -156,6 +197,8 @@ class Session:
             planned_entry=self.planned,
             created_phase=phase(self.created, self.planned),
             verified_phase=phase(self.ready, self.planned),
+            created_order_phase=phase_for_order_model(self.created, self.planned, model),
+            verified_order_phase=phase_for_order_model(self.ready, self.planned, model),
             intent_count=len(self.orders),
             **{
                 k: self.meta.get(k)
