@@ -71,66 +71,79 @@ def _attach_moneyflow(
     provider: MarketDataProvider,
     request: DataRequest,
 ) -> tuple[pd.DataFrame, bool]:
-    out = panel.copy()
-    try:
-        mf = read_dataset(provider, "moneyflow", request)
-    except Exception:
-        mf = pd.DataFrame()
-    if mf is None or mf.empty:
-        out["_mf_net_cny"] = np.nan
-        return out, False
-    mf = mf.copy()
+    keys = ["stock_code", "trade_date"]
+    mf = read_dataset(provider, "moneyflow", request).copy()
+    if mf.empty:
+        return panel.assign(_mf_net_cny=np.nan, _mf_source="unavailable"), False
     mf["trade_date"] = pd.to_datetime(mf["trade_date"])
-    if {"buy_lg_amount", "buy_elg_amount", "sell_lg_amount", "sell_elg_amount"}.issubset(mf.columns):
-        mf["_mf_net_cny"] = (
-            pd.to_numeric(mf["buy_lg_amount"], errors="coerce").fillna(0.0)
-            + pd.to_numeric(mf["buy_elg_amount"], errors="coerce").fillna(0.0)
-            - pd.to_numeric(mf["sell_lg_amount"], errors="coerce").fillna(0.0)
-            - pd.to_numeric(mf["sell_elg_amount"], errors="coerce").fillna(0.0)
+
+    def amount(name):
+        # Raw Tushare amounts are in ten thousands of yuan, never lots.
+        actual = pd.to_numeric(
+            mf.get(name + "_cny", pd.Series(np.nan, index=mf.index)), errors="coerce"
         )
-    elif "net_mf_amount_cny" in mf.columns:
-        mf["_mf_net_cny"] = pd.to_numeric(mf["net_mf_amount_cny"], errors="coerce")
-    elif "net_mf_amount" in mf.columns:
-        mf["_mf_net_cny"] = pd.to_numeric(mf["net_mf_amount"], errors="coerce")
-    else:
-        out["_mf_net_cny"] = np.nan
-        return out, False
-    mf_clean = mf[["stock_code", "trade_date", "_mf_net_cny"]].drop_duplicates(
-        subset=["stock_code", "trade_date"], keep="last"
+        if name in mf:
+            actual = actual.fillna(pd.to_numeric(mf[name], errors="coerce") * 10_000)
+        return actual
+
+    large = (
+        amount("buy_lg_amount")
+        + amount("buy_elg_amount")
+        - amount("sell_lg_amount")
+        - amount("sell_elg_amount")
     )
-    out = out.merge(mf_clean, on=["stock_code", "trade_date"], how="left")
-    return out, True
+    proxy = amount("net_mf_amount")
+    mf["_mf_net_cny"] = large.fillna(proxy)
+    mf["_mf_source"] = np.select(
+        [large.notna(), proxy.notna()], ["large", "total_proxy"], default="unavailable"
+    )
+    out = panel.merge(
+        mf[keys + ["_mf_net_cny", "_mf_source"]], on=keys, how="left", validate="1:1"
+    )
+    out["_mf_source"] = out["_mf_source"].fillna("unavailable")
+    return out, bool(out["_mf_net_cny"].notna().any())
 
 
 def _attach_lhb_amount(
-    panel: pd.DataFrame,
-    provider: MarketDataProvider,
-    request: DataRequest,
+    panel: pd.DataFrame, provider: MarketDataProvider, request: DataRequest
 ) -> tuple[pd.DataFrame, bool]:
-    out = panel.copy()
-    try:
-        lhb = read_dataset(provider, "lhb_detail_summary", request)
-    except Exception:
-        lhb = pd.DataFrame()
-    if lhb is None or lhb.empty:
-        out["_lhb_amt_cny"] = 0.0
-        return out, False
-    lhb = lhb.copy()
+    keys = ["stock_code", "trade_date"]
+    lhb = read_dataset(provider, "lhb_detail_summary", request).copy()
+    covered = pd.to_datetime(list(lhb.attrs.get("covered_dates", ())))
+    if lhb.empty:
+        known = panel.trade_date.isin(covered)
+        return panel.assign(
+            _lhb_amt_cny=0.0, _lhb_source=np.where(known, "no_event", "unavailable")
+        ), bool(known.any())
     lhb["trade_date"] = pd.to_datetime(lhb["trade_date"])
-    amt_col = next(
-        (c for c in ("amount_cny", "l_amount_cny", "amount", "l_amount", "net_buy_cny") if c in lhb.columns),
-        None,
+    if "event_id" in lhb and lhb["event_id"].notna().all():
+        lhb = lhb.drop_duplicates()
+        if lhb.duplicated(keys + ["event_id"]).any():
+            raise ValueError("conflicting LHB event")
+    # Gross turnover is the specified measure. Retain the legacy absolute net proxy.
+    values = pd.Series(np.nan, index=lhb.index)
+    for col in ("amount_cny", "l_amount_cny", "l_amount", "amount"):
+        if col in lhb:
+            values = values.fillna(pd.to_numeric(lhb[col], errors="coerce"))
+    net = pd.to_numeric(
+        lhb.get("net_buy_cny", pd.Series(np.nan, index=lhb.index)), errors="coerce"
     )
-    if amt_col is None:
-        out["_lhb_amt_cny"] = 0.0
-        return out, False
-    lhb["_lhb_val"] = pd.to_numeric(lhb[amt_col], errors="coerce").abs().fillna(0.0)
-    agg = lhb.groupby(["stock_code", "trade_date"], as_index=False)["_lhb_val"].sum().rename(
-        columns={"_lhb_val": "_lhb_amt_cny"}
+    lhb["_lhb_amt_cny"] = values.fillna(net).abs()
+    lhb["_lhb_source"] = np.select(
+        [values.notna(), net.notna()], ["turnover", "net_proxy"], default="unavailable"
     )
-    out = out.merge(agg, on=["stock_code", "trade_date"], how="left")
+    agg = lhb.groupby(keys, as_index=False).agg(
+        _lhb_amt_cny=("_lhb_amt_cny", "sum"),
+        _lhb_source=("_lhb_source", lambda g: "|".join(sorted(set(g)))),
+    )
+    out = panel.merge(agg, on=keys, how="left", validate="1:1")
     out["_lhb_amt_cny"] = out["_lhb_amt_cny"].fillna(0.0)
-    return out, True
+    available = bool(lhb["_lhb_amt_cny"].notna().any())
+    known = out.trade_date.isin(covered) | out.trade_date.isin(lhb.trade_date)
+    out["_lhb_source"] = out["_lhb_source"].fillna(
+        pd.Series(np.where(known, "no_event", "unavailable"), index=out.index)
+    )
+    return out, available
 
 
 def _compute_features_and_score(
@@ -210,7 +223,7 @@ def _compute_features_and_score(
     # 5. Limit-up indicator (causal T_close) & 5d industry limit-up ratio & 20d stock limit-up count
     if "up_limit" in df.columns:
         up_lim = pd.to_numeric(df["up_limit"], errors="coerce")
-        is_lu = ((close >= up_lim * 0.999) & up_lim.notna()) | (ret1 >= 0.097)
+        is_lu = (close >= up_lim * 0.999).where(up_lim.gt(0), ret1 >= 0.097)
     else:
         is_lu = ret1 >= 0.097
     df["_is_lu"] = is_lu.astype(float)
@@ -227,7 +240,9 @@ def _compute_features_and_score(
     )
 
     # 6. Idiosyncratic 20d momentum (stock 20d ret - cross-sectional median)
-    df["_ret20"] = close / g["close"].shift(20).replace(0.0, np.nan) - 1.0
+    from .factor_utils import attach_adjusted_close
+    adjusted = attach_adjusted_close(df)["adj_close"]
+    df["_ret20"] = adjusted / adjusted.groupby(df.stock_code).shift(20).replace(0.0, np.nan) - 1.0
     df["_f_idiomom20"] = df["_ret20"] - df.groupby("trade_date")["_ret20"].transform("median")
 
     # 7. Sparse LHB 20d amount/circ_mv ratio
@@ -337,6 +352,10 @@ def build_csi500_micro_brar_gate_30d(
     panel, has_mf = _attach_moneyflow(panel, data_provider, request)
     panel, has_lhb = _attach_lhb_amount(panel, data_provider, request)
 
+    if "up_limit" not in panel:
+        limits = read_dataset(data_provider,"stk_limit",request)
+        if not limits.empty and "up_limit" in limits:
+            panel = panel.merge(limits[["trade_date","stock_code","up_limit"]],on=["trade_date","stock_code"],how="left",validate="1:1")
     scored = _compute_features_and_score(
         panel,
         include_to_cv=include_to_cv,
@@ -350,17 +369,21 @@ def build_csi500_micro_brar_gate_30d(
     # Eligibility filter (tradable, non-ST, ADV20 >= 30M, positive circ_mv, finite score)
     elig_mask = (
         scored["score"].notna()
+        & ~scored["is_st"].fillna(True).astype(bool)
+        & ~scored["excluded_board"].fillna(True).astype(bool)
         & (scored["adv20"] >= float(adv_min_cny))
         & (scored["circ_mv_cny"] > 0.0)
     )
+    if "volume_shares" in scored:
+        elig_mask &= scored.volume_shares.gt(0)
     if "is_tradable" in scored.columns:
         elig_mask = elig_mask & scored["is_tradable"].fillna(True).astype(bool)
     eligible = scored.loc[elig_mask].copy()
     if eligible.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    rebal_mask = every_n_sessions_mask(eligible["trade_date"], step=rebalance_sessions)
-    rebal_panel = eligible.loc[rebal_mask].copy()
+    rebal_mask = every_n_sessions_mask(scored["trade_date"], step=rebalance_sessions)
+    rebal_panel = eligible.loc[rebal_mask.reindex(eligible.index)].copy()
     if rebal_panel.empty:
         return pd.DataFrame(), pd.DataFrame()
     selected = select_with_rank_buffer(
@@ -408,8 +431,16 @@ def build_csi500_micro_brar_gate_30d(
     signals["beta_tag"] = "csi500_sqrtcap_micro_brar"
     signals["alpha_tag"] = "micro_dip_accum_brar_gate"
     signals["capacity_tag"] = "large"
-    signals["defect_tags"] = ""
-    signals["tranche_divisor"] = max(1, int(round(HOLD_DAYS / max(1, int(rebalance_sessions)))))
+    mf_tag = ("mf:" + signals["_mf_source"]).where(
+        signals["_mf_source"].ne("large"), ""
+    )
+    lhb_tag = ("lhb:" + signals["_lhb_source"]).where(
+        ~signals["_lhb_source"].isin(["turnover", "no_event"]), ""
+    )
+    signals["defect_tags"] = (mf_tag + "|" + lhb_tag).str.strip("|")
+    signals["tranche_divisor"] = max(
+        1, int(round(HOLD_DAYS / max(1, int(rebalance_sessions))))
+    )
 
     daily = (
         frame.groupby("trade_date")
@@ -422,4 +453,6 @@ def build_csi500_micro_brar_gate_30d(
     daily["strategy_id"] = STRATEGY_ID
     daily["strategy_version"] = VERSION
     daily["source_quality"] = "local_contract_v1"
+    for field in ("_mf_source", "_lhb_source"):
+        daily[field] = daily.trade_date.map(panel.groupby("trade_date")[field].agg(lambda g:"|".join(sorted(set(g)))))
     return signals, daily

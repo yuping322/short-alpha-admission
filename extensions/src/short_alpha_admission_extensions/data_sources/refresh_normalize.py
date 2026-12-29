@@ -55,7 +55,7 @@ def _stock_day(frame: pd.DataFrame, dataset_id: str) -> pd.DataFrame:
     elif dataset_id == "daily_basic":
         cols = ["stock_code", "trade_date", "close", "pe", "pe_ttm", "pb", "ps", "ps_ttm", "total_mv", "circ_mv", "turnover_rate", "turnover_rate_f", "volume_ratio", "free_share", "limit_status"]
     elif dataset_id == "moneyflow":
-        cols = ["stock_code", "trade_date", "buy_lg_vol", "sell_lg_vol", "buy_lg_amount", "sell_lg_amount", "buy_elg_vol", "sell_elg_vol", "buy_sm_vol", "sell_sm_vol", "buy_md_vol", "sell_md_vol", "net_mf_vol", "net_mf_amount", "trade_count"]
+        cols = ["stock_code", "trade_date", "buy_lg_vol", "sell_lg_vol", "buy_lg_amount", "sell_lg_amount", "buy_elg_amount", "sell_elg_amount", "buy_elg_vol", "sell_elg_vol", "buy_sm_vol", "sell_sm_vol", "buy_md_vol", "sell_md_vol", "net_mf_vol", "net_mf_amount", "trade_count"]
     else:
         raise KeyError(dataset_id)
     return out[[column for column in cols if column in out.columns]].dropna(subset=["stock_code", "trade_date"])
@@ -83,7 +83,7 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         out = frame.copy()
         if out.empty:
             return pd.DataFrame(columns=[
-                "stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
+                "stock_code", "trade_date", "event_id", "amount_cny", "net_buy_cny", "float_mv_cny", "inst_hint",
                 "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
                 "source_download_batch", "source_attempt_id", "source_payload_sha256",
             ])
@@ -91,6 +91,7 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         source_codes = out.get("代码", out.get("stock_code", pd.Series("", index=out.index)))
         out = out.loc[source_codes.map(is_a_share_stock_code)].copy()
         out["stock_code"] = source_codes.loc[out.index].map(canonical_code)
+        out["amount_cny"] = pd.to_numeric(out.get("龙虎榜成交额", out.get("amount_cny")), errors="coerce")
         out["net_buy_cny"] = pd.to_numeric(out.get("龙虎榜净买额", out.get("net_buy_cny")), errors="coerce")
         out["float_mv_cny"] = pd.to_numeric(out.get("流通市值", out.get("float_mv_cny")), errors="coerce")
         out["net_buy_ratio"] = pd.to_numeric(out.get("净买额占总成交比", out.get("net_buy_ratio")), errors="coerce")
@@ -120,7 +121,7 @@ def normalize(dataset_id: str, frame: pd.DataFrame) -> pd.DataFrame:
         digest = identity.map(lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()[:20])
         out["event_id"] = "akshare:" + digest
         columns = [
-            "stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
+            "stock_code", "trade_date", "event_id", "amount_cny", "net_buy_cny", "float_mv_cny", "inst_hint",
             "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
             "source_download_batch", "source_attempt_id", "source_payload_sha256",
         ]

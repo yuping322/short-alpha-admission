@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time as _time_module
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +23,19 @@ from short_alpha_admission.market_data.contracts import (
 from short_alpha_admission.data import is_a_share_stock_code, normalize_stock_code
 from short_alpha_admission.infrastructure.files import sha256_file
 from short_alpha_admission.refresh.receipts import receipt_for
+
+
+class FinancialHistoryRequest(DataRequest):
+    """Opt-in announcement history for multi-day consumers, not an end-date snapshot."""
+
+
+def request_contract(canonical, request):
+    contract = contract_for(canonical)
+    if isinstance(request, FinancialHistoryRequest):
+        if canonical not in {"fina_indicator", "financial_balance", "financial_income"}:
+            raise DataContractError("expected financial history dataset")
+        return replace(contract, primary_key=("stock_code", "stat_date", "pub_date"))
+    return contract
 
 
 class LocalTushareProvider:
@@ -286,7 +299,7 @@ class LocalTushareProvider:
 
     def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
         canonical = canonical_dataset_id(dataset_id)
-        key = (canonical, request.start, request.end, tuple(sorted(request.stock_codes)), tuple(request.columns))
+        key = (canonical, request.start, request.end, tuple(sorted(request.stock_codes)), tuple(request.columns), isinstance(request, FinancialHistoryRequest))
         if key in self._cache:
             return self._cache[key].copy()
         dispatch = {
@@ -324,7 +337,7 @@ class LocalTushareProvider:
             raise DataContractError(f"{self.provider_id} cannot read dataset {dataset_id}")
         frame, paths, issues = dispatch[canonical](request)
         self._fetched_at[canonical] = _time_module.time()
-        contract = contract_for(canonical)
+        contract = request_contract(canonical, request)
         validate_contract(frame, contract, canonical)
         self._record(canonical, request, frame, paths, issues)
         self._cache[key] = frame
@@ -531,7 +544,7 @@ class LocalTushareProvider:
             return list(self._coverage_cache)
         rows = []
         for key, frame in self._cache.items():
-            dataset_id, start, end, codes, _ = key
+            dataset_id, start, end, codes, *_ = key
             if dataset_id not in {"daily_basic", "moneyflow", "stk_limit"} or frame.empty:
                 continue
             price_key = ("stock_daily", start, end, codes)
@@ -595,9 +608,16 @@ class LocalTushareProvider:
         if frame.empty:
             return self._empty("moneyflow"), paths, ["no_rows"]
         frame = self._date_filter(frame, request)
-        frame["net_mf_amount_cny"] = pd.to_numeric(frame.get("net_mf_amount"), errors="coerce") * 10_000.0
-        frame["net_mf_volume_shares"] = pd.to_numeric(frame.get("net_mf_vol"), errors="coerce") * 100.0
-        keep = ["stock_code", "trade_date", "net_mf_amount_cny", "net_mf_volume_shares", "buy_lg_vol", "sell_lg_vol", "trade_count"]
+        large = [f"{side}_{size}_amount_cny" for side in ("buy", "sell") for size in ("lg", "elg")]
+        conversions = [(name, name.removesuffix("_cny"), 10_000) for name in large]
+        conversions.extend([("net_mf_amount_cny", "net_mf_amount", 10_000),
+                            ("net_mf_volume_shares", "net_mf_vol", 100)])
+        for canonical, name, factor in conversions:
+            values = pd.to_numeric(frame.get(canonical, pd.Series(np.nan, index=frame.index)), errors="coerce")
+            if name in frame:
+                values = values.fillna(pd.to_numeric(frame[name], errors="coerce") * factor)
+            frame[canonical] = values
+        keep = [*large, "stock_code", "trade_date", "net_mf_amount_cny", "net_mf_volume_shares", "buy_lg_vol", "sell_lg_vol", "trade_count"]
         return frame[[column for column in keep if column in frame.columns]].dropna(subset=["trade_date", "stock_code"]), paths, self._missing_issue("moneyflow")
 
     def _stk_limit(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
@@ -811,7 +831,7 @@ class LocalTushareProvider:
             })
         self._source_file_mtimes["lhb_detail_summary"] = _mtimes
 
-        keep = ["stock_code", "trade_date", "event_id", "net_buy_cny", "float_mv_cny", "inst_hint",
+        keep = ["stock_code", "trade_date", "event_id", "amount_cny", "net_buy_cny", "float_mv_cny", "inst_hint",
                 "net_buy_ratio", "reason_text", "pct_change", "net_amount_ratio", "turnover_rate",
                 "source_download_batch", "source_attempt_id", "source_payload_sha256"]
         if frames:
@@ -824,6 +844,7 @@ class LocalTushareProvider:
             raw["reason_text"] = raw.get("上榜原因", pd.Series(pd.NA, index=raw.index))
             raw["pct_change"] = pd.to_numeric(raw.get("涨跌幅"), errors="coerce")
             raw["net_amount_ratio"] = pd.to_numeric(raw.get("净买额占总成交比"), errors="coerce")
+            raw["amount_cny"] = pd.to_numeric(raw.get("龙虎榜成交额"), errors="coerce")
             raw["net_buy_cny"] = pd.to_numeric(raw.get("龙虎榜净买额"), errors="coerce")
             raw["float_mv_cny"] = pd.to_numeric(raw.get("流通市值"), errors="coerce")
             raw["turnover_rate"] = pd.to_numeric(raw.get("换手率"), errors="coerce")
@@ -870,6 +891,7 @@ class LocalTushareProvider:
                 / result["float_mv_cny"].replace(0, pd.NA) * 100.0
             )
         all_paths = paths + overlays
+        result.attrs["covered_dates"] = tuple(sorted(day.strftime("%Y-%m-%d") for day in overlay_dates))
         return result, all_paths, ["source_publish_time_assumed"]
 
     def _gdhs_daily(self, request: DataRequest) -> tuple[pd.DataFrame, list[Path], list[str]]:
@@ -1017,10 +1039,9 @@ class LocalTushareProvider:
         # period.  The canonical contract has one row per stock/report period,
         # so expose the latest revision known by the request end date.  Doing
         # this after the PIT cutoff preserves historical as-of semantics.
-        frame = (
-            frame.sort_values(["stock_code", "stat_date", "pub_date"])
-            .drop_duplicates(["stock_code", "stat_date"], keep="last")
-        )
+        frame = frame.sort_values(["stock_code", "stat_date", "pub_date"])
+        if not isinstance(request, FinancialHistoryRequest):
+            frame = frame.drop_duplicates(["stock_code", "stat_date"], keep="last")
         keep = [
             "stock_code", "pub_date", "stat_date",
             "roe", "roe_waa", "roa", "netprofit_margin", "grossprofit_margin",
@@ -1121,11 +1142,10 @@ class LocalTushareProvider:
             else:
                 frame[col] = pd.to_numeric(frame[col], errors="coerce")
 
-        frame = (
-            frame.sort_values(["stock_code", "stat_date", "pub_date"])
-            .drop_duplicates(["stock_code", "stat_date"], keep="last")
-            .reset_index(drop=True)
-        )
+        frame = frame.sort_values(["stock_code", "stat_date", "pub_date"])
+        if not isinstance(request, FinancialHistoryRequest):
+            frame = frame.drop_duplicates(["stock_code", "stat_date"], keep="last")
+        frame = frame.reset_index(drop=True)
         keep = ["stock_code", "pub_date", "stat_date", *value_cols]
         return frame[keep], paths, issues
 

@@ -14,13 +14,12 @@ from short_alpha_admission.market_data.contracts import (
     DataContractError,
     DataRequest,
     canonical_dataset_id,
-    contract_for,
     validate_contract,
 )
 
 from short_alpha_admission.qdata_snapshot import open_snapshot, publication, query_frame
 
-from .local_tushare import LocalTushareProvider
+from .local_tushare import LocalTushareProvider, FinancialHistoryRequest, request_contract
 
 ENV_QDATA_ROOT = "QDATA_ROOT"
 ENV_QDATA_MARKET_DATA_DIR = "QDATA_MARKET_DATA_DIR"
@@ -220,7 +219,7 @@ class QDataProvider(LocalTushareProvider):
             return out, issues or ["no_rows"]
         if canonical in {"financial_balance", "financial_income"}:
             out = out.dropna(subset=["stat_date"]).copy()
-        if "stock_code" in out.columns and "stat_date" in out.columns:
+        if not isinstance(request, FinancialHistoryRequest) and "stock_code" in out.columns and "stat_date" in out.columns:
             out = (
                 out.sort_values(["stock_code", "stat_date", "pub_date"])
                 .drop_duplicates(["stock_code", "stat_date"], keep="last")
@@ -288,7 +287,8 @@ class QDataProvider(LocalTushareProvider):
                 if "volume" in frame.columns:
                     rename_map["volume"] = "volume_shares"
                 elif "vol" in frame.columns:
-                    rename_map["vol"] = "volume_shares"
+                    # Raw Tushare vol is in lots. QData volume is already shares.
+                    frame["volume_shares"] = pd.to_numeric(frame.pop("vol"), errors="raise") * 100.0
             if "amount_cny" not in frame.columns:
                 if "amount" in frame.columns:
                     rename_map["amount"] = "amount_cny"
@@ -335,14 +335,14 @@ class QDataProvider(LocalTushareProvider):
 
     def read(self, dataset_id: str, request: DataRequest) -> pd.DataFrame:
         canonical = canonical_dataset_id(dataset_id)
-        key = (canonical, request.start, request.end, tuple(sorted(request.stock_codes)), tuple(request.columns))
+        key = (canonical, request.start, request.end, tuple(sorted(request.stock_codes)), tuple(request.columns), isinstance(request, FinancialHistoryRequest))
         if key in self._cache:
             return self._cache[key].copy()
 
         qdata_hit = self._try_read_qdata(canonical, request)
         if qdata_hit is not None:
             frame, paths, issues = qdata_hit
-            contract = contract_for(canonical)
+            contract = request_contract(canonical, request)
             missing_cols = sorted(set(contract.required_columns) - set(frame.columns))
             if missing_cols:
                 if not self.fallback_to_local_tushare:

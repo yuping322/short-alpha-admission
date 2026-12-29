@@ -33,9 +33,8 @@ def attach_adjusted_close(panel: pd.DataFrame) -> pd.DataFrame:
     orig_index = out.index
     order = out.sort_values(["stock_code", "trade_date"], kind="mergesort")
     c_ord = pd.to_numeric(order["close"], errors="coerce")
-    pct_ret = pd.to_numeric(order["pct_change"], errors="coerce") / 100.0
-    raw_ret = c_ord.groupby(order["stock_code"], sort=False).pct_change(fill_method=None)
-    ret = pct_ret if pct_ret.notna().any() else raw_ret
+    # A later quote (or another symbol) cannot choose the history conversion.
+    ret = pd.to_numeric(order["pct_change"], errors="coerce") / 100.0
     is_first = order.groupby("stock_code", sort=False).cumcount().eq(0)
     step = (1.0 + ret.where(~is_first, 0.0).fillna(0.0)).clip(lower=1e-6)
     cum = step.groupby(order["stock_code"], sort=False).cumprod()

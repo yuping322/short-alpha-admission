@@ -230,3 +230,10 @@ def test_graceful_fallback_without_optional_moneyflow_or_lhb() -> None:
     )
     assert not sig.empty
     assert not daily.empty
+
+
+def test_card_blocks_st_even_when_provider_has_no_is_tradable_column():
+    provider = _SyntheticPITProvider(n_days=150, n_stocks=45)
+    provider._tables["st_flags_pit"] = provider._tables["stock_daily"][["trade_date", "stock_code"]].assign(is_st_pit=True)
+    signals, _ = build_csi500_micro_brar_gate_30d("2025-05-01", "2025-08-01", data_provider=provider)
+    assert signals.empty

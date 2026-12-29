@@ -55,7 +55,9 @@ class _SyntheticProvider:
             "stock_daily": pd.DataFrame(rows_px),
             "daily_basic": pd.DataFrame(rows_db),
             "industry_pit": pd.DataFrame(rows_ind),
-            "universe_zz800_pit": pd.DataFrame([{"stock_code": c, "trade_date": d} for c in codes for d in dates]),
+            **{f"universe_{pool}_pit": pd.DataFrame(
+                [{"stock_code": c, "snapshot_date": d} for c in names for d in dates[::15]]
+            ) for pool, names in [("csi300", codes[:20]), ("csi500", codes[20:])]},
         }
 
     def read(self, dataset_id: str, request=None) -> pd.DataFrame:

@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .review_calendar import ReviewCalendar
+from .review_calendar import ReviewCalendar, strict_members
 
 from short_alpha_admission.contracts.signals import normalise_signals
 from short_alpha_admission.market_data.contracts import DataRequest
@@ -72,33 +72,7 @@ def build_right_trend_quality_mom_20d(
     panel["trade_date"] = pd.to_datetime(panel["trade_date"])
     panel = panel.sort_values(["stock_code", "trade_date"]).reset_index(drop=True)
     panel = attach_adjusted_close(panel)
-    if pool_norm != "all_a":
-        from .jq_complement_common import apply_pool, read_dataset
-        _pool_ds = {
-            "zz800": ("index_universe_csi300", "index_universe_csi500"),
-            "csi300": ("index_universe_csi300",),
-            "csi500": ("index_universe_csi500",),
-            "csi1000": ("index_universe_csi1000",),
-        }[pool_norm]
-        if review_calendar is not None:
-            from .review_calendar import strict_members
-            histories = [
-                data_provider.universe_history(ds.removeprefix("index_universe_"), lookback_start, end)
-                for ds in _pool_ds
-            ]
-            required = review_calendar.sessions
-            required = required[required >= pd.Timestamp(start)]
-            upper = pd.Timestamp(end) if end is not None else panel["trade_date"].max()
-            panel = strict_members(panel, histories, required[required <= upper])
-        else:
-            _frames = [read_dataset(data_provider, ds, request) for ds in _pool_ds]
-            _frames = [f for f in _frames if not f.empty]
-            if _frames:
-                _univ = pd.concat(_frames, ignore_index=True).drop_duplicates()
-                panel = apply_pool(panel, _univ)
-        if panel.empty:
-            return pd.DataFrame(), pd.DataFrame()
-
+    pools = ("csi300", "csi500") if pool_norm == "zz800" else (() if pool_norm == "all_a" else (pool_norm,))
     db = data_provider.read("daily_basic", request)
     if not db.empty:
         db = db.copy()
@@ -130,27 +104,42 @@ def build_right_trend_quality_mom_20d(
     ret1 = pd.to_numeric(panel["adj_ret1"], errors="coerce")
     amt_col = "amount_cny" if "amount_cny" in panel.columns else ("amount" if "amount" in panel.columns else None)
     amt = pd.to_numeric(panel[amt_col], errors="coerce").fillna(0.0) if amt_col else pd.Series(0.0, index=panel.index)
-    vol_col = "volume" if "volume" in panel.columns else ("vol" if "vol" in panel.columns else None)
-    vol = pd.to_numeric(panel[vol_col], errors="coerce").fillna(0.0) if vol_col else pd.Series(0.0, index=panel.index)
+    # Canonical volume_shares and legacy volume are shares. Raw Tushare vol is lots.
+    field = next((k for k in ("volume_shares", "volume", "vol") if k in panel), None)
+    if field is None:
+        raise ValueError("missing share volume for trend confirmation")
+    vol = pd.to_numeric(panel[field], errors="coerce") * (100 if field == "vol" else 1)
+    vol = vol.where(np.isfinite(vol) & vol.ge(0))
+    panel["volume_shares"] = vol.astype(float)
+    panel = panel.drop(columns=["volume", "vol"], errors="ignore")
+    panel["_trading"] = vol.gt(0) & amt.gt(0)
+    if "is_suspended" in panel:
+        panel["_trading"] &= panel.is_suspended.eq(False)
 
     panel["_amt"] = amt
-    panel["adv20"] = panel.groupby("stock_code")["_amt"].transform(lambda s: s.rolling(20, min_periods=10).mean())
+    panel["adv20"] = panel.groupby("stock_code")["_amt"].transform(
+        lambda s: s.rolling(20, min_periods=10).mean()
+    )
 
     # 120d skip-5d risk-adjusted momentum (strictly causal)
     c_lag5 = g["adj_close"].shift(5)
     c_lag125 = g["adj_close"].shift(125)
     ret_120_skip5 = (c_lag5 / c_lag125.replace(0.0, np.nan)) - 1.0
-    vol_60 = g["adj_ret1"].transform(lambda s: pd.to_numeric(s, errors="coerce").rolling(60, min_periods=30).std())
+    vol_60 = g["adj_ret1"].transform(
+        lambda s: pd.to_numeric(s, errors="coerce").rolling(60, min_periods=30).std()
+    )
     panel["f_sharpe_mom"] = ret_120_skip5 / vol_60.clip(lower=0.005)
 
     # 120d high breakout proximity + anti-chase 20d jump filter
-    max_120 = g["adj_close"].transform(lambda s: pd.to_numeric(s, errors="coerce").rolling(120, min_periods=60).max())
+    max_120 = g["adj_close"].transform(
+        lambda s: pd.to_numeric(s, errors="coerce").rolling(120, min_periods=60).max()
+    )
     panel["f_high_prox"] = adj_close / max_120.replace(0.0, np.nan)
     panel["ret_20d"] = (adj_close / g["adj_close"].shift(20).replace(0.0, np.nan)) - 1.0
 
     # 20d up-day vs down-day volume confirmation
-    panel["_up_vol"] = np.where(ret1 > 0, vol, 0.0)
-    panel["_dn_vol"] = np.where(ret1 < 0, vol, 0.0)
+    panel["_up_vol"] = vol.where(ret1 > 0, 0.0).where(vol.notna() & ret1.notna())
+    panel["_dn_vol"] = vol.where(ret1 < 0, 0.0).where(vol.notna() & ret1.notna())
     up20 = panel.groupby("stock_code")["_up_vol"].transform(lambda s: s.rolling(20, min_periods=10).sum())
     dn20 = panel.groupby("stock_code")["_dn_vol"].transform(lambda s: s.rolling(20, min_periods=10).sum())
     panel["f_vol_confirm"] = np.log((up20 + 1.0) / (dn20 + 1.0))
@@ -163,7 +152,23 @@ def build_right_trend_quality_mom_20d(
     if end is not None:
         panel = panel.loc[panel["trade_date"] <= pd.Timestamp(end)].copy()
 
+    # Count sessions before membership/eligibility filters. Do not erase pre-entry history.
+    mask = review_calendar.mask if review_calendar is not None else every_n_sessions_mask
+    panel["_due"] = mask(panel["trade_date"], step=int(rebalance_sessions))
+    if pools:
+        histories = []
+        for pool_id in pools:
+            if hasattr(data_provider, "universe_history"):
+                history = data_provider.universe_history(pool_id, lookback_start, end)
+            else:
+                history = data_provider.read(f"universe_{pool_id}_pit", request)
+            histories.append(history)
+        required = pd.DatetimeIndex(panel.loc[panel._due, "trade_date"].unique()).sort_values()
+        panel = strict_members(panel, histories, required)
+    from .factor_utils import filter_tradable_pit
+    panel = filter_tradable_pit(panel.loc[panel._trading], data_provider, start, end)
     eligible_mask = (
+        panel["f_vol_confirm"].notna() &
         panel["adv20"].ge(float(adv_min_cny))
         & panel["ep"].gt(0.0)
         & panel["ret_20d"].le(float(max_ret20))
@@ -179,8 +184,7 @@ def build_right_trend_quality_mom_20d(
     r3 = eligible.groupby("trade_date")["f_vol_confirm"].rank(pct=True, ascending=True)
     eligible["score"] = 0.45 * r1 + 0.35 * r2 + 0.20 * r3
 
-    mask = review_calendar.mask if review_calendar is not None else every_n_sessions_mask
-    rebal_mask = mask(eligible["trade_date"], step=int(rebalance_sessions))
+    rebal_mask = eligible["_due"]
     rebal_panel = eligible.loc[rebal_mask].copy()
     if rebal_panel.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -209,6 +213,7 @@ def build_right_trend_quality_mom_20d(
     frame = pd.concat(weighted_parts, ignore_index=True)
 
     datasets = ["stock_daily", "daily_basic", "industry_pit", "stock_basic"]
+    datasets.extend(f"universe_{p}_pit" for p in pools)
     frame = attach_known_at(frame, data_provider, datasets)
     frame["score_raw"] = frame["score"]
     frame["rank_pct"] = frame.groupby("trade_date")["score"].rank(pct=True, method="average")

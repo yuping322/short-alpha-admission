@@ -34,6 +34,14 @@ from .review_calendar import ReviewCalendar
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
+from .spear_history import (
+    merge_indicator as _merge_pit_fina_indicator,
+    merge_statements as _merge_pit_balance_income,
+    industry_asof as _industry_asof,
+    financial_history as _financial_history,
+    attach_repurchase as _attach_repurchase,
+    confirmed_gap as _confirmed_gap,
+)
 from .jq_complement_common import (
     apply_pool,
     emit_signals,
@@ -108,11 +116,11 @@ def compute_spear_factor_panels(
     ps_ttm = _opt_wide("ps_ttm", 3.0).ffill()
     circ_mv = _opt_wide("circ_mv", np.nan).ffill()
     turn_f = _opt_wide("turnover_rate_f_pct", np.nan)
-    q_sales_yoy = _opt_wide("q_sales_yoy", 20.0).ffill()
-    d_np_yoy = _opt_wide("d_np_yoy", 5.0).ffill()
-    q_roe = _opt_wide("q_roe", 5.0).ffill()
+    q_sales_yoy = _opt_wide("q_sales_yoy")
+    d_np_yoy = _opt_wide("d_np_yoy")
+    q_roe = _opt_wide("q_roe")
     pe_ttm = _opt_wide("pe_ttm", np.nan).ffill()
-    np_yoy = _opt_wide("np_yoy", np.nan).ffill()
+    np_yoy = _opt_wide("np_yoy")
 
     # Strictly causal price-volume features
     ret_5 = close.pct_change(5)
@@ -133,27 +141,54 @@ def compute_spear_factor_panels(
 
     # Soft non-neutral industry fundamental-momentum bonus (+20% additive rank weight)
     ind_soft_stock = pd.DataFrame(0.5, index=dates, columns=syms, dtype=float)
-    if industry_map:
-        ind_ser = pd.Series({s: industry_map.get(s, "Unknown") for s in syms})
-        ind_rev = q_sales_yoy.clip(-50.0, 200.0).T.groupby(ind_ser).mean().T
-        ind_r120 = ret_120_s10.T.groupby(ind_ser).mean().T
-        for df_i in (ind_rev, ind_r120):
-            if "Unknown" in df_i.columns:
-                df_i.drop(columns=["Unknown"], inplace=True)
-        if not ind_rev.empty and not ind_r120.empty:
-            ind_soft_ind = 0.5 * _cs_rank(ind_rev) + 0.5 * _cs_rank(ind_r120)
-            for col in ind_soft_ind.columns:
-                members = ind_ser[ind_ser == col].index
-                if len(members) > 0:
-                    ind_soft_stock[members] = np.repeat(
-                        ind_soft_ind[col].values[:, None], len(members), axis=1
-                    )
+    # Group by the actual membership on each date, including for the industry cap.
+    if "industry_l2" in daily:
+        groups = daily.pivot(
+            index="trade_date", columns="stock_code", values="industry_l2"
+        ).reindex_like(close)
+    elif industry_map:
+        groups = pd.DataFrame(
+            {c: industry_map.get(c, "Unknown") for c in syms}, index=dates
+        )
+    else:
+        groups = None
+    if groups is not None:
+        index = pd.MultiIndex.from_product([dates, syms])
+        membership = pd.Series(groups.to_numpy().ravel(), index=index).replace(
+            "Unknown", np.nan
+        )
+        keys = [index.get_level_values(0), membership]
+        rev = pd.Series(q_sales_yoy.clip(-50.0, 200.0).to_numpy().ravel(), index=index)
+        mom = pd.Series(ret_120_s10.to_numpy().ravel(), index=index)
+
+        def industry_rank(series):
+            means = series.groupby(keys).mean()
+            return means.groupby(level=0).rank(pct=True)
+
+        bonus = 0.5 * industry_rank(rev) + 0.5 * industry_rank(mom)
+        aligned = (
+            bonus.reindex(pd.MultiIndex.from_arrays(keys))
+            .to_numpy()
+            .reshape(close.shape)
+        )
+        ind_soft_stock = pd.DataFrame(aligned, index=dates, columns=syms).where(
+            groups.notna() & groups.ne("Unknown"), 0.5
+        )
 
     # Component 1: PS-to-Revenue-Acceleration Small-Mid
     ps_growth = q_sales_yoy.clip(0.0, 300.0) / np.log1p(ps_ttm.clip(0.2, 50.0))
     s_ps_rev = _cs_rank(
-        (0.45 * _cs_rank(ps_growth) + 0.30 * _cs_rank(ret_60_s5) + 0.25 * _cs_rank(prox_120))
-        .where(mv_smallmid & (q_sales_yoy > 15.0) & (ps_ttm > 0.0) & crowd_ok & (ret_60_s5 > 0.0))
+        (
+            0.45 * _cs_rank(ps_growth)
+            + 0.30 * _cs_rank(ret_60_s5)
+            + 0.25 * _cs_rank(prox_120)
+        ).where(
+            mv_smallmid
+            & (q_sales_yoy > 15.0)
+            & (ps_ttm > 0.0)
+            & crowd_ok
+            & (ret_60_s5 > 0.0)
+        )
     )
 
     # Component 2: Soft Mainline Growth Leader
@@ -219,10 +254,7 @@ def compute_spear_factor_panels(
         ).where((rep_60 > 0.0) & crowd_ok & (prox_120 > 0.80))
     )
 
-    gap_up = open_p / close.shift(1) - 1.0
-    is_big_gap = (gap_up >= 0.02) & (close > open_p)
-    gap_lvl = open_p.where(is_big_gap).ffill(limit=20)
-    unclosed = gap_lvl.notna() & (low_p.rolling(10, min_periods=3).min() >= gap_lvl * 0.97)
+    unclosed = _confirmed_gap(open_p, close, low_p)
     bar_solid = ((close - open_p) / (high - low_p).replace(0.0, np.nan)).clip(-1.0, 1.0)
     solid_20 = bar_solid.rolling(20, min_periods=10).mean()
     spear5_score = _cs_rank(
@@ -265,7 +297,6 @@ def compute_spear_factor_panels(
         ).where(cat_gate & crowd_ok)
     )
 
-
     # Spear-8 (Batch 5 Direction 4 Champion): Mainline Leader-Follower Fundamental Diffusion
     # Top-20% 60d-momentum industries -> unbroken (ret_60 > 0 & prox_120 > 0.78) relative laggard
     # vs 95th-percentile industry leader (ind_lead_60 - ret_60 > 0) + q_sales_yoy > 15% + low turnover crowding
@@ -273,19 +304,19 @@ def compute_spear_factor_panels(
     turn_crowd_85 = (_cs_rank(turn_20) <= 0.85) | turn_20.isna()
     ind_mom60_stock = pd.DataFrame(np.nan, index=dates, columns=syms, dtype=float)
     ind_lead60_stock = pd.DataFrame(np.nan, index=dates, columns=syms, dtype=float)
-    if industry_map:
-        ind_ser8 = pd.Series({s: industry_map.get(s, "Unknown") for s in syms})
-        for ind_name, members in ind_ser8.groupby(ind_ser8).groups.items():
-            if ind_name == "Unknown":
-                continue
-            cols = list(members)
-            if len(cols) < 2:
-                continue
-            sub = ret_60[cols]
-            med = sub.median(axis=1)
-            q95 = sub.quantile(0.95, axis=1)
-            ind_mom60_stock[cols] = np.repeat(med.to_numpy()[:, None], len(cols), axis=1)
-            ind_lead60_stock[cols] = np.repeat(q95.to_numpy()[:, None], len(cols), axis=1)
+    if groups is not None:
+        by_ind = pd.Series(ret_60.to_numpy().ravel(), index=index).groupby(keys)
+        many = by_ind.transform("size").ge(2)
+
+        def broadcast(value):
+            return pd.DataFrame(
+                value.where(many).to_numpy().reshape(close.shape),
+                index=dates,
+                columns=syms,
+            )
+
+        ind_mom60_stock = broadcast(by_ind.transform("median"))
+        ind_lead60_stock = broadcast(by_ind.transform("quantile", q=0.95))
     ind_mom60_rank = _cs_rank(ind_mom60_stock)
     laggard_gap = ind_lead60_stock - ret_60
     spear8_gate = (
@@ -309,12 +340,12 @@ def compute_spear_factor_panels(
     # --- Spear-9: Batch 5 Direction 1 Champion (Balance Sheet Active Restocking x AR Quality Inflection) ---
     inv_rev_yoy = _opt_wide("inv_rev_yoy")
     ar_rev_yoy = _opt_wide("ar_rev_yoy")
-    if inv_rev_yoy.isna().all().all() and "inventory" in daily.columns and "operating_revenue" in daily.columns:
+    if "inv_rev_yoy" not in daily and "inventory" in daily.columns and "operating_revenue" in daily.columns:
         _inv = _opt_wide("inventory")
         _rev = _opt_wide("operating_revenue").where(lambda s: s > 0.0)
         _inv_r = _inv / _rev
         inv_rev_yoy = _inv_r - _inv_r.shift(252)
-    if ar_rev_yoy.isna().all().all() and "accounts_receivable" in daily.columns and "operating_revenue" in daily.columns:
+    if "ar_rev_yoy" not in daily and "accounts_receivable" in daily.columns and "operating_revenue" in daily.columns:
         _ar = _opt_wide("accounts_receivable")
         _rev = _opt_wide("operating_revenue").where(lambda s: s > 0.0)
         _ar_r = _ar / _rev
@@ -345,6 +376,8 @@ def compute_spear_factor_panels(
         "spear5_score": spear5_score,
         "spear6_score": spear6_score,
         "spear7_score": spear7_score,
+        "spear7_gate": cat_gate,
+        "spear7_catalyst": cat_sig,
         "spear8_score": spear8_score,
         "spear9_score": spear9_score,
         "spear3_score": spear3_score,
@@ -354,169 +387,6 @@ def compute_spear_factor_panels(
         "s_mh_clean": s_mh_clean,
         "s_roe_lowturn": s_roe_lowturn,
     }
-
-
-def _merge_pit_fina_indicator(
-    daily: pd.DataFrame,
-    fina: pd.DataFrame,
-) -> tuple[pd.DataFrame, dict[str, object]]:
-    """Strictly causal PIT as-of merge of fina_indicator (pub_date <= trade_date)."""
-    diag: dict[str, object] = {"fina_rows": int(len(fina)) if fina is not None else 0, "rev_growth_col": None}
-    if fina is None or fina.empty or "pub_date" not in fina.columns:
-        return daily, diag
-
-    work = fina.copy()
-    work["pub_date"] = pd.to_datetime(work["pub_date"], errors="coerce")
-    work = work.dropna(subset=["stock_code", "pub_date"]).copy()
-    if work.empty:
-        return daily, diag
-
-    sort_cols = ["stock_code", "pub_date"] + (["stat_date"] if "stat_date" in work.columns else [])
-    work = work.sort_values(sort_cols)
-
-    # Revenue growth column priority: q_sales_yoy -> tr_yoy -> or_yoy -> netprofit_yoy
-    rev_col = next((c for c in ("q_sales_yoy", "tr_yoy", "or_yoy", "netprofit_yoy") if c in work.columns and work[c].notna().any()), None)
-    diag["rev_growth_col"] = rev_col
-    if rev_col is not None:
-        work["q_sales_yoy"] = pd.to_numeric(work[rev_col], errors="coerce")
-
-    if "netprofit_yoy" in work.columns:
-        work["np_yoy"] = pd.to_numeric(work["netprofit_yoy"], errors="coerce")
-        work["d_np_yoy"] = work.groupby("stock_code", sort=False)["np_yoy"].diff()
-
-    roe_col = next((c for c in ("roe_waa", "roe") if c in work.columns and work[c].notna().any()), None)
-    if roe_col is not None:
-        work["q_roe"] = pd.to_numeric(work[roe_col], errors="coerce")
-
-    feat_cols = [c for c in ("q_sales_yoy", "np_yoy", "d_np_yoy", "q_roe") if c in work.columns]
-    if not feat_cols:
-        return daily, diag
-
-    # Deduplicate same-day publications keeping latest stat_date
-    pit = work.drop_duplicates(["stock_code", "pub_date"], keep="last")[["stock_code", "pub_date", *feat_cols]].copy()
-    pit = pit.sort_values(["pub_date", "stock_code"]).reset_index(drop=True)
-
-    left = daily.copy()
-    left["trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce")
-    left = left.sort_values(["trade_date", "stock_code"]).reset_index(drop=True)
-    # Drop pre-existing columns if caller didn't supply them, avoiding _x/_y collisions
-    overlap = [c for c in feat_cols if c in left.columns]
-    if overlap:
-        left = left.drop(columns=overlap)
-
-    merged = pd.merge_asof(
-        left,
-        pit,
-        left_on="trade_date",
-        right_on="pub_date",
-        by="stock_code",
-        direction="backward",
-        allow_exact_matches=True,
-    ).drop(columns=["pub_date"], errors="ignore")
-    return merged, diag
-
-
-def _merge_pit_balance_income(
-    daily: pd.DataFrame,
-    balance: pd.DataFrame | None,
-    income: pd.DataFrame | None,
-) -> tuple[pd.DataFrame, dict[str, object]]:
-    """Strictly causal PIT report-date YoY merge of financial_balance & financial_income.
-
-    Computes ``inv_rev_yoy`` and ``ar_rev_yoy`` by matching each fiscal period ``stat_date``
-    with the same fiscal period 1 year earlier (strictly requiring prior ``pub_date <= current pub_date``),
-    then performs backward as-of merge onto ``daily`` on ``pub_date <= trade_date``.
-    """
-    diag: dict[str, object] = {
-        "financial_balance_rows": int(len(balance)) if balance is not None else 0,
-        "financial_income_rows": int(len(income)) if income is not None else 0,
-        "inv_ar_yoy_rows": 0,
-    }
-    if balance is None or balance.empty or income is None or income.empty:
-        return daily, diag
-
-    b = balance.copy()
-    i = income.copy()
-    for df in (b, i):
-        df["pub_date"] = pd.to_datetime(df["pub_date"], errors="coerce")
-        df["stat_date"] = pd.to_datetime(df["stat_date"], errors="coerce")
-    b = b.dropna(subset=["stock_code", "pub_date", "stat_date"]).copy()
-    i = i.dropna(subset=["stock_code", "pub_date", "stat_date"]).copy()
-    if b.empty or i.empty:
-        return daily, diag
-
-    b["inventory"] = pd.to_numeric(b.get("inventory"), errors="coerce")
-    b["accounts_receivable"] = pd.to_numeric(b.get("accounts_receivable"), errors="coerce")
-    i["operating_revenue"] = pd.to_numeric(i.get("operating_revenue"), errors="coerce")
-
-    b = b.sort_values(["stock_code", "stat_date", "pub_date"]).drop_duplicates(["stock_code", "stat_date"], keep="last")
-    i = i.sort_values(["stock_code", "stat_date", "pub_date"]).drop_duplicates(["stock_code", "stat_date"], keep="last")
-
-    stmt = b[["stock_code", "stat_date", "pub_date", "inventory", "accounts_receivable"]].merge(
-        i[["stock_code", "stat_date", "pub_date", "operating_revenue"]],
-        on=["stock_code", "stat_date"],
-        how="inner",
-        suffixes=("_bal", "_inc"),
-    )
-    if stmt.empty:
-        return daily, diag
-
-    stmt["pub_date"] = stmt[["pub_date_bal", "pub_date_inc"]].max(axis=1)
-    rev_pos = stmt["operating_revenue"].where(stmt["operating_revenue"] > 0.0)
-    stmt["inv_rev"] = stmt["inventory"] / rev_pos
-    stmt["ar_rev"] = stmt["accounts_receivable"] / rev_pos
-    stmt["prev_stat_date"] = stmt["stat_date"] - pd.DateOffset(years=1)
-
-    prev = stmt[["stock_code", "stat_date", "pub_date", "inv_rev", "ar_rev", "operating_revenue"]].rename(
-        columns={
-            "stat_date": "prev_stat_date",
-            "pub_date": "prev_pub_date",
-            "inv_rev": "prev_inv_rev",
-            "ar_rev": "prev_ar_rev",
-            "operating_revenue": "prev_operating_revenue",
-        }
-    )
-    joined = stmt.merge(prev, on=["stock_code", "prev_stat_date"], how="left")
-    causal_prev = joined["prev_pub_date"].notna() & (joined["prev_pub_date"] <= joined["pub_date"])
-    joined["inv_rev_yoy"] = np.where(causal_prev, joined["inv_rev"] - joined["prev_inv_rev"], np.nan)
-    joined["ar_rev_yoy"] = np.where(causal_prev, joined["ar_rev"] - joined["prev_ar_rev"], np.nan)
-    joined["rev_yoy_inc"] = np.where(
-        causal_prev & (joined["prev_operating_revenue"] > 0.0),
-        (joined["operating_revenue"] / joined["prev_operating_revenue"] - 1.0) * 100.0,
-        np.nan,
-    )
-    diag["inv_ar_yoy_rows"] = int(joined["inv_rev_yoy"].notna().sum())
-
-    feat_cols = ["inventory", "accounts_receivable", "operating_revenue", "inv_rev_yoy", "ar_rev_yoy", "rev_yoy_inc"]
-    pit = (
-        joined.sort_values(["stock_code", "pub_date", "stat_date"])
-        .drop_duplicates(["stock_code", "pub_date"], keep="last")[["stock_code", "pub_date", *feat_cols]]
-        .sort_values(["pub_date", "stock_code"])
-        .reset_index(drop=True)
-    )
-
-    left = daily.copy()
-    left["trade_date"] = pd.to_datetime(left["trade_date"], errors="coerce")
-    left = left.sort_values(["trade_date", "stock_code"]).reset_index(drop=True)
-    overlap = [c for c in feat_cols if c in left.columns]
-    if overlap:
-        left = left.drop(columns=overlap)
-
-    merged = pd.merge_asof(
-        left,
-        pit,
-        left_on="trade_date",
-        right_on="pub_date",
-        by="stock_code",
-        direction="backward",
-        allow_exact_matches=True,
-    ).drop(columns=["pub_date"], errors="ignore")
-
-    if "q_sales_yoy" not in merged.columns:
-        merged["q_sales_yoy"] = merged["rev_yoy_inc"]
-    else:
-        merged["q_sales_yoy"] = merged["q_sales_yoy"].combine_first(merged["rev_yoy_inc"])
-    return merged, diag
 
 
 def _build_spear_signals(
@@ -570,57 +440,64 @@ def _build_spear_signals(
         diagnostics["daily_basic_rows"] = int(daily["circ_mv"].notna().sum()) if "circ_mv" in daily.columns else 0
         datasets.append("daily_basic")
 
-    # 2. Load PIT industry mapping (industry_pit -> fallback stock_basic)
-    industry_map: dict[str, str] = {}
-    ind_pit = provider.read("industry_pit", req)
+    # Never apply a present-day classification to prior signal dates.
+    ind_pit = provider.read(
+        "industry_pit", DataRequest.build(end=win_end, stock_codes=codes)
+    )
+    daily = _industry_asof(daily, ind_pit)
     diagnostics["industry_pit_rows"] = int(len(ind_pit)) if ind_pit is not None else 0
-    if ind_pit is not None and not ind_pit.empty and "industry_l2" in ind_pit.columns:
-        ind_sorted = ind_pit.sort_values("trade_date").drop_duplicates("stock_code", keep="last")
-        industry_map = ind_sorted.set_index("stock_code")["industry_l2"].fillna("Unknown").to_dict()
-        datasets.append("industry_pit")
-    else:
-        sb = provider.read("stock_basic", DataRequest.build(stock_codes=codes))
-        if sb is not None and not sb.empty and "industry" in sb.columns:
-            industry_map = sb.drop_duplicates("stock_code").set_index("stock_code")["industry"].fillna("Unknown").to_dict()
-            datasets.append("stock_basic")
+    diagnostics["industry_missing_rows"] = int(daily.industry_l2.eq("Unknown").sum())
+    datasets.append("industry_pit")
+    if (
+        score_key == "spear5_score"
+        and "adj_close" not in daily
+        and "pct_change" in daily
+    ):
+        from .factor_utils import attach_adjusted_close
+
+        daily = attach_adjusted_close(daily)
+        ratio = daily.adj_close / daily.close.replace(0.0, np.nan)
+        for field in ("open", "high", "low"):
+            daily["adj_" + field] = daily[field] * ratio
 
     # 3. Load PIT fina_indicator (extended 400d lookback so quarterly pub_date forward-fill is complete)
     if needs_fundamental:
-        fina_start = (pd.Timestamp(win_start) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
-        fina = provider.read("fina_indicator", DataRequest.build(start=fina_start, end=win_end, stock_codes=codes))
+        fina_start = (pd.Timestamp(win_start) - pd.Timedelta(days=400)).strftime(
+            "%Y-%m-%d"
+        )
+        fina = _financial_history(
+            provider,
+            "fina_indicator",
+            DataRequest.build(start=fina_start, end=win_end, stock_codes=codes),
+        )
         daily, fina_diag = _merge_pit_fina_indicator(daily, fina)
         diagnostics.update(fina_diag)
         datasets.append("fina_indicator")
 
     # 3b. Load PIT financial_balance & financial_income (Spear-9 / Spear-10)
     if needs_balance_income:
-        stmt_start = (pd.Timestamp(win_start) - pd.Timedelta(days=760)).strftime("%Y-%m-%d")
+        stmt_start = (pd.Timestamp(win_start) - pd.Timedelta(days=760)).strftime(
+            "%Y-%m-%d"
+        )
         stmt_req = DataRequest.build(start=stmt_start, end=win_end, stock_codes=codes)
-        bal = provider.read("financial_balance", stmt_req)
-        inc = provider.read("financial_income", stmt_req)
+        bal = _financial_history(provider, "financial_balance", stmt_req)
+        inc = _financial_history(provider, "financial_income", stmt_req)
         daily, bal_diag = _merge_pit_balance_income(daily, bal, inc)
         diagnostics.update(bal_diag)
         datasets.extend(["financial_balance", "financial_income"])
 
-    # 4. Load PIT repurchase announcements (Spear-4 only)
+    # 4. Load PIT repurchase announcements (Spear-4 and Spear-6)
     if needs_repurchase:
         rep = provider.read("repurchase", req)
         diagnostics["repurchase_rows"] = int(len(rep)) if rep is not None else 0
-        if rep is not None and not rep.empty and "repurchase_amount" in rep.columns:
-            rep_work = rep[["trade_date", "stock_code", "repurchase_amount"]].copy()
-            rep_work["trade_date"] = pd.to_datetime(rep_work["trade_date"], errors="coerce")
-            rep_work["repurchase_amount"] = pd.to_numeric(rep_work["repurchase_amount"], errors="coerce").fillna(0.0).clip(lower=0.0)
-            rep_work = rep_work.groupby(["trade_date", "stock_code"], as_index=False)["repurchase_amount"].sum()
-            daily = daily.merge(rep_work, on=["trade_date", "stock_code"], how="left")
-            daily["repurchase_amount"] = daily["repurchase_amount"].fillna(0.0)
-        else:
-            daily["repurchase_amount"] = 0.0
+        daily = _attach_repurchase(daily, rep)
+        diagnostics["repurchase_basis"] = "announcement_amount_not_plan_delta"
         datasets.append("repurchase")
 
     daily = apply_pool(daily, membership)
     daily = mark_tradable_flags(daily, provider)
 
-    panels = compute_spear_factor_panels(daily, industry_map=industry_map)
+    panels = compute_spear_factor_panels(daily)
     amt_20_wide = panels["amt_20"]
     is_dual_sleeve = (score_key == "spear10_dual")
     score_wide = None if is_dual_sleeve else panels[score_key]
@@ -634,7 +511,7 @@ def _build_spear_signals(
         tmp = day_df.copy()
         tmp["score"] = tmp["stock_code"].map(s_wide.loc[ts_key])
         tmp["amt_20"] = tmp["stock_code"].map(amt_20_wide.loc[ts_key])
-        tmp["industry"] = tmp["stock_code"].map(industry_map).fillna("Unknown")
+        tmp["industry"] = tmp["industry_l2"]
         cand = tmp[tmp["score"].notna() & (tmp["amt_20"] >= float(min_avg_amount_20d))].copy()
         if "excluded_board" in cand.columns:
             cand = cand[~cand["excluded_board"].fillna(False).astype(bool)]
