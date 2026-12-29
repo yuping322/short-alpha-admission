@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from short_alpha_admission.contracts.data_source import SourceAuthenticationError
+from short_alpha_admission.contracts.data_source import check_source_auth_error
 
 from .local_tushare import LocalTushareProvider
 from .qdata_provider import QDataProvider
@@ -12,16 +12,10 @@ from .qdata_provider import QDataProvider
 ENV_DATA_PROVIDER = "SAA_DATA_PROVIDER"
 
 
-def _check_source_auth(message: str) -> None:
+def _check_source_auth(message: BaseException | str) -> None:
     # Tushare may raise a plain Exception with a localized API message.
     # Do not include the upstream text or credential in the daily report.
-    normalized = message.casefold().replace(" ", "")
-    if any(marker in normalized for marker in (
-        "tushare_tokenisrequired", "token不对", "token无效", "token已失效", "token已过期",
-    )):
-        raise SourceAuthenticationError(
-            "SOURCE_AUTH_FAILED: verify Tushare credentials before retrying this session"
-        ) from None
+    check_source_auth_error(message)
 
 
 class DataSourceCatalog:
@@ -78,11 +72,14 @@ class DataSourceCatalog:
         try:
             result = run_runtime_refresh(project_root, data_root, profile, trade_date, settings)
         except Exception as exc:
-            _check_source_auth(str(exc))
+            _check_source_auth(exc)
             raise
         # DailyRefresh can report vendor exceptions as per-dataset blocks.
-        for block in result.get("blocked_datasets", ()):
-            _check_source_auth(str(block.get("reason", "")))
+        blocked = result.get("blocked_datasets")
+        if isinstance(blocked, (list, tuple)):
+            for block in blocked:
+                if isinstance(block, dict):
+                    _check_source_auth(str(block.get("reason", "")))
         return result
 
 

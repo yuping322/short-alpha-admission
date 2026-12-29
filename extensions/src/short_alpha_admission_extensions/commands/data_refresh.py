@@ -22,6 +22,7 @@ from short_alpha_admission.config import RefreshConfig, RunConfig, load_config
 from short_alpha_admission.config.card_loader import load_card
 from short_alpha_admission.data.release import publish_existing_release, verify_release
 from short_alpha_admission.infrastructure.paths import canonical_output_root
+from short_alpha_admission.contracts.data_source import check_source_auth_error
 from short_alpha_admission.refresh import DailyRefresh
 from short_alpha_admission.refresh.orchestrator import CORE_DATASETS, EXTENDED_DATASETS
 from short_alpha_admission.refresh.sources import RoutedSource
@@ -270,6 +271,7 @@ def _refresh_fina_indicator_locked(
                 )
                 break
             except Exception as exc:
+                check_source_auth_error(exc)
                 if attempt == 2:
                     errors.append(f"{code}:{type(exc).__name__}:{str(exc)[:120]}")
                 else:
@@ -613,6 +615,7 @@ def _refresh_missing_namechange(
                 last_err = None
                 break
             except Exception as exc:
+                check_source_auth_error(exc)
                 last_err = f"{code}:{type(exc).__name__}:{str(exc)[:120]}"
         if last_err is not None:
             return code, last_err
@@ -881,17 +884,31 @@ def run_runtime_refresh(
         _refresh_profile_slow_pit(project, data_root, profile, target)
     releases: list[str] = []
     for date_value in dates:
-        result = refresher.run(date_value, datasets=selected, publish=settings.publish)
-        if result.status != "DATA_READY":
+        refresh_result = refresher.run(date_value, datasets=selected, publish=settings.publish)
+        if refresh_result.status != "DATA_READY":
+            blocked_datasets: list[dict[str, object]] = []
+            source_status = getattr(refresh_result, "source_status", None)
+            if isinstance(source_status, pd.DataFrame) and not source_status.empty:
+                for row in source_status.itertuples(index=False):
+                    if str(getattr(row, "status", "")) != "PASS":
+                        blocked_datasets.append({
+                            "dataset_id": str(getattr(row, "dataset_id", "")),
+                            "status": str(getattr(row, "status", "")),
+                            "reason": str(getattr(row, "reason", "")),
+                        })
+            else:
+                for r in getattr(refresh_result, "results", ()):
+                    if getattr(r, "status", "") != "PASS":
+                        blocked_datasets.append({
+                            "dataset_id": r.dataset_id,
+                            "status": r.status,
+                            "reason": r.reason,
+                        })
             return {
                 "status": "DATA_BLOCKED",
                 "dates": dates,
                 "failed_date": date_value,
-                "blocked_datasets": [
-                    {"dataset_id": r.dataset_id, "status": r.status, "reason": r.reason}
-                    for r in getattr(result, "results", ())
-                    if getattr(r, "status", "") != "PASS"
-                ],
+                "blocked_datasets": blocked_datasets,
             }
         if settings.publish:
             release = publish_existing_release(root, project, profile, date_value)

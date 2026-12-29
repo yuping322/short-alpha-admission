@@ -20,6 +20,9 @@ from .publish import commit_staged_publications
 from .sources import DailySource, fetched_at_utc
 from .receipts import append_receipt, receipt_file_lock
 from ..infrastructure.paths import canonical_output_root
+from ..contracts.data_source import (
+    SOURCE_AUTH_FAILED_MESSAGE, SourceAuthenticationError, check_source_auth_error,
+)
 from ..plugins.data_sources import data_source_catalog
 
 
@@ -155,6 +158,32 @@ class DailyRefresh:
             except ModuleNotFoundError:
                 raise
             except Exception as exc:
+                try:
+                    check_source_auth_error(exc)
+                except SourceAuthenticationError:
+                    rows.append({
+                        "dataset_id": dataset_id, "status": "BLOCK",
+                        "reason": "SOURCE_AUTH_FAILED",
+                        "row_count": 0, "symbol_count": 0, "started_at": started,
+                        "finished_at": fetched_at_utc(), "staged_sha256": None,
+                    })
+                    board = pd.DataFrame(rows)
+                    board["published"] = False
+                    atomic_write_csv(board, out / "source_status.csv")
+                    atomic_write_csv(
+                        board[["dataset_id", "row_count", "symbol_count", "status", "reason"]],
+                        out / "coverage.csv",
+                    )
+                    self._write_json_atomic(out / "manifest.json", {
+                        "schema_version": "daily_refresh/1.1", "trade_date": date,
+                        "status": "DATA_BLOCKED", "source_id": self.source.source_id,
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                        "publish_requested": publish, "published": {},
+                        "attempt_id": attempt_id,
+                        "error": SOURCE_AUTH_FAILED_MESSAGE,
+                        "source_status": sanitize_json_value(board.to_dict(orient="records")),
+                    })
+                    raise
                 rows.append({"dataset_id": dataset_id, "status": "BLOCK", "reason": f"fetch_error:{type(exc).__name__}",
                              "row_count": 0, "symbol_count": 0, "started_at": started,
                              "finished_at": fetched_at_utc(), "staged_sha256": None})

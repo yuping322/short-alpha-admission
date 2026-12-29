@@ -110,6 +110,38 @@ def build_daily_review(
 
 STATUSES = {"COMPLETE", "SKIPPED", "DEGRADED", "BLOCKED", "FAILED"}
 EXIT_CODES = {"COMPLETE": 0, "SKIPPED": 0, "BLOCKED": 2, "DEGRADED": 3, "FAILED": 1}
+_TRANSIENT_FETCH_REASONS = (
+    "fetch_error:ConnectionError",
+    "fetch_error:TimeoutError",
+    "fetch_error:OSError",
+    "fetch_error:URLError",
+    "fetch_error:HTTPError",
+    "fetch_error:RequestException",
+    "fetch_error:ReadTimeout",
+    "fetch_error:ConnectTimeout",
+    "fetch_error:ChunkedEncodingError",
+)
+
+
+def _is_transient_refresh_block(refreshed: dict[str, object]) -> bool:
+    if refreshed.get("status") == "COMPLETE":
+        return False
+    profiles = refreshed.get("profiles")
+    if not isinstance(profiles, dict):
+        return False
+    for profile_result in profiles.values():
+        if not isinstance(profile_result, dict):
+            continue
+        blocks = profile_result.get("blocked_datasets")
+        if not isinstance(blocks, (list, tuple)):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            reason = str(block.get("reason", ""))
+            if any(reason.startswith(prefix) for prefix in _TRANSIENT_FETCH_REASONS):
+                return True
+    return False
 
 
 def _runtime(profile_id: str, app: AppConfig):
@@ -389,12 +421,22 @@ def run_one_day(
             })
         if status == "COMPLETE":
             try:
-                refreshed = retry(
-                    lambda: run_refresh(
+                def _run_refresh_attempt() -> dict[str, object]:
+                    attempt_result = run_refresh(
                         date=trade_date,
                         profile_ids=[app.daily.portfolio_profile],
                         app=app,
-                    ),
+                    )
+                    attempt_dict = (
+                        attempt_result if isinstance(attempt_result, dict)
+                        else {"status": str(attempt_result)}
+                    )
+                    if _is_transient_refresh_block(attempt_dict):
+                        raise ConnectionError(f"transient data_refresh block for {trade_date}")
+                    return attempt_dict
+
+                refreshed = retry(
+                    _run_refresh_attempt,
                     app,
                     timeout_seconds=app.retry.refresh_timeout_seconds,
                 )
