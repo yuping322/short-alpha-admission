@@ -6,6 +6,10 @@ from typing import Any, Protocol
 import pandas as pd
 
 
+class SourceAuthenticationError(RuntimeError):
+    """The data source needs operator intervention before refresh can resume."""
+
+
 class DataSourcePlugin(Protocol):
     plugin_api_version: str
     source_id: str
@@ -30,4 +34,4 @@ class DailySource(Protocol):
     def fetch(self, dataset_id: str, trade_date: str) -> pd.DataFrame: ...
 
 
-__all__ = ["DataSourcePlugin", "DailySource"]
+__all__ = ["DataSourcePlugin", "DailySource", "SourceAuthenticationError"]

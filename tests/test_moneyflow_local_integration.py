@@ -36,7 +36,7 @@ def test_moneyflow_repair_uses_local_provider_end_to_end() -> None:
     assert signals["source_quality"].eq("local_contract_v1").all()
     assert pd.to_datetime(signals["known_at"], utc=True).dt.hour.eq(12).all()
     assert {record["dataset_id"] for record in provider.snapshot()["reads"]} >= {
-        "stock_daily", "daily_basic", "moneyflow", "universe_csi1000",
+        "stock_daily", "daily_basic", "moneyflow", "universe_csi1000_pit",
     }
 
 
@@ -53,6 +53,9 @@ def test_all_registered_strategies_build_from_project_provider() -> None:
             with pytest.raises(CascadeModelError, match="not FROZEN"):
                 spec.builder(root, "2025-01-01", "2025-03-31", data_provider=provider)
             continue
-        signals, observations = spec.builder(root, "2025-01-01", "2025-03-31", data_provider=provider)
+        # This sparse overlay has no surviving Q1 events after the gap gate.
+        # Use a full year for it while keeping the same non-empty contract.
+        end = "2025-12-31" if spec.strategy_id == "lhb_s_grade_neglect_hi" else "2025-03-31"
+        signals, observations = spec.builder(root, "2025-01-01", end, data_provider=provider)
         assert not signals.empty, spec.strategy_id
         assert not observations.empty, spec.strategy_id

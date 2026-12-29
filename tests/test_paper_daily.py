@@ -199,6 +199,16 @@ def test_forward_execution_uses_profile_eligibility_and_stop_controls() -> None:
     assert execution.trailing_stop_pct == config.primary.trailing_stop_pct
 
 
+@pytest.fixture
+def local_market_root(monkeypatch) -> Path:
+    # These integration cases exercise the LocalTushare adapter (including
+    # its ST flag hook). The runtime resolves its data root independently.
+    root = _data_root().resolve()
+    monkeypatch.setenv("SAA_DATA_ROOT", str(root))
+    monkeypatch.setenv("SAA_DATA_PROVIDER", "local_tushare")
+    return root
+
+
 def _data_root() -> Path:
     root = Path(os.environ.get("SAA_TEST_DATA_ROOT", PROJECT_ROOT / "data")).expanduser()
     if not root.exists():
@@ -206,8 +216,8 @@ def _data_root() -> Path:
     return root
 
 
-def test_daily_paper_uses_provider_and_keeps_an_isolated_book(tmp_path: Path) -> None:
-    root = _data_root()
+def test_daily_paper_uses_provider_and_keeps_an_isolated_book(tmp_path: Path, local_market_root: Path) -> None:
+    root = local_market_root
     project = PROJECT_ROOT
     health = paper_preflight(root, project, ["industry_heat"], "2025-02-06")
     assert not health.empty
@@ -242,7 +252,7 @@ def test_daily_paper_uses_provider_and_keeps_an_isolated_book(tmp_path: Path) ->
     assert status.loc[0, "strategy_id"] == "industry_heat"
 
 
-def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path, monkeypatch) -> None:
+def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path, local_market_root: Path, monkeypatch) -> None:
     def complete_non_st_flags(_self, request):
         dates = pd.date_range(request.start, request.end, freq="D")
         frame = pd.MultiIndex.from_product(
@@ -252,7 +262,7 @@ def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path, m
         return frame, [], []
 
     monkeypatch.setattr(LocalTushareProvider, "_st_flags_pit", complete_non_st_flags)
-    root = _data_root()
+    root = local_market_root
     project = PROJECT_ROOT
     first = run_paper_daily(
         root=root, project_root=project, strategy_ids=["moneyflow_repair"],
@@ -274,8 +284,8 @@ def test_daily_paper_settles_only_the_preceding_session_orders(tmp_path: Path, m
     assert (second / "paper_report.html").exists()
 
 
-def test_daily_paper_attaches_regime_observation_without_applying_it(tmp_path: Path) -> None:
-    root = _data_root()
+def test_daily_paper_attaches_regime_observation_without_applying_it(tmp_path: Path, local_market_root: Path) -> None:
+    root = local_market_root
     project = PROJECT_ROOT
     regime = tmp_path / "regime"
     regime.mkdir()

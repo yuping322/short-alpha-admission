@@ -18,6 +18,7 @@ from short_alpha_admission.config import (
     AppConfig, app_config_payload, app_config_sha256, config_payload, config_sha256,
 )
 from short_alpha_admission.paper.evidence import session_artifact_issues
+from short_alpha_admission.contracts.data_source import SourceAuthenticationError
 from short_alpha_admission.contracts.portfolio_release import (
     apply_strategy_budget_release,
     load_portfolio_approval,
@@ -169,7 +170,7 @@ def retry(
             if deadline is not None and time.monotonic() > deadline:
                 raise TimeoutError(f"operation exceeded retry timeout ({timeout_seconds}s)")
             return result
-        except TimeoutError:
+        except (TimeoutError, SourceAuthenticationError):
             raise
         except Exception as exc:
             last = exc

@@ -192,3 +192,59 @@ def test_daily_blocks_when_market_status_is_unknown(tmp_path: Path, monkeypatch)
     payload = json.loads(manifest.read_text(encoding="utf-8"))
     assert payload["status"] == "BLOCKED"
     assert payload["errors"][0]["stage"] == "market_status"
+
+
+@pytest.mark.parametrize("message,as_block", [
+    ("您的token不对，请确认。", False),
+    ("TUSHARE_TOKEN is required for daily data refresh", False),
+    ("您的token不对，请确认。", True),
+])
+def test_daily_stops_retry_on_credential_error(tmp_path: Path, monkeypatch, message: str, as_block: bool) -> None:
+    monkeypatch.setenv("SAA_STATE_ROOT", str(tmp_path / "state"))
+    app = default_app_config(tmp_path)
+    app = replace(app, retry=replace(app.retry, delay_seconds=0))
+    runtime = ConfigCatalog.run_config("unified_portfolio_v1", project_root=PROJECT)
+    release, approval = _contracts(tmp_path)
+    monkeypatch.setattr("short_alpha_admission.workflows.daily._runtime", lambda *_: runtime)
+    monkeypatch.setattr("short_alpha_admission.workflows.daily.policy", lambda *_: {})
+    monkeypatch.setattr("short_alpha_admission.workflows.daily.market_status", lambda *_: "OPEN")
+    calls = []
+
+    def refresh(*args):
+        calls.append(args)
+        if as_block:
+            return {"status": "DATA_BLOCKED", "blocked_datasets": [{"reason": message + " private-value"}]}
+        raise RuntimeError(message + " private-value")
+
+    monkeypatch.setattr("short_alpha_admission_extensions.commands.data_refresh.run_runtime_refresh", refresh)
+    manifest = run_one_day(
+        app, "2026-09-08", {}, portfolio_release_path=release, portfolio_approval_path=approval,
+    )
+    payload = json.loads(manifest.read_text())
+    assert payload["status"] == "BLOCKED"
+    assert len(calls) == 1
+    assert payload["errors"][0]["stage"] == "data_refresh"
+    assert "SOURCE_AUTH_FAILED" in payload["errors"][0]["error"]
+    assert "private-value" not in manifest.read_text()
+
+
+def test_transient_data_source_errors_still_retry(tmp_path: Path, monkeypatch) -> None:
+    from short_alpha_admission.workflows.daily import retry
+    from short_alpha_admission_extensions.data_sources import plugin
+
+    app = default_app_config(tmp_path)
+    app = replace(app, retry=replace(app.retry, delay_seconds=0))
+    calls = []
+
+    def refresh(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise ConnectionError("temporary failure")
+        return {"status": "PASS"}
+
+    monkeypatch.setattr("short_alpha_admission_extensions.commands.data_refresh.run_runtime_refresh", refresh)
+    result = retry(lambda: plugin.refresh_runtime(
+        project_root=tmp_path, data_root=tmp_path, profile=None, trade_date="2026-09-08", settings=app.refresh,
+    ), app)
+    assert result == {"status": "PASS"}
+    assert len(calls) == 2
