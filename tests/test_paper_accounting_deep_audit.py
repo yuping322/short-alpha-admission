@@ -689,6 +689,7 @@ def test_independent_hand_calculated_three_day_conservation_benchmark() -> None:
         cash=sum2["cash_cny"],
     )
     assert h3.empty
+    assert pd.api.types.is_numeric_dtype(h3["mark_price"])
     assert math.isclose(sum3["cash_cny"], 100_963.5055, abs_tol=1e-6)
     assert math.isclose(sum3["net_return"], 0.0, abs_tol=1e-12)
 

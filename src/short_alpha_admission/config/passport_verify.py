@@ -1,9 +1,10 @@
-"""Lightweight zero-dependency verifier for strategy-evaluation passports in SAA."""
+"""Independent verifier for strategy-evaluation passports in SAA."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +12,71 @@ from typing import Any
 
 STRATEGY_PASSPORT_SCHEMA = "strategy_passport/1.0"
 PORTFOLIO_PASSPORT_SCHEMA = "portfolio_passport/1.0"
+
+
+_PRESET_METRICS = (
+    "fill_ratio_50w", "fill_ratio_100w", "excess_cagr_2x", "ann_turnover_1way",
+    "nw_alpha_ann", "nw_tstat", "pbo_cscv", "dsr", "max_corr",
+    "delta_sharpe_full", "delta_mdd_full", "delta_sharpe_fpe",
+)
+
+
+def _weights_sha256(path: Path) -> str:
+    """Match the strategy_passport/1.0 canonical row digest without importing SE."""
+    import pandas as pd
+
+    frame = pd.read_parquet(path)
+    if frame.empty:
+        return hashlib.sha256(b"EMPTY").hexdigest()
+    for column, aliases in (
+        ("date", ("signal_date", "trade_date")),
+        ("symbol", ("stock_code", "ts_code")),
+        ("weight", ("target_weight",)),
+    ):
+        if column not in frame:
+            for alias in aliases:
+                if alias in frame:
+                    frame[column] = frame[alias]
+                    break
+    rows = frame[["date", "symbol", "weight"]].copy()
+    dates = rows["date"].astype("string").str.strip().str.replace(r"^(\d{8})\.0$", r"\1", regex=True)
+    dates = dates.str.replace(r"(?:[Zz]|[+-]\d{2}:?\d{2})$", "", regex=True)
+    rows["date"] = pd.to_datetime(dates, format="mixed").dt.strftime("%Y-%m-%d")
+    rows["symbol"] = (
+        rows["symbol"].astype(str).str.strip().str.upper()
+        .str.replace(r"^(SH|SZ|BJ)\.(\d+)$", r"\2.\1", regex=True)
+    )
+    rows["weight"] = pd.to_numeric(rows["weight"], errors="raise").round(8)
+    rows = rows.sort_values(["date", "symbol", "weight"])
+    digest = hashlib.sha256()
+    for date, symbol, raw in rows.itertuples(index=False, name=None):
+        weight = 0.0 if abs(float(raw)) < 1e-12 else float(raw)
+        digest.update(f"{date}|{symbol}|{weight:.8f}\n".encode())
+    return digest.hexdigest()
+
+
+def _verify_preset_evidence(directory: Path, info: dict[str, Any]) -> None:
+    reasons = info.get("reasons")
+    if reasons is not None and (not isinstance(reasons, list) or reasons):
+        raise ValueError("PASS preset contains invalid reasons")
+    for key in _PRESET_METRICS:
+        if key in info:
+            value = info[key]
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError(f"invalid {key}")
+    base = directory.resolve()
+    for kind in ("weights", "returns"):
+        raw, expected = info.get(f"{kind}_path"), info.get(f"{kind}_sha256")
+        if kind == "returns" and raw is None and expected is None:
+            continue
+        if not isinstance(raw, str) or not raw.strip() or not isinstance(expected, str) or not expected.strip():
+            raise ValueError(f"missing or invalid {kind}_path/{kind}_sha256")
+        path = (base / raw.strip()).resolve()
+        if not path.is_relative_to(base) or not path.is_file():
+            raise ValueError(f"invalid or missing {kind}_path")
+        actual = _weights_sha256(path) if kind == "weights" else hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != expected:
+            raise ValueError(f"{kind}_sha256 mismatch")
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -83,7 +149,10 @@ def verify_admission_passport(
         if not isinstance(declared_sha, str) or not declared_sha.strip():
             errs.append("PASSPORT_TAMPERED: missing required passport_sha256 integrity digest")
         else:
-            actual_sha = compute_passport_sha256(raw)
+            try:
+                actual_sha = compute_passport_sha256(raw)
+            except ValueError as exc:
+                return PassportCheckResult(False, schema, verdict, (f"invalid passport: {exc}",))
             if declared_sha != actual_sha:
                 errs.append(
                     f"PASSPORT_TAMPERED: passport_sha256 mismatch "
@@ -158,6 +227,10 @@ def verify_admission_passport(
                     errs.append(
                         f"PASSPORT_INCONSISTENT: preset_results[{item!r}].preset={declared_preset_name!r} mismatch"
                     )
+                try:
+                    _verify_preset_evidence(Path(passport_path).parent, info)
+                except Exception as exc:
+                    errs.append(f"PASSPORT_INCONSISTENT: invalid evidence for preset {item!r}: {exc}")
             if expected_preset is not None and expected_preset not in seen_presets:
                 errs.append(
                     f"preset {expected_preset!r} not in approved_presets={raw_approved}"
