@@ -8,6 +8,8 @@ import yaml
 
 from short_alpha_admission.infrastructure.files import sha256_file
 
+SUPPORTED_HANDOVER_SCHEMAS: frozenset[str] = frozenset({"builder_observation/1.0"})
+
 
 @dataclass(frozen=True)
 class StrategyCard:
@@ -46,8 +48,11 @@ class StrategyCard:
 
 def resolve_observation_card(raw: dict[str, Any]) -> dict[str, Any]:
     """Resolve execution, role and data policies locally, preserving signed bytes."""
-    if raw.get("handover_schema") != "builder_observation/1.0":
+    handover_schema = raw.get("handover_schema")
+    if handover_schema is None:
         return raw
+    if not isinstance(handover_schema, str) or handover_schema not in SUPPORTED_HANDOVER_SCHEMAS:
+        raise ValueError(f"Unsupported handover_schema: {handover_schema!r}")
     from short_alpha_admission.market_data.contracts import contract_for
 
     timing = raw["strategy_card"]["execution_timing"]

@@ -1,7 +1,7 @@
 """Load verified three-file exports as observation-only SAA strategies."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from importlib import import_module
 from pathlib import Path
@@ -10,35 +10,89 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.config.card_loader import SUPPORTED_HANDOVER_SCHEMAS, resolve_observation_card
 from short_alpha_admission.infrastructure.dates import normalize_trade_date_series
-
 from short_alpha_admission.contracts.signals import normalise_signals, validate_signals
 from short_alpha_admission.contracts.strategy import StrategySpec
 from short_alpha_admission.data import normalize_stock_code
 from short_alpha_admission.infrastructure.files import read_json_dict, sha256_file
 from short_alpha_admission.market_data import DataRequest
-
-from .profile_registry import registered_profile_ids, resolve_registered_profile
-from short_alpha_admission.config.card_loader import resolve_observation_card
 from short_alpha_admission.market_data.contracts import latest_feed_policy, policy_known_at
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
+from .profile_registry import registered_profile_ids, resolve_registered_profile
 
-def _verified_card(path: Path, profile: dict) -> dict:
+
+def _parse_iso_utc(raw: object, *, field: str) -> datetime:
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"Invalid exported strategy admission: missing or blank {field}")
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"Invalid exported strategy admission: malformed {field}={raw!r}") from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _verified_card(path: Path, profile: dict, *, now: datetime | None = None) -> dict:
     if sha256_file(path) != profile["evidence_sha256"]:
         raise ValueError("Exported admission evidence changed")
     card = read_json_dict(path)
-    passport = card["upstream_passport"]
-    if (card["admission_status"] != "ADMITTED" or passport["verdict"] != "PASS"
-            or passport["mode"] != "entrypoint" or passport["schema_version"] != "strategy_passport/1.0"
-            or not passport.get("expires_at") or card["strategy_id"] != profile["strategy_id"]
-            or card["preset"] != profile["preset"]):
+    handover_schema = card.get("handover_schema")
+    if handover_schema is not None and handover_schema not in SUPPORTED_HANDOVER_SCHEMAS:
+        raise ValueError(f"Unsupported handover_schema: {handover_schema!r}")
+    passport = card.get("upstream_passport")
+    if not isinstance(passport, dict):
+        raise ValueError("Invalid exported strategy admission: missing upstream_passport")
+    if (
+        card.get("admission_status") != "ADMITTED"
+        or card.get("pit_contract_verified") is not True
+        or passport.get("verdict") != "PASS"
+        or passport.get("mode") != "entrypoint"
+        or passport.get("schema_version") != "strategy_passport/1.0"
+        or card.get("strategy_id") != profile["strategy_id"]
+        or card.get("preset") != profile["preset"]
+    ):
         raise ValueError("Invalid exported strategy admission")
+    pure_alpha = card.get("pure_alpha_gate")
+    if not isinstance(pure_alpha, dict) or pure_alpha.get("passed") is not True:
+        raise ValueError("Invalid exported strategy admission: pure_alpha_gate.passed must be True")
+    passport_sha = passport.get("passport_sha256")
+    if not isinstance(passport_sha, str) or not passport_sha.strip():
+        raise ValueError("Invalid exported strategy admission: missing upstream_passport.passport_sha256")
+    weights_sha = card.get("weights_sha256")
+    if not isinstance(weights_sha, str) or not weights_sha.strip():
+        raise ValueError("Invalid exported strategy admission: missing weights_sha256")
+    logic_sha = card.get("logic_sha256")
+    if not isinstance(logic_sha, str) or not logic_sha.strip():
+        raise ValueError("Invalid exported strategy admission: missing logic_sha256")
+    if "strategy_id" in passport and passport["strategy_id"] != card["strategy_id"]:
+        raise ValueError("Invalid exported strategy admission: upstream_passport.strategy_id mismatch")
+    if "approved_presets" in passport:
+        ap = passport["approved_presets"]
+        if not isinstance(ap, list) or card["preset"] not in ap:
+            raise ValueError("Invalid exported strategy admission: preset not in upstream_passport.approved_presets")
+    if "preset_passed" in passport and passport["preset_passed"] is not True:
+        raise ValueError("Invalid exported strategy admission: upstream_passport.preset_passed is not True")
+
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    expires_dt = _parse_iso_utc(passport.get("expires_at"), field="upstream_passport.expires_at")
+    if expires_dt < ref_now:
+        raise ValueError("Exported strategy passport expired")
+    issued_dt = _parse_iso_utc(passport.get("issued_at"), field="upstream_passport.issued_at")
+    if issued_dt > ref_now + timedelta(days=1) or issued_dt > expires_dt:
+        raise ValueError("Invalid exported strategy admission: inconsistent issued_at/expires_at")
+
     card = resolve_observation_card(card)
     default_entry = profile.get("execution", {}).get("default_entry")
-    if (card["admission"]["requested_role"] != "Window"
-            or (card.get("handover_schema") and not default_entry)
-            or (default_entry and card["execution"]["entry_model"] != default_entry)):
+    if (
+        card["admission"]["requested_role"] != "Window"
+        or (card.get("handover_schema") and not default_entry)
+        or (default_entry and card["execution"]["entry_model"] != default_entry)
+    ):
         raise ValueError("Invalid observation profile")
     return card
 
@@ -82,11 +136,6 @@ def _known_at(provider, datasets, dates):
 
 def _build(root, start, end, *, data_provider, path, profile):
     card = _verified_card(path, profile)
-    expires = datetime.fromisoformat(card["upstream_passport"]["expires_at"].replace("Z", "+00:00"))
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=timezone.utc)
-    if expires < datetime.now(timezone.utc):
-        raise ValueError("Exported strategy passport expired")
     sid = card["strategy_id"]
     source = Path(__file__).parent / "strategies" / f"{sid}.py"
     if sha256_file(source) != card["module_sha256"]:
@@ -140,11 +189,16 @@ def _build(root, start, end, *, data_provider, path, profile):
         raise ValueError("Duplicate exported strategy signals for same date/symbol")
     if not sig_keys.isin(keys).all():
         raise ValueError("Exported signals outside supplied market data")
+    if frame.duplicated(subset=["date", "symbol"]).any():
+        raise ValueError("Duplicate exported strategy weights for (date, symbol)")
     frame["stock_code"] = frame.pop("symbol").map(normalize_stock_code)
     frame["target_weight"] = pd.to_numeric(frame.pop("weight"), errors="raise")
-    if (frame.target_weight.isna().any() or (~np.isfinite(frame.target_weight)).any()
-            or (frame.target_weight < 0).any()
-            or (frame.groupby("date").target_weight.sum() > 1.000001).any()):
+    if (
+        frame.target_weight.isna().any()
+        or not np.isfinite(frame.target_weight.to_numpy(dtype=float)).all()
+        or (frame.target_weight < 0).any()
+        or (frame.groupby("date").target_weight.sum() > 1.000001).any()
+    ):
         raise ValueError("Invalid exported strategy weights")
     frame = frame.rename(columns={"date": "trade_date"})
     frame["known_at"] = _known_at(data_provider, datasets, frame["trade_date"])

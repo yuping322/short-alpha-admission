@@ -228,7 +228,7 @@ def _fpe_budget_digest(path: Path, release: dict[str, Any]) -> str:
 
 
 def load_portfolio_release(
-    path: Path, *, as_of: str | None = None, verify_decision_sha: bool = False,
+    path: Path, *, as_of: str | None = None, verify_decision_sha: bool = True,
 ) -> PortfolioRelease:
     path = path.expanduser().resolve()
     try:
@@ -380,7 +380,11 @@ def load_portfolio_approval(path: Path, release: PortfolioRelease) -> PortfolioA
     if not approved_by or not approved_at:
         raise ValueError("Portfolio Release approval requires approved_by and approved_at")
     try:
-        datetime.fromisoformat(approved_at[:-1] + "+00:00" if approved_at.endswith("Z") else approved_at)
+        parsed_approved_at = datetime.fromisoformat(
+            approved_at[:-1] + "+00:00" if approved_at.endswith("Z") else approved_at
+        )
     except ValueError as exc:
         raise ValueError("Portfolio Release approval approved_at is not valid ISO-8601") from exc
+    if parsed_approved_at.tzinfo is None:
+        raise ValueError("Portfolio Release approval approved_at must include timezone offset")
     return PortfolioApproval(path, sha256_file(path), approved_by, approved_at, raw)

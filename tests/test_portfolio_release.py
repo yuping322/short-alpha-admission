@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from short_alpha_admission.contracts.portfolio_release import (
+    _canonical_strategy_budget_sha256,
     apply_strategy_budget_release,
     build_portfolio_approval,
     build_strategy_budget_release,
@@ -18,23 +19,31 @@ from short_alpha_admission_extensions.config import ConfigCatalog
 
 PROJECT = Path(__file__).resolve().parents[1]
 def _write_release(path: Path, *, selected: bool = True) -> Path:
-    decision = "a" * 64
+    policy = "b" * 64
+    allocations = [{
+        "strategy_id": "micro_cap_core_v2",
+        "version": "v2",
+        "allocation": 0.3,
+        "selected": selected,
+        "reason": "SELECTED",
+    }]
+    decision = _canonical_strategy_budget_sha256(
+        policy_sha256=policy,
+        valid_from="2026-09-01",
+        valid_until=None,
+        allocations=allocations,
+        cash_weight=0.7,
+    )
     payload = {
         "schema_version": "portfolio_release/1.0",
         "portfolio_release_id": f"pr-{decision[:20]}",
         "decision_sha256": decision,
-        "policy_sha256": "b" * 64,
+        "policy_sha256": policy,
         "decision_level": "STRATEGY_BUDGET",
         "status": "OPTIMAL",
         "valid_from": "2026-09-01",
         "cash_weight": 0.7,
-        "allocations": [{
-            "strategy_id": "micro_cap_core_v2",
-            "version": "v2",
-            "allocation": 0.3,
-            "selected": selected,
-            "reason": "SELECTED",
-        }],
+        "allocations": allocations,
         "audit": {"status": "PASS", "hard_constraint_violations": [], "total_allocation": 0.3},
     }
     path.write_text(json.dumps(payload), encoding="utf-8")

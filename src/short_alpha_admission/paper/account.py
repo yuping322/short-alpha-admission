@@ -172,7 +172,7 @@ def settle_account(
     cash: float,
     risk: PortfolioRiskConfig | None = None,
     sleeve_budgets: dict[str, float] | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, object]]:
     """Execute frozen account share deltas and mark the resulting holdings to market."""
     today = pd.Timestamp(date)
     marks = prices.loc[prices["trade_date"].eq(today)].set_index("stock_code") if not prices.empty else prices
@@ -218,28 +218,35 @@ def settle_account(
             if (has_split_col and scode in split_lookup.index)
             else math.nan
         )
-        if has_pct and scode in pct_lookup.index and mark_p > 0 and close_p > 0:
-            pct_val = float(pct_lookup.at[scode])
-            if np.isfinite(pct_val):
-                adj_ret = pct_val / 100.0
-        if not np.isfinite(adj_ret) and has_adj and scode in adj_lookup.index and mark_p > 0 and close_p > 0:
+        used_pct_fallback = False
+        if has_adj and scode in adj_lookup.index and mark_p > 0 and close_p > 0:
             cur_adj = float(adj_lookup.at[scode])
             prev_adj = prev_adj_by_code.get(scode, math.nan)
             if not np.isfinite(prev_adj) and prior_adj_col is not None and idx in prior_adj_col.index:
                 prev_adj = float(prior_adj_col.at[idx])
             if np.isfinite(cur_adj) and cur_adj > 0 and np.isfinite(prev_adj) and prev_adj > 0:
                 adj_ret = (close_p * cur_adj) / (mark_p * prev_adj) - 1.0
+        if not np.isfinite(adj_ret) and has_pct and scode in pct_lookup.index and mark_p > 0 and close_p > 0:
+            pct_val = float(pct_lookup.at[scode])
+            if np.isfinite(pct_val):
+                adj_ret = pct_val / 100.0
+                used_pct_fallback = True
+        has_explicit_split = np.isfinite(explicit_split) and explicit_split > 0.0 and abs(explicit_split - 1.0) > 1e-6
+        drift_tol = 5e-4 if used_pct_fallback else 1e-4
         if np.isfinite(adj_ret) and mark_p > 0 and close_p > 0:
             raw_ret = close_p / mark_p - 1.0
-            if abs(raw_ret - adj_ret) > 1e-4 or (np.isfinite(explicit_split) and explicit_split > 1.0):
+            if abs(raw_ret - adj_ret) > drift_tol or has_explicit_split:
                 candidate_eff = mark_p * (1.0 + adj_ret)
                 if np.isfinite(candidate_eff) and candidate_eff > 0:
                     effective_close = candidate_eff
                     corp_factor = close_p / effective_close
-                    ratio = explicit_split if (np.isfinite(explicit_split) and explicit_split > 1.0) else (effective_close / close_p)
-                    is_split = (np.isfinite(explicit_split) and explicit_split > 1.0) or ratio >= 1.18
+                    ratio = explicit_split if has_explicit_split else (effective_close / close_p)
+                    is_split = has_explicit_split or ratio >= 1.18 or (0.0 < ratio <= 0.85)
                     if is_split and np.isfinite(ratio) and ratio > 0.0:
-                        new_shares = max(orig_shares, int(round(orig_shares * ratio)))
+                        if ratio >= 1.0:
+                            new_shares = max(orig_shares, int(round(orig_shares * ratio)))
+                        else:
+                            new_shares = max(0, int(round(orig_shares * ratio)))
                         residual_cash = orig_shares * effective_close - new_shares * close_p
                         holdings.at[idx, "shares"] = new_shares
                         cash += residual_cash
@@ -266,7 +273,7 @@ def settle_account(
         for ridx, orow in ready.iterrows():
             scode = str(orow["stock_code"])
             if orow["action"] == "SELL" and scode in split_ratios:
-                if scode.startswith("sh."):
+                if scode.startswith("sh.") and split_ratios[scode] >= 1.0:
                     orig_cap = int(split_orig_shares.get(scode, 0))
                     if orig_cap > 0:
                         ready.at[ridx, "order_shares"] = min(int(orow["order_shares"]), orig_cap)
@@ -325,7 +332,14 @@ def settle_account(
     for order in orders.sort_values("action", ascending=False, kind="stable").itertuples(index=False) if not orders.empty else ():
         code = str(order.stock_code)
         current = holdings[holdings["stock_code"].eq(code)]
-        exits = current[current["exit_due"].eq(True)].sort_values(["entry_date", "tranche_id"])
+        exits = current[current["exit_due"].eq(True)].copy()
+        if not exits.empty:
+            exits["_is_stop_exit"] = exits["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})
+            exits = exits.sort_values(
+                ["_is_stop_exit", "entry_date", "tranche_id"],
+                ascending=[False, True, True],
+                kind="stable",
+            ).drop(columns=["_is_stop_exit"])
         transferable_exits = exits[
             ~exits["exit_reason"].fillna("").astype(str).isin({"STOP_LOSS", "TRAILING_STOP"})
         ]
@@ -354,6 +368,43 @@ def settle_account(
             can_enter = False
         buy_fill = sell_fill = 0
         capacity_reason = ""
+        if order.action == "BUY" and not can_enter and requested_exit > 0:
+            raw_tw = getattr(order, "target_weight", 0.0)
+            tw_num = pd.to_numeric(raw_tw, errors="coerce")
+            safe_tw = float(tw_num) if (pd.notna(tw_num) and math.isfinite(float(tw_num))) else 0.0
+            raw_td = getattr(order, "tranche_divisor", 1)
+            td_num = pd.to_numeric(raw_td, errors="coerce")
+            safe_td = max(1, int(td_num)) if (pd.notna(td_num) and math.isfinite(float(td_num))) else 1
+            sell_batch = pd.DataFrame([{
+                "stock_code": code,
+                "action": "SELL",
+                "liquidate": True,
+                "signal_date": order.signal_date,
+                "order_shares": requested_exit,
+                "target_weight": safe_tw,
+                "tranche_divisor": safe_td,
+                "strategy_id": "__account__",
+                "strategy_version": "v1",
+                "side": "short",
+                "hold_days": 1,
+            }])
+            sell_exec_cfg = replace(
+                config,
+                block_static_st=False,
+                block_b_share=False,
+                block_star_board=False,
+                block_bj_board=False,
+                min_amount_cny=0.0,
+                max_open_gap=0.999999,
+            )
+            sell_res = apply_execution(sell_batch, prices, sell_exec_cfg, calendar=calendar)
+            if not sell_res.empty:
+                fb_exec = sell_res.iloc[0].to_dict()
+                if bool(fb_exec.get("can_enter", False)):
+                    fb_price = float(fb_exec.get("entry_price", math.nan))
+                    if np.isfinite(fb_price) and fb_price > 0 and np.isfinite(close) and close > 0:
+                        model_price = fb_price
+                        sell_fill = min(int(fb_exec["filled_shares"]), requested_exit)
         if can_enter:
             filled = int(executed["filled_shares"])
             if order.action == "SELL":
@@ -425,10 +476,15 @@ def settle_account(
             external_sell += value
             exit_fees += cost
 
+        actual_internal = internal - left_internal
+        if left_internal != 0:
+            raise RuntimeError(
+                f"internal transfer accounting mismatch for {code}: requested={internal}, unconsumed={left_internal}"
+            )
         weights = buyers["feasible_portfolio_weight"] if not buyers.empty else pd.Series(dtype=float)
-        if internal + buy_fill and weights.empty:
+        if actual_internal + buy_fill and weights.empty:
             raise ValueError(f"account order has no strategy allocation: {code}")
-        total_pieces = _allocate(internal + buy_fill, weights)
+        total_pieces = _allocate(actual_internal + buy_fill, weights)
         external_pieces = _allocate(buy_fill, pd.Series(total_pieces, dtype=float))
         buy_plan: list[tuple[pd.Series, int, int, float]] = []
         for (_, buyer), quantity, bought in zip(buyers.iterrows(), total_pieces, external_pieces):
@@ -465,18 +521,19 @@ def settle_account(
             external_buy += value
             entry_fees += cost
 
-        if order.action in ("BUY", "SELL") or internal:
+        if order.action in ("BUY", "SELL") or actual_internal or sell_fill:
             fill = buy_fill + sell_fill
             requested = int(order.order_shares) if pd.notna(order.order_shares) else 0
+            effective_action = "SELL" if (sell_fill > 0 and buy_fill == 0) else order.action
             reason = str(executed.get("reject_reason", ""))
             if requested > fill and not reason:
                 reason = capacity_reason or "CAPACITY"
             attribution.append({
                 "strategy_id": "__account__", "strategy_version": "v1",
                 "stock_code": code, "signal_date": order.signal_date, "scheduled_entry_date": today,
-                "entry_date": today, "action": order.action, "requested_shares": requested,
-                "filled_shares": fill, "internal_shares": internal, "model_entry_price": model_price,
-                "paper_fill_price": buy_price if order.action == "BUY" else sell_price,
+                "entry_date": today, "action": effective_action, "requested_shares": requested,
+                "filled_shares": fill, "internal_shares": actual_internal, "model_entry_price": model_price,
+                "paper_fill_price": buy_price if effective_action == "BUY" else sell_price,
                 "filled_notional": (total_buy_val if buy_fill else total_sell_val if sell_fill else 0.0),
                 "requested_notional": float(order.order_notional),
                 "fill_ratio": fill / requested if requested else np.nan,
@@ -545,10 +602,38 @@ def settle_account(
         strategy["capital_usage"] = strategy["strategy_id"].map(holdings.groupby("strategy_id")["weight"].sum()).fillna(0.0)
         if not np.isclose(float(net_cny.sum()), equity - opening_equity, rtol=1e-9, atol=1e-6):
             raise RuntimeError("account equity and attributed net PnL did not reconcile")
+    post_fill_total_weight = float(holdings["filled_notional"].sum() / equity) if equity > 0.0 else 0.0
+    post_fill_max_single_weight = (
+        float(holdings.groupby("stock_code")["filled_notional"].sum().max() / equity)
+        if (equity > 0.0 and not holdings.empty)
+        else 0.0
+    )
+    post_fill_risk_breaches: list[str] = []
+    if risk is not None and equity > 0.0 and not holdings.empty:
+        if risk.max_total_weight is not None and post_fill_total_weight > float(risk.max_total_weight) + 1e-6:
+            post_fill_risk_breaches.append(
+                f"TOTAL_WEIGHT:{post_fill_total_weight:.4f}>{float(risk.max_total_weight):.4f}"
+            )
+        if (
+            risk.max_single_name_weight is not None
+            and post_fill_max_single_weight > float(risk.max_single_name_weight) + 1e-6
+        ):
+            post_fill_risk_breaches.append(
+                f"SINGLE_NAME_WEIGHT:{post_fill_max_single_weight:.4f}>{float(risk.max_single_name_weight):.4f}"
+            )
+        if risk.max_industry_weight is not None and "industry" in holdings.columns:
+            ind_max = float(holdings.groupby("industry")["filled_notional"].sum().max() / equity)
+            if ind_max > float(risk.max_industry_weight) + 1e-6:
+                post_fill_risk_breaches.append(
+                    f"INDUSTRY_WEIGHT:{ind_max:.4f}>{float(risk.max_industry_weight):.4f}"
+                )
     return holdings, strategy, pd.DataFrame(attribution), {
         "cash_cny": cash, "equity_cny": equity, "opening_equity_cny": opening_equity,
         "net_return": (equity / opening_equity - 1.0) if opening_equity > 0.0 else 0.0,
         "buy_notional_cny": external_buy,
         "sell_notional_cny": external_sell, "fees_cny": entry_fees + exit_fees,
         "one_way_turnover": ((external_buy + external_sell) / (2.0 * opening_equity)) if opening_equity > 0.0 else 0.0,
+        "post_fill_total_weight": post_fill_total_weight,
+        "post_fill_max_single_weight": post_fill_max_single_weight,
+        "post_fill_risk_breaches": post_fill_risk_breaches,
     }

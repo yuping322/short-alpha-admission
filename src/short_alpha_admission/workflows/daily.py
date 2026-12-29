@@ -17,6 +17,7 @@ from short_alpha_admission.config.app import _read_trade_calendar_frame, resolve
 from short_alpha_admission.config import (
     AppConfig, app_config_payload, app_config_sha256, config_payload, config_sha256,
 )
+from short_alpha_admission.paper.evidence import session_artifact_issues
 from short_alpha_admission.contracts.portfolio_release import (
     apply_strategy_budget_release,
     load_portfolio_approval,
@@ -303,7 +304,18 @@ def run_one_day(
             and existing_portfolio.get("portfolio_release_sha256") == release_sha256
             and existing_portfolio.get("portfolio_approval_sha256") == approval_sha256
         ):
-            return manifest_path
+            cache_valid = True
+            if existing.get("status") == "COMPLETE":
+                session_dir = root / "paper" / app.daily.portfolio_book / "sessions" / f"trade_date={trade_date}"
+                session_manifest_path = session_dir / "manifest.json"
+                if session_manifest_path.is_file():
+                    session_receipt = read_json_dict(session_manifest_path, default={})
+                    if session_receipt.get("status") != "COMPLETE" or session_artifact_issues(
+                        session_dir, session_receipt, require_forward_context=False
+                    ):
+                        cache_valid = False
+            if cache_valid:
+                return manifest_path
     output.mkdir(parents=True, exist_ok=True)
     stages: list[dict] = []
     errors: list[dict] = []

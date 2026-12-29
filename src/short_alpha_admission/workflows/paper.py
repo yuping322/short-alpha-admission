@@ -8,6 +8,7 @@ import pandas as pd
 from short_alpha_admission.config import AppConfig, RunConfig
 from short_alpha_admission.config.app import _read_trade_calendar_frame, resolve_trade_calendar_path
 from short_alpha_admission.infrastructure.paths import canonical_output_root
+from short_alpha_admission.paper.evidence import session_artifact_issues
 from short_alpha_admission.paper.book import (
     book_metadata_path,
     close_book_at_cutover,
@@ -191,20 +192,29 @@ def book_status(book: Path) -> dict[str, object]:
         return {"status": "INVALID_BOOK_CONFIG", "book": str(book), "book_id": book.name, "session_count": 0}
     sessions = sorted(book.glob("sessions/trade_date=*"))
     complete = 0
+    corrupted = 0
     latest = None
     for session in sessions:
         manifest = session / "manifest.json"
         try:
             receipt = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            corrupted += 1
             continue
         if not isinstance(receipt, dict):
+            corrupted += 1
             continue
         latest = max(str(receipt.get("trade_date", ""))[:10], latest or "")
-        complete += receipt.get("status") == "COMPLETE"
+        if receipt.get("status") == "COMPLETE":
+            issues = session_artifact_issues(session, receipt, require_forward_context=False)
+            if issues:
+                corrupted += 1
+            else:
+                complete += 1
     closure = read_book_closure(book)
     status = (
         "INVALID_CLOSURE" if closure.get("status") == "INVALID_CLOSURE"
+        else "CORRUPTED_SESSIONS" if corrupted > 0
         else "READY_CLOSED" if closure.get("status") == "CLOSED_AT_CUTOVER"
         else "READY" if complete > 0
         else "INCOMPLETE_SESSIONS" if sessions
@@ -216,6 +226,7 @@ def book_status(book: Path) -> dict[str, object]:
         "config_id": payload.get("config_id"),
         "config_sha256": payload.get("config_sha256") or payload.get("profile_sha256"),
         "session_count": len(sessions), "complete_session_count": complete,
+        "corrupted_session_count": corrupted,
         "last_trade_date": latest, "cutover": closure,
     }
 

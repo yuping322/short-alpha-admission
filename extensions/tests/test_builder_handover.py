@@ -26,11 +26,12 @@ def test_builder_export_observation_and_integrity(tmp_path, monkeypatch, runtime
     path.parent.mkdir(parents=True)
     evidence = dict(
         schema_version="1.0", strategy_id=sid, version="v1", family_id="demo", preset="std", tranche_divisor=1,
-        admission_status="ADMITTED", admission={"requested_role": "Window"},
+        admission_status="ADMITTED", pit_contract_verified=True, pure_alpha_gate={"passed": True}, weights_sha256="w" * 64, admission={"requested_role": "Window"},
         execution={"entry_model": "next_vwap"}, signal_definition={"hold_days": 1},
         data={"sources": [{"logical_name": "stock_daily"}]},
         strategy_card={"hold_days": 1, "presets": [{"name": "std", "params": {"w": 0.05}}]},
         upstream_passport=dict(verdict="PASS", mode="entrypoint", schema_version="strategy_passport/1.0",
+                               passport_sha256="p" * 64, issued_at="2026-12-01T00:00:00Z",
                                expires_at="2099-01-01T00:00:00Z"),
         module_sha256=sha256_file(source), logic_sha256="a" * 64,
     )

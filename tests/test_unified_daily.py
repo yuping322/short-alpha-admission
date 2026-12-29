@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.config import default_app_config
-from short_alpha_admission.contracts.portfolio_release import build_portfolio_approval
+from short_alpha_admission.contracts.portfolio_release import _canonical_strategy_budget_sha256, build_portfolio_approval
 from short_alpha_admission.workflows.daily import run_one_day
 from short_alpha_admission.workflows.paper import (
     PYTHON_FORMAL_BOOK, predecessor_for_book, profile_for_book,
@@ -28,21 +28,29 @@ def test_new_paper_sessions_only_accept_the_unified_book(tmp_path: Path) -> None
 
 
 def _contracts(root: Path) -> tuple[Path, Path]:
-    decision = "a" * 64
+    allocations = [{
+        "strategy_id": "micro_cap_core_v2", "version": "v2",
+        "allocation": 0.3, "selected": True,
+    }]
+    policy_sha = "b" * 64
+    decision = _canonical_strategy_budget_sha256(
+        policy_sha256=policy_sha,
+        valid_from="2026-09-01",
+        valid_until=None,
+        allocations=allocations,
+        cash_weight=0.7,
+    )
     release = root / "portfolio_release.json"
     release.write_text(json.dumps({
         "schema_version": "portfolio_release/1.0",
         "portfolio_release_id": f"pr-{decision[:20]}",
         "decision_sha256": decision,
-        "policy_sha256": "b" * 64,
+        "policy_sha256": policy_sha,
         "decision_level": "STRATEGY_BUDGET",
         "status": "OPTIMAL",
         "valid_from": "2026-09-01",
         "cash_weight": 0.7,
-        "allocations": [{
-            "strategy_id": "micro_cap_core_v2", "version": "v2",
-            "allocation": 0.3, "selected": True,
-        }],
+        "allocations": allocations,
         "audit": {
             "status": "PASS", "hard_constraint_violations": [],
             "total_allocation": 0.3,

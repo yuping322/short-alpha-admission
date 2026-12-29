@@ -2,13 +2,37 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 STRATEGY_PASSPORT_SCHEMA = "strategy_passport/1.0"
 PORTFOLIO_PASSPORT_SCHEMA = "portfolio_passport/1.0"
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant {token!r} is forbidden")
+
+
+def _loads_strict_json(text: str) -> Any:
+    return json.loads(text, parse_constant=_reject_json_constant)
+
+
+def compute_passport_sha256(payload: dict[str, Any]) -> str:
+    """Compute canonical SHA-256 hex digest over passport fields excluding passport_sha256."""
+    body = {k: v for k, v in payload.items() if k != "passport_sha256"}
+    canonical = json.dumps(
+        body,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -25,10 +49,10 @@ def verify_admission_passport(
     expected_preset: str | None = None,
     now: datetime | None = None,
 ) -> PassportCheckResult:
-    """Verify schema, PASS verdict, expiry, and optional preset whitelist without importing SE."""
+    """Verify schema, PASS verdict, integrity digest, preset results, and expiry without importing SE."""
     try:
-        raw = json.loads(Path(passport_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raw = _loads_strict_json(Path(passport_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         return PassportCheckResult(
             valid=False,
             schema_version="",
@@ -42,44 +66,133 @@ def verify_admission_passport(
             verdict="",
             errors=("passport payload must be a JSON object",),
         )
-    schema = str(raw.get("schema_version", ""))
-    verdict = str(raw.get("verdict", ""))
+    raw_schema = raw.get("schema_version")
+    raw_verdict = raw.get("verdict")
+    schema = raw_schema if isinstance(raw_schema, str) else ""
+    verdict = raw_verdict if isinstance(raw_verdict, str) else ""
     errs: list[str] = []
 
-    if schema not in {STRATEGY_PASSPORT_SCHEMA, PORTFOLIO_PASSPORT_SCHEMA}:
-        errs.append(f"unsupported passport schema_version={schema!r}")
-    if verdict != "PASS":
-        errs.append(f"passport verdict={verdict!r} is not PASS")
+    if not isinstance(raw_schema, str) or schema not in {STRATEGY_PASSPORT_SCHEMA, PORTFOLIO_PASSPORT_SCHEMA}:
+        errs.append(f"unsupported passport schema_version={raw_schema!r}")
+    if not isinstance(raw_verdict, str) or verdict != "PASS":
+        errs.append(f"passport verdict={raw_verdict!r} is not PASS")
+
+    # Tamper-proof canonical SHA-256 verification (required for strategy_passport/1.0; verified if present on portfolio_passport/1.0)
+    declared_sha = raw.get("passport_sha256")
+    if schema == STRATEGY_PASSPORT_SCHEMA:
+        if not isinstance(declared_sha, str) or not declared_sha.strip():
+            errs.append("PASSPORT_TAMPERED: missing required passport_sha256 integrity digest")
+        else:
+            actual_sha = compute_passport_sha256(raw)
+            if declared_sha != actual_sha:
+                errs.append(
+                    f"PASSPORT_TAMPERED: passport_sha256 mismatch "
+                    f"(expected {declared_sha[:12]}, got {actual_sha[:12]})"
+                )
+    elif declared_sha is not None:
+        if not isinstance(declared_sha, str) or not declared_sha.strip():
+            errs.append("PASSPORT_TAMPERED: malformed passport_sha256 integrity digest")
+        else:
+            actual_sha = compute_passport_sha256(raw)
+            if declared_sha != actual_sha:
+                errs.append(
+                    f"PASSPORT_TAMPERED: passport_sha256 mismatch "
+                    f"(expected {declared_sha[:12]}, got {actual_sha[:12]})"
+                )
+
+    # Rejection reasons must be empty on a PASS passport
+    raw_reasons = raw.get("reasons")
+    if raw_reasons is not None and (not isinstance(raw_reasons, list) or len(raw_reasons) > 0):
+        errs.append("PASSPORT_INCONSISTENT: PASS passport contains non-empty or non-list rejection reasons")
 
     if schema == STRATEGY_PASSPORT_SCHEMA:
         if raw.get("mode") != "entrypoint":
             errs.append(f"strategy passport mode={raw.get('mode')!r} must be 'entrypoint'")
+        for req_field in ("strategy_id", "family_id", "track", "logic_sha256"):
+            req_val = raw.get(req_field)
+            if not isinstance(req_val, str) or not req_val.strip():
+                errs.append(f"PASSPORT_MISSING_FIELD: missing or blank required field {req_field!r}")
         raw_approved = raw.get("approved_presets")
+        raw_pr = raw.get("preset_results")
+        if raw_pr is None:
+            preset_results: dict[str, Any] = {}
+            errs.append("PASSPORT_INCONSISTENT: missing required preset_results")
+        elif not isinstance(raw_pr, dict):
+            preset_results = {}
+            errs.append(f"PASSPORT_INCONSISTENT: preset_results must be a dict, got {type(raw_pr).__name__}")
+        else:
+            preset_results = raw_pr
+        raw_rej = raw.get("rejected_presets")
+        if raw_rej is not None and not isinstance(raw_rej, dict):
+            errs.append(f"PASSPORT_INCONSISTENT: rejected_presets must be a dict, got {type(raw_rej).__name__}")
+            rejected_keys: set[str] = set()
+        else:
+            rejected_keys = set(raw_rej.keys()) if isinstance(raw_rej, dict) else set()
+
         if not isinstance(raw_approved, list) or not raw_approved:
             errs.append("strategy passport must provide a non-empty list of approved_presets")
-        elif any(not isinstance(item, str) or not item.strip() for item in raw_approved):
-            errs.append("strategy passport approved_presets must contain non-empty strings")
-        elif expected_preset is not None and expected_preset not in raw_approved:
-            errs.append(
-                f"preset {expected_preset!r} not in approved_presets={raw_approved}"
-            )
-    elif schema == PORTFOLIO_PASSPORT_SCHEMA and expected_preset is not None:
-        raw_approved = raw.get("approved_presets")
-        if isinstance(raw_approved, list) and raw_approved:
-            if expected_preset not in raw_approved:
-                errs.append(f"preset {expected_preset!r} not in portfolio approved_presets={raw_approved}")
         else:
-            bound = raw.get("preset") or raw.get("portfolio_id")
-            if not isinstance(bound, str) or bound != expected_preset:
-                errs.append(f"portfolio passport preset {bound!r} does not match expected_preset={expected_preset!r}")
+            seen_presets: set[str] = set()
+            for item in raw_approved:
+                if not isinstance(item, str) or not item.strip():
+                    errs.append("strategy passport approved_presets must contain non-empty strings")
+                    continue
+                if item in seen_presets:
+                    errs.append(f"PASSPORT_INCONSISTENT: duplicate approved preset {item!r}")
+                    continue
+                seen_presets.add(item)
+                if item in rejected_keys:
+                    errs.append(
+                        f"PASSPORT_INCONSISTENT: preset {item!r} listed in both approved_presets and rejected_presets"
+                    )
+                info = preset_results.get(item)
+                if not isinstance(info, dict):
+                    errs.append(f"PASSPORT_INCONSISTENT: approved preset {item!r} missing from preset_results")
+                    continue
+                if info.get("passed") is not True:
+                    errs.append(
+                        f"PASSPORT_INCONSISTENT: approved preset {item!r} has passed={info.get('passed')!r}"
+                    )
+                declared_preset_name = info.get("preset")
+                if declared_preset_name is not None and declared_preset_name != item:
+                    errs.append(
+                        f"PASSPORT_INCONSISTENT: preset_results[{item!r}].preset={declared_preset_name!r} mismatch"
+                    )
+            if expected_preset is not None and expected_preset not in seen_presets:
+                errs.append(
+                    f"preset {expected_preset!r} not in approved_presets={raw_approved}"
+                )
+    elif schema == PORTFOLIO_PASSPORT_SCHEMA:
+        raw_pid = raw.get("portfolio_id")
+        if not isinstance(raw_pid, str) or not raw_pid.strip():
+            errs.append("PASSPORT_MISSING_FIELD: missing or blank required portfolio_id")
+        raw_sleeves = raw.get("sleeves")
+        if raw_sleeves is not None and (not isinstance(raw_sleeves, list) or not raw_sleeves):
+            errs.append("portfolio passport has empty or non-list sleeves")
+        if expected_preset is not None:
+            raw_approved = raw.get("approved_presets")
+            if isinstance(raw_approved, list) and raw_approved:
+                if expected_preset not in raw_approved:
+                    errs.append(
+                        f"preset {expected_preset!r} not in portfolio approved_presets={raw_approved}"
+                    )
+            else:
+                bound = raw.get("preset") or raw.get("portfolio_id")
+                if not isinstance(bound, str) or bound != expected_preset:
+                    errs.append(
+                        f"portfolio passport preset {bound!r} does not match expected_preset={expected_preset!r}"
+                    )
 
     ref_now = now or datetime.now(timezone.utc)
     if ref_now.tzinfo is None:
         ref_now = ref_now.replace(tzinfo=timezone.utc)
     exp_raw = raw.get("expires_at")
-    if exp_raw is not None and exp_raw != "":
-        if not isinstance(exp_raw, str):
-            errs.append(f"invalid expires_at timestamp: {exp_raw!r}")
+    exp_dt: datetime | None = None
+    if schema == STRATEGY_PASSPORT_SCHEMA and (not isinstance(exp_raw, str) or not exp_raw.strip()):
+        errs.append(f"passport missing or invalid expires_at timestamp: {exp_raw!r}")
+    elif exp_raw is not None:
+        if not isinstance(exp_raw, str) or not exp_raw.strip():
+            errs.append(f"passport missing or invalid expires_at timestamp: {exp_raw!r}")
         else:
             try:
                 exp_dt = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
@@ -90,6 +203,25 @@ def verify_admission_passport(
                     exp_dt = exp_dt.replace(tzinfo=timezone.utc)
                 if exp_dt < ref_now:
                     errs.append(f"passport expired at {exp_raw}")
+
+    issued_raw = raw.get("issued_at")
+    if schema == STRATEGY_PASSPORT_SCHEMA and (not isinstance(issued_raw, str) or not issued_raw.strip()):
+        errs.append("PASSPORT_MISSING_FIELD: missing required issued_at")
+    elif issued_raw is not None:
+        if not isinstance(issued_raw, str) or not issued_raw.strip():
+            errs.append("PASSPORT_MISSING_FIELD: invalid issued_at")
+        else:
+            try:
+                issued_dt = datetime.fromisoformat(issued_raw.replace("Z", "+00:00"))
+            except ValueError:
+                errs.append(f"invalid issued_at timestamp: {issued_raw!r}")
+            else:
+                if issued_dt.tzinfo is None:
+                    issued_dt = issued_dt.replace(tzinfo=timezone.utc)
+                if issued_dt > ref_now + timedelta(days=1):
+                    errs.append(f"PASSPORT_INCONSISTENT: future-dated issued_at ({issued_raw}) > now")
+                if exp_dt is not None and issued_dt > exp_dt:
+                    errs.append(f"PASSPORT_INCONSISTENT: issued_at ({issued_raw}) > expires_at ({exp_raw})")
 
     return PassportCheckResult(
         valid=len(errs) == 0,
@@ -138,6 +270,7 @@ __all__ = [
     "PORTFOLIO_PASSPORT_SCHEMA",
     "STRATEGY_PASSPORT_SCHEMA",
     "PassportCheckResult",
+    "compute_passport_sha256",
     "enforce_admission_passport",
     "verify_admission_passport",
 ]

@@ -39,7 +39,7 @@ def test_strict_fpe_budget_verifies_original_decision_and_sidecars(tmp_path):
     rc = output / "optimizer_receipt.json"
     spec_path = request / "resolved_run_spec.yaml"
     path.write_text(json.dumps(release))
-    assert load_portfolio_release(path).decision_sha256 == sha
+    assert load_portfolio_release(path, verify_decision_sha=False).decision_sha256 == sha
     with pytest.raises(ValueError, match="receipt"):
         load_portfolio_release(path, verify_decision_sha=True)
     rc.write_text(json.dumps(receipt))

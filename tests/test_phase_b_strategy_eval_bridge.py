@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from short_alpha_admission.config.passport_verify import verify_admission_passport
+from short_alpha_admission.config.passport_verify import compute_passport_sha256, verify_admission_passport
 from short_alpha_admission.execution.sizing import (
     compute_commission_cny,
     round_single_entry_shares,
@@ -98,18 +98,23 @@ def test_reference_bundle_export_and_passport_verification(tmp_path: Path) -> No
 
     now = datetime.now(timezone.utc)
     pp_path = tmp_path / "good_passport.json"
-    pp_path.write_text(
-        json.dumps(
-            {
-                "schema_version": "strategy_passport/1.0",
-                "mode": "entrypoint",
-                "verdict": "PASS",
-                "approved_presets": ["compact_10"],
-                "expires_at": (now + timedelta(days=30)).isoformat(),
-            }
-        ),
-        encoding="utf-8",
-    )
+    good_payload = {
+        "schema_version": "strategy_passport/1.0",
+        "mode": "entrypoint",
+        "verdict": "PASS",
+        "strategy_id": "demo_strat",
+        "family_id": "demo_family",
+        "track": "low_freq",
+        "logic_sha256": "a" * 64,
+        "approved_presets": ["compact_10"],
+        "rejected_presets": {},
+        "preset_results": {"compact_10": {"preset": "compact_10", "passed": True, "weights_sha256": "w" * 64}},
+        "reasons": [],
+        "issued_at": (now - timedelta(hours=1)).isoformat(),
+        "expires_at": (now + timedelta(days=30)).isoformat(),
+    }
+    good_payload["passport_sha256"] = compute_passport_sha256(good_payload)
+    pp_path.write_text(json.dumps(good_payload), encoding="utf-8")
     assert verify_admission_passport(pp_path, expected_preset="compact_10", now=now).valid
     assert not verify_admission_passport(pp_path, expected_preset="unapproved", now=now).valid
 

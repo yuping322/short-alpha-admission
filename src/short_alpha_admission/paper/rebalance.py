@@ -412,7 +412,7 @@ def plan_netted_delta_orders(
                 else:
                     raw_delta = t_shares - c_shares
                     d_shares = float(np.sign(raw_delta) * np.floor(abs(raw_delta) / increment) * increment)
-                    if 0 < abs(d_shares) < minimum:
+                    if 0 < d_shares < minimum:
                         d_shares = 0.0
                 if d_shares > 0:
                     action = "BUY"

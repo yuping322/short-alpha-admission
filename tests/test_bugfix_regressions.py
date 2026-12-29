@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from short_alpha_admission.config import config_sha256, default_app_config
-from short_alpha_admission.contracts.portfolio_release import build_portfolio_approval
+from short_alpha_admission.contracts.portfolio_release import _canonical_strategy_budget_sha256, build_portfolio_approval
 from short_alpha_admission.contracts.signals import normalise_signals
 from short_alpha_admission.data.pit import validate_known_at
 from short_alpha_admission.data.release import data_release_root, profile_requirements
@@ -39,7 +39,13 @@ def _make_release(
     cash_weight: float,
     valid_from: str = "2026-09-01",
 ) -> tuple[Path, Path]:
-    decision = decision_char * 64
+    decision = _canonical_strategy_budget_sha256(
+        policy_sha256=policy_sha,
+        valid_from=valid_from,
+        valid_until=None,
+        allocations=allocations,
+        cash_weight=cash_weight,
+    )
     total = sum(float(row["allocation"]) for row in allocations)
     release = root / f"{name}_release.json"
     release.write_text(json.dumps({
