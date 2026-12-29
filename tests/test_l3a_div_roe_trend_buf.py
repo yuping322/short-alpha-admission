@@ -219,3 +219,68 @@ def test_local_tushare_daily_basic_passes_dv_ttm(tmp_path: Path) -> None:
     out = provider.read("daily_basic", DataRequest.build(start="2025-01-01", end="2025-01-05"))
     assert "dv_ttm" in out.columns
     assert abs(float(out["dv_ttm"].iloc[0]) - 5.42) < 1e-6
+
+
+def test_review_calendar_tranches_and_restore_from_anchor():
+    from short_alpha_admission_extensions.research.paper_review.candidate import build_candidate
+    from short_alpha_admission_extensions.strategies.review_calendar import ReviewCalendar
+
+    class ReviewProvider(_SyntheticL3aProvider):
+        def read(self, dataset, request):
+            if dataset == "industry_pit":
+                return self._stock_basic.rename(columns={"industry": "industry_l2"}).assign(
+                    trade_date=self.dates[120]
+                )
+            return super().read(dataset, request)
+
+    prov = ReviewProvider()
+    cal = ReviewCalendar(prov.dates, prov.dates[125])
+    signals, _, params = build_candidate(PROJECT_ROOT, STRATEGY_ID, prov, cal, prov.dates[-1])
+    assert params["n_tranches"] == 3 and params["rebal_step"] == 10
+    assert list(pd.to_datetime(signals.signal_date.unique())) == list(prov.dates[125::10])
+    assert signals.tranche_divisor.eq(3).all()
+    prefix, _, _ = build_candidate(PROJECT_ROOT, STRATEGY_ID, prov, cal, prov.dates[146])
+    columns = ["stock_code", "signal_date", "target_weight"]
+    pd.testing.assert_frame_equal(
+        signals.loc[signals.signal_date <= prov.dates[146], columns].reset_index(drop=True),
+        prefix[columns].reset_index(drop=True),
+    )
+
+
+def test_isolated_trend_candidate_requires_both_pit_pools():
+    import pytest
+    from short_alpha_admission_extensions.research.paper_review.candidate import build_candidate
+    from short_alpha_admission_extensions.research.paper_review.evidence import TREND
+    from short_alpha_admission_extensions.strategies.review_calendar import ReviewCalendar
+
+    class TrendProvider(_SyntheticL3aProvider):
+        missing = False
+
+        def universe_history(self, pool, start, end=None):
+            assert pool in ("csi300", "csi500")
+            if self.missing and pool == "csi300":
+                return pd.DataFrame()
+            codes = self.codes[:16] if pool == "csi300" else self.codes[16:32]
+            return pd.concat([pd.DataFrame({"snapshot_date": date, "stock_code": codes})
+                              for date in self.dates[::15]])
+
+        def read(self, dataset, request):
+            if dataset == "industry_pit":
+                return self._stock_daily[["trade_date", "stock_code"]].assign(
+                    industry_l2=self._stock_daily.stock_code.map(
+                        self._stock_basic.set_index("stock_code").industry
+                    )
+                )
+            frame = super().read(dataset, request)
+            if dataset == "stock_daily":
+                frame["amount_cny"] *= 10
+            return frame
+
+    prov = TrendProvider()
+    cal = ReviewCalendar(prov.dates, prov.dates[125])
+    signals, _, _ = build_candidate(PROJECT_ROOT, TREND, prov, cal, prov.dates[-1])
+    assert not signals.empty
+    assert set(signals.stock_code) <= set(prov.codes[:32])
+    prov.missing = True
+    with pytest.raises(ValueError, match="missing index membership"):
+        build_candidate(PROJECT_ROOT, TREND, prov, cal, prov.dates[-1])

@@ -1,0 +1,227 @@
+"""Read-only ingestion of a paper book or its release tarball."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import tarfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+
+from short_alpha_admission.infrastructure.dates import SHANGHAI_TZ as TZ
+
+TREND = "right_trend_quality_mom_20d_v1"
+REPAIR = "structure_repair_buf_v1"
+PANIC = "sniper_panic_pcr_breadth_v1"
+FILES = (
+    "planned_orders",
+    "netted_orders",
+    "fills",
+    "holdings",
+    "portfolio_daily_pnl",
+    "daily_pnl",
+)
+PATTERN = re.compile(r"(?:^|/)sessions/trade_date=(\d{4}-\d{2}-\d{2})/([^/]+)$")
+
+
+def local(value):
+    ts = pd.Timestamp(value)
+    if pd.isna(ts) or ts.tzinfo is None:
+        raise ValueError(f"explicit timezone required: {value}")
+    return ts.tz_convert(TZ)
+
+
+def phase(value, entry):
+    if value is None or pd.isna(value) or pd.isna(entry):
+        return "unknown"
+    start = pd.Timestamp(entry).normalize().tz_localize(TZ)
+    ts = local(value)
+    if ts < start + pd.Timedelta(hours=9, minutes=30):
+        return "before_open"
+    if ts < start + pd.Timedelta(hours=15):
+        return "intraday"
+    return "after_close"
+
+
+@dataclass
+class Session:
+    meta: dict
+    digest: str
+    orders: pd.DataFrame
+    net: pd.DataFrame
+    fills: pd.DataFrame
+    holdings: pd.DataFrame
+    nav: pd.DataFrame
+    attribution: pd.DataFrame
+    visible: pd.Timestamp | None = None
+    source: str = ""
+
+    @property
+    def day(self):
+        return pd.Timestamp(self.meta["trade_date"])
+
+    @property
+    def book(self):
+        return self.meta["run_id"]
+
+    @property
+    def netted(self):
+        return self.meta.get("account_execution") == "netted_shares_v1"
+
+    @property
+    def created(self):
+        return local(self.meta["created_at"])
+
+    @property
+    def planned(self):
+        frames = [f for f in (self.net, self.orders) if not f.empty]
+        dates = {pd.Timestamp(t) for f in frames for t in f["planned_entry_date"]}
+        if not dates:
+            return pd.NaT
+        if len(dates) != 1 or not next(iter(dates)) > self.day:
+            raise ValueError("ambiguous planned entry")
+        return next(iter(dates))
+
+    def latest(self, column):
+        if self.orders.empty:
+            return None
+        if column not in self.orders or self.orders[column].isna().any():
+            return None
+        return max(map(local, self.orders[column]))
+
+    @property
+    def ready(self):
+        # A later observation is a conservative bound, never backdate to creation.
+        if self.visible is None:
+            return None
+        times = [self.latest(k) for k in ("known_at", "decision_at")]
+        if not self.orders.empty and None in times:
+            return None
+        return max(t for t in (self.visible, self.created, *times) if t is not None)
+
+    def identity(self):
+        return dict(
+            book=self.book, signal_date=self.meta["trade_date"], plan_sha256=self.digest
+        )
+
+    def evidence(self):
+        return dict(
+            **self.identity(),
+            netted=self.netted,
+            created_at=self.created,
+            known_at=self.latest("known_at"),
+            decision_at=self.latest("decision_at"),
+            visible_at=self.visible,
+            source=self.source,
+            ready_at=self.ready,
+            planned_entry=self.planned,
+            created_phase=phase(self.created, self.planned),
+            verified_phase=phase(self.ready, self.planned),
+            intent_count=len(self.orders),
+            **{
+                k: self.meta.get(k)
+                for k in (
+                    "code_revision",
+                    "config_sha256",
+                    "data_release_id",
+                    "evidence_class",
+                )
+            },
+        )
+
+
+def _parts(path):
+    wanted = {"manifest.json", *(f"{name}.parquet" for name in FILES)}
+    if path.is_dir():
+        for p in sorted(path.glob("sessions/trade_date=*/*")):
+            if p.name in wanted:
+                yield p.as_posix(), p.read_bytes()
+    else:
+        # No filesystem extraction from a release.
+        with tarfile.open(path, "r:*") as archive:
+            for item in archive:
+                if (
+                    item.isfile()
+                    and Path(item.name).name in wanted
+                    and PATTERN.search(item.name)
+                ):
+                    yield item.name, archive.extractfile(item).read()
+
+
+def read_book(path: Path, receipts=()):
+    groups = {}
+    for name, blob in _parts(path):
+        match = PATTERN.search(name)
+        if not match:
+            continue
+        day, key = match.groups()
+        files = groups.setdefault(day, {})
+        if key in files:
+            raise ValueError(f"duplicate {name}")
+        files[key] = blob
+    sessions = []
+    for day, files in sorted(groups.items()):
+        raw = files["manifest.json"]
+        m = json.loads(raw)
+        if m["trade_date"] != day or m["status"] != "COMPLETE":
+            raise ValueError(f"incomplete session {day}")
+        frames = []
+        for key in FILES:
+            filename = key + ".parquet"
+            blob = files[filename]
+            if hashlib.sha256(blob).hexdigest() != m["artifacts"][filename]:
+                raise ValueError(f"artifact digest mismatch {filename} {day}")
+            frames.append(pd.read_parquet(io.BytesIO(blob)))
+        # The manifest binds the exact bytes of both plans and all runtime versions.
+        s = Session(m, hashlib.sha256(raw).hexdigest(), *frames)
+        for row in receipts:
+            if any(row.get(k) != v for k, v in s.identity().items()):
+                continue
+            seen = local(row["visible_at"])
+            if seen < s.created or not str(row.get("source") or "").strip():
+                raise ValueError(f"invalid receipt {day}")
+            if s.visible is None or seen < s.visible:
+                s.visible, s.source = seen, row["source"]
+        sessions.append(s)
+    if len({(s.book, s.netted) for s in sessions}) != 1:
+        raise ValueError(f"empty or mixed paper book {path}")
+    return sessions
+
+
+def reconcile(s, previous):
+    if not s.netted:
+        return
+    if len(s.nav) != 1 or pd.Timestamp(s.nav.iloc[0].trade_date) != s.day:
+        raise ValueError("missing account snapshot")
+    x = s.nav.iloc[0]
+    market = (
+        0
+        if s.holdings.empty
+        else (s.holdings.shares * s.holdings.mark_price).sum(skipna=False)
+    )
+
+    def check(a, b):
+        if not abs(a - b) <= 0.01:
+            raise ValueError(f"ledger mismatch {s.book} {s.day}: {a} vs {b}")
+
+    check(x.cash_cny + market, x.equity_cny)
+    check(x.opening_equity_cny * (1 + x.net_return), x.equity_cny)
+    if previous:
+        check(previous.nav.iloc[0].equity_cny, x.opening_equity_cny)
+    for action, notional in [
+        ("BUY", x.buy_notional_cny),
+        ("SELL", x.sell_notional_cny),
+    ]:
+        check(
+            0
+            if s.fills.empty
+            else s.fills.loc[s.fills.action == action, "filled_notional"].sum(
+                skipna=False
+            ),
+            notional,
+        )
+    check(0 if s.fills.empty else s.fills.fee_cny.sum(skipna=False), x.fees_cny)

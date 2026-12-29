@@ -24,6 +24,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .review_calendar import ReviewCalendar
+
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
@@ -222,6 +224,7 @@ def build_l3a_div_roe_trend_buf(
     max_industry_weight: float = MAX_INDUSTRY_WEIGHT,
     max_single_weight: float = MAX_SINGLE_WEIGHT,
     emit_daily: bool = False,
+    review_calendar: ReviewCalendar | None = None,
     **kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build strictly causal L3a V3.0 signals for SAA."""
@@ -242,6 +245,7 @@ def build_l3a_div_roe_trend_buf(
         return pd.DataFrame(), pd.DataFrame()
 
     # Load industry mapping (PIT industry_pit preferred, fallback stock_basic.industry)
+    ind_pit = _icol = None
     ind_map: pd.Series | None = None
     try:
         ind_pit = data_provider.read("industry_pit", DataRequest.build(start=start, end=end, stock_codes=codes))
@@ -308,10 +312,20 @@ def build_l3a_div_roe_trend_buf(
         if day_df is None or len(day_df) < min_names:
             continue
 
-        should_refresh = (not initialized) or (idx_day % step == 0)
+        if review_calendar is not None:
+            should_refresh = review_calendar.due(day, step)
+            rot_idx = (review_calendar.index(day) // step) % n_tr
+        else:
+            should_refresh = (not initialized) or (idx_day % step == 0)
         if should_refresh:
             day_codes = day_df["stock_code"].drop_duplicates().tolist()
             day_ind = ind_map.reindex(day_codes) if ind_map is not None else None
+            if review_calendar is not None:
+                if ind_pit is None or ind_pit.empty or _icol is None:
+                    raise ValueError("candidate requires point-in-time industries")
+                known = ind_pit.loc[pd.to_datetime(ind_pit["trade_date"]) <= pd.Timestamp(day)]
+                day_ind = (known.sort_values("trade_date").drop_duplicates("stock_code", keep="last")
+                           .set_index("stock_code")[_icol].reindex(day_codes).fillna("UNKNOWN"))
             comp = score_l3a_cross_section(factor_panels, pd.Timestamp(day), day_codes)
             if len(comp) >= min_names:
                 prev_held = set(tranches[rot_idx % n_tr]) if initialized else set()

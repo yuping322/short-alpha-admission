@@ -29,6 +29,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .review_calendar import ReviewCalendar
+
 from short_alpha_admission.market_data import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
@@ -532,6 +534,7 @@ def _build_spear_signals(
     max_industry_weight: float = MAX_INDUSTRY_WEIGHT,
     min_avg_amount_20d: float = MIN_AVG_AMOUNT_20D,
     emit_daily: bool = False,
+    review_calendar: ReviewCalendar | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     if provider is None:
         raise ValueError("provider is required for high_attack_spear strategy builder")
@@ -660,12 +663,15 @@ def _build_spear_signals(
     active_scores: dict[str, float] = {}
 
     for idx_d, td in enumerate(eval_dates):
-        should_refresh = (idx_d % max(1, int(hold_days)) == 0)
+        should_refresh = (
+            review_calendar.due(td, int(hold_days)) if review_calendar is not None
+            else idx_d % max(1, int(hold_days)) == 0
+        )
         day_df = daily.loc[daily["trade_date"] == td].copy()
         if day_df.empty:
             continue
 
-        if should_refresh or not active_weights:
+        if should_refresh or (review_calendar is None and not active_weights):
             ts_key = pd.Timestamp(td)
             if is_dual_sleeve:
                 w1, sc1 = _pick_single_sleeve(day_df, panels["spear8_score"], ts_key)

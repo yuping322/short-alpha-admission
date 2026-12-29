@@ -13,6 +13,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .review_calendar import ReviewCalendar
+
 from short_alpha_admission.contracts.signals import normalise_signals
 from short_alpha_admission.market_data.provider import MarketDataProvider
 
@@ -309,6 +311,7 @@ def build_zz800_core4_sqrtcap_30d(
     adv_min_cny: float = DEFAULT_ADV_MIN_CNY,
     max_single_weight: float = DEFAULT_MAX_SINGLE_WEIGHT,
     max_industry_weight: float = DEFAULT_MAX_INDUSTRY_WEIGHT,
+    review_calendar: ReviewCalendar | None = None,
     **kwargs,
 ):
     del root, kwargs
@@ -318,7 +321,8 @@ def build_zz800_core4_sqrtcap_30d(
     window = signal_window(panel, start)
     if window.empty:
         return pd.DataFrame(), pd.DataFrame()
-    rebal_days = sorted(window.loc[every_n_sessions_mask(window["trade_date"], step=rebalance_step), "trade_date"].unique())
+    mask = review_calendar.mask if review_calendar is not None else every_n_sessions_mask
+    rebal_days = sorted(window.loc[mask(window["trade_date"], step=rebalance_step), "trade_date"].unique())
 
     scored_parts: list[pd.DataFrame] = []
     for day in rebal_days:
@@ -359,6 +363,7 @@ def build_zz1800_div_lowto_capwt_30d(
     adv_min_cny: float = DEFAULT_ADV_MIN_CNY,
     max_single_weight: float = DEFAULT_MAX_SINGLE_WEIGHT,
     max_industry_weight: float = DEFAULT_MAX_INDUSTRY_WEIGHT,
+    review_calendar: ReviewCalendar | None = None,
     **kwargs,
 ):
     del root, kwargs
@@ -368,7 +373,8 @@ def build_zz1800_div_lowto_capwt_30d(
     window = signal_window(panel, start)
     if window.empty:
         return pd.DataFrame(), pd.DataFrame()
-    rebal_days = sorted(window.loc[every_n_sessions_mask(window["trade_date"], step=rebalance_step), "trade_date"].unique())
+    mask = review_calendar.mask if review_calendar is not None else every_n_sessions_mask
+    rebal_days = sorted(window.loc[mask(window["trade_date"], step=rebalance_step), "trade_date"].unique())
 
     scored_parts: list[pd.DataFrame] = []
     for day in rebal_days:
@@ -409,6 +415,7 @@ def build_dyn_c2c3_midcore_sqrtcap_30d(
     adv_min_cny: float = DEFAULT_ADV_MIN_CNY,
     max_single_weight: float = DEFAULT_MAX_SINGLE_WEIGHT,
     max_industry_weight: float = DEFAULT_MAX_INDUSTRY_WEIGHT,
+    review_calendar: ReviewCalendar | None = None,
     **kwargs,
 ):
     del root, kwargs
@@ -419,7 +426,8 @@ def build_dyn_c2c3_midcore_sqrtcap_30d(
     window = signal_window(panel, start)
     if window.empty:
         return pd.DataFrame(), pd.DataFrame()
-    rebal_days = sorted(window.loc[every_n_sessions_mask(window["trade_date"], step=rebalance_step), "trade_date"].unique())
+    mask = review_calendar.mask if review_calendar is not None else every_n_sessions_mask
+    rebal_days = sorted(window.loc[mask(window["trade_date"], step=rebalance_step), "trade_date"].unique())
 
     scored_parts: list[pd.DataFrame] = []
     cached_quarter: tuple[int, int] | None = None

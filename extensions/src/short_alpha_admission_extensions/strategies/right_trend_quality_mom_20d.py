@@ -16,6 +16,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .review_calendar import ReviewCalendar
+
 from short_alpha_admission.contracts.signals import normalise_signals
 from short_alpha_admission.market_data.contracts import DataRequest
 from short_alpha_admission.market_data.provider import MarketDataProvider
@@ -52,6 +54,7 @@ def build_right_trend_quality_mom_20d(
     max_ret20: float = DEFAULT_MAX_RET20,
     max_single_weight: float = 0.06,
     max_industry_weight: float = 0.20,
+    review_calendar: ReviewCalendar | None = None,
     **kwargs: Any,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build strictly causal right-side trend + quality momentum signals (20d periodic)."""
@@ -77,13 +80,24 @@ def build_right_trend_quality_mom_20d(
             "csi500": ("index_universe_csi500",),
             "csi1000": ("index_universe_csi1000",),
         }[pool_norm]
-        _frames = [read_dataset(data_provider, ds, request) for ds in _pool_ds]
-        _frames = [f for f in _frames if not f.empty]
-        if _frames:
-            _univ = pd.concat(_frames, ignore_index=True).drop_duplicates()
-            panel = apply_pool(panel, _univ)
-            if panel.empty:
-                return pd.DataFrame(), pd.DataFrame()
+        if review_calendar is not None:
+            from .review_calendar import strict_members
+            histories = [
+                data_provider.universe_history(ds.removeprefix("index_universe_"), lookback_start, end)
+                for ds in _pool_ds
+            ]
+            required = review_calendar.sessions
+            required = required[required >= pd.Timestamp(start)]
+            upper = pd.Timestamp(end) if end is not None else panel["trade_date"].max()
+            panel = strict_members(panel, histories, required[required <= upper])
+        else:
+            _frames = [read_dataset(data_provider, ds, request) for ds in _pool_ds]
+            _frames = [f for f in _frames if not f.empty]
+            if _frames:
+                _univ = pd.concat(_frames, ignore_index=True).drop_duplicates()
+                panel = apply_pool(panel, _univ)
+        if panel.empty:
+            return pd.DataFrame(), pd.DataFrame()
 
     db = data_provider.read("daily_basic", request)
     if not db.empty:
@@ -165,7 +179,8 @@ def build_right_trend_quality_mom_20d(
     r3 = eligible.groupby("trade_date")["f_vol_confirm"].rank(pct=True, ascending=True)
     eligible["score"] = 0.45 * r1 + 0.35 * r2 + 0.20 * r3
 
-    rebal_mask = every_n_sessions_mask(eligible["trade_date"], step=int(rebalance_sessions))
+    mask = review_calendar.mask if review_calendar is not None else every_n_sessions_mask
+    rebal_mask = mask(eligible["trade_date"], step=int(rebalance_sessions))
     rebal_panel = eligible.loc[rebal_mask].copy()
     if rebal_panel.empty:
         return pd.DataFrame(), pd.DataFrame()
