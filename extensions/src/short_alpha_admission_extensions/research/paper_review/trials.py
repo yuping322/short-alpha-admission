@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
+
+from short_alpha_admission.infrastructure.files import atomic_write_csv
 
 
 def dates(value):
@@ -57,6 +60,10 @@ if __name__ == "__main__":
         p.add_argument("--" + field, type=Path, required=True)
     p.add_argument("--through", type=date.fromisoformat, required=True)
     args = p.parse_args()
-    audit(pd.read_csv(args.roster), pd.read_csv(args.cards), args.through).to_csv(
-        args.output, index=False, mode="x", encoding="utf-8-sig"
-    )
+    result = audit(pd.read_csv(args.roster), pd.read_csv(args.cards), args.through)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=args.output.parent) as staging:
+        path = Path(staging) / "review.csv"
+        atomic_write_csv(result, path, encoding="utf-8-sig")
+        # Publish only complete bytes, without overwriting a concurrent review.
+        args.output.hardlink_to(path)
