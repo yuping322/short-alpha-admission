@@ -1,0 +1,26 @@
+name: 并行一代｜股票40 · 资金约束｜20261229
+on:
+  schedule:
+    - cron: '16 14,16,23 * * *'
+  workflow_dispatch:
+    inputs:
+      initialize:
+        description: 仅限空账首次建户，日常补跑请保持关闭
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: parallel_stock_40_20261229_r1
+  cancel-in-progress: false
+jobs:
+  paper:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/_parallel_stock.yml
+    with:
+      line: '40'
+      tag: sim-stock40-capital-20261229-r1
+      book: parallel_stock_40_20261229_r1
+      initialize: ${{ inputs.initialize == true }}
+    secrets:
+      TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}

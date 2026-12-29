@@ -1,0 +1,114 @@
+name: 并行一代｜股票账户结算
+on:
+  workflow_call:
+    inputs:
+      line:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+      book:
+        type: string
+        required: true
+      initialize:
+        type: boolean
+        default: false
+    secrets:
+      TUSHARE_TOKEN:
+        required: true
+permissions:
+  contents: write
+jobs:
+  paper:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONPATH: src:.
+      LINE: '${{ inputs.line }}'
+      SAA_PROJECT_ROOT: ${{ github.workspace }}
+      TAG: ${{ inputs.tag }}
+      PIN: '4a20b014775cc83939d7a2b8fc61910cd902cbf8'
+      BOOK: ${{ inputs.book }}
+      ROOT: var/short_alpha_review/paper/${{ inputs.book }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Check tag and restore only this account
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST: ${{ inputs.initialize == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PIN"
+          api="repos/$GITHUB_REPOSITORY/releases"
+          id=$(gh api "$api/tags/$TAG" --jq .id)
+          gh api --paginate "$api/$id/assets?per_page=100" \
+            --jq '.[] | [.name,.state,.digest] | @tsv' > "$RUNNER_TEMP/list"
+          if [[ ! -s "$RUNNER_TEMP/list" ]]; then
+            test "$FIRST" = true
+            echo "LAST=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          test "$FIRST" = false
+          read -r name state digest < <(LC_ALL=C sort "$RUNNER_TEMP/list" | tail -1)
+          [[ "$name" =~ ^${BOOK}-([0-9]{4}-[0-9]{2}-[0-9]{2})\.tar\.gz$ ]]
+          day="${BASH_REMATCH[1]}"
+          test "$state" = uploaded
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$name" -D "$RUNNER_TEMP"
+          archive="$RUNNER_TEMP/$name"
+          test "sha256:$(sha256sum "$archive" | cut -d' ' -f1)" = "$digest"
+          python3 - "$archive" "$ROOT" <<'PY'
+          import sys, tarfile
+          from pathlib import Path
+          with tarfile.open(sys.argv[1]) as f:
+              root = Path(sys.argv[2]).resolve()
+              for item in f:
+                  if not (item.isdir() or item.isfile()) or not Path(item.name).resolve().is_relative_to(root):
+                      raise ValueError("unsafe ledger")
+              f.extractall(filter="data")
+          PY
+          echo "LAST=$day" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12.12'
+      - name: Install frozen environment
+        run: |
+          set -euo pipefail
+          python -m pip install --retries 5 -r requirements-parallel-20261229.txt -r requirements-qdata.txt
+          python -m pip install --no-deps -e . -e ./extensions
+      - uses: actions/cache/restore@v5
+        with:
+          path: data
+          key: parallel-market-${{ env.LINE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: saa-data-v01${{ env.LINE }}-
+      - name: Verify and settle paper account
+        id: settle
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: python -m scripts.parallel_stock
+      - name: Append verified daily ledger without replacing history
+        if: steps.settle.outputs.day != env.LAST
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAY: ${{ steps.settle.outputs.day }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$DAY" > "$LAST" ]]
+          name="$BOOK-$DAY.tar.gz"
+          tar -czf "$RUNNER_TEMP/$name" "$ROOT"
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/$name"
+          echo "[账本 $DAY]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$name)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: steps.settle.outputs.day != env.LAST
+        with:
+          name: report-${{ env.BOOK }}-${{ steps.settle.outputs.day }}
+          path: var/daily_reports
+          retention-days: 60
+          if-no-files-found: error

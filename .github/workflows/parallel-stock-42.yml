@@ -1,0 +1,26 @@
+name: 并行一代｜股票42 · 分批调仓｜20261229
+on:
+  schedule:
+    - cron: '38 14,16,23 * * *'
+  workflow_dispatch:
+    inputs:
+      initialize:
+        description: 仅限空账首次建户，日常补跑请保持关闭
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: parallel_stock_42_20261229_r1
+  cancel-in-progress: false
+jobs:
+  paper:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/_parallel_stock.yml
+    with:
+      line: '42'
+      tag: sim-stock42-rebalance-20261229-r1
+      book: parallel_stock_42_20261229_r1
+      initialize: ${{ inputs.initialize == true }}
+    secrets:
+      TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
