@@ -18,6 +18,10 @@
 - [策略迁入](guides/STRATEGY_IMPORT_GUIDE.md)
 - [组合决策边界](decisions/PORTFOLIO_DECISION_BOUNDARY.md)
 
+## 升级计划
+
+- [SAA 从模拟演练到实盘评审的升级计划](plans/SAA_LIVE_READINESS_UPGRADE_20261229.md)（建议稿，未改变现行准入或调度）
+
 ## 上游
 
 本项目在平台分层里消费外部准入和资本授权。平台文档在 `yuping322/investment-platform`，不在本仓库：
