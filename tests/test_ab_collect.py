@@ -250,3 +250,17 @@ def test_incremental_cold_start_has_request_budget(source, monkeypatch, tmp_path
     assert result["receipts"] == 1
     assert "待下次补采 1" in result["issues"][0]
     assert calls == ["runs/13", "artifacts/10/zip"]
+
+
+def test_excluded_push_does_not_poison_verified_coverage(source, tmp_path):
+    _, item, details, calls = source
+    assert c.collect(tmp_path / "first")["receipts"] == 1
+    item["id"] = 11
+    details["event"] = "push"
+    result = c.collect(tmp_path / "second", tmp_path / "first/proof")
+    assert not result["issues"] and result["receipts"] == 1
+    assert "artifacts/11/zip" not in calls
+    assert pd.read_csv(tmp_path / "second/proof/inventory.csv").status.tolist() == [
+        "verified",
+        "outside_scope",
+    ]

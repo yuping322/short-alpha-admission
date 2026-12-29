@@ -191,6 +191,17 @@ def replay(inputs, work, market, bindings):
     return out
 
 
+def _site(exc):
+    import traceback
+
+    frames = traceback.extract_tb(exc.__traceback__)
+    return " → ".join(
+        f"{Path(f.filename).name}/{f.name}@{f.lineno}"
+        for f in frames
+        if Path(f.filename).is_relative_to(ROOT)
+    )[-360:]
+
+
 def cycle(
     work, *, weekly, history, snapshot=None, market=None, day=None, previous=None
 ):
@@ -260,7 +271,7 @@ def cycle(
                 )
             except Exception as exc:
                 # Neither provider response bodies nor individual trades belong in CI logs.
-                print(f"::error::B {stage} ({type(exc).__name__})")
+                print(f"::error::B {stage} ({type(exc).__name__}) {_site(exc)}")
                 if not os.environ.get("GITHUB_ACTIONS"):
                     import traceback
 
@@ -279,7 +290,9 @@ def cycle(
     except Exception as exc:
         if not os.environ.get("GITHUB_ACTIONS"):
             raise
-        print(f"::error::A/B {stage} ({type(exc).__name__})，本次停止发布。")
+        print(
+            f"::error::A/B {stage} ({type(exc).__name__}) {_site(exc)}，本次停止发布。"
+        )
         return True
 
 

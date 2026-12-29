@@ -36,6 +36,7 @@
 
 ```bash
 python -m pip install -r requirements-ab.txt
+python -m pip install --no-deps -e . -e ./extensions
 PYTHONPATH=src:extensions/src:. python -m scripts.run_ab_cycle \
   --snapshot "$SNAPSHOT" --as-of "$DAY" --market "$MARKET" \
   --weekly --work "$NEW_WORK"

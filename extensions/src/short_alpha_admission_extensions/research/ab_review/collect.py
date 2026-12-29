@@ -110,13 +110,19 @@ def _receipt(artifact, books):
         book = books.get(details["path"])
         if (
             not book
-            or details["head_branch"] != "main"
-            or details["event"] not in {"schedule", "workflow_dispatch"}
             or details["head_repository"]["full_name"] != github.REPO
             or details["id"] != run
             or details["status"] != "completed"
         ):
             raise ValueError("untrusted paper workflow")
+
+        if details["head_branch"] != "main" or details["event"] not in {
+            "schedule",
+            "workflow_dispatch",
+        }:
+            return dict(
+                artifact_id=aid, name=artifact["name"], status="outside_scope", plans=0
+            ), []
 
         def fetch(endpoint):
             return raw if endpoint == f"runs/{run}" else github.api(endpoint)
@@ -170,7 +176,8 @@ def _proof(root, previous, books, issues):
             index.append(item)
             rows.extend(evidence)
     failures = sum(
-        r["status"] not in {"verified", "no_session_manifest"} for r in index
+        r["status"] not in {"verified", "no_session_manifest", "outside_scope"}
+        for r in index
     )
     if failures:
         issues.append(f"有 {failures} 份归档未通过核验，见凭证清单")

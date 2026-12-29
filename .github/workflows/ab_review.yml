@@ -41,7 +41,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install review dependencies
-        run: python -m pip install -r requirements-ab.txt
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements-ab.txt
+          python -m pip install --no-deps -e . -e ./extensions
+          python -c 'from short_alpha_admission.plugins.resources import extension_resources_root; assert extension_resources_root().is_dir()'
       - name: Collect and audit immutable inputs
         id: cycle
         env:
