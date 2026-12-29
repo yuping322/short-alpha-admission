@@ -146,7 +146,8 @@ def test_partial_weekly_preserves_daily_without_exposing_provider_message(
     assert "暂停" in text and "收益差" not in text
 
 
-def test_missing_or_changed_snapshot_does_not_publish(tmp_path):
+def test_missing_or_changed_snapshot_does_not_publish(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     root = tmp_path / "input"
     root.mkdir()
     with pytest.raises(ValueError, match="isolated"):
@@ -166,6 +167,15 @@ def test_missing_or_changed_snapshot_does_not_publish(tmp_path):
             day=date.today(),
         )
     assert not (tmp_path / "run/docs").exists()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert cycle.cycle(
+        tmp_path / "hosted",
+        weekly=False,
+        snapshot=root,
+        history=tmp_path / "past",
+        day=date.today(),
+    )
+    assert not (tmp_path / "hosted/docs").exists()
     p = root / "receipt"
     p.write_text("modified")
     with pytest.raises(ValueError, match="changed"):
