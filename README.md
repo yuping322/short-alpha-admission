@@ -180,3 +180,7 @@ var/short_alpha_review/
 在项目环境执行 `python -m pip install -r requirements-qdata.txt`，安装与 `routine-lake-v2-r1` 一致的固定版本。
 将 `QDATA_ROOT` 指向包含 `snapshots/CURRENT` 和 `canonical/` 的库根目录。可用 `QDATA_SNAPSHOT_ID` 固定具体快照，跨进程复现时请显式指定。发布指针或清单损坏时停止读取。
 使用 qdata 提供器时，snapshot() 记录 qdata_snapshot_id 和 fallback_datasets。缺少自由流通换手率等字段仍按原策略回退到 LocalTushare。核对纯快照时设 fallback_to_local_tushare=False。仅有旧 Parquet 目录时保留原入口。
+
+### 独立 SE 验证包
+
+在 SAA 环境执行 `python scripts/export_se_reference.py --live engines.parquet --factors pit5.parquet --benchmark csi800.parquet --market validation.parquet --feed stock_daily --feed industry --feed FACTOR_ID --version VERSION --snapshot SNAPSHOT --output NEW_DIR`。使用真实数据源目录，按实际可用性逐项传入 --feed。缺少策略依赖时不能声明可用。前三个文件按相同交易日升序逐日一行，依次为 date 加各存量引擎扣费收益、date 加五个时点可见的因子收益、date 加 benchmark（CSI800）和 net_return。收益用小数。行情按日期和证券展开，须为独立验证段。审核来源和时点后，将 validation.json 的文件摘要独立传递给评估负责人。该脚本仅打包已有材料，不产生授权。
