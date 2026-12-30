@@ -71,3 +71,40 @@ def test_only_complete_scheduled_result_is_cacheable(clock, monkeypatch, case):
     assert json.loads(Path("var/c2_premarket/c2_decision.json").read_text())["review_only"]
     assert not Path("c2-on-time").exists()
     assert not Path("GITHUB_OUTPUT").exists()
+
+
+def test_incomplete_quote_can_recover_after_eight_attempts(clock, monkeypatch):
+    attempts = []
+
+    def attempt(day, timeout):
+        attempts.append(timeout)
+        if len(attempts) <= 8:
+            return False, None, "C2 missing SPY"
+        return True, dict(checked_at=clock[0].isoformat(), review_only=False,
+                          trade_date=day, action="PARK_511260"), "result"
+
+    monkeypatch.setattr(window, "attempt", attempt)
+    assert window.main() == 0
+    assert len(attempts) == 9
+    assert Path("c2-on-time").exists()
+
+
+def test_permanent_outage_stops_before_cutoff(clock, monkeypatch):
+    def attempt(day, timeout):
+        assert timeout <= (clock[0].replace(hour=9, minute=30) - clock[0]).total_seconds()
+        return False, None, "C2 missing SPY"
+
+    clock[0] = clock[0].replace(hour=9, minute=29)
+    monkeypatch.setattr(window, "attempt", attempt)
+    assert window.main() == 1
+    assert clock[0].minute == 29
+    assert not Path("c2-on-time").exists()
+
+
+def test_both_morning_crons_verify_receipt_and_publish_before_caching():
+    job = yaml.safe_load((ROOT / ".github/workflows/c2_premarket_gapguard.yml").read_text())["jobs"]["c2-gapguard"]
+    steps = job["steps"]
+    assert "'53 0 * * 1-5'" in steps[2]["run"] and "'26 1 * * 1-5'" in steps[2]["run"]
+    upload, cache = steps[-2:]
+    assert "upload-artifact" in upload["uses"]
+    assert "cache/save" in cache["uses"] and "success()" in cache["if"]

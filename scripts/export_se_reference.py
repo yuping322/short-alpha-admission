@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from short_alpha_admission.infrastructure.files import atomic_write_parquet, atomic_write_text
 from short_alpha_admission.reporting.reference_bundle_export import (
     export_live_reference_bundle,
 )
@@ -64,7 +65,7 @@ def export(output, *, live, factors, benchmark, market, feeds, version, snapshot
         bundle_version=version,
         production_feeds=feeds,
     )
-    index.to_parquet(output / "benchmark.parquet", index=False)
+    atomic_write_parquet(index, output / "benchmark.parquet")
     receipt = {
         "schema": "se-validation/v1",
         "version": version,
@@ -76,8 +77,8 @@ def export(output, *, live, factors, benchmark, market, feeds, version, snapshot
         "files": {p.name: sha(p) for p in sorted(output.iterdir())},
     }
     path = output / "validation.json"
-    path.write_text(
-        json.dumps(receipt, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8"
+    atomic_write_text(
+        path, json.dumps(receipt, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8"
     )
     return sha(path)
 

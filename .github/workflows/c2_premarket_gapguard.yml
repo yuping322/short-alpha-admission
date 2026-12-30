@@ -1,5 +1,10 @@
 name: C2 Pre-Market 09:26 GapGuard Check (v0.1.41-B & v0.1.43-B)
 
+run-name: >-
+  C2 · ${{ github.event_name == 'workflow_dispatch' && '仅复盘' ||
+  (github.event.schedule == '26 1 * * 1-5' || github.event.schedule == '53 0 * * 1-5') &&
+  '盘前结果核验' || '预热探针' }}
+
 on:
   schedule:
     # Previous Shanghai evening. Only delayed arrivals inside the warm-up window run.
@@ -35,8 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
-      RUNTIME_TAG: paper-c2-r1
-      RUNTIME_SHA: 9c8c59d40974ddee413a5c912005d55e2cfd9c19
+      RUNTIME_TAG: paper-c2-r2
+      RUNTIME_SHA: 9ad061286c481d1d6d3a720dd4e9aac51225e2ab
     steps:
       - name: Checkout stable runtime
         uses: actions/checkout@v5
@@ -65,9 +70,11 @@ jobs:
           delta=$((target - $(date +%s)))
           echo "day=$day" >> "$GITHUB_OUTPUT"
           if [[ -n "$CRON" ]] && (( $(date +%u) > 5 )); then
-            echo "Weekend probe skipped" >> "$GITHUB_STEP_SUMMARY"
-          elif [[ -n "$CRON" && "$CRON" != '26 1 * * 1-5' ]] && (( delta > 19200 || delta <= -240 )); then
-            echo "Probe outside warm-up window. Primary schedule remains active." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Weekend probe skipped. No C2 decision."
+            echo "Weekend probe skipped. No C2 decision." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -n "$CRON" && "$CRON" != '26 1 * * 1-5' && "$CRON" != '53 0 * * 1-5' ]] && (( delta > 19200 || delta <= -240 )); then
+            echo "::notice::Outside warm-up window. This probe did not issue a C2 decision."
+            echo "Outside warm-up window. No C2 decision." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run=yes" >> "$GITHUB_OUTPUT"
           fi
@@ -75,7 +82,7 @@ jobs:
       - name: Check for on-time result
         if: github.event_name == 'schedule' && steps.window.outputs.run == 'yes'
         id: prior
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/c2-on-time
           key: c2-on-time-${{ env.RUNTIME_SHA }}-${{ steps.window.outputs.day }}
@@ -93,7 +100,7 @@ jobs:
         if: steps.window.outputs.run == 'yes' && steps.prior.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          python -m pip install 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'scipy>=1.10' 'pyyaml>=6' 'tushare>=1.4' 'six>=1.16'
+          python -m pip install -r requirements-c2.txt 'numpy>=1.24' 'pandas>=2.0' 'pyarrow>=14' 'scipy>=1.10' 'pyyaml>=6' 'tushare>=1.4' 'six>=1.16'
           python -m pip install --no-deps -e . -e ./extensions
 
       - name: Load timing guard from the workflow commit without changing strategy code
@@ -112,18 +119,19 @@ jobs:
           DAY: ${{ steps.window.outputs.day }}
         run: python "$RUNNER_TEMP/c2_window.py"
 
-      - name: Record on-time scheduled success
-        if: success() && github.event_name == 'schedule' && steps.result.outputs.timely == 'yes'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/c2-on-time
-          key: c2-on-time-${{ env.RUNTIME_SHA }}-${{ steps.window.outputs.day }}
-
       - name: Upload C2 Pre-Market Decision Artifact
-        if: always() && hashFiles('var/c2_premarket/c2_decision.json') != ''
+        id: upload
+        if: always() && (steps.result.outputs.timely == 'yes' || hashFiles('var/c2_premarket/c2_decision.json') != '')
         uses: actions/upload-artifact@v6
         with:
           name: c2-premarket-gapguard-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 30
           if-no-files-found: error
           path: var/c2_premarket/
+
+      - name: Record on-time scheduled success
+        if: success() && steps.upload.outcome == 'success' && github.event_name == 'schedule' && steps.result.outputs.timely == 'yes'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/c2-on-time
+          key: c2-on-time-${{ env.RUNTIME_SHA }}-${{ steps.window.outputs.day }}

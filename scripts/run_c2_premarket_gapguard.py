@@ -202,8 +202,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
     lookback_start = (pd.Timestamp(trade_date) - pd.Timedelta(days=140)).strftime("%Y-%m-%d")
 
-    spy_df = _fetch_yahoo_ohlc("SPY", lookback_start, trade_date, tz_convert="America/New_York")
-    vix_df = _fetch_yahoo_ohlc("^VIX", lookback_start, trade_date, tz_convert="America/New_York")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        from c2_us_sessions import fetch_us_closes
+
+        frames, sources = fetch_us_closes(trade_date, lookback_start, _fetch_yahoo_ohlc)
+        spy_df, vix_df = frames["SPY"], frames["^VIX"]
+    else:
+        sources = {"SPY": "yahoo_history", "^VIX": "yahoo_history"}
+        spy_df = _fetch_yahoo_ohlc("SPY", lookback_start, trade_date, tz_convert="America/New_York")
+        vix_df = _fetch_yahoo_ohlc("^VIX", lookback_start, trade_date, tz_convert="America/New_York")
     b_df = _fetch_yahoo_ohlc("511260.SS", lookback_start, trade_date, tz_convert="Asia/Shanghai")
 
     rt = _fetch_realtime_159915_quote(trade_date) if trade_date == now.date().isoformat() else None
@@ -229,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         etf_159915_open=open_px,
         etf_159915_prev_close=prev_px,
     )
+    res["us_sources"] = sources
     res["checked_at"] = now.isoformat()
     res["review_only"] = (
         trade_date != now.date().isoformat()

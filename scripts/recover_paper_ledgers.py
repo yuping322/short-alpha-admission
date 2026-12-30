@@ -41,13 +41,32 @@ def recover(filename: str, tag: str, asset: str, previous: date, expected: date,
         ["gh", "workflow", "run", filename, "--ref", "main", "-f", f"trade_date={expected}"],
         check=True, timeout=45,
     )
-    return "dispatched for verification by paper_ledger_health"
+    return "dispatched, awaiting publication"
 
 
 def expected_session(calendar, now: datetime) -> date:
     # Same 20:00 Shanghai data-availability gate as the pinned daily workflows.
     cutoff = now.date() + timedelta(days=int(now.hour >= 20))
     return previous_session(calendar, cutoff)
+
+
+def verify_dispatches(pending: dict[str, tuple[str, str]], expected: date, today: date) -> dict[str, str]:
+    """Wait for published ledger evidence, never issue a second dispatch from a poll."""
+    pending = pending.copy()
+    errors = {}
+    for attempt in range(11):
+        for book, (tag, asset) in list(pending.items()):
+            try:
+                check_asset(github(f"releases/tags/{tag}"), asset, expected, today)
+            except (KeyError, ValueError, subprocess.SubprocessError) as exc:
+                errors[book] = str(exc)
+            else:
+                del pending[book]
+                errors.pop(book, None)
+        if not pending or attempt == 10:
+            break
+        time.sleep(60)
+    return errors
 
 
 def main() -> int:
@@ -77,18 +96,34 @@ def main() -> int:
                if w["state"] == "active"}
     lines = [f"## Paper catch-up · {expected}"]
     failed = False
+    pending = {}
     for filename, book, tag, asset in ledger_inventory():
         try:
             if f".github/workflows/{filename}" not in enabled:
                 raise ValueError("workflow disabled or missing")
             status = recover(filename, tag, asset, previous, expected, today, eligible=eligible)
             if status.startswith("dispatched"):
-                time.sleep(12)  # stagger provider requests
+                pending[book] = (tag, asset)
+                # Hosts have separate egress IPs. Space out provider access and
+                # re-read the next book after the pause, in case its cron ran.
+                time.sleep(90)
+            elif status == "already running" and os.environ.get("APPLY") == "true":
+                pending[book] = (tag, asset)
         except (KeyError, ValueError, subprocess.SubprocessError) as exc:
             status = str(exc)
             print(f"::error::{book} {status}")
             failed = True
         lines.append(f"- {book} · {status}")
+    if pending:
+        lines.append(f"Verifying {len(pending)} pending ledger backups for {expected}")
+        errors = verify_dispatches(pending, expected, today)
+        for book, reason in errors.items():
+            failed = True
+            message = f"{book} backup not confirmed for {expected}: {reason}"
+            print(f"::error::{message}")
+            lines.append(f"- {message}")
+        if not errors:
+            lines.append("All pending ledger backups verified.")
     summary = "\n".join(lines)
     print(summary)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()

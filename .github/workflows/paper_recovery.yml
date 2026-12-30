@@ -19,7 +19,7 @@ jobs:
   recover:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install 'tushare>=1.4' 'six>=1.16' 'pyyaml>=6'
-      - name: Dispatch missing closed sessions from verified backups
+      - name: Dispatch missing closed sessions and verify new backups
         env:
           GH_TOKEN: ${{ github.token }}
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}

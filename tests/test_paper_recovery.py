@@ -94,3 +94,24 @@ def test_early_crons_preserve_a_morning_window_even_with_long_delays():
         starts.append((int(hour) + 8 - (24 if dow == "0-4" else 0)) * 60 + int(minute))
     for delay in range(0, 14 * 60 + 1, 5):
         assert any(246 <= start + delay <= 550 for start in starts)
+
+
+def test_verify_dispatches_rechecks_only_unpublished_backups(monkeypatch):
+    checks = []
+    waits = []
+    expected = date(2026, 12, 29)
+
+    def github(path):
+        checks.append(path)
+        ready = path.endswith("/a") or (path.endswith("/b") and checks.count(path) > 1)
+        return {"assets": [{"name": "state", "size": 20, "state": "uploaded",
+                             "digest": "sha256:" + "a" * 64,
+                             "label": str(expected) if ready else "2026-12-28"}], "draft": False}
+
+    monkeypatch.setattr(recovery, "github", github)
+    monkeypatch.setattr(recovery.time, "sleep", waits.append)
+    pending = {book: (book, "state") for book in ("a", "b", "c")}
+    errors = recovery.verify_dispatches(pending, expected, expected)
+    assert list(errors) == ["c"] and "2026-12-28" in errors["c"]
+    assert [checks.count(f"releases/tags/{book}") for book in "abc"] == [1, 2, 11]
+    assert waits == [60] * 10

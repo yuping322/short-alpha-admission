@@ -177,7 +177,7 @@ var/short_alpha_review/
 
 ## qdata v2
 
-在项目环境执行 `python -m pip install -r requirements-qdata.txt`，安装与 `routine-lake-v2-r1` 一致的固定版本。
+在项目环境执行 `python -m pip install -r requirements-qdata.txt`，安装与 `routine-lake-v2-r6` 一致的固定版本。该版本保留资金流量的净股数列 `net_mf_volume_shares`。
 将 `QDATA_ROOT` 指向包含 `snapshots/CURRENT` 和 `canonical/` 的库根目录。可用 `QDATA_SNAPSHOT_ID` 固定具体快照，跨进程复现时请显式指定。发布指针或清单损坏时停止读取。
 使用 qdata 提供器时，snapshot() 记录 qdata_snapshot_id 和 fallback_datasets。缺少自由流通换手率等字段仍按原策略回退到 LocalTushare。核对纯快照时设 fallback_to_local_tushare=False。仅有旧 Parquet 目录时保留原入口。
 

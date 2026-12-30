@@ -36,7 +36,9 @@ def attempt(day, timeout):
             return False, None, "C2 data fetch timed out"
         if not path.exists():
             closed = result.returncode == 0 and f"Closed SSE session {day}." in result.stdout
-            return closed, None, "SSE closed" if closed else "C2 data fetch failed"
+            detail = next((line for line in result.stderr.splitlines()
+                           if line.startswith("RuntimeError: C2 missing ")), "C2 data fetch failed")
+            return closed, None, "SSE closed" if closed else detail
         return result.returncode == 0, json.loads(path.read_text()), path.with_suffix(".md").read_text()
 
 
@@ -47,7 +49,9 @@ def main():
     cutoff = target + timedelta(minutes=4)
     if scheduled:
         time.sleep(max(0, (target - now()).total_seconds()))
-    for number in range(1, 9):
+    number = 0
+    while True:
+        number += 1
         remaining = (cutoff - now()).total_seconds()
         timeout = min(60, max(1, remaining - 2)) if scheduled and remaining > 0 else 120
         ok, data, md = attempt(day, timeout)
@@ -56,18 +60,22 @@ def main():
             append("GITHUB_STEP_SUMMARY", f"{day} SSE closed. Skipped.")
             return 0
         valid = bool(ok and data and data.get("action") in ACTIONS and data.get("trade_date") == day)
-        if valid or not scheduled or number == 8 or (cutoff - end).total_seconds() <= 13:
+        if valid or not scheduled or (cutoff - end).total_seconds() <= 13:
             break
-        print(f"C2 attempt {number} incomplete, retrying in 10s", flush=True)
+        reason = data.get("action", "invalid result") if data else md
+        print(f"C2 attempt {number} incomplete ({reason}), retrying in 10s", flush=True)
         time.sleep(10)
 
     if not data:
+        print(f"::error::{md}. No usable C2 result after {number} attempts.")
         append("GITHUB_STEP_SUMMARY", md + ". No usable result.")
         return 1
     start = datetime.fromisoformat(data["checked_at"])
     timely = (scheduled and valid and data.get("review_only") is False
               and start.tzinfo is not None and target <= start <= end < cutoff)
     data.update(completed_at=end.isoformat(), review_only=not timely, attempts=number)
+    if scheduled and not timely:
+        print(f"::error::C2 {day} missed its 09:26–09:30 window or returned incomplete data ({data.get('action')}).")
     if not timely:
         md = "**仅供复盘，不计入盘前成功或前瞻。**\n\n" + md
     dest = Path("var/c2_premarket/c2_decision.json")
