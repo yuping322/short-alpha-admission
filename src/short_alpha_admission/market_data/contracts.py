@@ -120,6 +120,16 @@ CONTRACTS: dict[str, DatasetContract] = {
         ("trade_date", "close", "daily_return"),
         "T_CLOSE", "prices=CNY/index point; daily_return=decimal", "PASS",
     ),
+    "industry_l1_pit": DatasetContract(
+        "industry_l1_pit", "market_data/1.0", ("stock_code", "trade_date"),
+        ("stock_code", "trade_date", "industry_l1", "known_at"),
+        "T_AFTER_CLOSE_POLICY", "SW2021 level 1 as observed", "PASS",
+    ),
+    "admitted_factor_pit": DatasetContract(
+        "admitted_factor_pit", "market_data/1.0", ("stock_code", "trade_date", "factor_id"),
+        ("stock_code", "trade_date", "factor_id", "factor_value", "eligible", "adj_scale", "known_at"),
+        "T_AFTER_CLOSE_POLICY", "admitted factor and continuous price scale", "PASS",
+    ),
     "industry_pit": DatasetContract(
         "industry_pit", "market_data/1.0", ("stock_code", "trade_date"),
         ("stock_code", "trade_date", "industry_l2"), "T_CLOSE", "SW2021 industry membership", "PASS",

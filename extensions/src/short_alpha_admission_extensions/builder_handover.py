@@ -233,6 +233,10 @@ def _build(root, start, end, *, data_provider, path, profile):
     if not keys.is_unique:
         raise ValueError("Duplicate market data date/symbol")
     strategy = _strategy_card(card["strategy_card"])
+    if {"admitted_factor_pit", "industry_l1_pit"}.intersection(feeds):
+        from .admitted_panel import assemble
+
+        panel = assemble(panel, feeds, strategy)
     preset = next(p for p in strategy.presets if p.name == card["preset"])
     ctx = SimpleNamespace(market_data=panel, as_of=panel.date.max(), card=strategy,
                           preset_params=dict(preset.params), seed=0, extra_feeds=feeds)

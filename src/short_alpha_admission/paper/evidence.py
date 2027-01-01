@@ -259,3 +259,34 @@ def forward_evidence_table(book_dir: Path) -> pd.DataFrame:
         ],
         columns=columns,
     )
+
+
+def session_receipt(session: Path) -> dict:
+    """Export per-strategy evidence without changing closed session artifacts."""
+    path = session / "manifest.json"
+    digest = sha256_file(path)
+    manifest = json.loads(path.read_bytes())
+    rows = []
+    status = session / "strategy_status.csv"
+    if status.exists():
+        try:
+            data = pd.read_csv(status, dtype=str, keep_default_na=False)
+        except pd.errors.EmptyDataError:
+            data = pd.DataFrame()
+        if "strategy_id" in data:
+            for row in data.to_dict("records"):
+                rows.append({k: row.get(k, "") for k in (
+                    "strategy_id", "strategy_version", "status", "run_state", "reason"
+                )})
+    verified = is_qualifying_forward_session(session)
+    if digest != sha256_file(path):
+        raise ValueError("Session changed while checking eligibility")
+    return {
+        "date": session.name.removeprefix("trade_date=")[:10],
+        "manifest_sha256": digest,
+        "book_kind": manifest.get("book_kind"),
+        "status": manifest.get("status"),
+        "evidence_class": session_evidence_class(session),
+        "qualifying": verified,
+        "strategies": rows,
+    }

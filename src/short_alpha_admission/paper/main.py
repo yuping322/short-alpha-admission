@@ -846,7 +846,13 @@ def _settle_pending_orders(
 
 def _write_rollup(book: Path, *, run_id: str, strategies: list[str]) -> None:
     """Rebuild book-level logs only from immutable session artifacts."""
+    from .evidence import session_receipt
+
     sessions = _verified_committed_sessions(book)
+    write_json(book / "forward_eligibility.json", {
+        "schema": "forward-eligibility/v1",
+        "sessions": [session_receipt(s) for s in sessions],
+    })
     mapping = {
         "signals.parquet": "paper_signal_log.parquet",
         "planned_orders.parquet": "paper_order_log.parquet",
@@ -1491,6 +1497,8 @@ def run_paper_daily(
                                         "current_signal_count": 0, "planned_order_count": 0,
                                         "zero_signal_reason_code": diagnostic_reason})
                 continue
+            if run_state == "SHADOW":
+                sizing_frames.append(_sizing_trace(current_signals, current_signals, set(), 0.0))
             if run_state == "ACTIVE":
                 current_signals = cap_sparse_sleeve_weights(
                     current_signals,
@@ -1975,7 +1983,9 @@ def run_paper_daily(
             spec.strategy_id: _signal_expectation(spec, card_by_strategy[spec.strategy_id])
             for spec in specs
         }
+        versions = {spec.strategy_id: spec.version for spec in specs}
         for row in strategy_status:
+            row["strategy_version"] = versions[row["strategy_id"]]
             row["signal_expectation"] = expectations.get(str(row.get("strategy_id")), "daily")
             row["participation_role"] = (
                 "ALLOCATED" if row.get("run_state") == "ACTIVE"

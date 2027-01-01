@@ -107,3 +107,19 @@ def test_legacy_labels_cannot_promote_catchup_or_ambiguous_times(tmp_path):
         }))
         assert not is_qualifying_forward_session(session)
         assert session_evidence_class(session) != SAME_DAY_FORWARD
+
+
+def test_receipt_separates_version_and_session_eligibility(tmp_path):
+    from short_alpha_admission.paper.evidence import session_receipt
+
+    session = _session(tmp_path, "2026-07-27", "2026-07-27T19:00:00+08:00")
+    path = session / "strategy_status.csv"
+    path.write_text("strategy_id,strategy_version,status,run_state\ns,1.2,READY,SHADOW\n")
+    meta = session / "manifest.json"
+    record = json.loads(meta.read_bytes())
+    record["artifacts"][path.name] = sha256_file(path)
+    meta.write_text(json.dumps(record))
+    item = session_receipt(session)
+    assert item["qualifying"] and item["strategies"][0]["strategy_version"] == "1.2"
+    path.write_bytes(b"changed")
+    assert not session_receipt(session)["qualifying"]
