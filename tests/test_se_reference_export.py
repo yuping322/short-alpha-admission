@@ -35,18 +35,53 @@ def test_verified_sources(tmp_path):
     from scripts.build_verified_reference import build
 
     days = pd.bdate_range("2026-01-02", periods=100)
-    raw = pd.DataFrame(dict(date=days, known_at=days.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=19)))
+    raw = pd.DataFrame(
+        dict(
+            date=days,
+            known_at=days.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=19),
+        )
+    )
     files = {}
     for name, df in dict(
-        market=pd.DataFrame(dict(date=days, symbol="600000.SH")),
+        market=raw.assign(
+            symbol="600000.SH",
+            raw_close=10.0,
+            raw_high=11.0,
+            raw_low=9.0,
+            open=20.0,
+            close=20.0,
+            vwap=20.0,
+            amount=200.0,
+            volume=20.0,
+            adj_scale=2.0,
+            industry="X",
+            eligible=True,
+            fixture=0.45,
+        ),
+        industry_l1_pit=raw.assign(
+            trade_date=days, stock_code="sh.600000", industry_l1="X"
+        ),
+        admitted_factor_pit=raw.assign(
+            trade_date=days,
+            stock_code="sh.600000",
+            eligible=True,
+            adj_scale=2.0,
+            factor_id="fixture",
+            factor_value=0.45,
+        ),
         benchmark=raw.assign(benchmark="CSI800", net_return=0.01),
         factors=raw.assign(**{k: days.day * 0.0001 for k in "abcde"}),
         net_ledger=raw.assign(
-            net_return=0.02, strategy_id="s", strategy_version="v1", net_of_costs=True, status="COMPLETE"
+            net_return=0.02,
+            strategy_id="s",
+            strategy_version="v1",
+            net_of_costs=True,
+            status="COMPLETE",
         ),
         stock_daily=pd.DataFrame(
             dict(
                 trade_date=days,
+                known_at=raw.known_at,
                 stock_code="sh.600000",
                 open=10.0,
                 high=11.0,
@@ -71,7 +106,7 @@ def test_verified_sources(tmp_path):
                 benchmark="CSI800",
                 benchmark_basis="price",
                 engines={"s": "v1"},
-                feeds=["stock_daily"],
+                feeds=["stock_daily", "industry_l1_pit", "admitted_factor_pit"],
                 factors=list("abcde"),
                 source_version="v1",
                 snapshot_id="test",
@@ -108,6 +143,34 @@ def test_verified_sources(tmp_path):
     approval.write_text(json.dumps(dict(values, policy_sha256=sha(policy))))
     result = build(tmp_path, sha(approval), tmp_path / "out")
     assert sha(tmp_path / "out/validation.json") == result
+    # Even a new external pin cannot turn inconsistent source values into an SE match.
+    for name, col, value in [
+        ("industry_l1_pit", "industry_l1", "Y"),
+        ("stock_daily", "amount_cny", 500.0),
+        ("admitted_factor_pit", "factor_value", 0.5),
+        ("admitted_factor_pit", "eligible", False),
+        (
+            "admitted_factor_pit",
+            "known_at",
+            raw.known_at.iloc[0] + pd.Timedelta(hours=3),
+        ),
+    ]:
+        path = tmp_path / (name + ".parquet")
+        original = path.read_bytes()
+        different = pd.read_parquet(path)
+        different.loc[0, col] = value
+        different.to_parquet(path, index=False)
+        approval.write_text(
+            json.dumps(
+                dict(
+                    values, policy_sha256=sha(policy), files={**files, name: sha(path)}
+                )
+            )
+        )
+        with pytest.raises(ValueError, match="differs from SE|Late PIT"):
+            build(tmp_path, sha(approval), tmp_path / "bad")
+        path.write_bytes(original)
+    approval.write_text(json.dumps(dict(values, policy_sha256=sha(policy))))
     (tmp_path / "stock_daily.parquet").write_bytes(b"changed")
     with pytest.raises(ValueError, match="Changed source"):
         build(tmp_path, sha(approval), tmp_path / "bad")

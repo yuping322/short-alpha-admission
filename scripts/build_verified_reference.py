@@ -58,7 +58,9 @@ def build(folder, approval_pin, output):
     paths = approval["files"]
 
     def read(name):
-        return pd.read_parquet(io.BytesIO(read_pinned(folder / (name + ".parquet"), paths[name])))
+        return pd.read_parquet(
+            io.BytesIO(read_pinned(folder / (name + ".parquet"), paths[name]))
+        )
 
     days = pd.DatetimeIndex(read("market").date).unique().sort_values()
     approved = pd.Timestamp(approval["approved_at"])
@@ -92,7 +94,10 @@ def build(folder, approval_pin, output):
         not live.status.eq("COMPLETE").fillna(False).all()
         or not live.net_of_costs.eq(True).fillna(False).all()
         or live.strategy_version.isna().any()
-        or not live.strategy_id.map(approval["engines"]).eq(live.strategy_version).fillna(False).all()
+        or not live.strategy_id.map(approval["engines"])
+        .eq(live.strategy_version)
+        .fillna(False)
+        .all()
     ):
         raise ValueError("Invalid engine version, status or costs")
     engines = live.pivot(index="date", columns="strategy_id", values="net_return")
@@ -102,6 +107,12 @@ def build(folder, approval_pin, output):
     if set(factors) != {"date", *approval["factors"]}:
         raise ValueError("Unexpected PIT series")
     index = observed("benchmark")
+    from short_alpha_admission_extensions.admitted_panel import EvaluationPanel
+
+    provider = EvaluationPanel(
+        folder / "market.parquet", pin=paths["market"], factor_id=approval["factor_id"]
+    )
+    provider.use_verified_feeds(folder, approval_pin)
     market = read("market")
     for feed in approval["feeds"]:
         contract = contract_for(feed)
@@ -113,12 +124,17 @@ def build(folder, approval_pin, output):
             from short_alpha_admission.data import normalize_stock_code
 
             keys = pd.MultiIndex.from_arrays(
-                [pd.to_datetime(data.trade_date), data.stock_code.map(normalize_stock_code)]
+                [
+                    pd.to_datetime(data.trade_date),
+                    data.stock_code.map(normalize_stock_code),
+                ]
             )
             expected = pd.MultiIndex.from_arrays(
                 [pd.to_datetime(market.date), market.symbol.map(normalize_stock_code)]
             )
-            if not keys.is_unique or not keys.sort_values().equals(expected.sort_values()):
+            if not keys.is_unique or not keys.sort_values().equals(
+                expected.sort_values()
+            ):
                 raise ValueError("Incomplete production stock coverage")
             if (
                 feed == "admitted_factor_pit"
@@ -127,9 +143,15 @@ def build(folder, approval_pin, output):
                 raise ValueError("Unapproved factor feed")
     with TemporaryDirectory() as temporary:
         work = Path(temporary)
-        for name, data in (("live", engines.reset_index()), ("factors", factors), ("benchmark", index)):
+        for name, data in (
+            ("live", engines.reset_index()),
+            ("factors", factors),
+            ("benchmark", index),
+        ):
             data.to_parquet(work / (name + ".parquet"), index=False)
-        (work / "market.parquet").write_bytes(read_pinned(folder / "market.parquet", paths["market"]))
+        (work / "market.parquet").write_bytes(
+            read_pinned(folder / "market.parquet", paths["market"])
+        )
         export(
             output,
             live=work / "live.parquet",
@@ -144,7 +166,11 @@ def build(folder, approval_pin, output):
     record = json.loads(path.read_bytes())
     record["source_approval_sha256"] = approval_pin
     record["sources"] = approval
-    atomic_write_text(path, json.dumps(record, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+    atomic_write_text(
+        path,
+        json.dumps(record, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
     return sha(path)
 
 
