@@ -1,0 +1,303 @@
+{
+  "as_of": "2026-12-31",
+  "books": {
+    "live_attack_v0100": {
+      "buys": 39,
+      "days": 9,
+      "month": null,
+      "net": 0.21559,
+      "policy": "5e2ba62f9363c38d3836de7b311c095b735e84169bf43f068f19163126193f71",
+      "rejected": 19,
+      "revision": "1eb1f927dd2f3c5735b50043799168f228a55e61",
+      "sells": 0,
+      "week": 0.51348
+    },
+    "live_attack_v0201": {
+      "buys": 6,
+      "days": 9,
+      "month": null,
+      "net": 0.13054,
+      "policy": "89b68ef4da4cd05a2d77c901591577ca140cbc557dad4fd8451934322b728490",
+      "rejected": 0,
+      "revision": "254a32b7ddcbea7bbe39fbc2f1542b5e7d0ee03b",
+      "sells": 0,
+      "week": 0.13054
+    },
+    "live_low_turnover_50w_v0139": {
+      "buys": 0,
+      "days": 14,
+      "month": null,
+      "net": null,
+      "policy": "e948d9ce46c84a45efaf09b91e6b0c20c80486635ecc17356def04ae8756fe2c",
+      "rejected": 0,
+      "revision": "9c8c59d40974ddee413a5c912005d55e2cfd9c19",
+      "sells": 0,
+      "week": null
+    },
+    "live_ortho_hybrid_v0141": {
+      "buys": 15,
+      "days": 9,
+      "month": null,
+      "net": -0.03652,
+      "policy": "018c193ee2c8403ccb395afb547c4e165bd573a84d8adc260a8c4f3efa44bc9d",
+      "rejected": 16,
+      "revision": "1eb1f927dd2f3c5735b50043799168f228a55e61",
+      "sells": 0,
+      "week": 0.17065
+    },
+    "live_ortho_hybrid_v0143": {
+      "buys": 3,
+      "days": 9,
+      "month": null,
+      "net": 0.19653,
+      "policy": "3f8fb98f831c723473fafbdecb5c006ee79233cd98bd356cd2adcb89316c9578",
+      "rejected": 0,
+      "revision": "1eb1f927dd2f3c5735b50043799168f228a55e61",
+      "sells": 0,
+      "week": 0.19653
+    },
+    "live_pure_equity_v0140": {
+      "buys": 30,
+      "days": 11,
+      "month": null,
+      "net": -0.15912,
+      "policy": "f6eb15b81a8029e1f565b57baf00c9dcd528dcde2eaf3b44056ede25dca95e4d",
+      "rejected": 8,
+      "revision": "9c8c59d40974ddee413a5c912005d55e2cfd9c19",
+      "sells": 0,
+      "week": 0.02208
+    },
+    "live_pure_equity_v0142": {
+      "buys": 6,
+      "days": 9,
+      "month": null,
+      "net": 0.13054,
+      "policy": "30e5c2b9cfe4bdef8b2f666cd2a6f71580498907a86b7c29397ece3e4801fc4c",
+      "rejected": 0,
+      "revision": "9c8c59d40974ddee413a5c912005d55e2cfd9c19",
+      "sells": 0,
+      "week": 0.13054
+    },
+    "live_spear_v0100": {
+      "buys": 13,
+      "days": 9,
+      "month": null,
+      "net": 0.05526,
+      "policy": "8b9f5491face5c2a2c12157f3e00fd330358bc09889b4c77daacab0b587ae69c",
+      "rejected": 0,
+      "revision": "bbcb98c8fa7d573d6935e66edc232dd07b67af2a",
+      "sells": 0,
+      "week": 0.05526
+    },
+    "live_spear_v0200": {
+      "buys": 0,
+      "days": 8,
+      "month": null,
+      "net": null,
+      "policy": "730b87f31819bc8ee20966144cf14500aa13c950f63fb9e9521e21a9326a9c19",
+      "rejected": 0,
+      "revision": "af9b079b372577d72b46a60098d97b2f45540627",
+      "sells": 0,
+      "week": null
+    },
+    "live_spear_v0300": {
+      "buys": 0,
+      "days": 4,
+      "month": null,
+      "net": null,
+      "policy": "ad837bfdb51d6b99c13720b37186eec9f28adf22901fa7c5265e94bbc5e45747",
+      "rejected": 0,
+      "revision": "4593a54b64df5e85e5ab3f28c14c5f6c5edd2403",
+      "sells": 0,
+      "week": null
+    }
+  },
+  "checked": 91,
+  "effects": [
+    {
+      "book": "live_attack_v0100",
+      "cash": -11.01643,
+      "delta": 0.10431,
+      "new_days": 3,
+      "new_delta": 0.19859,
+      "path": "8bf8961f0568d815b55a3640a728654beff93f882a41c41d3d07b7852df466e0",
+      "rejects": 0,
+      "strategy": "csi500_ind_pv_val_20d_v1"
+    },
+    {
+      "book": "live_attack_v0100",
+      "cash": -24.73352,
+      "delta": 0.14958,
+      "new_days": 3,
+      "new_delta": 0.24514,
+      "path": "b7801a78a395aece46cdbae260a9fe4296a1d5fab7a9df10944982a9178e31e5",
+      "rejects": 0,
+      "strategy": "small_val_lowvol_rev_20d_v1"
+    },
+    {
+      "book": "live_attack_v0100",
+      "cash": -2.51658,
+      "delta": 0.13054,
+      "path": "1349b351c48a896293e87a5f68131e7bd2ba4b62edbf1e0dabc9b265baecddbb",
+      "rejects": 0,
+      "strategy": "sniper_panic_pcr_breadth_v1"
+    },
+    {
+      "book": "live_attack_v0100",
+      "cash": -10.19334,
+      "delta": -0.16942,
+      "new_days": 3,
+      "new_delta": 0.04553,
+      "path": "8f5a343b34adaa0216f67a160b89060605f25c39c3bc5737ee92e26b22564f94",
+      "rejects": 19,
+      "strategy": "structure_repair_buf_v1"
+    },
+    {
+      "book": "live_attack_v0201",
+      "cash": 0.0,
+      "delta": 0.0,
+      "path": "d1a6766eb2e21149e9273dabcdc0e44dcf12617d395f22a8b0ae5ca44105352b",
+      "rejects": 0,
+      "strategy": "csi500_ind_pv_val_20d_v1"
+    },
+    {
+      "book": "live_attack_v0201",
+      "cash": -2.51015,
+      "delta": 0.13054,
+      "path": "35e4bbca2ba77ca70e8468b45653dcd1c0910549d9b4dc9e77c21b925137d988",
+      "rejects": 0,
+      "strategy": "sniper_panic_pcr_breadth_v1"
+    },
+    {
+      "book": "live_spear_v0100",
+      "cash": -5.16576,
+      "delta": 0.05526,
+      "path": "b0712ee830436ae3347ad78aa8f533fb6bfce8d1016c0746e5d9389162abe6e7",
+      "rejects": 0,
+      "strategy": "sniper_panic_pcr_breadth_v1"
+    },
+    {
+      "book": "live_pure_equity_v0140",
+      "cash": -12.46436,
+      "delta": 0.02106,
+      "new_days": 3,
+      "new_delta": 0.19195,
+      "path": "3b156b90efb18944f8c34d844bb4b215bdc163787614722999474e28cb7e25ce",
+      "rejects": 0,
+      "strategy": "csi500_ind_pv_val_20d_v1"
+    },
+    {
+      "book": "live_pure_equity_v0140",
+      "cash": -2.06441,
+      "delta": 0.13054,
+      "path": "54e48d91cde4fa8b99d6bad4c41aec18a002d7967998fb09757c35bf2fd9a5de",
+      "rejects": 0,
+      "strategy": "sniper_panic_pcr_breadth_v1"
+    },
+    {
+      "book": "live_pure_equity_v0140",
+      "cash": -13.50438,
+      "delta": -0.32279,
+      "new_days": 3,
+      "new_delta": 0.02114,
+      "path": "f531cc0936b661a894eb9648f49f9118035b1b4db9e8bf081cf034786f7e49a1",
+      "rejects": 8,
+      "strategy": "structure_repair_buf_v1"
+    },
+    {
+      "book": "live_ortho_hybrid_v0141",
+      "cash": -2.6678,
+      "delta": -0.03425,
+      "new_days": 3,
+      "new_delta": 0.10389,
+      "path": "07f4288824a470958fb53c714a9e6b556088ad3a2a5d2d8f49bf39bb76c64410",
+      "rejects": 1,
+      "strategy": "csi500_ind_pv_val_20d_v1"
+    },
+    {
+      "book": "live_ortho_hybrid_v0141",
+      "cash": -1.06685,
+      "delta": 0.19653,
+      "path": "c2e9c3bd6c39746e07c715c56a7ab59972e669b5949030c60534be6e16ac918d",
+      "rejects": 0,
+      "strategy": "sniper_panic_pcr_breadth_v1"
+    },
+    {
+      "book": "live_ortho_hybrid_v0141",
+      "cash": -10.94872,
+      "delta": -0.20741,
+      "new_days": 3,
+      "new_delta": 0.06179,
+      "path": "145dbd95908a04a1b3fe64e7220f29f393f1d06f3cc4b04230a88b48cb4f4642",
+      "rejects": 16,
+      "strategy": "structure_repair_buf_v1"
+    },
+    {
+      "book": "live_pure_equity_v0142",
+      "cash": -2.51015,
+      "delta": 0.13054,
+      "path": "35e4bbca2ba77ca70e8468b45653dcd1c0910549d9b4dc9e77c21b925137d988",
+      "rejects": 0,
+      "strategy": "sniper_panic_pcr_breadth_v1"
+    },
+    {
+      "book": "live_ortho_hybrid_v0143",
+      "cash": -1.06647,
+      "delta": 0.19653,
+      "path": "763158f2a5a4ab6c6df7e74cadcb7936d53f11092d59e093543c78b9ce6e6518",
+      "rejects": 0,
+      "strategy": "sniper_panic_pcr_breadth_v1"
+    }
+  ],
+  "last_gap": "2026-12-21",
+  "ledger_hash": "1a589be2bef38f315297be7c0fb2bd491ce156c71a26c79bbb6029ea0b4eaaba",
+  "limits": "supplied",
+  "method": "ab-1",
+  "metrics": {
+    "blocked": 1,
+    "buys": 112,
+    "missing42": 1,
+    "panels": 27,
+    "panic": 0,
+    "rejected": 43,
+    "sells": 0,
+    "trace": 0,
+    "trend": 0
+  },
+  "overlap": [
+    "live_attack_v0201",
+    "live_pure_equity_v0142",
+    100.0
+  ],
+  "previous": "2026-12-28",
+  "results": "cd8d68a6334da20175cee52333bbe26b5162e8e6c76ba1074dea14a1a4e53527",
+  "revision": "3d482e6bb751b900a51a93dedc7ffcb628299669",
+  "run": "53285380806",
+  "screens": [
+    {
+      "book": "live_attack_v0100",
+      "cash": 0.0,
+      "delta": 0.0,
+      "rejects": -18
+    },
+    {
+      "book": "live_pure_equity_v0140",
+      "cash": 0.0,
+      "delta": 0.0,
+      "rejects": -8
+    },
+    {
+      "book": "live_ortho_hybrid_v0141",
+      "cash": 1.42122,
+      "delta": 0.03493,
+      "rejects": -13
+    }
+  ],
+  "seats": 60,
+  "status": "complete",
+  "watch": {
+    "calendar": 1,
+    "proof": 1,
+    "trace": 60
+  }
+}
